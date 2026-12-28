@@ -44,6 +44,34 @@ static func generate_for_lesson(
 			return _gen_guitar_chords(["D", "Am", "E", "A"])
 		"guitar_chord_combos":
 			return _gen_chord_combos(MusicTheory.INSTRUMENT_GUITAR)
+		"guitar_flamenco_world":
+			return _gen_guitar_flamenco_world()
+		"flute_first_notes":
+			return _gen_flute_first_notes()
+		"flute_fingerings_2oct":
+			return _gen_flute_2oct()
+		"flute_celtic_play_along":
+			return _gen_flute_celtic()
+		"dizi_open_holes":
+			return _gen_dizi_open_holes()
+		"dizi_pentatonic_melody":
+			return _gen_dizi_pentatonic()
+		"dizi_overblow_2oct":
+			return _gen_dizi_overblow()
+		"trumpet_valve_basics":
+			return _gen_trumpet_valves()
+		"trumpet_lip_partials":
+			return _gen_trumpet_partials()
+		"trumpet_fanfare_blues":
+			return _gen_trumpet_fanfare_blues()
+		"world_east_asian":
+			return _gen_world_scale_lesson(["chinese_gong", "japanese_hirajoshi", "japanese_yo"], instrument_id, timbre)
+		"world_hijaz_raga":
+			return _gen_world_scale_lesson(["indian_bhairav", "arabic_hijaz", "spanish_flamenco"], instrument_id, timbre)
+		"world_blues_celtic":
+			return _gen_world_scale_lesson(["blues_scale", "celtic_dorian", "indian_yaman"], instrument_id, timbre)
+		"world_ear_explorer":
+			return _gen_world_ear_quiz()
 		"ukulele_strings":
 			return _gen_ukulele_strings()
 		"ukulele_chords_1":
@@ -226,6 +254,12 @@ static func _gen_basics_notes(instrument_id: String, timbre: String, home: int) 
 		return _gen_bowed_open_strings(MusicTheory.INSTRUMENT_VIOLIN)
 	if instrument_id == MusicTheory.INSTRUMENT_CELLO:
 		return _gen_bowed_open_strings(MusicTheory.INSTRUMENT_CELLO)
+	if instrument_id == MusicTheory.INSTRUMENT_FLUTE:
+		return _gen_flute_first_notes()
+	if instrument_id == MusicTheory.INSTRUMENT_DIZI:
+		return _gen_dizi_open_holes()
+	if instrument_id == MusicTheory.INSTRUMENT_TRUMPET:
+		return _gen_trumpet_valves()
 	if instrument_id == MusicTheory.INSTRUMENT_VOICE:
 		return [
 			_make_mic_note_ex(home, "Sing 'Do' (%s) — watch the Pitch Meter turn green!" % MusicTheory.midi_to_full_name(home), "voice"),
@@ -450,6 +484,30 @@ static func _gen_scale_lesson(scale_id: String, instrument_id: String, home: int
 			_make_bowed_ex(MusicTheory.INSTRUMENT_CELLO, MusicTheory.get_scale_midis(c_root1, scale_id, false), "Cello %s (%s): Bow ascending cleanly!" % [MusicTheory.midi_to_note_name(c_root1), sc_name], false, 68),
 			_make_bowed_ex(MusicTheory.INSTRUMENT_CELLO, MusicTheory.get_scale_midis(c_root1, scale_id, true), "Cello %s (%s): Up & Down with Metronome!" % [MusicTheory.midi_to_note_name(c_root1), sc_name], true, 72),
 			_make_bowed_ex(MusicTheory.INSTRUMENT_CELLO, MusicTheory.get_scale_midis(c_root2, scale_id, false), "Challenge Scale: %s %s!" % [MusicTheory.midi_to_note_name(c_root2), sc_name], true, 70),
+		]
+
+	if instrument_id == MusicTheory.INSTRUMENT_FLUTE:
+		var f_root := 62 if scale_id == "major" else 69 # D Major or A Minor
+		return [
+			_make_wind_brass_ex(MusicTheory.INSTRUMENT_FLUTE, MusicTheory.get_scale_midis(f_root, scale_id, false), "Flute %s %s (%s)" % [MusicTheory.midi_to_note_name(f_root), sc_name, formula]),
+			_make_wind_brass_ex(MusicTheory.INSTRUMENT_FLUTE, MusicTheory.get_scale_midis(f_root, scale_id, true), "Flute %s %s Up & Down!" % [MusicTheory.midi_to_note_name(f_root), sc_name]),
+			_make_major_minor_ex(62, scale_id, "flute"),
+		]
+
+	if instrument_id == MusicTheory.INSTRUMENT_DIZI:
+		var d_root := 74 if scale_id == "major" else 69 # D5 Major or A4 Minor on D-key Dizi
+		return [
+			_make_wind_brass_ex(MusicTheory.INSTRUMENT_DIZI, MusicTheory.get_scale_midis(d_root, scale_id, false), "Dizi %s %s (%s)" % [MusicTheory.midi_to_note_name(d_root), sc_name, formula]),
+			_make_wind_brass_ex(MusicTheory.INSTRUMENT_DIZI, MusicTheory.get_world_scale_midis("chinese_gong", 74, true), "Bonus: Dizi Chinese Pentatonic Scale (Up & Down)!"),
+			_make_major_minor_ex(74, scale_id, "dizi"),
+		]
+
+	if instrument_id == MusicTheory.INSTRUMENT_TRUMPET:
+		var t_root := 58 if scale_id == "major" else 60 # Concert Bb3 Major (Written C4!) or Concert C4 Minor
+		return [
+			_make_wind_brass_ex(MusicTheory.INSTRUMENT_TRUMPET, MusicTheory.get_scale_midis(t_root, scale_id, false), "Trumpet %s %s (%s)" % [MusicTheory.midi_to_note_name(t_root), sc_name, formula]),
+			_make_wind_brass_ex(MusicTheory.INSTRUMENT_TRUMPET, MusicTheory.get_scale_midis(t_root, scale_id, true), "Trumpet %s %s Up & Down!" % [MusicTheory.midi_to_note_name(t_root), sc_name]),
+			_make_major_minor_ex(60, scale_id, "trumpet"),
 		]
 
 	if instrument_id == MusicTheory.INSTRUMENT_VOICE:
@@ -1254,6 +1312,192 @@ static func _gen_pop_keys_and_capo(timbre: String) -> Array[Dictionary]:
 			"correct_index": 0,
 		},
 	]
+
+
+# --- Flute, Dizi, Trumpet, Flamenco Guitar & World Cultural Scales Generators ---
+
+static func _make_wind_brass_ex(instrument_id: String, notes: Array, prompt: String, interactive_valves: bool = false) -> Dictionary:
+	var hint := "Match each note in the green pitch-meter zone, or tap the instrument to practice fingerings quietly!"
+	if instrument_id == MusicTheory.INSTRUMENT_DIZI:
+		hint = "Follow the 6 bamboo finger holes (● closed, ○ open) and watch for Overblow in the bright upper octave!"
+	elif instrument_id == MusicTheory.INSTRUMENT_TRUMPET:
+		hint = "Press the matching Brass Valves (1, 2, 3) and match your lip buzz partial — or blow into your mic!"
+	return {
+		"type": "wind_brass_play",
+		"instrument_id": instrument_id,
+		"prompt": prompt,
+		"hint": hint,
+		"target_midis": notes,
+		"interactive_valves": interactive_valves,
+		"timbre": instrument_id,
+	}
+
+
+static func _gen_flute_first_notes() -> Array[Dictionary]:
+	return [
+		_make_wind_brass_ex(MusicTheory.INSTRUMENT_FLUTE, [71, 69, 67], "Flute Starter Trio: Play B4 -> A4 -> G4 with smooth, warm breath!"),
+		_make_wind_brass_ex(MusicTheory.INSTRUMENT_FLUTE, [71, 69, 67, 69, 71, 71, 71], "Hot Cross Buns & Mary Phrase on Concert Flute!"),
+		_make_wind_brass_ex(MusicTheory.INSTRUMENT_FLUTE, [67, 69, 71, 72], "Add High C5 (just Left Index + Pinky Eb key!): G -> A -> B -> C!"),
+	]
+
+
+static func _gen_flute_2oct() -> Array[Dictionary]:
+	return [
+		_make_wind_brass_ex(MusicTheory.INSTRUMENT_FLUTE, [62, 64, 66, 67, 69, 71, 73, 74], "Lower Register Flute: D4 Major Scale up to D5!"),
+		_make_wind_brass_ex(MusicTheory.INSTRUMENT_FLUTE, [74, 76, 78, 79, 81, 83, 84], "Upper Register Flute: Focus faster air from D5 up to soaring C6!"),
+		_make_wind_brass_ex(MusicTheory.INSTRUMENT_FLUTE, [62, 74, 67, 79, 72, 84], "Flute Octave Slurs: Leap smoothly between Low & High registers!"),
+	]
+
+
+static func _gen_flute_celtic() -> Array[Dictionary]:
+	return [
+		_make_wind_brass_ex(MusicTheory.INSTRUMENT_FLUTE, MusicTheory.get_world_scale_midis("celtic_dorian", 62, false), "Irish Celtic Dorian Scale on Flute (D – E – F – G – A – B – C – D)!"),
+		_make_wind_brass_ex(MusicTheory.INSTRUMENT_FLUTE, MusicTheory.WORLD_SCALES["japanese_yo"]["sample_melody"], "Japanese Yo Folk Flute Melody (Bright Ghibli meadow vibe!)"),
+		_make_wind_brass_ex(MusicTheory.INSTRUMENT_FLUTE, MusicTheory.WORLD_SCALES["japanese_hirajoshi"]["sample_melody"], "Japanese Hirajoshi Flute Phrase (Peaceful temple scale!)"),
+	]
+
+
+static func _gen_dizi_open_holes() -> Array[Dictionary]:
+	return [
+		_make_wind_brass_ex(MusicTheory.INSTRUMENT_DIZI, [74, 76, 78], "Dizi Key of D Basics: Top 3 holes closed = Do(D5) -> Re(E5) -> Mi(F#5)!"),
+		_make_wind_brass_ex(MusicTheory.INSTRUMENT_DIZI, [69, 71, 74, 76, 78], "All 6 Holes Closed = Low Sol(A4)! Climb A4 -> B4 -> D5 -> E5 -> F#5!"),
+		_make_wind_brass_ex(MusicTheory.INSTRUMENT_DIZI, [74, 76, 78, 79, 81], "Forked Finger 4(G5) & Sol(A5): Play Do – Re – Mi – Fa – Sol on Dizi!"),
+	]
+
+
+static func _gen_dizi_pentatonic() -> Array[Dictionary]:
+	return [
+		_make_wind_brass_ex(MusicTheory.INSTRUMENT_DIZI, MusicTheory.get_world_scale_midis("chinese_gong", 74, false), "Chinese Gong Pentatonic on Dizi (D5 – E5 – F#5 – A5 – B5 – D6)!"),
+		_make_wind_brass_ex(MusicTheory.INSTRUMENT_DIZI, [74, 76, 78, 81, 83, 81, 78, 76, 74], "Lyrical Dizi Folk Phrase (Jasmine Flower pentatonic contours!)"),
+		{
+			"type": "multiple_choice",
+			"prompt": "What gives the Chinese Bamboo Dizi its signature bright, singing, slightly reedy buzz?",
+			"hint": "Look at the extra hole between the blow hole and the 6 finger holes!",
+			"audio_melody": [74, 76, 78, 81],
+			"timbre": "dizi",
+			"choices": ["The shimmering Dimo (rice-paper bamboo membrane)!", "Steel guitar strings", "Three brass valves"],
+			"correct_index": 0,
+		},
+	]
+
+
+static func _gen_dizi_overblow() -> Array[Dictionary]:
+	return [
+		_make_wind_brass_ex(MusicTheory.INSTRUMENT_DIZI, [69, 81, 71, 83, 74, 86], "Dizi Overblow Practice: Same fingers, faster focused air leaps an octave!"),
+		_make_wind_brass_ex(MusicTheory.INSTRUMENT_DIZI, [69, 71, 74, 76, 78, 81, 83, 86], "Full 1.5-Octave Chinese Pentatonic Climb on Dizi (A4 -> D6)!"),
+		_make_wind_brass_ex(MusicTheory.INSTRUMENT_DIZI, MusicTheory.WORLD_SCALES["japanese_yo"]["sample_melody"], "Bonus East Asian Tune: Japanese Yo Scale on Dizi!"),
+	]
+
+
+static func _gen_trumpet_valves() -> Array[Dictionary]:
+	return [
+		_make_wind_brass_ex(MusicTheory.INSTRUMENT_TRUMPET, [58, 60, 62, 63, 65], "Trumpet First 5 Notes (Concert Bb3–F4 / Written C4–G4): Press the brass valves!", true),
+		_make_wind_brass_ex(MusicTheory.INSTRUMENT_TRUMPET, [58, 62, 65, 62, 58], "Trumpet Open & 1-2 Fanfare (Written C – E – G – E – C)!", true),
+		{
+			"type": "multiple_choice",
+			"prompt": "How many piston valves does a standard Bb Trumpet use to play every chromatic note?",
+			"hint": "Combined with different lip-buzz partials, just a few valves cover over 2.5 octaves!",
+			"audio_melody": [58, 65, 70],
+			"timbre": "trumpet",
+			"choices": ["3 valves + lip buzz partials!", "12 valves", "88 keys"],
+			"correct_index": 0,
+		},
+	]
+
+
+static func _gen_trumpet_partials() -> Array[Dictionary]:
+	return [
+		_make_wind_brass_ex(MusicTheory.INSTRUMENT_TRUMPET, [58, 65, 70, 74], "Zero-Valve Lip Slurs! Play Concert Bb3 -> F4 -> Bb4 -> D5 ALL OPEN!", false),
+		_make_wind_brass_ex(MusicTheory.INSTRUMENT_TRUMPET, [65, 67, 69, 70, 72], "Upper-Middle Trumpet Climb (Written G4 up to D5)!", true),
+		_make_wind_brass_ex(MusicTheory.INSTRUMENT_TRUMPET, [70, 65, 62, 58], "Bold Brass Descending Arpeggio (Bb4 -> F4 -> D4 -> Bb3)!", false),
+	]
+
+
+static func _gen_trumpet_fanfare_blues() -> Array[Dictionary]:
+	return [
+		_make_wind_brass_ex(MusicTheory.INSTRUMENT_TRUMPET, MusicTheory.get_world_scale_midis("blues_scale", 60, false), "Soulful Trumpet Blues Scale (C – Eb – F – F# Blue Note – G – Bb – C)!", false),
+		_make_wind_brass_ex(MusicTheory.INSTRUMENT_TRUMPET, [58, 65, 65, 70, 70, 74, 70], "Hero Brass Pop Fanfare Hook!", false),
+		_make_wind_brass_ex(MusicTheory.INSTRUMENT_TRUMPET, [60, 63, 65, 66, 67, 65, 63, 60], "Jazz & Pop Trumpet Blues Riff!", false),
+	]
+
+
+static func _gen_guitar_flamenco_world() -> Array[Dictionary]:
+	return [
+		_make_scale_play_ex(MusicTheory.INSTRUMENT_GUITAR, MusicTheory.get_world_scale_midis("spanish_flamenco", 52, false), "Spanish Flamenco Guitar Scale (E Phrygian Dominant: E – F – G# – A – B – C – D – E)!", "minor", 1, 5),
+		_make_scale_play_ex(MusicTheory.INSTRUMENT_GUITAR, MusicTheory.get_world_scale_midis("blues_scale", 40, false), "Guitar Blues Scale on Low E String (E – G – A – Bb Blue Note – B – D – E)!", "minor", 1, 5),
+		_make_scale_play_ex(MusicTheory.INSTRUMENT_GUITAR, MusicTheory.get_world_scale_midis("japanese_hirajoshi", 50, false), "Japanese Hirajoshi on Guitar (D string up the neck)!", "minor", 1, 5),
+	]
+
+
+static func _gen_world_scale_lesson(scale_ids: Array, instrument_id: String, timbre: String) -> Array[Dictionary]:
+	var exs: Array[Dictionary] = []
+	for sid_raw in scale_ids:
+		var sid: String = str(sid_raw)
+		var ws: Dictionary = MusicTheory.WORLD_SCALES[sid]
+		var root_m: int = int(ws["root_midi"])
+		if instrument_id == MusicTheory.INSTRUMENT_CELLO:
+			root_m -= 12
+		elif instrument_id == MusicTheory.INSTRUMENT_DIZI and root_m < 69:
+			root_m += 12
+		var midis := MusicTheory.get_world_scale_midis(sid, root_m, false)
+		var prompt := "%s — %s (%s)!" % [str(ws["culture"]), str(ws["name"]), str(ws["formula"])]
+
+		if instrument_id in [MusicTheory.INSTRUMENT_FLUTE, MusicTheory.INSTRUMENT_DIZI, MusicTheory.INSTRUMENT_TRUMPET]:
+			exs.append(_make_wind_brass_ex(instrument_id, midis, prompt, false))
+		elif instrument_id in [MusicTheory.INSTRUMENT_VIOLIN, MusicTheory.INSTRUMENT_CELLO]:
+			exs.append(_make_bowed_ex(instrument_id, midis, prompt, false, 72))
+		elif instrument_id == MusicTheory.INSTRUMENT_VOICE:
+			exs.append(_make_mic_melody_ex(midis.slice(0, mini(6, midis.size())), prompt, "voice"))
+		elif instrument_id in [MusicTheory.INSTRUMENT_GUITAR, MusicTheory.INSTRUMENT_UKULELE]:
+			exs.append(_make_scale_play_ex(instrument_id, midis, prompt, "minor", 1, 7))
+		else:
+			exs.append(_make_scale_play_ex(MusicTheory.INSTRUMENT_PIANO, midis, prompt, "minor"))
+	# Add a quick listening reflection question at the end
+	var first_ws: Dictionary = MusicTheory.WORLD_SCALES[str(scale_ids[0])]
+	exs.append({
+		"type": "multiple_choice",
+		"prompt": "Listen to this cultural phrase! Which musical tradition does it come from?",
+		"hint": str(first_ws["story"]),
+		"audio_melody": first_ws["sample_melody"],
+		"timbre": str(MusicTheory.INSTRUMENTS[str(first_ws["signature_inst"])]["timbre"]),
+		"choices": [
+			"%s (%s)" % [str(first_ws["culture"]), str(first_ws["name"]).split(" (")[0]],
+			"Standard Western Chromatic",
+			"Single Repeated Drum Note",
+		],
+		"correct_index": 0,
+	})
+	return exs
+
+
+static func _gen_world_ear_quiz() -> Array[Dictionary]:
+	var quiz_ids := ["chinese_gong", "japanese_hirajoshi", "indian_bhairav", "spanish_flamenco", "blues_scale", "celtic_dorian"]
+	var exs: Array[Dictionary] = []
+	for i in range(quiz_ids.size()):
+		var sid: String = quiz_ids[i]
+		var ws: Dictionary = MusicTheory.WORLD_SCALES[sid]
+		var correct := "%s — %s" % [str(ws["culture"]), str(ws["name"]).split(" (")[0]]
+		var choices: Array[String] = [correct]
+		for other_id in quiz_ids:
+			if other_id != sid and choices.size() < 4:
+				var ows: Dictionary = MusicTheory.WORLD_SCALES[other_id]
+				choices.append("%s — %s" % [str(ows["culture"]), str(ows["name"]).split(" (")[0]])
+		var shift := (i * 2 + 1) % choices.size()
+		var rotated: Array[String] = []
+		for k in range(choices.size()):
+			rotated.append(choices[(k + shift) % choices.size()])
+		exs.append({
+			"type": "multiple_choice",
+			"prompt": "World Scales Ear Explorer: Listen to this melody & scale — which culture's scale is it?",
+			"hint": str(ws["story"]),
+			"audio_melody": ws["sample_melody"],
+			"staff_clef": "treble",
+			"staff_midis": MusicTheory.get_world_scale_midis(sid),
+			"timbre": str(MusicTheory.INSTRUMENTS[str(ws["signature_inst"])]["timbre"]),
+			"choices": rotated,
+			"correct_index": rotated.find(correct),
+		})
+	return exs
 
 
 static func _make_mic_note_ex(target_midi: int, prompt: String, timbre: String) -> Dictionary:

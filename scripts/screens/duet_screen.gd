@@ -374,6 +374,8 @@ func _rebuild_player_instrument(p: Dictionary) -> void:
 	p["guitar"] = null
 	p["ukulele"] = null
 	p["bowed"] = null
+	p["wind"] = null
+	p["trumpet"] = null
 	p["meter"] = null
 	p["staff"] = null
 	p["strum_btn"] = null
@@ -548,6 +550,36 @@ func _rebuild_player_instrument(p: Dictionary) -> void:
 			stage.add_child(meter)
 			p["meter"] = meter
 
+		MusicTheory.INSTRUMENT_FLUTE, MusicTheory.INSTRUMENT_DIZI:
+			var wf := WindFingeringWidget.new()
+			wf.set_instrument(inst_id)
+			wf.custom_minimum_size = Vector2(260, 140)
+			wf.note_played.connect(func(midi: int): _on_player_note_input(pnum, midi, ""))
+			stage.add_child(wf)
+			p["wind"] = wf
+
+			var meter_w := PitchMeterWidget.new()
+			meter_w.custom_minimum_size = Vector2(240, 96)
+			meter_w.instrument_id = inst_id
+			meter_w.tolerance_cents = 30.0
+			stage.add_child(meter_w)
+			p["meter"] = meter_w
+
+		MusicTheory.INSTRUMENT_TRUMPET:
+			var tw := TrumpetValveWidget.new()
+			tw.mode = "diagram"
+			tw.custom_minimum_size = Vector2(260, 148)
+			tw.note_blown.connect(func(midi: int, _v: Array): _on_player_note_input(pnum, midi, ""))
+			stage.add_child(tw)
+			p["trumpet"] = tw
+
+			var meter_t := PitchMeterWidget.new()
+			meter_t.custom_minimum_size = Vector2(240, 96)
+			meter_t.instrument_id = MusicTheory.INSTRUMENT_TRUMPET
+			meter_t.tolerance_cents = 30.0
+			stage.add_child(meter_t)
+			p["meter"] = meter_t
+
 		MusicTheory.INSTRUMENT_VOICE:
 			var meter := PitchMeterWidget.new()
 			meter.custom_minimum_size = Vector2(240, 118)
@@ -579,7 +611,11 @@ func _rebuild_player_instrument(p: Dictionary) -> void:
 
 func _uses_mic(p: Dictionary) -> bool:
 	var inst := str(p["inst"])
-	return bool(p["hide_cues"]) or inst in [MusicTheory.INSTRUMENT_VIOLIN, MusicTheory.INSTRUMENT_CELLO, MusicTheory.INSTRUMENT_VOICE]
+	return bool(p["hide_cues"]) or inst in [
+		MusicTheory.INSTRUMENT_VIOLIN, MusicTheory.INSTRUMENT_CELLO,
+		MusicTheory.INSTRUMENT_FLUTE, MusicTheory.INSTRUMENT_DIZI,
+		MusicTheory.INSTRUMENT_TRUMPET, MusicTheory.INSTRUMENT_VOICE
+	]
 
 
 func _check_shared_mic_hint() -> void:
@@ -819,6 +855,10 @@ func _sync_player_guides(p: Dictionary) -> void:
 	if p.get("bowed") != null:
 		var bw: BowedStringWidget = p["bowed"]
 		bw.set_target_note(target_midi)
+	if p.get("wind") != null:
+		(p["wind"] as WindFingeringWidget).set_target_note(target_midi)
+	if p.get("trumpet") != null:
+		(p["trumpet"] as TrumpetValveWidget).set_target_note(target_midi, true)
 
 	# For Easy/Medium Guitar/Ukulele, highlight the next chord button & auto-preview the diagram!
 	if DuetCatalog.is_chord_instrument(inst_id):

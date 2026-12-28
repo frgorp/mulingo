@@ -6,6 +6,9 @@ const INSTRUMENT_GUITAR := "guitar"
 const INSTRUMENT_UKULELE := "ukulele"
 const INSTRUMENT_VIOLIN := "violin"
 const INSTRUMENT_CELLO := "cello"
+const INSTRUMENT_FLUTE := "flute"
+const INSTRUMENT_DIZI := "dizi"
+const INSTRUMENT_TRUMPET := "trumpet"
 const INSTRUMENT_VOICE := "voice"
 
 const INSTRUMENT_ORDER := [
@@ -14,6 +17,9 @@ const INSTRUMENT_ORDER := [
 	INSTRUMENT_UKULELE,
 	INSTRUMENT_VIOLIN,
 	INSTRUMENT_CELLO,
+	INSTRUMENT_FLUTE,
+	INSTRUMENT_DIZI,
+	INSTRUMENT_TRUMPET,
 	INSTRUMENT_VOICE,
 ]
 
@@ -62,6 +68,33 @@ const INSTRUMENTS := {
 		"accent": Color("#4D3D6C"),
 		"timbre": "cello",
 		"category": "bowed",
+	},
+	INSTRUMENT_FLUTE: {
+		"id": INSTRUMENT_FLUTE,
+		"name": "Flute",
+		"tagline": "Silver keys, breath pitch coach & Celtic / world melodies",
+		"color": Color("#5B8FA8"),
+		"accent": Color("#3C6C84"),
+		"timbre": "flute",
+		"category": "wind",
+	},
+	INSTRUMENT_DIZI: {
+		"id": INSTRUMENT_DIZI,
+		"name": "Dizi",
+		"tagline": "Chinese bamboo flute (6 holes), dimo tone & pentatonic music",
+		"color": Color("#C28A3A"),
+		"accent": Color("#8F6220"),
+		"timbre": "dizi",
+		"category": "wind",
+	},
+	INSTRUMENT_TRUMPET: {
+		"id": INSTRUMENT_TRUMPET,
+		"name": "Trumpet",
+		"tagline": "3 brass valves, lip partials, pop hooks & blues scales",
+		"color": Color("#D4952A"),
+		"accent": Color("#9E6B15"),
+		"timbre": "trumpet",
+		"category": "brass",
 	},
 	INSTRUMENT_VOICE: {
 		"id": INSTRUMENT_VOICE,
@@ -134,6 +167,130 @@ const SCALES := {
 		"semitones": [0, 2, 4, 7, 9, 12],
 		"formula": "5 joyful notes",
 		"mood": "Playful 5-Note Scale",
+	},
+}
+
+# Authentic World Scales across diverse global musical traditions!
+const WORLD_SCALE_ORDER := [
+	"chinese_gong",
+	"japanese_hirajoshi",
+	"japanese_yo",
+	"indian_bhairav",
+	"indian_yaman",
+	"arabic_hijaz",
+	"spanish_flamenco",
+	"blues_scale",
+	"celtic_dorian",
+]
+
+const WORLD_SCALES := {
+	"chinese_gong": {
+		"id": "chinese_gong",
+		"name": "Chinese Gong Pentatonic (五声音阶)",
+		"culture": "China",
+		"root_midi": 62, # D4 (Classic Key of D Dizi!)
+		"semitones": [0, 2, 4, 7, 9, 12],
+		"formula": "Gong(1) – Shang(2) – Jue(3) – Zhi(5) – Yu(6)",
+		"signature_inst": INSTRUMENT_DIZI,
+		"color": Color("#C84B4B"),
+		"story": "The timeless 5-note foundation of Chinese Dizi, Guzheng, and Erhu music (like Jasmine Flower)! Zero half-steps make every leap sound serene and flowing.",
+		"sample_melody": [62, 64, 66, 69, 71, 69, 66, 64, 62],
+	},
+	"japanese_hirajoshi": {
+		"id": "japanese_hirajoshi",
+		"name": "Japanese Hirajoshi (平調子)",
+		"culture": "Japan",
+		"root_midi": 62, # D4
+		"semitones": [0, 2, 3, 7, 8, 12],
+		"formula": "W – H – Maj3 – H – Maj3",
+		"signature_inst": INSTRUMENT_FLUTE,
+		"color": Color("#B85D7A"),
+		"story": "Classic Japanese Koto & Shakuhachi flute scale! Notice the haunting half-steps paired with wide open leaps — evocative of autumn temples and Ghibli forests.",
+		"sample_melody": [62, 64, 65, 69, 70, 69, 65, 64, 62],
+	},
+	"japanese_yo": {
+		"id": "japanese_yo",
+		"name": "Japanese Yo Folk Scale (陽音階)",
+		"culture": "Japan",
+		"root_midi": 62, # D4
+		"semitones": [0, 2, 5, 7, 9, 12],
+		"formula": "W – Min3 – W – W – Min3",
+		"signature_inst": INSTRUMENT_FLUTE,
+		"color": Color("#5A9367"),
+		"story": "Bright, joyful Japanese festival & folk song scale — widely used in traditional bamboo flute tunes and Studio Ghibli adventure themes!",
+		"sample_melody": [62, 64, 67, 69, 71, 74, 71, 69, 67, 62],
+	},
+	"indian_bhairav": {
+		"id": "indian_bhairav",
+		"name": "Indian Raga Bhairav (भैरव)",
+		"culture": "India",
+		"root_midi": 60, # C4
+		"semitones": [0, 1, 4, 5, 7, 8, 11, 12],
+		"formula": "Sa – komal Re – Ga – Ma – Pa – komal Dha – Ni – Sa",
+		"signature_inst": INSTRUMENT_VIOLIN,
+		"color": Color("#D97E4A"),
+		"story": "One of the oldest Hindustani classical morning ragas! Its two dramatic 3-semitone leaps (komal Re -> Ga and komal Dha -> Ni) evoke the peaceful sunrise.",
+		"sample_melody": [60, 61, 64, 65, 67, 68, 71, 72, 68, 67, 64, 61, 60],
+	},
+	"indian_yaman": {
+		"id": "indian_yaman",
+		"name": "Indian Raga Yaman (यमन)",
+		"culture": "India",
+		"root_midi": 60, # C4
+		"semitones": [0, 2, 4, 6, 7, 9, 11, 12],
+		"formula": "Sa – Re – Ga – tivra Ma(#4) – Pa – Dha – Ni – Sa",
+		"signature_inst": INSTRUMENT_FLUTE,
+		"color": Color("#E3A845"),
+		"story": "A beloved evening raga (sharing notes with Lydian mode!). The raised #4 (Tivra Ma) gives melodies a radiant, floating, starlit beauty.",
+		"sample_melody": [60, 62, 64, 66, 67, 69, 71, 72, 69, 66, 64, 60],
+	},
+	"arabic_hijaz": {
+		"id": "arabic_hijaz",
+		"name": "Middle Eastern Maqam Hijaz (حجاز)",
+		"culture": "Middle East",
+		"root_midi": 62, # D4
+		"semitones": [0, 1, 4, 5, 7, 8, 10, 12],
+		"formula": "H – Aug2(3H) – H – W – H – W – W",
+		"signature_inst": INSTRUMENT_FLUTE,
+		"color": Color("#6D5B8F"),
+		"story": "Iconic Arabic, Turkish & Mediterranean Maqam! That dramatic 3-semitone jump between the 2nd and 3rd notes creates an unmistakable expressive warmth.",
+		"sample_melody": [62, 63, 66, 67, 69, 67, 66, 63, 62],
+	},
+	"spanish_flamenco": {
+		"id": "spanish_flamenco",
+		"name": "Spanish Flamenco (Phrygian Dominant)",
+		"culture": "Spain",
+		"root_midi": 52, # E3 (Iconic Open E Guitar Flamenco!)
+		"semitones": [0, 1, 4, 5, 7, 8, 10, 12],
+		"formula": "E – F – G# – A – B – C – D – E",
+		"signature_inst": INSTRUMENT_GUITAR,
+		"color": Color("#C84B4B"),
+		"story": "The fiery heart of Andalusian Spanish Guitar! Alternating E Major and F Major chords over this scale produces instant Flamenco magic.",
+		"sample_melody": [52, 53, 56, 57, 59, 60, 59, 57, 56, 53, 52],
+	},
+	"blues_scale": {
+		"id": "blues_scale",
+		"name": "Blues & Jazz Hexatonic Scale",
+		"culture": "African-American / Jazz",
+		"root_midi": 60, # C4
+		"semitones": [0, 3, 5, 6, 7, 10, 12],
+		"formula": "1 – b3 – 4 – b5(Blue Note!) – 5 – b7 – 8",
+		"signature_inst": INSTRUMENT_TRUMPET,
+		"color": Color("#4E89AE"),
+		"story": "Born from African-American Blues & Jazz heritage and essential to modern Pop & Rock! Adding the crunchy b5 'Blue Note' makes Trumpet, Guitar & Piano solos sing!",
+		"sample_melody": [60, 63, 65, 66, 67, 70, 72, 70, 67, 66, 65, 63, 60],
+	},
+	"celtic_dorian": {
+		"id": "celtic_dorian",
+		"name": "Celtic / Irish Dorian Mode",
+		"culture": "Ireland & Scotland",
+		"root_midi": 62, # D4
+		"semitones": [0, 2, 3, 5, 7, 9, 10, 12],
+		"formula": "W – H – W – W – W – H – W (Bright 6th!)",
+		"signature_inst": INSTRUMENT_FLUTE,
+		"color": Color("#4A9894"),
+		"story": "The spirited sound of Irish tin whistles, flutes, and fiddles! Like natural minor, except its raised 6th degree gives jigs & reels a hopeful, adventurous sparkle.",
+		"sample_melody": [62, 64, 65, 67, 69, 71, 72, 74, 71, 69, 67, 65, 62],
 	},
 }
 
@@ -797,6 +954,210 @@ static func get_scale_midis(
 		for i in range(result.size() - 2, -1, -1):
 			result.append(result[i])
 	return result
+
+
+static func get_world_scale_midis(scale_id: String, root_override: int = -1, include_descending: bool = false) -> Array[int]:
+	var ws: Dictionary = WORLD_SCALES.get(scale_id, WORLD_SCALES["chinese_gong"])
+	var root: int = root_override if root_override > 0 else int(ws["root_midi"])
+	var out: Array[int] = []
+	for semi in ws["semitones"]:
+		out.append(root + int(semi))
+	if include_descending:
+		for i in range(out.size() - 2, -1, -1):
+			out.append(out[i])
+	return out
+
+
+# Authentic Concert Flute fingering chart (C4=60 .. C6=84):
+# Returns {thumb: bool, left: [3 bools], right: [3 bools], pinky: bool, octave_hint: String, label: String}
+static func flute_fingering(midi: int) -> Dictionary:
+	var pc := posmod(midi, 12)
+	var high_oct := midi >= 74 # D5+ uses faster focused air stream
+	var thumb := true
+	var left: Array = [true, true, true]
+	var right: Array = [true, true, true]
+	var pinky := true # Eb pinky key
+
+	match pc:
+		0: # C
+			thumb = false if midi >= 72 else true
+			left = [true, false, false] if midi >= 72 else [true, true, true]
+			right = [false, false, false] if midi >= 72 else [true, true, true]
+			pinky = true if midi >= 72 else false
+		1: # C# / Db
+			thumb = false
+			left = [false, false, false]
+			right = [false, false, false]
+			pinky = true
+		2: # D
+			thumb = true
+			left = [false if high_oct else true, true, true]
+			right = [true, true, true]
+			pinky = false
+		3: # D# / Eb
+			thumb = true
+			left = [false if high_oct else true, true, true]
+			right = [true, true, true]
+			pinky = true
+		4: # E
+			thumb = true
+			left = [true, true, true]
+			right = [true, true, false]
+			pinky = true
+		5: # F
+			thumb = true
+			left = [true, true, true]
+			right = [true, false, false]
+			pinky = true
+		6: # F# / Gb
+			thumb = true
+			left = [true, true, true]
+			right = [false, false, true]
+			pinky = true
+		7: # G
+			thumb = true
+			left = [true, true, true]
+			right = [false, false, false]
+			pinky = true
+		8: # G# / Ab
+			thumb = true
+			left = [true, true, true]
+			right = [false, false, false]
+			pinky = true
+		9: # A
+			thumb = true
+			left = [true, true, false]
+			right = [false, false, false]
+			pinky = true
+		10: # A# / Bb
+			thumb = true
+			left = [true, false, false]
+			right = [true, false, false]
+			pinky = true
+		11: # B
+			thumb = true
+			left = [true, false, false]
+			right = [false, false, false]
+			pinky = true
+
+	var oct_hint := "Focused fast air (Upper Register)" if high_oct else "Warm gentle air (Lower Register)"
+	return {
+		"thumb": thumb,
+		"left": left,
+		"right": right,
+		"pinky": pinky,
+		"high_oct": high_oct,
+		"octave_hint": oct_hint,
+		"label": "%s — %s" % [midi_to_full_name(midi), oct_hint],
+	}
+
+
+# Authentic 6-Hole Chinese Bamboo Dizi (Key of D, standard 全按作5 fingering: A4=69 .. D6=86)
+# holes: Array of 6 ints (0 = open, 1 = half-hole, 2 = fully closed) from top (near blow hole) to bottom!
+static func dizi_fingering(midi: int) -> Dictionary:
+	var m := clampi(midi, 62, 86)
+	# Map into D-key Dizi comfortable range (A4=69 .. D6=86); transpose lower octave cleanly for finger chart
+	var ref_m := m
+	while ref_m < 69:
+		ref_m += 12
+	var rel := ref_m - 69 # 0=A4(5.), 2=B4(6.), 4=C#5(7.), 5=D5(1), 7=E5(2), 9=F#5(3), 10=G5(4), 12=A5(5), 14=B5(6), 17=D6(1')
+	var overblow := rel >= 12
+	var holes: Array = [2, 2, 2, 2, 2, 2]
+	var jianpu := "5"
+
+	match posmod(rel, 12):
+		0: holes = [2, 2, 2, 2, 2, 2]; jianpu = "5" # A (All 6 closed!)
+		1: holes = [2, 2, 2, 2, 2, 1]; jianpu = "#5"
+		2: holes = [2, 2, 2, 2, 2, 0]; jianpu = "6" # B (Bottom 1 open)
+		3: holes = [2, 2, 2, 2, 1, 0]; jianpu = "b7"
+		4: holes = [2, 2, 2, 2, 0, 0]; jianpu = "7" # C# (Bottom 2 open)
+		5: holes = [2, 2, 2, 0, 0, 0]; jianpu = "1" # D (Top 3 closed — Do!)
+		6: holes = [2, 2, 1, 0, 0, 0]; jianpu = "#1"
+		7: holes = [2, 2, 0, 0, 0, 0]; jianpu = "2" # E (Top 2 closed — Re!)
+		8: holes = [2, 1, 0, 0, 0, 0]; jianpu = "b3"
+		9: holes = [2, 0, 0, 0, 0, 0]; jianpu = "3" # F# (Top 1 closed — Mi!)
+		10: holes = [0, 2, 2, 0, 0, 0]; jianpu = "4" # G (Forked fingering — Fa!)
+		11: holes = [0, 0, 0, 0, 0, 0]; jianpu = "#4" # G# (All open)
+
+	var breath_txt := "Overblow (Bright High Octave!)" if overblow else "Gentle Breath (Warm Middle Octave)"
+	return {
+		"holes": holes,
+		"overblow": overblow,
+		"jianpu": jianpu + ("'" if overblow else ""),
+		"breath_hint": breath_txt,
+		"label": "%s (Jianpu %s) — %s" % [midi_to_full_name(m), jianpu + ("'" if overblow else ""), breath_txt],
+	}
+
+
+# Authentic 3-Valve Bb Trumpet fingering & harmonic partial (concert MIDI 54=F#3 .. 82=Bb5)
+# Written pitch is +2 semitones above concert pitch!
+static func trumpet_valves(concert_midi: int) -> Dictionary:
+	var written := clampi(concert_midi + 2, 54, 84)
+	var valves: Array = [false, false, false] # [V1, V2, V3]
+	var partial := "2nd Partial (Mid-Low)"
+
+	# Standard Bb Trumpet valve table by written MIDI (Middle C written = 60, sounds Bb3 = 58)
+	var table := {
+		54: [true, true, true],   # Low F#
+		55: [true, false, true],  # Low G
+		56: [false, true, true],  # Low Ab
+		57: [true, true, false],  # Low A
+		58: [true, false, false], # Low Bb
+		59: [false, true, false], # Low B
+		60: [false, false, false],# Written C4 (Open!)
+		61: [true, true, true],   # C#4
+		62: [true, false, true],  # D4
+		63: [false, true, true],  # Eb4
+		64: [true, true, false],  # E4
+		65: [true, false, false], # F4
+		66: [false, true, false], # F#4
+		67: [false, false, false],# G4 (Open!)
+		68: [false, true, true],  # Ab4
+		69: [true, true, false],  # A4
+		70: [true, false, false], # Bb4
+		71: [false, true, false], # B4
+		72: [false, false, false],# C5 (Open!)
+		73: [true, true, false],  # C#5
+		74: [true, false, false], # D5
+		75: [false, true, false], # Eb5
+		76: [false, false, false],# E5 (Open!)
+		77: [true, false, false], # F5
+		78: [false, true, false], # F#5
+		79: [false, false, false],# G5 (Open!)
+		80: [false, true, true],  # Ab5
+		81: [true, true, false],  # A5
+		82: [true, false, false], # Bb5
+		83: [false, true, false], # B5
+		84: [false, false, false],# High C6 (Open!)
+	}
+	if table.has(written):
+		valves = table[written]
+
+	if written < 60:
+		partial = "1st Partial (Relaxed Low Buzz)"
+	elif written < 67:
+		partial = "2nd Partial (Warm Core Buzz)"
+	elif written < 72:
+		partial = "3rd Partial (Firm Mid-High Buzz)"
+	elif written < 76:
+		partial = "4th Partial (Bright High Buzz)"
+	else:
+		partial = "5th+ Partial (Fast Soaring Air!)"
+
+	var pressed_nums: Array[String] = []
+	for i in range(3):
+		if bool(valves[i]):
+			pressed_nums.append(str(i + 1))
+	var combo_txt := "OPEN (0)" if pressed_nums.is_empty() else "Valves " + "-".join(pressed_nums)
+
+	return {
+		"valves": valves,
+		"combo": combo_txt,
+		"written_name": midi_to_full_name(written),
+		"concert_name": midi_to_full_name(concert_midi),
+		"partial": partial,
+		"label": "Concert %s (Written %s)  |  %s  |  %s" % [midi_to_full_name(concert_midi), midi_to_full_name(written), combo_txt, partial],
+	}
 
 
 static func get_vocal_range(range_id: String) -> Dictionary:

@@ -47,6 +47,8 @@ var _piano: PianoWidget
 var _guitar: GuitarFretboardWidget
 var _ukulele: UkuleleFretboardWidget
 var _bowed: BowedStringWidget
+var _wind: WindFingeringWidget
+var _trumpet: TrumpetValveWidget
 var _staff: StaffWidget
 var _meter: PitchMeterWidget
 var _strum_down_btn: Button
@@ -324,6 +326,8 @@ func _rebuild_instrument_stage() -> void:
 	_guitar = null
 	_ukulele = null
 	_bowed = null
+	_wind = null
+	_trumpet = null
 	_staff = null
 	_meter = null
 	_strum_down_btn = null
@@ -501,6 +505,68 @@ func _rebuild_instrument_stage() -> void:
 			_bowed.note_tapped.connect(func(_m: int): _trigger_player_groove_hit("D"))
 			hb.add_child(_bowed)
 
+		MusicTheory.INSTRUMENT_FLUTE, MusicTheory.INSTRUMENT_DIZI:
+			var hb := HBoxContainer.new()
+			hb.add_theme_constant_override("separation", 12)
+			_inst_stage.add_child(hb)
+
+			var lv := VBoxContainer.new()
+			lv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			lv.add_theme_constant_override("separation", 8)
+			hb.add_child(lv)
+
+			_wind = WindFingeringWidget.new()
+			_wind.set_instrument(inst_id)
+			_wind.custom_minimum_size = Vector2(360, 148)
+			_wind.note_played.connect(func(_m: int): _trigger_player_groove_hit("D"))
+			lv.add_child(_wind)
+
+			var rv := VBoxContainer.new()
+			rv.custom_minimum_size = Vector2(320, 0)
+			rv.add_theme_constant_override("separation", 8)
+			hb.add_child(rv)
+
+			_staff = StaffWidget.new()
+			_staff.custom_minimum_size = Vector2(300, 96)
+			_staff.color_notes = AppState.get_color_keys_enabled()
+			rv.add_child(_staff)
+
+			_meter = PitchMeterWidget.new()
+			_meter.instrument_id = inst_id
+			_meter.custom_minimum_size = Vector2(300, 102)
+			rv.add_child(_meter)
+
+		MusicTheory.INSTRUMENT_TRUMPET:
+			var hb := HBoxContainer.new()
+			hb.add_theme_constant_override("separation", 12)
+			_inst_stage.add_child(hb)
+
+			var lv := VBoxContainer.new()
+			lv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			lv.add_theme_constant_override("separation", 8)
+			hb.add_child(lv)
+
+			_trumpet = TrumpetValveWidget.new()
+			_trumpet.mode = "diagram"
+			_trumpet.custom_minimum_size = Vector2(360, 156)
+			_trumpet.note_blown.connect(func(_m: int, _v: Array): _trigger_player_groove_hit("D"))
+			lv.add_child(_trumpet)
+
+			var rv := VBoxContainer.new()
+			rv.custom_minimum_size = Vector2(320, 0)
+			rv.add_theme_constant_override("separation", 8)
+			hb.add_child(rv)
+
+			_staff = StaffWidget.new()
+			_staff.custom_minimum_size = Vector2(300, 96)
+			_staff.color_notes = AppState.get_color_keys_enabled()
+			rv.add_child(_staff)
+
+			_meter = PitchMeterWidget.new()
+			_meter.instrument_id = MusicTheory.INSTRUMENT_TRUMPET
+			_meter.custom_minimum_size = Vector2(300, 102)
+			rv.add_child(_meter)
+
 		MusicTheory.INSTRUMENT_VOICE:
 			var hb := HBoxContainer.new()
 			hb.add_theme_constant_override("separation", 12)
@@ -573,6 +639,10 @@ func _sync_stage_to_current_bar() -> void:
 
 	if _bowed != null:
 		_bowed.set_target_note(cur_mel_midi)
+	if _wind != null:
+		_wind.set_target_note(cur_mel_midi)
+	if _trumpet != null:
+		_trumpet.set_target_note(cur_mel_midi, true)
 
 	if _meter != null:
 		_meter.set_target_midi(cur_mel_midi, inst_id)
@@ -602,7 +672,11 @@ func start_pop_jam() -> void:
 	UITheme.style_button(_play_btn, UITheme.RED, UITheme.RED_SHADOW, Color.WHITE, 14)
 
 	var inst_id := AppState.get_active_instrument()
-	if _hide_cues or inst_id in [MusicTheory.INSTRUMENT_VIOLIN, MusicTheory.INSTRUMENT_CELLO, MusicTheory.INSTRUMENT_VOICE]:
+	if _hide_cues or inst_id in [
+		MusicTheory.INSTRUMENT_VIOLIN, MusicTheory.INSTRUMENT_CELLO,
+		MusicTheory.INSTRUMENT_FLUTE, MusicTheory.INSTRUMENT_DIZI,
+		MusicTheory.INSTRUMENT_TRUMPET, MusicTheory.INSTRUMENT_VOICE
+	]:
 		MicPitchEngine.start_listening()
 
 
@@ -755,7 +829,11 @@ func _trigger_backing_band_slot(b_idx: int, slot: int, eighth_sec: float) -> voi
 
 	# Soft melody guide note for Violin/Cello/Singing players
 	var inst_id := AppState.get_active_instrument()
-	if slot % 2 == 0 and inst_id in [MusicTheory.INSTRUMENT_VIOLIN, MusicTheory.INSTRUMENT_CELLO, MusicTheory.INSTRUMENT_VOICE]:
+	if slot % 2 == 0 and inst_id in [
+		MusicTheory.INSTRUMENT_VIOLIN, MusicTheory.INSTRUMENT_CELLO,
+		MusicTheory.INSTRUMENT_FLUTE, MusicTheory.INSTRUMENT_DIZI,
+		MusicTheory.INSTRUMENT_TRUMPET, MusicTheory.INSTRUMENT_VOICE
+	]:
 		var mel: Array = b["melody"]
 		var m_idx := int(slot / 2)
 		if m_idx < mel.size():

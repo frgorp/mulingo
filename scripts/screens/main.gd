@@ -13,7 +13,7 @@ var _inst_btn_icon: InstrumentIconWidget
 var _inst_btn_lbl: Label
 var _inst_popover: Control
 var _inst_popover_card: PanelContainer
-var _inst_popover_list: VBoxContainer
+var _inst_popover_list: GridContainer
 var _streak_lbl: Label
 var _xp_lbl: Label
 var _gems_lbl: Label
@@ -222,7 +222,7 @@ func _build_shell() -> void:
 
 	_inst_popover_card = PanelContainer.new()
 	_inst_popover_card.position = Vector2(180, 58)
-	_inst_popover_card.custom_minimum_size = Vector2(315, 0)
+	_inst_popover_card.custom_minimum_size = Vector2(590, 0)
 	_inst_popover_card.add_theme_stylebox_override("panel", UITheme.make_panel_style(Color.WHITE, UITheme.BORDER_SOFT, 18, 2, 5))
 	_inst_popover.add_child(_inst_popover_card)
 
@@ -230,12 +230,14 @@ func _build_shell() -> void:
 	pop_v.add_theme_constant_override("separation", 8)
 	_inst_popover_card.add_child(pop_v)
 
-	var pop_hdr := UITheme.make_label("Switch Instrument", 15, UITheme.TEXT_MUTED)
+	var pop_hdr := UITheme.make_label("Switch Instrument (9 Instruments)", 15, UITheme.TEXT_MUTED)
 	pop_hdr.autowrap_mode = TextServer.AUTOWRAP_OFF
 	pop_v.add_child(pop_hdr)
 
-	_inst_popover_list = VBoxContainer.new()
-	_inst_popover_list.add_theme_constant_override("separation", 6)
+	_inst_popover_list = GridContainer.new()
+	_inst_popover_list.columns = 2
+	_inst_popover_list.add_theme_constant_override("h_separation", 8)
+	_inst_popover_list.add_theme_constant_override("v_separation", 6)
 	pop_v.add_child(_inst_popover_list)
 
 	# --- FULL-SCREEN OVERLAYS ---
@@ -275,7 +277,7 @@ func _toggle_instrument_popover() -> void:
 	_inst_popover.visible = not _inst_popover.visible
 	if _inst_popover.visible:
 		_rebuild_instrument_popover()
-		var anchor_x := clampf(_inst_btn.global_position.x, 12.0, maxf(12.0, size.x - 332.0))
+		var anchor_x := clampf(_inst_btn.global_position.x, 12.0, maxf(12.0, size.x - 610.0))
 		var anchor_y := _inst_btn.global_position.y + _inst_btn.size.y + 8.0
 		_inst_popover_card.position = Vector2(anchor_x, anchor_y)
 
@@ -348,6 +350,10 @@ func _rebuild_instrument_popover() -> void:
 				sample_midi = 69
 			elif chosen_id == MusicTheory.INSTRUMENT_CELLO:
 				sample_midi = 48
+			elif chosen_id == MusicTheory.INSTRUMENT_FLUTE or chosen_id == MusicTheory.INSTRUMENT_DIZI:
+				sample_midi = 74
+			elif chosen_id == MusicTheory.INSTRUMENT_TRUMPET:
+				sample_midi = 65
 			AudioEngine.play_note(sample_midi, 0.45, str(info["timbre"]))
 			_inst_popover.visible = false
 			if _active_nav == "studio":

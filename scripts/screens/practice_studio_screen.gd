@@ -31,6 +31,22 @@ var _bowed_mic_on := false
 var _bowed_info_lbl: Label
 var _bowed_strings_flow: HFlowContainer
 
+var _wind_pane: VBoxContainer
+var _wind_widget: WindFingeringWidget
+var _wind_meter: PitchMeterWidget
+var _wind_mic_btn: Button
+var _wind_mic_on := false
+var _wind_info_lbl: Label
+var _wind_notes_flow: HFlowContainer
+
+var _trumpet_pane: VBoxContainer
+var _trumpet_widget: TrumpetValveWidget
+var _trumpet_meter: PitchMeterWidget
+var _trumpet_mic_btn: Button
+var _trumpet_mic_on := false
+var _trumpet_info_lbl: Label
+var _trumpet_notes_flow: HFlowContainer
+
 var _voice_pane: VBoxContainer
 var _voice_lane: VocalPitchLaneWidget
 var _voice_meter: PitchMeterWidget
@@ -43,17 +59,17 @@ func _ready() -> void:
 	add_theme_constant_override("separation", 12)
 
 	add_child(UITheme.make_label("Instrument Practice Studio", 24, UITheme.TEXT_DARK))
-	add_child(UITheme.make_label("Explore chords, tune your Violin or Cello with a live pitch meter, or warm up your singing voice!", 14, UITheme.TEXT_MUTED))
+	add_child(UITheme.make_label("Explore chords, Concert Flute, Chinese Dizi, Trumpet valves, Violin/Cello intonation, or singing!", 14, UITheme.TEXT_MUTED))
 
-	var tabs := HBoxContainer.new()
-	tabs.add_theme_constant_override("separation", 8)
+	var tabs := HFlowContainer.new()
+	tabs.add_theme_constant_override("h_separation", 6)
+	tabs.add_theme_constant_override("v_separation", 6)
 	add_child(tabs)
 	for iid in MusicTheory.INSTRUMENT_ORDER:
 		var info: Dictionary = MusicTheory.INSTRUMENTS[iid]
 		var b := Button.new()
 		b.text = info["name"]
-		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		b.custom_minimum_size = Vector2(0, 44)
+		b.custom_minimum_size = Vector2(108, 40)
 		var inst_id: String = iid
 		b.pressed.connect(func(): select_studio_tab(inst_id))
 		_tab_btns[iid] = b
@@ -63,6 +79,8 @@ func _ready() -> void:
 	_build_guitar_pane()
 	_build_ukulele_pane()
 	_build_bowed_pane()
+	_build_wind_pane()
+	_build_trumpet_pane()
 	_build_voice_pane()
 
 	MicPitchEngine.pitch_updated.connect(_on_pitch_updated)
@@ -456,6 +474,142 @@ func _refresh_bowed_pane(inst_id: String) -> void:
 	_bowed_strings_flow.add_child(sc_btn)
 
 
+func _build_wind_pane() -> void:
+	_wind_pane = VBoxContainer.new()
+	_wind_pane.add_theme_constant_override("separation", 10)
+	add_child(_wind_pane)
+
+	var card := PanelContainer.new()
+	card.add_theme_stylebox_override("panel", UITheme.make_panel_style())
+	_wind_pane.add_child(card)
+	var cv := VBoxContainer.new()
+	cv.add_theme_constant_override("separation", 10)
+	card.add_child(cv)
+
+	_wind_info_lbl = UITheme.make_label("Tap any note below to see exact Flute / Bamboo Dizi fingerings and hear the tone — or start the Live Pitch Mic!", 14, UITheme.TEXT_MUTED)
+	cv.add_child(_wind_info_lbl)
+
+	var ctrl_row := HBoxContainer.new()
+	ctrl_row.add_theme_constant_override("separation", 10)
+	cv.add_child(ctrl_row)
+
+	_wind_mic_btn = Button.new()
+	_wind_mic_btn.text = "Start Live Wind Tuner Mic"
+	UITheme.style_button(_wind_mic_btn, UITheme.BLUE, UITheme.BLUE_SHADOW, Color.WHITE, 14)
+	_wind_mic_btn.pressed.connect(_toggle_wind_mic)
+	ctrl_row.add_child(_wind_mic_btn)
+
+	var hear_sc := Button.new()
+	hear_sc.text = "Hear Signature Scale"
+	UITheme.style_outline_button(hear_sc, UITheme.GREEN, UITheme.GREEN_SHADOW, 14)
+	hear_sc.pressed.connect(func():
+		if _active_tab == MusicTheory.INSTRUMENT_DIZI:
+			AudioEngine.play_melody(MusicTheory.get_world_scale_midis("chinese_gong", 74, true), 0.36, "dizi", 0.34)
+		else:
+			AudioEngine.play_melody(MusicTheory.get_world_scale_midis("celtic_dorian", 62, true), 0.36, "flute", 0.34)
+	)
+	ctrl_row.add_child(hear_sc)
+
+	_wind_widget = WindFingeringWidget.new()
+	_wind_widget.custom_minimum_size = Vector2(360, 160)
+	cv.add_child(_wind_widget)
+
+	_wind_meter = PitchMeterWidget.new()
+	_wind_meter.tolerance_cents = 25.0
+	cv.add_child(_wind_meter)
+
+	_wind_notes_flow = HFlowContainer.new()
+	_wind_notes_flow.add_theme_constant_override("h_separation", 8)
+	_wind_notes_flow.add_theme_constant_override("v_separation", 8)
+	cv.add_child(_wind_notes_flow)
+
+
+func _refresh_wind_pane(inst_id: String) -> void:
+	_wind_widget.set_instrument(inst_id)
+	var notes := [69, 71, 74, 76, 78, 79, 81, 83, 86] if inst_id == MusicTheory.INSTRUMENT_DIZI else [62, 64, 65, 67, 69, 71, 72, 74, 76, 79, 81, 84]
+	_wind_widget.set_target_note(notes[0])
+	_wind_meter.set_target_midi(notes[0], inst_id)
+
+	for c in _wind_notes_flow.get_children():
+		c.queue_free()
+
+	var col := Color("#C28A3A") if inst_id == MusicTheory.INSTRUMENT_DIZI else Color("#5B8FA8")
+	var sh := col.darkened(0.22)
+	for m in notes:
+		var mv: int = int(m)
+		var b := Button.new()
+		b.text = MusicTheory.midi_to_full_name(mv)
+		UITheme.style_button(b, col, sh, Color.WHITE, 14)
+		b.pressed.connect(func():
+			AudioEngine.play_note(mv, 1.0, inst_id, 0.9)
+			_wind_widget.set_target_note(mv)
+			_wind_meter.set_target_midi(mv, inst_id)
+		)
+		_wind_notes_flow.add_child(b)
+
+
+func _build_trumpet_pane() -> void:
+	_trumpet_pane = VBoxContainer.new()
+	_trumpet_pane.add_theme_constant_override("separation", 10)
+	add_child(_trumpet_pane)
+
+	var card := PanelContainer.new()
+	card.add_theme_stylebox_override("panel", UITheme.make_panel_style())
+	_trumpet_pane.add_child(card)
+	var cv := VBoxContainer.new()
+	cv.add_theme_constant_override("separation", 10)
+	card.add_child(cv)
+
+	_trumpet_info_lbl = UITheme.make_label("Tap any concert note below to see exact 3-Valve Bb Trumpet fingerings & lip partials, or start the Live Pitch Mic!", 14, UITheme.TEXT_MUTED)
+	cv.add_child(_trumpet_info_lbl)
+
+	var ctrl_row := HBoxContainer.new()
+	ctrl_row.add_theme_constant_override("separation", 10)
+	cv.add_child(ctrl_row)
+
+	_trumpet_mic_btn = Button.new()
+	_trumpet_mic_btn.text = "Start Live Brass Tuner Mic"
+	UITheme.style_button(_trumpet_mic_btn, UITheme.ORANGE, UITheme.ORANGE_SHADOW, Color.WHITE, 14)
+	_trumpet_mic_btn.pressed.connect(_toggle_trumpet_mic)
+	ctrl_row.add_child(_trumpet_mic_btn)
+
+	var blues_btn := Button.new()
+	blues_btn.text = "Hear Blues Scale on Trumpet"
+	UITheme.style_outline_button(blues_btn, UITheme.BLUE, UITheme.BLUE_SHADOW, 14)
+	blues_btn.pressed.connect(func():
+		AudioEngine.play_melody(MusicTheory.get_world_scale_midis("blues_scale", 60, true), 0.36, "trumpet", 0.34)
+	)
+	ctrl_row.add_child(blues_btn)
+
+	_trumpet_widget = TrumpetValveWidget.new()
+	_trumpet_widget.mode = "diagram"
+	_trumpet_widget.set_target_note(65, true)
+	cv.add_child(_trumpet_widget)
+
+	_trumpet_meter = PitchMeterWidget.new()
+	_trumpet_meter.instrument_id = MusicTheory.INSTRUMENT_TRUMPET
+	_trumpet_meter.tolerance_cents = 25.0
+	_trumpet_meter.set_target_midi(65, MusicTheory.INSTRUMENT_TRUMPET)
+	cv.add_child(_trumpet_meter)
+
+	_trumpet_notes_flow = HFlowContainer.new()
+	_trumpet_notes_flow.add_theme_constant_override("h_separation", 8)
+	_trumpet_notes_flow.add_theme_constant_override("v_separation", 8)
+	cv.add_child(_trumpet_notes_flow)
+
+	for m in [58, 60, 62, 63, 65, 67, 69, 70, 72, 74, 77]:
+		var mv: int = int(m)
+		var b := Button.new()
+		b.text = MusicTheory.midi_to_full_name(mv)
+		UITheme.style_button(b, Color("#D4952A"), Color("#9E6B15"), Color.WHITE, 14)
+		b.pressed.connect(func():
+			AudioEngine.play_note(mv, 0.95, "trumpet", 0.9)
+			_trumpet_widget.set_target_note(mv, true)
+			_trumpet_meter.set_target_midi(mv, MusicTheory.INSTRUMENT_TRUMPET)
+		)
+		_trumpet_notes_flow.add_child(b)
+
+
 func _build_voice_pane() -> void:
 	_voice_pane = VBoxContainer.new()
 	_voice_pane.add_theme_constant_override("separation", 10)
@@ -537,10 +691,13 @@ func select_studio_tab(instrument_id: String) -> void:
 	_active_tab = instrument_id
 
 	var is_bowed := (instrument_id == MusicTheory.INSTRUMENT_VIOLIN or instrument_id == MusicTheory.INSTRUMENT_CELLO)
+	var is_wind := (instrument_id == MusicTheory.INSTRUMENT_FLUTE or instrument_id == MusicTheory.INSTRUMENT_DIZI)
 	_piano_pane.visible = (instrument_id == MusicTheory.INSTRUMENT_PIANO)
 	_guitar_pane.visible = (instrument_id == MusicTheory.INSTRUMENT_GUITAR)
 	_ukulele_pane.visible = (instrument_id == MusicTheory.INSTRUMENT_UKULELE)
 	_bowed_pane.visible = is_bowed
+	_wind_pane.visible = is_wind
+	_trumpet_pane.visible = (instrument_id == MusicTheory.INSTRUMENT_TRUMPET)
 	_voice_pane.visible = (instrument_id == MusicTheory.INSTRUMENT_VOICE)
 
 	_piano_widget.color_keys = AppState.get_color_keys_enabled()
@@ -550,6 +707,8 @@ func select_studio_tab(instrument_id: String) -> void:
 
 	if is_bowed:
 		_refresh_bowed_pane(instrument_id)
+	elif is_wind:
+		_refresh_wind_pane(instrument_id)
 	elif instrument_id == MusicTheory.INSTRUMENT_VOICE:
 		var vr := MusicTheory.get_vocal_range(AppState.get_vocal_range_id())
 		var hm := int(vr["home_midi"])
@@ -560,20 +719,26 @@ func select_studio_tab(instrument_id: String) -> void:
 		var btn: Button = _tab_btns[iid]
 		var info: Dictionary = MusicTheory.INSTRUMENTS[iid]
 		if iid == instrument_id:
-			UITheme.style_button(btn, info["color"], info["accent"], Color.WHITE, 16)
+			UITheme.style_button(btn, info["color"], info["accent"], Color.WHITE, 15)
 		else:
-			UITheme.style_outline_button(btn, UITheme.BORDER_SOFT, UITheme.TEXT_DARK, 15)
+			UITheme.style_outline_button(btn, UITheme.BORDER_SOFT, UITheme.TEXT_DARK, 14)
 
 
 func stop_all_mics() -> void:
-	if _voice_mic_on or _bowed_mic_on:
+	if _voice_mic_on or _bowed_mic_on or _wind_mic_on or _trumpet_mic_on:
 		MicPitchEngine.stop_listening()
 	_voice_mic_on = false
 	_bowed_mic_on = false
+	_wind_mic_on = false
+	_trumpet_mic_on = false
 	if _voice_mic_btn != null:
 		_voice_mic_btn.text = "Start Live Singing Mic"
 	if _bowed_mic_btn != null:
 		_bowed_mic_btn.text = "Start Live Intonation Mic"
+	if _wind_mic_btn != null:
+		_wind_mic_btn.text = "Start Live Wind Tuner Mic"
+	if _trumpet_mic_btn != null:
+		_trumpet_mic_btn.text = "Start Live Brass Tuner Mic"
 
 
 func _toggle_voice_mic() -> void:
@@ -594,6 +759,24 @@ func _toggle_bowed_mic() -> void:
 		MicPitchEngine.start_listening()
 
 
+func _toggle_wind_mic() -> void:
+	if _wind_mic_on:
+		stop_all_mics()
+	else:
+		_wind_mic_on = true
+		_wind_mic_btn.text = "Stop Mic"
+		MicPitchEngine.start_listening()
+
+
+func _toggle_trumpet_mic() -> void:
+	if _trumpet_mic_on:
+		stop_all_mics()
+	else:
+		_trumpet_mic_on = true
+		_trumpet_mic_btn.text = "Stop Mic"
+		MicPitchEngine.start_listening()
+
+
 func _on_pitch_updated(info: Dictionary) -> void:
 	if _voice_mic_on and _voice_pane.visible:
 		_voice_lane.feed_pitch(info, 0.05)
@@ -601,3 +784,7 @@ func _on_pitch_updated(info: Dictionary) -> void:
 	elif _bowed_mic_on and _bowed_pane.visible:
 		_bowed_meter.feed_pitch(info)
 		_bowed_board.feed_live_pitch(info)
+	elif _wind_mic_on and _wind_pane.visible:
+		_wind_meter.feed_pitch(info)
+	elif _trumpet_mic_on and _trumpet_pane.visible:
+		_trumpet_meter.feed_pitch(info)

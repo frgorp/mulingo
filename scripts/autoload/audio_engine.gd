@@ -303,6 +303,61 @@ func _sample_voice(v: Dictionary, age: float, dur: float, dt: float) -> float:
 		v["phase"] = fmod(phase + TAU * freq * vib * dt, TAU * 12.0)
 		return s * env * 0.9
 
+	if timbre == "flute":
+		# Concert Silver Flute: pure singing fundamental + soft breath chiff at onset + lyrical vibrato
+		var attack := minf(1.0, age / 0.055)
+		var release := 1.0
+		if age > dur - 0.12:
+			release = maxf(0.0, (dur - age) / 0.12)
+		env = attack * release
+		var vib := 1.0
+		if age > 0.20:
+			vib += 0.0042 * sin(TAU * 5.4 * (age - 0.20))
+		var chiff := _rng.randf_range(-1.0, 1.0) * 0.16 * exp(-age * 24.0)
+		var s := sin(phase) * 0.80 + sin(phase * 2.0) * 0.17 + sin(phase * 3.0) * 0.04 + chiff
+		v["phase"] = fmod(phase + TAU * freq * vib * dt, TAU * 12.0)
+		return s * env * 0.92
+
+	if timbre == "dizi":
+		# Chinese Bamboo Dizi: bright singing fundamental + shimmering dimo membrane upper harmonics!
+		var attack := minf(1.0, age / 0.04)
+		var release := 1.0
+		if age > dur - 0.11:
+			release = maxf(0.0, (dur - age) / 0.11)
+		env = attack * release
+		var vib := 1.0
+		if age > 0.15:
+			vib += 0.0055 * sin(TAU * 6.0 * (age - 0.15))
+		var chiff := _rng.randf_range(-1.0, 1.0) * 0.20 * exp(-age * 26.0)
+		var s := sin(phase) * 0.54
+		s += sin(phase * 2.0) * 0.20
+		s += sin(phase * 3.0) * 0.16
+		s += sin(phase * 4.0) * 0.07
+		s += sin(phase * 5.0) * 0.06
+		s += chiff
+		v["phase"] = fmod(phase + TAU * freq * vib * dt, TAU * 12.0)
+		return s * env * 0.94
+
+	if timbre == "trumpet":
+		# Brass Trumpet: crisp lip-buzz onset + golden harmonic bloom!
+		var attack := minf(1.0, age / 0.032)
+		var release := 1.0
+		if age > dur - 0.09:
+			release = maxf(0.0, (dur - age) / 0.09)
+		env = attack * release
+		var bright := clampf(age / 0.08, 0.35, 1.0)
+		var vib := 1.0
+		if age > 0.28:
+			vib += 0.003 * sin(TAU * 5.0 * (age - 0.28))
+		var s := sin(phase) * 0.42
+		s += sin(phase * 2.0) * 0.30 * bright
+		s += sin(phase * 3.0) * 0.22 * bright
+		s += sin(phase * 4.0) * 0.14 * bright
+		s += sin(phase * 5.0) * 0.08 * bright
+		s += sin(phase * 6.0) * 0.04 * bright
+		v["phase"] = fmod(phase + TAU * freq * vib * dt, TAU * 12.0)
+		return s * env * 0.92
+
 	if timbre == "marimba":
 		var attack := minf(1.0, age / 0.004)
 		var decay := exp(-age * 8.5)

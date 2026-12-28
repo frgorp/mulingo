@@ -6,6 +6,10 @@
 
 ## Screenshots
 
+| World Cultural Scales & Chinese Bamboo Dizi (`五声音阶`) | Trumpet Brass Studio (3 Interactive Piston Valves + Pitch Meter) |
+| :---: | :---: |
+| ![World Scales Dizi](docs/screenshots/23_world_scales_dizi.png) | ![Trumpet Valves Lesson](docs/screenshots/24_trumpet_valves_lesson.png) |
+
 | Pop Song Workshop (Guitar + Capo Transposer + Island Strum) | Pop Backing Band (2-Octave Piano + Bass/Chord Comping) |
 | :---: | :---: |
 | ![Pop Songs Guitar Capo](docs/screenshots/21_pop_songs_guitar_capo.png) | ![Pop Songs Piano Band](docs/screenshots/22_pop_songs_piano_band.png) |
@@ -45,9 +49,9 @@
 | :---: | :---: |
 | ![Guitar Chord Lesson](docs/screenshots/05_lesson_guitar_chords.png) | ![Ukulele Chord Lesson](docs/screenshots/13_lesson_ukulele_chords.png) |
 
-| Compact Instrument Switcher | Singing Lesson Pitch Lane |
+| Concert Silver Flute Studio & 9-Instrument Switcher | Compact Instrument Switcher |
 | :---: | :---: |
-| ![Instrument Switcher](docs/screenshots/12_instrument_picker.png) | ![Singing Pitch Lane](docs/screenshots/06_lesson_singing_pitch.png) |
+| ![Flute and 9 Instruments](docs/screenshots/25_flute_and_9_instruments.png) | ![Instrument Switcher](docs/screenshots/12_instrument_picker.png) |
 
 | Tablet Practice Studio (2-Column Ukulele) | Badges & Trophy Shelf |
 | :---: | :---: |
@@ -57,12 +61,18 @@
 
 ## What's Included
 
-- **6 Selectable Instruments with Dedicated Components** (compact Duolingo-flag top-bar switcher):
-  - **Piano:** Interactive keyboard (`PianoWidget`) with rainbow Boomwhacker note colors, desktop keyboard shortcuts (`A–K`), live musical staff, triad builders, **Chord Combinations** (`C–G–Am–F`, `G–D–Em–C`, `Am–Dm–Em–Am`), and **Major & Minor Scales**.
-  - **Guitar:** Interactive 6-string fretboard & chord diagrams (`GuitarFretboardWidget`), Karplus-Strong plucked & strummed acoustic guitar synthesis, open chords (`Em, C, G, D, Am, E, A, Dm, F`), **Chord Combinations** transition trainer with optional metronome, and scales.
-  - **Ukulele:** Interactive 4-string Hawaiian koa fretboard (`UkuleleFretboardWidget`, re-entrant `G4–C4–E4–A4` tuning), bright nylon-string Karplus-Strong pluck & strum synthesis, easy 1- & 2-finger open chords (`C, Am, F, G, G7, Dm, Em, A, D`), **Chord Combinations**, and scales.
-  - **Violin & Cello:** Custom ebony fingerboards (`BowedStringWidget`) with Suzuki-style colored 1st-position finger tapes (`F1–F4`), bowed string synthesis, Treble/Bass staff reading, **Precision Intonation Pitch Meter** (`PitchMeterWidget`) showing exact cents sharp/flat with teacher-style finger tips (*"slide slightly back toward scroll"* / *"roll forward toward bridge"*), and **Play-Along Mode** with an optional **Metronome toggle** (`48–120 BPM`) plus an end-of-piece Teacher Intonation Report.
-  - **Singing (Voice):** Dedicated **Singing Lessons**, live **Vocal Pitch Lane**, precision **Pitch Meter**, vocal range presets (*Kids/Soprano C4–C5*, *Mid/Alto G3–G4*, *Low/Tenor-Bass C3–C4*), and full **Karaoke Mode**.
+- **9 Selectable Instruments with Dedicated Components** (compact 2-column Duolingo-flag top-bar switcher):
+  - **Piano:** Interactive 2-octave keyboard (`PianoWidget`) with rainbow Boomwhacker note colors, octave shift (`C2–C7`), Grand Staff, triad & pop 7th/inversion builders, **Chord Combinations**, and **2-Octave Major & Minor Scales**.
+  - **Guitar:** Interactive 6-string fretboard & chord diagrams (`GuitarFretboardWidget`, open & upper-neck frets `1–12`), Karplus-Strong plucked & strummed acoustic guitar synthesis, open & pop color chords (`Fmaj7`, `Cadd9`, `Em7`, `Dsus4`), **Island Strum**, **Capo Transposer**, and **Spanish Flamenco & Blues Guitar Scales**.
+  - **Ukulele:** Interactive 4-string Hawaiian koa fretboard (`UkuleleFretboardWidget`, re-entrant `G4–C4–E4–A4` tuning), bright nylon-string Karplus-Strong pluck & strum synthesis, easy open & pop chords (`C, Am, Am7, F, G, G7, Cadd9, Dm, Em, A, D`), **Chord Combinations**, and upper-neck scales.
+  - **Violin & Cello:** Custom ebony fingerboards (`BowedStringWidget`) with Suzuki-style colored 1st-position finger tapes (`F1–F4`) + dynamic 3rd/4th-position expansion, bowed string synthesis, Treble/Bass staff reading, **Precision Intonation Pitch Meter** (`PitchMeterWidget`) with teacher finger tips, and **Play-Along Mode** with optional **Metronome (`48–120 BPM`)**.
+  - **Concert Flute (`Flute`):** Airy silver concert flute synthesis, interactive **Silver Flute Key Fingering Diagram** (`WindFingeringWidget` showing Thumb, `L1–L3`, `R1–R3`, and `Eb` pinky keys across 2 octaves + breath register hints), live pitch meter, and Celtic & Japanese folk melodies!
+  - **Chinese Bamboo Dizi (`Dizi` / 笛子):** Authentic bright reedy bamboo + *dimo* membrane synthesis, custom-drawn **6-Hole Bamboo Dizi** with crimson silk tassel, blow hole, shimmering *dimo* hole, traditional Key-of-D fingerings (`全按作5` closed/half/open holes + Jianpu notation `1 2 3 5 6`), Overblow high-octave training, and Chinese Gong pentatonic melodies!
+  - **Brass Trumpet (`Trumpet`):** Bold brass synthesis with crisp harmonic bloom, custom-drawn **Interactive 3-Valve Bb Trumpet** (`TrumpetValveWidget` with clickable piston valves `1`, `2`, `3`), authentic written/concert valve combos + lip-buzz harmonic partials, brass fanfares, pop hooks, and Blues scales!
+  - **Singing (Voice):** Dedicated **Singing Lessons**, live **Vocal Pitch Lane**, precision **Pitch Meter**, vocal range presets (*Kids/Soprano*, *Mid/Alto*, *Low/Tenor-Bass*), and full **Karaoke Mode**.
+- **World Scales & Cultural Music Explorer (`Theory -> World Scales` + `World Scales` Curriculum Unit):**
+  - Explore, hear, and play **9 authentic cultural scale traditions**: **Chinese Gong Pentatonic (`五声音阶`)**, **Japanese Hirajoshi (`平調子`)**, **Japanese Yo Folk (`陽音階`)**, **Indian Raga Bhairav (`भैरव`)**, **Indian Raga Yaman (`यमन`)**, **Middle Eastern Maqam Hijaz (`حجاز`)**, **Spanish Flamenco Phrygian Dominant**, **Blues & Jazz Hexatonic**, and **Celtic / Irish Dorian Mode**!
+  - Audition any cultural scale on its signature instrument (**Dizi**, **Flute**, **Guitar**, **Trumpet**, **Violin**, or **Piano**), inspect live fingerings & staff notation, play cultural phrases, and take the **Global Scales Ear Quiz**!
 - **Singing Karaoke Mode, Pitch Meter & YouTube URL Importer:**
   - Scrolling pitch bars + synchronized sing-along lyrics + real-time **Pitch Meter** (`-50c Flat` ← `0c IN TUNE` → `+50c Sharp`).
   - **Automatic Trouble-Note Vocal Coach:** Tracks which lyrics/notes the singer went sharp, flat, or missed, and launches a slowed-down looping coaching drill with a louder guide tone to nail tricky notes.
@@ -100,7 +110,7 @@
   - Every microphone exercise includes a 1-tap quiet-room tap fallback.
 - **Progressive Duolingo-Style Curriculum & Gamification:**
   - Sound & Pitch Explorer → Instrument Spotlight Lab → **Major & Minor Scales + Chords** → Reading Sheet Music (Treble & Bass) → Rhythm & Beat Lab (interactive tap-the-beat drum pad) → Intervals & Super Ears.
-  - Offline-first multi-profile local save (`user://mulingo_save.json`) with optional Google / Firebase cloud sync, daily streaks, XP & levels, gems, 1–3 star ratings, combos, friendly hearts, original Ghibli-inspired companions (**Pip** & **Bramble**), watercolor confetti bursts, and 20 unlockable badges.
+  - Offline-first multi-profile local save (`user://mulingo_save.json`) with optional Google / Firebase cloud sync, daily streaks, XP & levels, gems, 1–3 star ratings, combos, friendly hearts, original Ghibli-inspired companions (**Pip** & **Bramble**), watercolor confetti bursts, and 23 unlockable badges.
 
 ## Running the Project
 
@@ -112,7 +122,7 @@
 
 ## Running Automated Headless Tests
 
-Mulingo includes a 1,174-assertion headless Godot test suite covering music theory math (including 2-octave scales, compound intervals, pop chords/inversions, key transposition, Capo calculation, and 3rd/4th string positions), YIN pitch accuracy across Cello/Guitar/Voice/Violin frequencies, YouTube VTT/LRC/pitch merging, melody composition mood evaluation, offline-first CloudSync conflict-free merges, Pop Song Workshop & backing band, Duet Mode song/difficulty/instrument generation, Sight-Reading hide-cues mode, multi-octave & Pop Bootcamp curriculum generation across all 6 instruments, multi-profile streak/badge persistence, audio/mic autoloads, and UI/lesson instantiation:
+Mulingo includes a 1,913-assertion headless Godot test suite covering music theory math (including 2-octave scales, 9 cultural world scales, compound intervals, pop chords/inversions, key transposition, Capo calculation, Flute/Dizi/Trumpet fingerings, and 3rd/4th string positions), YIN pitch accuracy across Cello/Guitar/Voice/Violin frequencies, YouTube VTT/LRC/pitch merging, melody composition mood evaluation, offline-first CloudSync conflict-free merges, Pop Song Workshop & backing band, Duet Mode song/difficulty/instrument generation, Sight-Reading hide-cues mode, multi-octave, World Scales & Pop Bootcamp curriculum generation across all 9 instruments, multi-profile streak/badge persistence, audio/mic autoloads, and UI/lesson instantiation:
 
 ```bash
 godot --headless --path . res://tests/test_runner.tscn
@@ -162,6 +172,8 @@ mulingo/
 │   │   ├── guitar_fretboard_widget.gd    # Interactive 6-string Guitar fretboard & chord diagrams
 │   │   ├── ukulele_fretboard_widget.gd   # Interactive 4-string Ukulele fretboard & chord diagrams
 │   │   ├── bowed_string_widget.gd        # Violin & Cello fingerboard with Suzuki tapes & live pitch dot
+│   │   ├── wind_fingering_widget.gd      # Concert Silver Flute & 6-Hole Chinese Bamboo Dizi fingerings
+│   │   ├── trumpet_valve_widget.gd       # Interactive 3-Valve Brass Bb Trumpet & lip-partial trainer
 │   │   ├── pitch_meter_widget.gd         # Precision cents pitch meter (-50c Flat ... 0c ... +50c Sharp)
 │   │   ├── vocal_pitch_lane_widget.gd    # Real-time singing pitch ribbon & target lane
 │   │   ├── duet_timeline_widget.gd       # Synchronized 2-lane Duet Mode scrolling note/harmony canvas

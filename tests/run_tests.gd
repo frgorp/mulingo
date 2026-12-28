@@ -21,6 +21,7 @@ func _run_all() -> void:
 	_test_cloud_sync_merge()
 	_test_duet_catalog()
 	_test_pop_music_features()
+	_test_world_scales_and_winds_brass()
 	_test_curriculum_and_exercises()
 	_test_app_state_and_streaks()
 	_test_audio_and_mic_engines()
@@ -315,6 +316,48 @@ func _test_pop_music_features() -> void:
 		_assert(chorus_c.size() >= 4, "Pop song %s chorus loop builds >= 4 transposed bars" % sid)
 
 
+func _test_world_scales_and_winds_brass() -> void:
+	print("-- Testing World Cultural Scales + Flute, Dizi & Trumpet Synthesis & Fingerings --")
+	_assert(MusicTheory.INSTRUMENT_ORDER.size() == 9, "All 9 instruments registered (incl. Flute, Dizi, Trumpet)")
+	_assert(MusicTheory.WORLD_SCALE_ORDER.size() >= 9, "At least 9 cultural world scales available")
+	for wid in MusicTheory.WORLD_SCALE_ORDER:
+		var midis := MusicTheory.get_world_scale_midis(wid)
+		_assert(midis.size() >= 6, "World scale %s generates >= 6 notes" % wid)
+
+	# Authentic Flute, Dizi & Trumpet fingerings
+	var fl := MusicTheory.flute_fingering(74)
+	_assert(bool(fl["high_oct"]), "Flute D5 uses focused upper register")
+	var dz_low := MusicTheory.dizi_fingering(69)
+	_assert(str(dz_low["jianpu"]) == "5" and not bool(dz_low["overblow"]), "Dizi A4 is Jianpu 5 (all 6 holes closed)")
+	var dz_hi := MusicTheory.dizi_fingering(86)
+	_assert(bool(dz_hi["overblow"]), "Dizi D6 triggers Overblow high register")
+	var tp_open := MusicTheory.trumpet_valves(58) # Concert Bb3 = Written C4 (Open!)
+	_assert(str(tp_open["combo"]) == "OPEN (0)", "Trumpet Concert Bb3 (Written C4) is Open (0 valves)")
+	var tp_e := MusicTheory.trumpet_valves(62) # Concert D4 = Written E4 (Valves 1-2!)
+	_assert(str(tp_e["combo"]) == "Valves 1-2", "Trumpet Concert D4 (Written E4) is Valves 1-2")
+
+	# Synthesis check for Flute, Dizi & Trumpet
+	AudioEngine.play_note(74, 0.25, "flute")
+	AudioEngine.play_note(74, 0.25, "dizi")
+	AudioEngine.play_note(65, 0.25, "trumpet")
+	_assert(AudioEngine.is_playing_audio(), "Flute, Dizi & Trumpet timbres synthesize cleanly")
+	AudioEngine.stop_all()
+
+	# Widget smoke tests
+	var wf := WindFingeringWidget.new()
+	wf.set_instrument(MusicTheory.INSTRUMENT_DIZI)
+	wf.set_target_note(74)
+	_assert(wf.instrument_id == MusicTheory.INSTRUMENT_DIZI, "WindFingeringWidget configures Dizi cleanly")
+	wf.free()
+
+	var tw := TrumpetValveWidget.new()
+	tw.mode = "interactive"
+	tw.set_target_note(62, false)
+	tw.pressed_valves = [true, true, false]
+	_assert(tw.matches_target(), "TrumpetValveWidget validates 1-2 valve fingering for Concert D4")
+	tw.free()
+
+
 func _test_curriculum_and_exercises() -> void:
 	print("-- Testing Curriculum & ExerciseGenerator across ALL 5 instruments --")
 	for inst in MusicTheory.INSTRUMENT_ORDER:
@@ -376,6 +419,15 @@ func _test_app_state_and_streaks() -> void:
 	var r8: Dictionary = st.record_session_complete("pop_starlight_anthem", false, 0.95, 55, 24, MusicTheory.INSTRUMENT_GUITAR)
 	_assert((r8["new_badges"] as Array).has("pop_star"), "Pop Song Workshop unlocks pop_star badge")
 
+	var r9: Dictionary = st.record_session_complete("dizi_pentatonic_melody", false, 0.95, 45, 20, MusicTheory.INSTRUMENT_DIZI)
+	_assert((r9["new_badges"] as Array).has("wind_virtuoso"), "Dizi lesson unlocks wind_virtuoso badge")
+
+	var r10: Dictionary = st.record_session_complete("trumpet_valve_basics", false, 0.92, 35, 15, MusicTheory.INSTRUMENT_TRUMPET)
+	_assert((r10["new_badges"] as Array).has("brass_hero"), "Trumpet lesson unlocks brass_hero badge")
+
+	var r11: Dictionary = st.record_session_complete("world_east_asian", false, 0.96, 45, 20, MusicTheory.INSTRUMENT_FLUTE)
+	_assert((r11["new_badges"] as Array).has("world_traveler"), "World Scales lesson unlocks world_traveler badge")
+
 	_assert(not st.get_hide_visual_cues(), "Sight-Reading hide visual cues defaults to false")
 	st.set_hide_visual_cues(true)
 	_assert(st.get_hide_visual_cues(), "Sight-Reading hide visual cues toggles and persists")
@@ -433,6 +485,9 @@ func _test_widgets_karaoke_and_main_scene() -> void:
 		main_node._pop_screen.stop_pop_jam()
 		main_node._select_nav("theory")
 		main_node._theory_screen.select_subtab("track")
+		main_node._theory_screen.select_subtab("world")
+		main_node._theory_screen._select_world_scale("spanish_flamenco")
+		main_node._theory_screen._select_world_scale("indian_bhairav")
 		main_node._theory_screen.select_subtab("compose")
 		main_node._select_nav("duet")
 		main_node._duet_screen._p1["inst"] = MusicTheory.INSTRUMENT_VIOLIN
@@ -451,7 +506,7 @@ func _test_widgets_karaoke_and_main_scene() -> void:
 			main_node._studio_screen.select_studio_tab(iid)
 		main_node._select_nav("learn")
 		main_node._toggle_instrument_popover()
-		_assert(main_node._inst_popover.visible and main_node._inst_popover_list.get_child_count() == 6, "Compact instrument picker popover lists all 6 instruments")
+		_assert(main_node._inst_popover.visible and main_node._inst_popover_list.get_child_count() == 9, "Compact instrument picker popover lists all 9 instruments")
 		main_node._toggle_instrument_popover()
 
 		# Launch Violin Play-Along, Cello Play-Along, Piano/Guitar/Ukulele Chord Combos, Major/Minor Scale!
@@ -479,6 +534,14 @@ func _test_widgets_karaoke_and_main_scene() -> void:
 			["pop_color_chords", MusicTheory.INSTRUMENT_PIANO],
 			["pop_color_chords", MusicTheory.INSTRUMENT_UKULELE],
 			["pop_keys_and_capo", MusicTheory.INSTRUMENT_GUITAR],
+			["guitar_flamenco_world", MusicTheory.INSTRUMENT_GUITAR],
+			["flute_first_notes", MusicTheory.INSTRUMENT_FLUTE],
+			["dizi_pentatonic_melody", MusicTheory.INSTRUMENT_DIZI],
+			["trumpet_valve_basics", MusicTheory.INSTRUMENT_TRUMPET],
+			["world_east_asian", MusicTheory.INSTRUMENT_DIZI],
+			["world_hijaz_raga", MusicTheory.INSTRUMENT_GUITAR],
+			["world_blues_celtic", MusicTheory.INSTRUMENT_TRUMPET],
+			["world_ear_explorer", MusicTheory.INSTRUMENT_FLUTE],
 			["theory_moods_major_minor", MusicTheory.INSTRUMENT_PIANO],
 			["compose_happy_sad", MusicTheory.INSTRUMENT_PIANO],
 			["compose_festive_spooky", MusicTheory.INSTRUMENT_PIANO],

@@ -137,6 +137,24 @@ const BADGE_CATALOG := {
 		"color": Color("#E3A845"),
 		"icon": "POP",
 	},
+	"wind_virtuoso": {
+		"title": "Flute & Dizi Wind Star",
+		"desc": "Complete a Concert Flute or Chinese Bamboo Dizi lesson!",
+		"color": Color("#5B8FA8"),
+		"icon": "WND",
+	},
+	"brass_hero": {
+		"title": "Trumpet Brass Hero",
+		"desc": "Complete a Trumpet valve & brass lesson!",
+		"color": Color("#D4952A"),
+		"icon": "TPT",
+	},
+	"world_traveler": {
+		"title": "World Music Traveler",
+		"desc": "Complete a Cultural Scales & World Music lesson!",
+		"color": Color("#B85D7A"),
+		"icon": "WLD",
+	},
 }
 
 var save_path := "user://mulingo_save.json"
@@ -529,6 +547,12 @@ func _check_and_award_badges(p: Dictionary, session_id: String, is_daily_pitch: 
 		candidates.append("multi_octave_pro")
 	if session_id.begins_with("pop_"):
 		candidates.append("pop_star")
+	if session_id.begins_with("flute_") or session_id.begins_with("dizi_"):
+		candidates.append("wind_virtuoso")
+	if session_id.begins_with("trumpet_"):
+		candidates.append("brass_hero")
+	if session_id.begins_with("world_"):
+		candidates.append("world_traveler")
 	if (p.get("instruments_played", []) as Array).size() >= 2:
 		candidates.append("multi_instrument")
 

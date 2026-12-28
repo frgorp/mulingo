@@ -22,6 +22,12 @@ static func get_units_for_instrument(instrument_id: String) -> Array[Dictionary]
 			units.append(_unit_violin_spotlight())
 		MusicTheory.INSTRUMENT_CELLO:
 			units.append(_unit_cello_spotlight())
+		MusicTheory.INSTRUMENT_FLUTE:
+			units.append(_unit_flute_spotlight())
+		MusicTheory.INSTRUMENT_DIZI:
+			units.append(_unit_dizi_spotlight())
+		MusicTheory.INSTRUMENT_TRUMPET:
+			units.append(_unit_trumpet_spotlight())
 		MusicTheory.INSTRUMENT_VOICE:
 			units.append(_unit_singing_spotlight())
 		_:
@@ -29,6 +35,7 @@ static func get_units_for_instrument(instrument_id: String) -> Array[Dictionary]
 
 	units.append(_unit_scales_and_chords(instrument_id))
 	units.append(_unit_pop_music_bootcamp(instrument_id))
+	units.append(_unit_world_scales(instrument_id))
 	units.append(_unit_staff_reading(instrument_id))
 	units.append(_unit_rhythm_lab())
 	units.append(_unit_intervals(instrument_id))
@@ -142,6 +149,12 @@ static func _unit_sound_and_pitch(instrument_id: String) -> Dictionary:
 		note_lesson_title = "Violin Open Strings (G-D-A-E)"
 	elif instrument_id == MusicTheory.INSTRUMENT_CELLO:
 		note_lesson_title = "Cello Open Strings (C-G-D-A)"
+	elif instrument_id == MusicTheory.INSTRUMENT_FLUTE:
+		note_lesson_title = "First Flute Notes (B-A-G)"
+	elif instrument_id == MusicTheory.INSTRUMENT_DIZI:
+		note_lesson_title = "First Bamboo Dizi Notes (Do-Re-Mi)"
+	elif instrument_id == MusicTheory.INSTRUMENT_TRUMPET:
+		note_lesson_title = "First Trumpet Notes & Valves"
 	elif instrument_id == MusicTheory.INSTRUMENT_VOICE:
 		note_lesson_title = "Find Your Singing Voice"
 
@@ -272,6 +285,15 @@ static func _unit_guitar_spotlight() -> Dictionary:
 				"icon": "CMB",
 				"generator": "guitar_chord_combos",
 			},
+			{
+				"id": "guitar_flamenco_world",
+				"title": "Flamenco & Blues Guitar Scales",
+				"subtitle": "Play Spanish Phrygian Dominant & Blues riffs on the fretboard!",
+				"xp": 55,
+				"gems": 25,
+				"icon": "FLM",
+				"generator": "guitar_flamenco_world",
+			},
 		],
 	}
 
@@ -394,6 +416,177 @@ static func _unit_cello_spotlight() -> Dictionary:
 				"gems": 25,
 				"icon": "MET",
 				"generator": "cello_play_along",
+			},
+		],
+	}
+
+
+static func _unit_flute_spotlight() -> Dictionary:
+	return {
+		"id": "unit_flute",
+		"title": "Concert Flute Studio: Silver Keys & Breath Tone",
+		"subtitle": "Interactive key fingerings, breath-register coaching, live pitch meter & Celtic melodies!",
+		"color": Color("#5B8FA8"),
+		"lessons": [
+			{
+				"id": "flute_first_notes",
+				"title": "First Flute Notes (B – A – G – C)",
+				"subtitle": "Learn left-hand silver keys & hold clear, steady flute tone!",
+				"xp": 35,
+				"gems": 15,
+				"icon": "BAG",
+				"generator": "flute_first_notes",
+			},
+			{
+				"id": "flute_fingerings_2oct",
+				"title": "Lower & Upper Flute Registers (2 Octaves)",
+				"subtitle": "Smooth air-speed transitions from warm D4 up to soaring D6!",
+				"xp": 45,
+				"gems": 20,
+				"icon": "2OC",
+				"generator": "flute_fingerings_2oct",
+			},
+			{
+				"id": "flute_celtic_play_along",
+				"title": "Celtic & Japanese Flute Play-Along",
+				"subtitle": "Play expressive Dorian & Yo folk melodies right in tune!",
+				"xp": 55,
+				"gems": 25,
+				"icon": "FLT",
+				"generator": "flute_celtic_play_along",
+			},
+		],
+	}
+
+
+static func _unit_dizi_spotlight() -> Dictionary:
+	return {
+		"id": "unit_dizi",
+		"title": "Dizi Bamboo Flute Studio (笛子): 6 Holes & Dimo Tone",
+		"subtitle": "Authentic Key-of-D Dizi fingerings (全按作5), Jianpu notation, overblow & Chinese pentatonic tunes!",
+		"color": Color("#C28A3A"),
+		"lessons": [
+			{
+				"id": "dizi_open_holes",
+				"title": "Meet the 6 Bamboo Holes (Do–Re–Mi–Sol–La)",
+				"subtitle": "Learn traditional D-key Dizi fingerings (top 3 holes = Do)!",
+				"xp": 35,
+				"gems": 15,
+				"icon": "6HL",
+				"generator": "dizi_open_holes",
+			},
+			{
+				"id": "dizi_pentatonic_melody",
+				"title": "Chinese Pentatonic Melody (Jasmine Style)",
+				"subtitle": "Play lyrical Chinese Gong pentatonic phrases with shimmering dimo tone!",
+				"xp": 45,
+				"gems": 20,
+				"icon": "五声",
+				"generator": "dizi_pentatonic_melody",
+			},
+			{
+				"id": "dizi_overblow_2oct",
+				"title": "Dizi Overblow & Upper Octave (A4 – D6)",
+				"subtitle": "Focus your airstream to leap gracefully into the bright upper register!",
+				"xp": 55,
+				"gems": 25,
+				"icon": "OVB",
+				"generator": "dizi_overblow_2oct",
+			},
+		],
+	}
+
+
+static func _unit_trumpet_spotlight() -> Dictionary:
+	return {
+		"id": "unit_trumpet",
+		"title": "Trumpet Brass Studio: 3 Valves, Buzz & Pop Hooks",
+		"subtitle": "Interactive 3-valve piston trainer, lip partials, live pitch meter, fanfares & Blues!",
+		"color": Color("#D4952A"),
+		"lessons": [
+			{
+				"id": "trumpet_valve_basics",
+				"title": "3 Brass Valves & First 5 Notes",
+				"subtitle": "Master Open (0), 1–3, 1–2, 1 & 2 valve combinations!",
+				"xp": 35,
+				"gems": 15,
+				"icon": "123",
+				"generator": "trumpet_valve_basics",
+			},
+			{
+				"id": "trumpet_lip_partials",
+				"title": "Lip Buzz Partials (Play Higher with 0 Valves!)",
+				"subtitle": "Jump between C, G, C5 & E5 using air speed and lip buzz!",
+				"xp": 45,
+				"gems": 20,
+				"icon": "BUZ",
+				"generator": "trumpet_lip_partials",
+			},
+			{
+				"id": "trumpet_fanfare_blues",
+				"title": "Trumpet Fanfare, Pop Hooks & Blues!",
+				"subtitle": "Play bold brass pop lines & soulful Blues scale phrases!",
+				"xp": 55,
+				"gems": 25,
+				"icon": "TPT",
+				"generator": "trumpet_fanfare_blues",
+			},
+		],
+	}
+
+
+static func _unit_world_scales(instrument_id: String) -> Dictionary:
+	var sub := "Train your ear & fingers on Chinese Pentatonic, Japanese Hirajoshi/Yo, Indian Ragas, Maqam Hijaz, Spanish Flamenco, Blues & Celtic Dorian!"
+	if instrument_id == MusicTheory.INSTRUMENT_DIZI:
+		sub = "Start with Chinese Gong Pentatonic on Dizi, then travel to Japan, India, Middle East & Celtic traditions!"
+	elif instrument_id == MusicTheory.INSTRUMENT_GUITAR:
+		sub = "Explore Spanish Flamenco Phrygian Dominant, Blues Hexatonic, Maqam Hijaz & East Asian scales on Guitar!"
+	elif instrument_id == MusicTheory.INSTRUMENT_TRUMPET:
+		sub = "Master the Blues Scale, Maqam Hijaz, Indian Raga & Celtic melodies on Brass Trumpet!"
+	elif instrument_id == MusicTheory.INSTRUMENT_FLUTE:
+		sub = "Journey from Japanese Hirajoshi & Celtic Dorian to Indian Raga Yaman & Maqam Hijaz on Flute!"
+
+	return {
+		"id": "unit_world_scales",
+		"title": "World Scales & Cultural Music Explorer",
+		"subtitle": sub,
+		"color": Color("#B85D7A"),
+		"lessons": [
+			{
+				"id": "world_east_asian",
+				"title": "East Asian Scales: Chinese Gong & Japanese Hirajoshi",
+				"subtitle": "Play serene Chinese pentatonic & Japanese Hirajoshi / Yo scales!",
+				"xp": 45,
+				"gems": 20,
+				"icon": "EAS",
+				"generator": "world_east_asian",
+			},
+			{
+				"id": "world_hijaz_raga",
+				"title": "Indian Ragas, Maqam Hijaz & Spanish Flamenco",
+				"subtitle": "Discover dramatic augmented-2nd intervals across India, Middle East & Spain!",
+				"xp": 50,
+				"gems": 22,
+				"icon": "RAG",
+				"generator": "world_hijaz_raga",
+			},
+			{
+				"id": "world_blues_celtic",
+				"title": "Blues Hexatonic & Celtic Irish Dorian",
+				"subtitle": "Nail the soulful 'Blue Note' (b5) and lively Irish Dorian mode!",
+				"xp": 50,
+				"gems": 22,
+				"icon": "BLU",
+				"generator": "world_blues_celtic",
+			},
+			{
+				"id": "world_ear_explorer",
+				"title": "Global Scales Listening & Culture Quiz",
+				"subtitle": "Hear a melody from around the world and name its scale tradition!",
+				"xp": 55,
+				"gems": 25,
+				"icon": "WLD",
+				"generator": "world_ear_explorer",
 			},
 		],
 	}

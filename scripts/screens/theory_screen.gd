@@ -13,7 +13,18 @@ signal celebration_requested
 var _subtab_btns: Dictionary = {}
 var _mascot: MascotWidget
 var _composer_pane: VBoxContainer
+var _world_pane: VBoxContainer
 var _path_pane: VBoxContainer
+
+var _world_scale_id: String = "chinese_gong"
+var _world_scale_btns: Dictionary = {}
+var _world_title: Label
+var _world_story: Label
+var _world_formula: Label
+var _world_staff: StaffWidget
+var _world_inst_box: VBoxContainer
+var _world_note_row: HFlowContainer
+var _world_timbre_override: String = ""
 
 var _challenge_btns: Dictionary = {}
 var _challenge_title: Label
@@ -54,18 +65,20 @@ func _ready() -> void:
 	hdr.add_child(sub_row)
 
 	for st in [
-		{"id": "compose", "label": "Melody Composer Lab", "col": UITheme.PURPLE, "sh": UITheme.PURPLE_SHADOW},
-		{"id": "track", "label": "Theory -> Songwriter Path", "col": UITheme.TEAL, "sh": UITheme.TEAL_SHADOW},
+		{"id": "compose", "label": "Melody Composer", "col": UITheme.PURPLE, "sh": UITheme.PURPLE_SHADOW},
+		{"id": "world", "label": "World Scales", "col": UITheme.RED, "sh": UITheme.RED_SHADOW},
+		{"id": "track", "label": "Theory Path", "col": UITheme.TEAL, "sh": UITheme.TEAL_SHADOW},
 	]:
 		var b := Button.new()
 		b.text = st["label"]
-		b.custom_minimum_size = Vector2(195, 42)
+		b.custom_minimum_size = Vector2(154, 42)
 		var sid: String = st["id"]
 		b.pressed.connect(func(): select_subtab(sid))
 		_subtab_btns[sid] = {"btn": b, "col": st["col"], "sh": st["sh"]}
 		sub_row.add_child(b)
 
 	_build_composer_pane()
+	_build_world_pane()
 	_build_path_pane()
 	select_subtab("compose")
 
@@ -139,6 +152,202 @@ func _build_composer_pane() -> void:
 	_refresh_saved_songs()
 
 
+func _build_world_pane() -> void:
+	_world_pane = VBoxContainer.new()
+	_world_pane.add_theme_constant_override("separation", 6)
+	add_child(_world_pane)
+
+	var btn_flow := HFlowContainer.new()
+	btn_flow.add_theme_constant_override("h_separation", 6)
+	btn_flow.add_theme_constant_override("v_separation", 5)
+	_world_pane.add_child(btn_flow)
+
+	for wid in MusicTheory.WORLD_SCALE_ORDER:
+		var wkey: String = str(wid)
+		var ws: Dictionary = MusicTheory.WORLD_SCALES[wkey]
+		var b := Button.new()
+		b.text = "%s: %s" % [str(ws["culture"]), str(ws["name"]).split(" (")[0]]
+		b.pressed.connect(func(): _select_world_scale(wkey))
+		_world_scale_btns[wkey] = b
+		btn_flow.add_child(b)
+
+	var card := PanelContainer.new()
+	var csb := UITheme.make_panel_style(UITheme.BG_CARD, UITheme.RED, 16, 2, 3)
+	csb.content_margin_top = 8
+	csb.content_margin_bottom = 8
+	card.add_theme_stylebox_override("panel", csb)
+	_world_pane.add_child(card)
+
+	var cv := VBoxContainer.new()
+	cv.add_theme_constant_override("separation", 6)
+	card.add_child(cv)
+
+	var hdr := HBoxContainer.new()
+	hdr.add_theme_constant_override("separation", 8)
+	cv.add_child(hdr)
+
+	var hv := VBoxContainer.new()
+	hv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hv.add_theme_constant_override("separation", 2)
+	hdr.add_child(hv)
+
+	_world_title = UITheme.make_label("", 20, UITheme.TEXT_DARK)
+	hv.add_child(_world_title)
+	_world_formula = UITheme.make_label("", 13, UITheme.ORANGE_SHADOW)
+	hv.add_child(_world_formula)
+
+	var play_sc_btn := Button.new()
+	play_sc_btn.text = "Play Scale"
+	play_sc_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	UITheme.style_button(play_sc_btn, UITheme.BLUE, UITheme.BLUE_SHADOW, Color.WHITE, 14)
+	play_sc_btn.pressed.connect(func():
+		var ws: Dictionary = MusicTheory.WORLD_SCALES[_world_scale_id]
+		var tim := _get_world_timbre(ws)
+		AudioEngine.play_melody(MusicTheory.get_world_scale_midis(_world_scale_id, -1, true), 0.34, tim, 0.32)
+	)
+	hdr.add_child(play_sc_btn)
+
+	var play_mel_btn := Button.new()
+	play_mel_btn.text = "Play Cultural Phrase"
+	play_mel_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	UITheme.style_button(play_mel_btn, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, 14)
+	play_mel_btn.pressed.connect(func():
+		var ws: Dictionary = MusicTheory.WORLD_SCALES[_world_scale_id]
+		var tim := _get_world_timbre(ws)
+		AudioEngine.play_melody(ws["sample_melody"], 0.38, tim, 0.36)
+	)
+	hdr.add_child(play_mel_btn)
+
+	var quiz_btn := Button.new()
+	quiz_btn.text = "World Ear Quiz!"
+	quiz_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	UITheme.style_button(quiz_btn, UITheme.PURPLE, UITheme.PURPLE_SHADOW, Color.WHITE, 14)
+	quiz_btn.pressed.connect(func():
+		var lesson := Curriculum.find_lesson("world_ear_explorer", AppState.get_active_instrument())
+		if not lesson.is_empty():
+			start_theory_lesson.emit(lesson)
+	)
+	hdr.add_child(quiz_btn)
+
+	_world_story = UITheme.make_label("", 14, UITheme.TEXT_MUTED)
+	cv.add_child(_world_story)
+
+	# Audition instrument switcher row
+	var tim_row := HFlowContainer.new()
+	tim_row.add_theme_constant_override("h_separation", 6)
+	tim_row.add_theme_constant_override("v_separation", 6)
+	cv.add_child(tim_row)
+	var tlbl := UITheme.make_label("Listen With:", 13, UITheme.TEXT_MUTED)
+	tlbl.autowrap_mode = TextServer.AUTOWRAP_OFF
+	tim_row.add_child(tlbl)
+	for tpair in [["", "Signature Instrument"], ["dizi", "Dizi"], ["flute", "Flute"], ["guitar", "Guitar"], ["trumpet", "Trumpet"], ["piano", "Piano"]]:
+		var tid: String = str(tpair[0])
+		var tb := Button.new()
+		tb.text = str(tpair[1])
+		UITheme.style_outline_button(tb, UITheme.BORDER_SOFT, UITheme.TEXT_DARK, 12)
+		tb.pressed.connect(func():
+			_world_timbre_override = tid
+			_select_world_scale(_world_scale_id)
+		)
+		tim_row.add_child(tb)
+
+	_world_staff = StaffWidget.new()
+	_world_staff.custom_minimum_size = Vector2(280, 88)
+	_world_staff.color_notes = true
+	cv.add_child(_world_staff)
+
+	_world_note_row = HFlowContainer.new()
+	_world_note_row.alignment = FlowContainer.ALIGNMENT_CENTER
+	_world_note_row.add_theme_constant_override("h_separation", 6)
+	_world_note_row.add_theme_constant_override("v_separation", 6)
+	cv.add_child(_world_note_row)
+
+	_world_inst_box = VBoxContainer.new()
+	_world_inst_box.add_theme_constant_override("separation", 6)
+	cv.add_child(_world_inst_box)
+
+	_select_world_scale("chinese_gong")
+
+
+func _get_world_timbre(ws: Dictionary) -> String:
+	if not _world_timbre_override.is_empty():
+		return _world_timbre_override
+	var sig := str(ws.get("signature_inst", MusicTheory.INSTRUMENT_FLUTE))
+	return str(MusicTheory.INSTRUMENTS.get(sig, MusicTheory.INSTRUMENTS[MusicTheory.INSTRUMENT_FLUTE])["timbre"])
+
+
+func _select_world_scale(scale_id: String) -> void:
+	_world_scale_id = scale_id
+	var ws: Dictionary = MusicTheory.WORLD_SCALES.get(scale_id, MusicTheory.WORLD_SCALES["chinese_gong"])
+	var col: Color = ws["color"]
+	var tim := _get_world_timbre(ws)
+	var midis := MusicTheory.get_world_scale_midis(scale_id)
+
+	for wid in _world_scale_btns.keys():
+		var b: Button = _world_scale_btns[wid]
+		var wcol: Color = MusicTheory.WORLD_SCALES[wid]["color"]
+		if wid == scale_id:
+			UITheme.style_button(b, wcol, wcol.darkened(0.22), Color.WHITE, 12, 10)
+		else:
+			UITheme.style_outline_button(b, UITheme.BORDER_SOFT, UITheme.TEXT_DARK, 12)
+
+	_world_title.text = "%s  —  %s" % [str(ws["culture"]), str(ws["name"])]
+	_world_formula.text = "Scale Pattern: %s   |   Sound: %s" % [str(ws["formula"]), tim.capitalize()]
+	_world_story.text = str(ws["story"])
+	_world_staff.show_notes(midis, "treble")
+
+	for c in _world_note_row.get_children():
+		c.queue_free()
+	for c in _world_inst_box.get_children():
+		c.queue_free()
+
+	# Mount the signature / selected instrument widget so kids see exact Dizi holes, Flute keys, Trumpet valves, Guitar frets, or Piano keys!
+	var active_widget: Control = null
+	if tim == "dizi" or tim == "flute":
+		var wf := WindFingeringWidget.new()
+		wf.set_instrument(MusicTheory.INSTRUMENT_DIZI if tim == "dizi" else MusicTheory.INSTRUMENT_FLUTE)
+		wf.set_target_note(midis[0])
+		_world_inst_box.add_child(wf)
+		active_widget = wf
+	elif tim == "trumpet":
+		var tw := TrumpetValveWidget.new()
+		tw.mode = "diagram"
+		tw.set_target_note(midis[0], true)
+		_world_inst_box.add_child(tw)
+		active_widget = tw
+	elif tim == "guitar":
+		var gf := GuitarFretboardWidget.new()
+		gf.mode = "free_play"
+		gf.set_fret_window(1, 5)
+		gf.custom_minimum_size = Vector2(280, 200)
+		gf.chord_title = "%s Guitar Scale — Tap notes above or fret the board!" % str(ws["culture"])
+		_world_inst_box.add_child(gf)
+		active_widget = gf
+	else:
+		var pw := PianoWidget.new()
+		pw.set_range(48, 76)
+		pw.custom_minimum_size = Vector2(320, 155)
+		pw.set_guides(midis)
+		_world_inst_box.add_child(pw)
+		active_widget = pw
+
+	for m in midis:
+		var mv: int = int(m)
+		var nb := Button.new()
+		nb.text = MusicTheory.midi_to_full_name(mv)
+		UITheme.style_button(nb, col, col.darkened(0.22), Color.WHITE, 13, 10)
+		nb.pressed.connect(func():
+			AudioEngine.play_note(mv, 0.75, tim, 0.9)
+			if active_widget is WindFingeringWidget:
+				(active_widget as WindFingeringWidget).set_target_note(mv)
+			elif active_widget is TrumpetValveWidget:
+				(active_widget as TrumpetValveWidget).set_target_note(mv, true)
+			elif active_widget is PianoWidget:
+				(active_widget as PianoWidget).flash_note(mv)
+		)
+		_world_note_row.add_child(nb)
+
+
 func _build_path_pane() -> void:
 	_path_pane = VBoxContainer.new()
 	_path_pane.add_theme_constant_override("separation", 14)
@@ -153,14 +362,16 @@ func _build_path_pane() -> void:
 func select_subtab(tab_id: String) -> void:
 	_composer.stop_playback()
 	_composer_pane.visible = (tab_id == "compose")
+	if _world_pane != null:
+		_world_pane.visible = (tab_id == "world")
 	_path_pane.visible = (tab_id == "track")
 	for sid in _subtab_btns.keys():
 		var e: Dictionary = _subtab_btns[sid]
 		var btn: Button = e["btn"]
 		if sid == tab_id:
-			UITheme.style_button(btn, e["col"], e["sh"], Color.WHITE, 16)
+			UITheme.style_button(btn, e["col"], e["sh"], Color.WHITE, 15)
 		else:
-			UITheme.style_outline_button(btn, UITheme.BORDER_SOFT, UITheme.TEXT_DARK, 15)
+			UITheme.style_outline_button(btn, UITheme.BORDER_SOFT, UITheme.TEXT_DARK, 14)
 	if tab_id == "track":
 		refresh_theory_path()
 

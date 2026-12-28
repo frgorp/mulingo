@@ -63,6 +63,18 @@ var _scale_notes: Array[int] = []
 var _scale_step: int = 0
 var _scale_pills: Array[PanelContainer] = []
 
+# Wind (Flute / Dizi) & Brass (Trumpet) Play-Along state
+var _wb_active: bool = false
+var _wb_instrument: String = MusicTheory.INSTRUMENT_FLUTE
+var _wb_notes: Array[int] = []
+var _wb_step: int = 0
+var _wb_hold: float = 0.0
+var _wb_staff: StaffWidget
+var _wb_meter: PitchMeterWidget
+var _wb_wind: WindFingeringWidget
+var _wb_trumpet: TrumpetValveWidget
+var _wb_pills: Array[PanelContainer] = []
+
 var _body_margin: MarginContainer
 var _progress_bar: ProgressBar
 var _hearts_lbl: Label
@@ -294,6 +306,7 @@ func _build_ui() -> void:
 func _exit_session() -> void:
 	_bowed_active = false
 	_bowed_metro_running = false
+	_wb_active = false
 	_combo_metro_on = false
 	MicPitchEngine.stop_listening()
 	AudioEngine.stop_all()
@@ -321,6 +334,12 @@ func _load_current_exercise() -> void:
 	_sight_read_mode_kind = ""
 	_bowed_active = false
 	_bowed_metro_running = false
+	_wb_active = false
+	_wb_staff = null
+	_wb_meter = null
+	_wb_wind = null
+	_wb_trumpet = null
+	_wb_pills.clear()
 	_bowed_staff = null
 	_bowed_board = null
 	_bowed_meter = null
@@ -347,17 +366,17 @@ func _load_current_exercise() -> void:
 	_refresh_sight_read_btn()
 	_sight_read_btn.visible = ex_type in [
 		"piano_find", "piano_chord_build", "guitar_chord_build", "ukulele_chord_build",
-		"chord_progression", "scale_play", "bowed_play_along"
+		"chord_progression", "scale_play", "bowed_play_along", "wind_brass_play"
 	]
 
 	_prompt_lbl.text = str(ex.get("prompt", ""))
 	_hint_lbl.text = "Teacher Tip: " + str(ex.get("hint", "Listen carefully and have fun!"))
 	_hint_lbl.visible = false
-	_mascot.set_mood("singing" if (ex_type.begins_with("mic_") or ex_type == "bowed_play_along") else "thinking")
+	_mascot.set_mood("singing" if (ex_type.begins_with("mic_") or ex_type == "bowed_play_along" or ex_type == "wind_brass_play") else "thinking")
 
 	var has_audio := ex.has("audio_note") or ex.has("audio_melody") or ex.has("audio_chord") or ex.has("audio_guitar_chord") or ex.has("audio_ukulele_chord") or ex_type in [
 		"piano_find", "piano_chord_build", "guitar_chord_build", "ukulele_chord_build", "mic_pitch_match",
-		"mic_melody_sing", "bowed_play_along", "chord_progression", "scale_play"
+		"mic_melody_sing", "bowed_play_along", "wind_brass_play", "chord_progression", "scale_play"
 	]
 	_listen_btn.visible = has_audio
 
@@ -382,6 +401,8 @@ func _load_current_exercise() -> void:
 			_mount_scale_play(ex)
 		"bowed_play_along":
 			_mount_bowed_play_along(ex)
+		"wind_brass_play":
+			_mount_wind_brass_play(ex)
 		"rhythm_tap":
 			_mount_rhythm_tap(ex)
 		"mic_pitch_match":
@@ -434,8 +455,8 @@ func _play_current_prompt_audio() -> void:
 				AudioEngine.play_chord(MusicTheory.PIANO_CHORDS[sym]["midis"], 1.4, "piano", 0.03)
 	elif ex_type == "scale_play":
 		AudioEngine.play_melody(ex["target_midis"], 0.34, timbre, 0.32)
-	elif ex_type == "bowed_play_along":
-		AudioEngine.play_melody(ex["target_midis"], 0.55, timbre, 0.5)
+	elif ex_type == "bowed_play_along" or ex_type == "wind_brass_play":
+		AudioEngine.play_melody(ex["target_midis"], 0.48, timbre, 0.44)
 	elif ex_type == "mic_pitch_match":
 		AudioEngine.play_note(int(ex["target_midi"]), 1.15, "voice")
 	elif ex_type == "mic_melody_sing":
@@ -1507,6 +1528,20 @@ func _on_mic_pitch(info: Dictionary) -> void:
 					_bowed_hold = maxf(0.0, _bowed_hold - 0.02)
 		return
 
+	if _wb_active and _wb_step < _wb_notes.size():
+		if _wb_meter != null:
+			_wb_meter.feed_pitch(info)
+		if bool(info.get("detected", false)):
+			var target := _wb_notes[_wb_step]
+			var midi_f := float(info.get("midi_float", -1.0))
+			if MusicTheory.pitch_matches_target(midi_f, target, 34.0, false):
+				_wb_hold += 0.05
+				if _wb_hold >= 0.45:
+					_advance_wb_note()
+			else:
+				_wb_hold = maxf(0.0, _wb_hold - 0.02)
+		return
+
 	if _active_pitch_meter != null and not _using_piano_fallback:
 		_active_pitch_meter.feed_pitch(info)
 	if _active_vocal_lane != null and not _using_piano_fallback:
@@ -1528,6 +1563,114 @@ func _on_mic_pitch(info: Dictionary) -> void:
 						_advance_scale_step(_instrument_id)
 			else:
 				_sight_read_mic_hold = maxf(0.0, _sight_read_mic_hold - 0.02)
+
+
+func _mount_wind_brass_play(ex: Dictionary) -> void:
+	_wb_active = true
+	_wb_instrument = str(ex.get("instrument_id", MusicTheory.INSTRUMENT_FLUTE))
+	var interactive_valves: bool = bool(ex.get("interactive_valves", false))
+	var hide_cues: bool = AppState.get_hide_visual_cues()
+	_wb_notes.clear()
+	for m in ex.get("target_midis", []):
+		_wb_notes.append(int(m))
+	_wb_step = 0
+	_wb_hold = 0.0
+
+	var np_row := HFlowContainer.new()
+	np_row.alignment = FlowContainer.ALIGNMENT_CENTER
+	np_row.add_theme_constant_override("h_separation", 6)
+	np_row.add_theme_constant_override("v_separation", 6)
+	_stage_box.add_child(np_row)
+	_wb_pills.clear()
+	for i in range(_wb_notes.size()):
+		var txt := ("#%d" % (i + 1)) if hide_cues else MusicTheory.midi_to_full_name(_wb_notes[i])
+		var pill := UITheme.make_pill(txt, UITheme.BLUE if i == 0 else Color("#DCE4F0"), Color.WHITE if i == 0 else UITheme.TEXT_DARK, 13)
+		_wb_pills.append(pill)
+		np_row.add_child(pill)
+
+	_wb_staff = StaffWidget.new()
+	_wb_staff.custom_minimum_size = Vector2(280, 128 if hide_cues else 108)
+	_wb_staff.color_notes = AppState.get_color_keys_enabled() and not hide_cues
+	_wb_staff.show_notes([_wb_notes[0]], "treble")
+	_stage_box.add_child(_wb_staff)
+
+	if _wb_instrument == MusicTheory.INSTRUMENT_TRUMPET:
+		_wb_trumpet = TrumpetValveWidget.new()
+		_wb_trumpet.mode = "interactive" if (interactive_valves and not hide_cues) else "diagram"
+		_wb_trumpet.show_guide = not hide_cues
+		_wb_trumpet.set_target_note(_wb_notes[0], not interactive_valves)
+		_wb_trumpet.visible = not hide_cues
+		_wb_trumpet.note_blown.connect(func(_m: int, _v: Array):
+			if _answered_current or not _wb_active:
+				return
+			if _wb_trumpet.mode == "interactive":
+				if _wb_trumpet.matches_target():
+					_advance_wb_note()
+				else:
+					AudioEngine.play_sfx_wrong()
+					_mascot.set_mood("oops")
+					_hint_lbl.text = "Check the brass valve combo: %s!" % str(MusicTheory.trumpet_valves(_wb_notes[_wb_step])["combo"])
+					_hint_lbl.visible = true
+			else:
+				_advance_wb_note()
+		)
+		_stage_box.add_child(_wb_trumpet)
+
+		if interactive_valves and not hide_cues:
+			var blow_btn := Button.new()
+			blow_btn.text = "BLOW TRUMPET & CHECK VALVES!"
+			blow_btn.custom_minimum_size = Vector2(260, 46)
+			UITheme.style_button(blow_btn, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, 15)
+			blow_btn.pressed.connect(func(): _wb_trumpet.blow_current())
+			_stage_box.add_child(blow_btn)
+	else:
+		_wb_wind = WindFingeringWidget.new()
+		_wb_wind.set_instrument(_wb_instrument)
+		_wb_wind.show_fingering = not hide_cues
+		_wb_wind.set_target_note(_wb_notes[0])
+		_wb_wind.visible = not hide_cues
+		_wb_wind.note_played.connect(func(_m: int):
+			if _answered_current or not _wb_active:
+				return
+			_advance_wb_note()
+		)
+		_stage_box.add_child(_wb_wind)
+
+	_wb_meter = PitchMeterWidget.new()
+	_wb_meter.instrument_id = _wb_instrument
+	_wb_meter.tolerance_cents = 28.0
+	_wb_meter.set_target_midi(_wb_notes[0], _wb_instrument)
+	_stage_box.add_child(_wb_meter)
+
+	MicPitchEngine.start_listening()
+
+
+func _advance_wb_note() -> void:
+	if _wb_step < _wb_pills.size():
+		var sb := _wb_pills[_wb_step].get_theme_stylebox("panel") as StyleBoxFlat
+		if sb != null:
+			sb.bg_color = UITheme.GREEN
+	_wb_step += 1
+	_wb_hold = 0.0
+	AudioEngine.play_sfx_tap()
+	if _wb_step >= _wb_notes.size():
+		_wb_active = false
+		MicPitchEngine.stop_listening()
+		_handle_answer(true, "Superb tone & fingering! You played all %d notes cleanly!" % _wb_notes.size())
+		return
+	var next_m := _wb_notes[_wb_step]
+	var sb2 := _wb_pills[_wb_step].get_theme_stylebox("panel") as StyleBoxFlat
+	if sb2 != null:
+		sb2.bg_color = UITheme.BLUE
+	(_wb_pills[_wb_step].get_child(0) as Label).add_theme_color_override("font_color", Color.WHITE)
+	if _wb_staff != null:
+		_wb_staff.show_notes([next_m], "treble")
+	if _wb_wind != null:
+		_wb_wind.set_target_note(next_m)
+	if _wb_trumpet != null:
+		_wb_trumpet.set_target_note(next_m, _wb_trumpet.mode != "interactive")
+	if _wb_meter != null:
+		_wb_meter.set_target_midi(next_m, _wb_instrument)
 
 
 func _toggle_sight_reading_cues() -> void:
@@ -1554,6 +1697,7 @@ func _handle_answer(is_correct: bool, detail_msg: String) -> void:
 	_attempts_count += 1
 	_bowed_active = false
 	_bowed_metro_running = false
+	_wb_active = false
 	_combo_metro_on = false
 	MicPitchEngine.stop_listening()
 

@@ -481,6 +481,21 @@ static func adapt_midi_for_instrument(midi: int, instrument_id: String) -> int:
 				m += 12
 			while m > 79:
 				m -= 12
+		MusicTheory.INSTRUMENT_FLUTE:
+			while m < 62:
+				m += 12
+			while m > 84:
+				m -= 12
+		MusicTheory.INSTRUMENT_DIZI:
+			while m < 69:
+				m += 12
+			while m > 86:
+				m -= 12
+		MusicTheory.INSTRUMENT_TRUMPET:
+			while m < 58:
+				m += 12
+			while m > 77:
+				m -= 12
 		MusicTheory.INSTRUMENT_VOICE:
 			while m > 72:
 				m -= 12
