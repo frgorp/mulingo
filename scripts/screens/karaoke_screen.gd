@@ -58,9 +58,9 @@ func _build_ui() -> void:
 	add_child(hdr)
 
 	_mascot = MascotWidget.new()
-	_mascot.custom_minimum_size = Vector2(68, 68)
+	_mascot.custom_minimum_size = Vector2(72, 72)
 	_mascot.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	_mascot.set_robot_mode(true)
+	_mascot.set_character("bramble")
 	_mascot.set_mood("singing")
 	hdr.add_child(_mascot)
 
@@ -81,7 +81,7 @@ func _build_ui() -> void:
 	# Collapsible YouTube / Lyrics Import Panel
 	_import_panel = PanelContainer.new()
 	_import_panel.visible = false
-	_import_panel.add_theme_stylebox_override("panel", UITheme.make_panel_style(Color("#FFF7F8"), UITheme.RED, 16, 2, 3))
+	_import_panel.add_theme_stylebox_override("panel", UITheme.make_panel_style(Color("#FBF1EE"), UITheme.RED, 16, 2, 3))
 	add_child(_import_panel)
 
 	var iv := VBoxContainer.new()
@@ -144,22 +144,22 @@ func _build_ui() -> void:
 
 	# Main Karaoke Stage Card
 	var stage := PanelContainer.new()
-	stage.add_theme_stylebox_override("panel", UITheme.make_panel_style(Color.WHITE, UITheme.PURPLE, 18, 2, 4))
+	stage.add_theme_stylebox_override("panel", UITheme.make_panel_style(UITheme.BG_CARD, UITheme.ROSE, 18, 2, 4))
 	add_child(stage)
 
 	var sv := VBoxContainer.new()
 	sv.add_theme_constant_override("separation", 10)
 	stage.add_child(sv)
 
-	# Big Karaoke Lyrics Banner
+	# Big Karaoke Lyrics Banner (Warm Koriko Twilight)
 	var lyr_panel := PanelContainer.new()
-	lyr_panel.add_theme_stylebox_override("panel", UITheme.make_panel_style(Color("#231942"), UITheme.PURPLE, 14, 2, 0))
+	lyr_panel.add_theme_stylebox_override("panel", UITheme.make_panel_style(Color("#2D263C"), UITheme.PURPLE, 14, 2, 0))
 	sv.add_child(lyr_panel)
 
 	var lv := VBoxContainer.new()
 	lv.add_theme_constant_override("separation", 2)
 	lyr_panel.add_child(lv)
-	_lyric_curr_lbl = UITheme.make_label("Press SING KARAOKE to start!", 22, Color("#FFE047"), HORIZONTAL_ALIGNMENT_CENTER)
+	_lyric_curr_lbl = UITheme.make_label("Press SING KARAOKE to start!", 22, Color("#F3CB76"), HORIZONTAL_ALIGNMENT_CENTER)
 	lv.add_child(_lyric_curr_lbl)
 	_lyric_next_lbl = UITheme.make_label("", 14, Color("#C9C2E6"), HORIZONTAL_ALIGNMENT_CENTER)
 	lv.add_child(_lyric_next_lbl)
@@ -476,8 +476,8 @@ func _on_create_from_paste() -> void:
 func _draw_karaoke_canvas() -> void:
 	var s := _canvas.size
 	var font := ThemeDB.fallback_font
-	_canvas.draw_rect(Rect2(Vector2.ZERO, s), Color("#171E31"), true)
-	_canvas.draw_rect(Rect2(Vector2.ZERO, s), Color("#38456A"), false, 2.0)
+	_canvas.draw_rect(Rect2(Vector2.ZERO, s), Color("#252B3D"), true)
+	_canvas.draw_rect(Rect2(Vector2.ZERO, s), Color("#46506D"), false, 2.0)
 
 	if _events.is_empty():
 		return

@@ -61,7 +61,7 @@ static func get_theory_and_composition_units() -> Array[Dictionary]:
 			"id": "unit_theory_core",
 			"title": "Theory Lab 1: How Music Works",
 			"subtitle": "Master steps, moods, home notes, and harmony — the building blocks of songwriting!",
-			"color": Color("#2EC4B6"),
+			"color": Color("#4A9894"),
 			"lessons": [
 				{
 					"id": "theory_steps_accidentals",
@@ -105,7 +105,7 @@ static func get_theory_and_composition_units() -> Array[Dictionary]:
 			"id": "unit_theory_compose",
 			"title": "Theory Lab 2: Compose Your Own Music!",
 			"subtitle": "Put your theory superpowers to work and write real melodies with mood!",
-			"color": Color("#CE82FF"),
+			"color": Color("#6D5B8F"),
 			"lessons": [
 				{
 					"id": "compose_happy_sad",
@@ -147,7 +147,7 @@ static func _unit_sound_and_pitch(instrument_id: String) -> Dictionary:
 		"id": "unit_basics",
 		"title": "Unit 1: Sound & Pitch Explorer",
 		"subtitle": "Hear high vs. low, tune your ear, and play your first notes!",
-		"color": Color("#58CC02"),
+		"color": Color("#5A9367"),
 		"lessons": [
 			{
 				"id": "basics_high_low",
@@ -185,7 +185,7 @@ static func _unit_piano_spotlight() -> Dictionary:
 		"id": "unit_piano",
 		"title": "Piano Lab: Keys, Chords & Combos",
 		"subtitle": "Master keys, build triads, and switch smoothly through chord progressions!",
-		"color": Color("#1CB0F6"),
+		"color": Color("#4E89AE"),
 		"lessons": [
 			{
 				"id": "piano_keys_1",
@@ -232,7 +232,7 @@ static func _unit_guitar_spotlight() -> Dictionary:
 		"id": "unit_guitar",
 		"title": "Guitar Lab: Fretboard & Chord Combos",
 		"subtitle": "Learn the 6 strings, strum open chords, and practice real chord switches!",
-		"color": Color("#FF9600"),
+		"color": Color("#D97E4A"),
 		"lessons": [
 			{
 				"id": "guitar_strings",
@@ -279,7 +279,7 @@ static func _unit_ukulele_spotlight() -> Dictionary:
 		"id": "unit_ukulele",
 		"title": "Ukulele Lab: 4 Strings, Chords & Combos",
 		"subtitle": "Learn G–C–E–A strings, easy 1-finger chords, and breezy island progressions!",
-		"color": Color("#00C2A8"),
+		"color": Color("#4A9894"),
 		"lessons": [
 			{
 				"id": "ukulele_strings",
@@ -326,7 +326,7 @@ static func _unit_violin_spotlight() -> Dictionary:
 		"id": "unit_violin",
 		"title": "Violin Studio: Intonation & Teacher Play-Along",
 		"subtitle": "Live pitch meter, Suzuki finger tapes, teacher tips & optional metronome!",
-		"color": Color("#E85D75"),
+		"color": Color("#C84B4B"),
 		"lessons": [
 			{
 				"id": "violin_open_strings",
@@ -364,7 +364,7 @@ static func _unit_cello_spotlight() -> Dictionary:
 		"id": "unit_cello",
 		"title": "Cello Studio: Intonation & Teacher Play-Along",
 		"subtitle": "Deep C–G–D–A strings, bass clef, finger tapes & optional metronome!",
-		"color": Color("#8B5CF6"),
+		"color": Color("#6D5B8F"),
 		"lessons": [
 			{
 				"id": "cello_open_strings",
@@ -402,7 +402,7 @@ static func _unit_singing_spotlight() -> Dictionary:
 		"id": "unit_singing",
 		"title": "Singing Studio: Voice, Pitch Meter & Melodies",
 		"subtitle": "Sing into your mic, ride the pitch lane, and check the precision pitch meter!",
-		"color": Color("#CE82FF"),
+		"color": Color("#6D5B8F"),
 		"lessons": [
 			{
 				"id": "sing_warmup",
@@ -455,7 +455,7 @@ static func _unit_scales_and_chords(instrument_id: String) -> Dictionary:
 		"id": "unit_scales_chords",
 		"title": "Major & Minor Scales + Chords",
 		"subtitle": scale_sub,
-		"color": Color("#FFC800"),
+		"color": Color("#E3A845"),
 		"lessons": [
 			{
 				"id": "scales_major_play",
@@ -505,7 +505,7 @@ static func _unit_staff_reading(instrument_id: String) -> Dictionary:
 		"id": "unit_staff",
 		"title": "Reading Sheet Music",
 		"subtitle": sub,
-		"color": Color("#2EC4B6"),
+		"color": Color("#4A9894"),
 		"lessons": [
 			{
 				"id": "staff_treble_spaces",
@@ -543,7 +543,7 @@ static func _unit_rhythm_lab() -> Dictionary:
 		"id": "unit_rhythm",
 		"title": "Rhythm & Beat Lab",
 		"subtitle": "Feel the groove, count beats, and tap along in time!",
-		"color": Color("#FF4B4B"),
+		"color": Color("#C84B4B"),
 		"lessons": [
 			{
 				"id": "rhythm_values",
@@ -581,7 +581,7 @@ static func _unit_intervals(_instrument_id: String) -> Dictionary:
 		"id": "unit_intervals",
 		"title": "Intervals & Super Ears",
 		"subtitle": "Recognize musical jumps by ear and on the staff!",
-		"color": Color("#5A67D8"),
+		"color": Color("#5973A3"),
 		"lessons": [
 			{
 				"id": "intervals_steps_skips",

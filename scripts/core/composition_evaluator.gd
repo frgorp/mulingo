@@ -20,7 +20,7 @@ const CHALLENGES := {
 			[57, 60, 64], # Am
 			[53, 57, 60], # F
 		],
-		"accent": Color("#FFC800"),
+		"accent": Color("#E3A845"),
 		"starter": [60, 64, 67, -1, 69, 67, -1, -1],
 		"theory_tip": "Happy melodies love the Major Scale (all white keys in C Major!), bouncy skips up to E & G, and finishing on home note C!",
 	},
@@ -37,7 +37,7 @@ const CHALLENGES := {
 			[51, 55, 58], # Eb
 			[58, 62, 65], # Bb
 		],
-		"accent": Color("#5A67D8"),
+		"accent": Color("#5973A3"),
 		"starter": [67, 65, 63, -1, 62, 60, -1, -1],
 		"theory_tip": "Lowering the 3rd note from E to Eb (Minor 3rd!) instantly creates a cozy, wistful, or sad mood — slow gentle steps sound super expressive!",
 	},
@@ -54,7 +54,7 @@ const CHALLENGES := {
 			[55, 59, 62], # G
 			[48, 52, 55], # C
 		],
-		"accent": Color("#FF4B4B"),
+		"accent": Color("#C84B4B"),
 		"starter": [60, 64, 67, 72, -1, 67, -1, -1],
 		"theory_tip": "Festive melodies feel like bells and trumpets! Use brisk tempo, lots of lively notes, and exciting triad jumps (Do -> Mi -> Sol -> High Do)!",
 	},
@@ -71,7 +71,7 @@ const CHALLENGES := {
 			[55, 59, 62], # G
 			[48, 51, 55], # Cm
 		],
-		"accent": Color("#8B5CF6"),
+		"accent": Color("#6D5B8F"),
 		"starter": [60, 63, 66, 67, -1, 68, 67, -1],
 		"theory_tip": "Tiny 1-semitone half-steps (like F# creeping to G, or Ab creeping to G) give movies their spooky, mysterious sound!",
 	},
@@ -88,7 +88,7 @@ const CHALLENGES := {
 			[57, 60, 64], # Am
 			[53, 57, 60], # F
 		],
-		"accent": Color("#58CC02"),
+		"accent": Color("#5A9367"),
 		"starter": [],
 		"theory_tip": "Mix steps (neighboring notes) with occasional skips, leave a rest or two for breath, and end on a note that feels satisfying!",
 	},

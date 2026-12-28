@@ -1,28 +1,30 @@
 class_name UITheme
 extends RefCounted
 
-# Playful Duolingo-inspired kid-friendly visual palette and Control styling helpers.
+# Warm hand-painted Studio Ghibli / Kiki's Delivery Service storybook palette & Control helpers.
 
-const BG_MAIN := Color("#F4F7FB")
-const BG_CARD := Color("#FFFFFF")
-const BORDER_SOFT := Color("#DCE4F0")
-const TEXT_DARK := Color("#2B3445")
-const TEXT_MUTED := Color("#6E7B91")
+const BG_MAIN := Color("#F7F1E3")      # Warm sunlit parchment
+const BG_CARD := Color("#FFFDF7")      # Soft cream ivory paper
+const BORDER_SOFT := Color("#DDD0B8")  # Warm sandstone linen
+const TEXT_DARK := Color("#3A2D28")    # Warm espresso ink
+const TEXT_MUTED := Color("#7B6B60")   # Warm toasted walnut
 
-const GREEN := Color("#58CC02")
-const GREEN_SHADOW := Color("#46A302")
-const BLUE := Color("#1CB0F6")
-const BLUE_SHADOW := Color("#1289C5")
-const ORANGE := Color("#FF9600")
-const ORANGE_SHADOW := Color("#D17A00")
-const PURPLE := Color("#CE82FF")
-const PURPLE_SHADOW := Color("#A252DB")
-const RED := Color("#FF4B4B")
-const RED_SHADOW := Color("#D43535")
-const YELLOW := Color("#FFC800")
-const YELLOW_SHADOW := Color("#D9A600")
-const TEAL := Color("#2EC4B6")
-const TEAL_SHADOW := Color("#1F9D91")
+const GREEN := Color("#5A9367")        # Meadow sage green
+const GREEN_SHADOW := Color("#3F6F4A")
+const BLUE := Color("#4E89AE")         # Koriko seaside sky blue
+const BLUE_SHADOW := Color("#356585")
+const ORANGE := Color("#D97E4A")       # Warm bakery terracotta
+const ORANGE_SHADOW := Color("#AD5B2D")
+const PURPLE := Color("#6D5B8F")       # Kiki's twilight indigo-plum
+const PURPLE_SHADOW := Color("#4D3D6C")
+const RED := Color("#C84B4B")          # Kiki's signature bow crimson
+const RED_SHADOW := Color("#9A3232")
+const YELLOW := Color("#E3A845")       # Sunlit honey gold
+const YELLOW_SHADOW := Color("#B67F24")
+const TEAL := Color("#4A9894")         # Mediterranean seafoam teal
+const TEAL_SHADOW := Color("#33706D")
+const ROSE := Color("#B85D7A")         # Dusty storybook rose
+const ROSE_SHADOW := Color("#8D3F58")
 
 
 static func make_panel_style(

@@ -288,8 +288,8 @@ func _draw_grid() -> void:
 	var color_notes: Array = ch["color_notes"]
 	var is_minor_mood := challenge_id in ["sad", "spooky"]
 
-	_grid_ctrl.draw_rect(Rect2(Vector2.ZERO, s), Color("#1C2338"), true)
-	_grid_ctrl.draw_rect(Rect2(Vector2.ZERO, s), Color("#344061"), false, 2.0)
+	_grid_ctrl.draw_rect(Rect2(Vector2.ZERO, s), Color("#262D40"), true)
+	_grid_ctrl.draw_rect(Rect2(Vector2.ZERO, s), Color("#47516B"), false, 2.0)
 
 	# Beat column headers (1..8)
 	if font != null:

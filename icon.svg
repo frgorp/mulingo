@@ -1,15 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
   <defs>
     <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#58CC02"/>
-      <stop offset="100%" stop-color="#2FA84F"/>
+      <stop offset="0%" stop-color="#C84B4B"/>
+      <stop offset="100%" stop-color="#9A3232"/>
     </linearGradient>
   </defs>
   <rect width="256" height="256" rx="56" fill="url(#bg)"/>
-  <circle cx="128" cy="134" r="72" fill="#FFFFFF" opacity="0.16"/>
-  <path d="M106 164 V72 L182 56 V146" fill="none" stroke="#FFFFFF" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
-  <ellipse cx="90" cy="168" rx="26" ry="20" transform="rotate(-18 90 168)" fill="#FFE047"/>
-  <ellipse cx="166" cy="150" rx="26" ry="20" transform="rotate(-18 166 150)" fill="#FFE047"/>
-  <circle cx="84" cy="164" r="5" fill="#2B3445"/>
-  <circle cx="160" cy="146" r="5" fill="#2B3445"/>
+  <circle cx="128" cy="130" r="78" fill="#FBF6EC" opacity="0.16"/>
+  <path d="M106 164 V72 L182 56 V146" fill="none" stroke="#FFFDF7" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
+  <ellipse cx="90" cy="168" rx="26" ry="20" transform="rotate(-18 90 168)" fill="#E3A845"/>
+  <ellipse cx="166" cy="150" rx="26" ry="20" transform="rotate(-18 166 150)" fill="#E3A845"/>
 </svg>

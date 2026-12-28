@@ -32,7 +32,7 @@ func show_rhythm_symbol(symbol_name: String) -> void:
 
 func _draw() -> void:
 	var font := ThemeDB.fallback_font
-	draw_rect(Rect2(Vector2.ZERO, size), Color("#FFFFFF"), true)
+	draw_rect(Rect2(Vector2.ZERO, size), Color("#FFFDF7"), true)
 	draw_rect(Rect2(Vector2.ZERO, size), UITheme.BORDER_SOFT, false, 2.0)
 
 	if not rhythm_symbol.is_empty():

@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://fa615e0qsfb0"
-path="res://.godot/imported/robot_singing.png-ec3afbc51fe2a64cec2f4103879eeb68.ctex"
+uid="uid://c6wm1agvhb0ry"
+path="res://.godot/imported/pip_singing.png-beacaf9e5425ee609911c9690d8c3b91.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/mascot/robot_singing.png"
-dest_files=["res://.godot/imported/robot_singing.png-ec3afbc51fe2a64cec2f4103879eeb68.ctex"]
+source_file="res://assets/mascot/pip_singing.png"
+dest_files=["res://.godot/imported/pip_singing.png-beacaf9e5425ee609911c9690d8c3b91.ctex"]
 
 [params]
 

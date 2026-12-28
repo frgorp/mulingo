@@ -22,8 +22,8 @@ const INSTRUMENTS := {
 		"id": INSTRUMENT_PIANO,
 		"name": "Piano",
 		"tagline": "Keys, chord combos, scales & sight reading",
-		"color": Color("#1CB0F6"),
-		"accent": Color("#0D8ECF"),
+		"color": Color("#4E89AE"),
+		"accent": Color("#356585"),
 		"timbre": "piano",
 		"category": "chord",
 	},
@@ -31,8 +31,8 @@ const INSTRUMENTS := {
 		"id": INSTRUMENT_GUITAR,
 		"name": "Guitar",
 		"tagline": "Fretboard, chord combos, strumming & scales",
-		"color": Color("#FF9600"),
-		"accent": Color("#D97700"),
+		"color": Color("#D97E4A"),
+		"accent": Color("#AD5B2D"),
 		"timbre": "guitar",
 		"category": "chord",
 	},
@@ -40,8 +40,8 @@ const INSTRUMENTS := {
 		"id": INSTRUMENT_UKULELE,
 		"name": "Ukulele",
 		"tagline": "4 strings, easy island chords, combos & scales",
-		"color": Color("#00C2A8"),
-		"accent": Color("#00947E"),
+		"color": Color("#4A9894"),
+		"accent": Color("#33706D"),
 		"timbre": "ukulele",
 		"category": "chord",
 	},
@@ -49,8 +49,8 @@ const INSTRUMENTS := {
 		"id": INSTRUMENT_VIOLIN,
 		"name": "Violin",
 		"tagline": "Intonation tuner, finger tapes & metronome play-along",
-		"color": Color("#E85D75"),
-		"accent": Color("#C23B54"),
+		"color": Color("#C84B4B"),
+		"accent": Color("#9A3232"),
 		"timbre": "violin",
 		"category": "bowed",
 	},
@@ -58,8 +58,8 @@ const INSTRUMENTS := {
 		"id": INSTRUMENT_CELLO,
 		"name": "Cello",
 		"tagline": "Deep strings, intonation coach & bass clef play-along",
-		"color": Color("#8B5CF6"),
-		"accent": Color("#6D3BD4"),
+		"color": Color("#6D5B8F"),
+		"accent": Color("#4D3D6C"),
 		"timbre": "cello",
 		"category": "bowed",
 	},
@@ -67,8 +67,8 @@ const INSTRUMENTS := {
 		"id": INSTRUMENT_VOICE,
 		"name": "Singing",
 		"tagline": "Karaoke pitch coach, warm-ups & YouTube sing-along",
-		"color": Color("#CE82FF"),
-		"accent": Color("#A55EEA"),
+		"color": Color("#B85D7A"),
+		"accent": Color("#8D3F58"),
 		"timbre": "voice",
 		"category": "voice",
 	},
@@ -77,20 +77,20 @@ const INSTRUMENTS := {
 const NOTE_NAMES := ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
 const SOLFEGE_NAMES := ["Do", "Di", "Re", "Ri", "Mi", "Fa", "Fi", "Sol", "Si", "La", "Li", "Ti"]
 
-# Kid-friendly Boomwhacker-inspired colors per pitch class (0 = C .. 11 = B)
+# Warm watercolor storybook Boomwhacker note colors per pitch class (0 = C .. 11 = B)
 const NOTE_COLORS := [
-	Color("#FF4B4B"), # C - Red
-	Color("#FF7043"), # C#
-	Color("#FF9600"), # D - Orange
-	Color("#FFB703"), # D#
-	Color("#FFC800"), # E - Yellow
-	Color("#58CC02"), # F - Light Green
-	Color("#2EC4B6"), # F#
-	Color("#00B4D8"), # G - Teal/Cyan
-	Color("#1CB0F6"), # G#
-	Color("#5A67D8"), # A - Indigo
-	Color("#9B5DE5"), # A#
-	Color("#E040FB"), # B - Magenta
+	Color("#C84B4B"), # C - Kiki Crimson
+	Color("#D2654A"), # C#
+	Color("#D97E4A"), # D - Bakery Apricot
+	Color("#DF9446"), # D#
+	Color("#E3A845"), # E - Sunlit Honey Gold
+	Color("#5A9367"), # F - Meadow Sage
+	Color("#4A9894"), # F# - Seafoam Teal
+	Color("#4E89AE"), # G - Koriko Sky Blue
+	Color("#5973A3"), # G#
+	Color("#6D5B8F"), # A - Twilight Plum
+	Color("#915C86"), # A#
+	Color("#B85D7A"), # B - Dusty Rose
 ]
 
 const PITCH_CLASS_TO_DIATONIC := [0, 0, 1, 1, 2, 3, 3, 4, 4, 5, 5, 6]

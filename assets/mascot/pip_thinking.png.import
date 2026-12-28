@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://bn5kpw5kxheil"
-path="res://.godot/imported/excited.png-c746965173e07c62ffa40d9c3824e000.ctex"
+uid="uid://boq6fvvawdojq"
+path="res://.godot/imported/pip_thinking.png-12872a3f9657a0621f5f3c9c1fbfaf61.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/mascot/excited.png"
-dest_files=["res://.godot/imported/excited.png-c746965173e07c62ffa40d9c3824e000.ctex"]
+source_file="res://assets/mascot/pip_thinking.png"
+dest_files=["res://.godot/imported/pip_thinking.png-12872a3f9657a0621f5f3c9c1fbfaf61.ctex"]
 
 [params]
 

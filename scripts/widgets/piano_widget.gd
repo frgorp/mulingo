@@ -170,10 +170,10 @@ func _draw() -> void:
 	if _white_rects.is_empty():
 		_rebuild_layout()
 
-	# Outer keyboard chassis
+	# Outer warm walnut wood piano chassis
 	var bg_rect := Rect2(Vector2.ZERO, size)
-	draw_rect(bg_rect, Color("#243044"), true)
-	draw_rect(bg_rect, Color("#172030"), false, 3.0)
+	draw_rect(bg_rect, Color("#3B2E28"), true)
+	draw_rect(bg_rect, Color("#261D19"), false, 3.0)
 
 	var font := ThemeDB.fallback_font
 	var pulse := 0.5 + 0.5 * sin(_pulse_time * 5.0)
@@ -186,22 +186,22 @@ func _draw() -> void:
 		var is_selected := selected_midis.has(m)
 		var note_col := MusicTheory.midi_to_color(m)
 
-		var fill := Color("#FFFFFF")
+		var fill := Color("#FFFDF8")
 		if highlight_correct.has(m):
-			fill = Color("#C9F7A8")
+			fill = Color("#D5EBD7")
 		elif highlight_wrong.has(m):
-			fill = Color("#FFD0D0")
+			fill = Color("#F5D3D3")
 		elif is_selected:
-			fill = note_col.lightened(0.45)
+			fill = note_col.lightened(0.52)
 		elif is_pressed:
-			fill = Color("#E7F4FF")
+			fill = Color("#EFE7D6")
 
 		draw_rect(r, fill, true)
 		# Key shadow bottom lip
-		draw_rect(Rect2(r.position.x, r.end.y - 7.0, r.size.x, 7.0), Color("#D2DCE9"), true)
+		draw_rect(Rect2(r.position.x, r.end.y - 7.0, r.size.x, 7.0), Color("#E0D5C1"), true)
 		if color_keys:
 			draw_rect(Rect2(r.position.x + 3.0, r.end.y - 14.0, r.size.x - 6.0, 7.0), note_col, true)
-		draw_rect(r, Color("#B9C6D8"), false, 1.5)
+		draw_rect(r, Color("#CBBDA6"), false, 1.5)
 
 		if is_selected:
 			draw_rect(r.grow(-2.0), note_col, false, 3.5)

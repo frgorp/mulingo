@@ -171,10 +171,10 @@ func _draw() -> void:
 	var str_spacing := board.size.x / float(NUM_STRINGS - 1)
 	var fret_h := board.size.y / float(NUM_FRETS)
 	var pulse := 0.5 + 0.5 * sin(_pulse_time * 5.0)
-	var teal := Color("#00C2A8")
+	var teal := UITheme.TEAL
 
-	# Card background
-	draw_rect(Rect2(Vector2.ZERO, size), Color("#F6FFFD"), true)
+	# Warm cream parchment card background
+	draw_rect(Rect2(Vector2.ZERO, size), Color("#FFFDF7"), true)
 	draw_rect(Rect2(Vector2.ZERO, size), UITheme.BORDER_SOFT, false, 2.0)
 
 	if not chord_title.is_empty() and font != null:

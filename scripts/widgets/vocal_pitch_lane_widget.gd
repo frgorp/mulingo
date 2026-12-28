@@ -104,8 +104,8 @@ func _midi_to_y(midi_val: float, plot_rect: Rect2) -> float:
 func _draw() -> void:
 	var font := ThemeDB.fallback_font
 	var bg := Rect2(Vector2.ZERO, size)
-	draw_rect(bg, Color("#1E2438"), true)
-	draw_rect(bg, Color("#364163"), false, 2.5)
+	draw_rect(bg, Color("#262D40"), true)
+	draw_rect(bg, Color("#47516B"), false, 2.5)
 
 	var left_pad := 66.0
 	var right_pad := 18.0

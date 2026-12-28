@@ -18,7 +18,7 @@ func _ready() -> void:
 
 	# Daily Pitch Quick-Launch Banner
 	var daily_card := PanelContainer.new()
-	daily_card.add_theme_stylebox_override("panel", UITheme.make_panel_style(Color("#EEF8FF"), UITheme.BLUE, 18, 2, 4))
+	daily_card.add_theme_stylebox_override("panel", UITheme.make_panel_style(Color("#EEF4F6"), UITheme.BLUE, 18, 2, 4))
 	add_child(daily_card)
 
 	var dhb := HBoxContainer.new()
@@ -101,7 +101,7 @@ func refresh() -> void:
 			lcard.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			lcard.size_flags_stretch_ratio = 2.4
 			var card_border := UITheme.YELLOW if stars >= 3 else (ucol if stars > 0 else UITheme.BORDER_SOFT)
-			lcard.add_theme_stylebox_override("panel", UITheme.make_panel_style(Color.WHITE, card_border, 18, 2, 4))
+			lcard.add_theme_stylebox_override("panel", UITheme.make_panel_style(UITheme.BG_CARD, card_border, 18, 2, 4))
 			row.add_child(lcard)
 
 			var right_sp := Control.new()

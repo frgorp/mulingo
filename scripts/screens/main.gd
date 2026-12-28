@@ -56,14 +56,14 @@ func _build_shell() -> void:
 
 	# --- TOP HUD BAR ---
 	var top_bar := PanelContainer.new()
-	top_bar.add_theme_stylebox_override("panel", UITheme.make_panel_style(Color.WHITE, UITheme.BORDER_SOFT, 0, 0, 2))
+	top_bar.add_theme_stylebox_override("panel", UITheme.make_panel_style(UITheme.BG_CARD, UITheme.BORDER_SOFT, 0, 0, 2))
 	main_v.add_child(top_bar)
 
 	var top_hb := HBoxContainer.new()
 	top_hb.add_theme_constant_override("separation", 10)
 	top_bar.add_child(top_hb)
 
-	var brand := UITheme.make_label("MULINGO", 22, UITheme.GREEN)
+	var brand := UITheme.make_label("MULINGO", 22, UITheme.RED)
 	brand.autowrap_mode = TextServer.AUTOWRAP_OFF
 	top_hb.add_child(brand)
 
@@ -167,7 +167,7 @@ func _build_shell() -> void:
 
 	# --- BOTTOM NAVIGATION BAR ---
 	var bottom_bar := PanelContainer.new()
-	bottom_bar.add_theme_stylebox_override("panel", UITheme.make_panel_style(Color.WHITE, UITheme.BORDER_SOFT, 0, 2, 0))
+	bottom_bar.add_theme_stylebox_override("panel", UITheme.make_panel_style(UITheme.BG_CARD, UITheme.BORDER_SOFT, 0, 2, 0))
 	main_v.add_child(bottom_bar)
 
 	var nav_hb := HBoxContainer.new()
@@ -179,7 +179,7 @@ func _build_shell() -> void:
 		{"id": "learn", "label": "Learn", "color": UITheme.GREEN, "shadow": UITheme.GREEN_SHADOW},
 		{"id": "daily", "label": "Daily Pitch", "color": UITheme.BLUE, "shadow": UITheme.BLUE_SHADOW},
 		{"id": "theory", "label": "Theory & Compose", "color": UITheme.TEAL, "shadow": UITheme.TEAL_SHADOW},
-		{"id": "karaoke", "label": "Karaoke", "color": Color("#E040FB"), "shadow": Color("#B025CC")},
+		{"id": "karaoke", "label": "Karaoke", "color": UITheme.ROSE, "shadow": UITheme.ROSE_SHADOW},
 		{"id": "studio", "label": "Studio", "color": UITheme.PURPLE, "shadow": UITheme.PURPLE_SHADOW},
 		{"id": "badges", "label": "Badges", "color": UITheme.ORANGE, "shadow": UITheme.ORANGE_SHADOW},
 	]
@@ -279,7 +279,7 @@ func _rebuild_instrument_popover() -> void:
 		var row_btn := Button.new()
 		row_btn.custom_minimum_size = Vector2(285, 52)
 		if is_sel:
-			UITheme.style_button(row_btn, Color("#EEF8FF"), info["color"], UITheme.TEXT_DARK, 15, 14)
+			UITheme.style_button(row_btn, Color("#F6EFE2"), info["color"], UITheme.TEXT_DARK, 15, 14)
 		else:
 			UITheme.style_outline_button(row_btn, UITheme.BORDER_SOFT, UITheme.TEXT_DARK, 15)
 
@@ -376,7 +376,7 @@ func _select_nav(nav_id: String) -> void:
 
 func _refresh_hud_and_screens() -> void:
 	var p := AppState.get_active_profile()
-	var av := AppState.get_avatar_info(str(p.get("avatar", "gir")))
+	var av := AppState.get_avatar_info(str(p.get("avatar", "pip")))
 	var inst_id := AppState.get_active_instrument()
 	var inst_info: Dictionary = MusicTheory.INSTRUMENTS.get(inst_id, MusicTheory.INSTRUMENTS[MusicTheory.INSTRUMENT_PIANO])
 

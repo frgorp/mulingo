@@ -23,7 +23,7 @@ func _ready() -> void:
 
 	# Hero Daily Pitch Card
 	var hero := PanelContainer.new()
-	hero.add_theme_stylebox_override("panel", UITheme.make_panel_style(Color("#EEF8FF"), UITheme.BLUE, 20, 2, 4))
+	hero.add_theme_stylebox_override("panel", UITheme.make_panel_style(Color("#EEF4F6"), UITheme.BLUE, 20, 2, 4))
 	add_child(hero)
 
 	var hb := HBoxContainer.new()
@@ -31,6 +31,7 @@ func _ready() -> void:
 	hero.add_child(hb)
 
 	_mascot = MascotWidget.new()
+	_mascot.set_character("pip")
 	_mascot.set_mood("singing")
 	hb.add_child(_mascot)
 
@@ -85,7 +86,7 @@ func _ready() -> void:
 	for m in modes:
 		var card := PanelContainer.new()
 		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		card.add_theme_stylebox_override("panel", UITheme.make_panel_style(Color.WHITE, m["color"], 18, 2, 4))
+		card.add_theme_stylebox_override("panel", UITheme.make_panel_style(UITheme.BG_CARD, m["color"], 18, 2, 4))
 		_modes_grid.add_child(card)
 
 		var col := VBoxContainer.new()

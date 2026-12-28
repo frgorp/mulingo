@@ -7,12 +7,12 @@ var _particles: Array[Dictionary] = []
 var _rng := RandomNumberGenerator.new()
 
 const COLORS := [
-	Color("#58CC02"),
-	Color("#FFC800"),
-	Color("#1CB0F6"),
-	Color("#FF9600"),
-	Color("#CE82FF"),
-	Color("#FF4B4B"),
+	Color("#C84B4B"), # Kiki Crimson
+	Color("#E3A845"), # Honey Gold
+	Color("#5A9367"), # Meadow Sage
+	Color("#4E89AE"), # Koriko Sky
+	Color("#D97E4A"), # Terracotta
+	Color("#B85D7A"), # Dusty Rose
 ]
 
 

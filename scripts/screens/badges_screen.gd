@@ -13,7 +13,7 @@ func _ready() -> void:
 	add_theme_constant_override("separation", 16)
 
 	var header_card := PanelContainer.new()
-	header_card.add_theme_stylebox_override("panel", UITheme.make_panel_style(Color("#FFFDF2"), UITheme.YELLOW, 20, 2, 4))
+	header_card.add_theme_stylebox_override("panel", UITheme.make_panel_style(Color("#FCF5E2"), UITheme.YELLOW, 20, 2, 4))
 	add_child(header_card)
 
 	var hv := VBoxContainer.new()
@@ -31,7 +31,7 @@ func _ready() -> void:
 	fill.bg_color = UITheme.GREEN
 	fill.set_corner_radius_all(10)
 	var bg := StyleBoxFlat.new()
-	bg.bg_color = Color("#E5ECF6")
+	bg.bg_color = Color("#E8DEC9")
 	bg.set_corner_radius_all(10)
 	_level_bar.add_theme_stylebox_override("fill", fill)
 	_level_bar.add_theme_stylebox_override("background", bg)
@@ -84,7 +84,7 @@ func refresh() -> void:
 		var card := PanelContainer.new()
 		card.custom_minimum_size = Vector2(210, 128)
 		var border: Color = info["color"] if unlocked else UITheme.BORDER_SOFT
-		var bg_col := Color("#FFFFFF") if unlocked else Color("#EEF2F8")
+		var bg_col := UITheme.BG_CARD if unlocked else Color("#EFE7D6")
 		card.add_theme_stylebox_override("panel", UITheme.make_panel_style(bg_col, border, 16, 2, 3))
 		_badges_grid.add_child(card)
 
@@ -119,7 +119,7 @@ func refresh() -> void:
 func _add_stat_card(title: String, val: String, col: Color) -> void:
 	var card := PanelContainer.new()
 	card.custom_minimum_size = Vector2(142, 82)
-	card.add_theme_stylebox_override("panel", UITheme.make_panel_style(Color.WHITE, col, 16, 2, 3))
+	card.add_theme_stylebox_override("panel", UITheme.make_panel_style(UITheme.BG_CARD, col, 16, 2, 3))
 	_stats_row.add_child(card)
 
 	var v := VBoxContainer.new()

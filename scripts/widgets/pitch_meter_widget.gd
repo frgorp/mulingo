@@ -66,8 +66,8 @@ func _process(delta: float) -> void:
 func _draw() -> void:
 	var font := ThemeDB.fallback_font
 	var rect := Rect2(Vector2.ZERO, size)
-	draw_rect(rect, Color("#1A2134"), true)
-	draw_rect(rect, _status_color if _detected else Color("#344161"), false, 2.5)
+	draw_rect(rect, Color("#262D40"), true)
+	draw_rect(rect, _status_color if _detected else Color("#47516B"), false, 2.5)
 
 	var pad_x := 22.0
 	var meter_w := maxf(120.0, size.x - pad_x * 2.0)

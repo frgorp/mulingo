@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://ejkd0hsfu4fv"
-path="res://.godot/imported/robot_excited.png-1a0108fe1d4a29f499403559c49fa79d.ctex"
+uid="uid://dub0omv766nb1"
+path="res://.godot/imported/pip_idle.png-9c57a9f876ad3003bb3f697778d52372.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/mascot/robot_excited.png"
-dest_files=["res://.godot/imported/robot_excited.png-1a0108fe1d4a29f499403559c49fa79d.ctex"]
+source_file="res://assets/mascot/pip_idle.png"
+dest_files=["res://.godot/imported/pip_idle.png-9c57a9f876ad3003bb3f697778d52372.ctex"]
 
 [params]
 

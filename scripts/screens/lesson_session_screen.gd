@@ -141,7 +141,7 @@ func _build_ui() -> void:
 
 	# Top Bar
 	var top_panel := PanelContainer.new()
-	top_panel.add_theme_stylebox_override("panel", UITheme.make_panel_style(Color.WHITE, UITheme.BORDER_SOFT, 0, 0, 2))
+	top_panel.add_theme_stylebox_override("panel", UITheme.make_panel_style(UITheme.BG_CARD, UITheme.BORDER_SOFT, 0, 0, 2))
 	root_v.add_child(top_panel)
 
 	var top_hb := HBoxContainer.new()
@@ -164,7 +164,7 @@ func _build_ui() -> void:
 	pf.bg_color = UITheme.GREEN
 	pf.set_corner_radius_all(10)
 	var pb := StyleBoxFlat.new()
-	pb.bg_color = Color("#E2E9F3")
+	pb.bg_color = Color("#E8DEC9")
 	pb.set_corner_radius_all(10)
 	_progress_bar.add_theme_stylebox_override("fill", pf)
 	_progress_bar.add_theme_stylebox_override("background", pb)
@@ -697,7 +697,7 @@ func _mount_ukulele_chord_build(ex: Dictionary) -> void:
 
 	var strum_btn := Button.new()
 	strum_btn.text = "STRUM!"
-	UITheme.style_button(strum_btn, Color("#00C2A8"), Color("#00947E"), Color.WHITE, 16)
+	UITheme.style_button(strum_btn, UITheme.TEAL, UITheme.TEAL_SHADOW, Color.WHITE, 16)
 	strum_btn.pressed.connect(func(): uf.strum_current())
 	btn_row.add_child(strum_btn)
 
@@ -810,7 +810,7 @@ func _mount_chord_progression(ex: Dictionary) -> void:
 
 		var ustrum_b := Button.new()
 		ustrum_b.text = "STRUM!"
-		UITheme.style_button(ustrum_b, Color("#00C2A8"), Color("#00947E"), Color.WHITE, 16)
+		UITheme.style_button(ustrum_b, UITheme.TEAL, UITheme.TEAL_SHADOW, Color.WHITE, 16)
 		ustrum_b.pressed.connect(func(): uf.strum_current())
 		urow.add_child(ustrum_b)
 
@@ -1410,7 +1410,7 @@ func _handle_answer(is_correct: bool, detail_msg: String) -> void:
 		AudioEngine.play_sfx_correct()
 		_mascot.set_mood("excited" if _combo >= 3 else "happy")
 		celebration_requested.emit()
-		_feedback_panel.add_theme_stylebox_override("panel", UITheme.make_panel_style(Color("#E5FAD4"), UITheme.GREEN, 0, 2, 0))
+		_feedback_panel.add_theme_stylebox_override("panel", UITheme.make_panel_style(Color("#EBF4EC"), UITheme.GREEN, 0, 2, 0))
 		_feedback_title.text = "AWESOME! +%d Combo!" % _combo if _combo >= 2 else "GREAT JOB!"
 		_feedback_title.add_theme_color_override("font_color", UITheme.GREEN_SHADOW)
 		UITheme.style_button(_continue_btn, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, 17)
@@ -1419,7 +1419,7 @@ func _handle_answer(is_correct: bool, detail_msg: String) -> void:
 		_hearts = maxi(0, _hearts - 1)
 		AudioEngine.play_sfx_wrong()
 		_mascot.set_mood("oops")
-		_feedback_panel.add_theme_stylebox_override("panel", UITheme.make_panel_style(Color("#FFE8E8"), UITheme.RED, 0, 2, 0))
+		_feedback_panel.add_theme_stylebox_override("panel", UITheme.make_panel_style(Color("#F9EBEB"), UITheme.RED, 0, 2, 0))
 		_feedback_title.text = "Nice Try! Teacher Feedback:"
 		_feedback_title.add_theme_color_override("font_color", UITheme.RED_SHADOW)
 		UITheme.style_button(_continue_btn, UITheme.ORANGE, UITheme.ORANGE_SHADOW, Color.WHITE, 17)
@@ -1430,7 +1430,7 @@ func _handle_answer(is_correct: bool, detail_msg: String) -> void:
 
 	if _hearts == 0:
 		_hearts = 2
-		_feedback_detail.text = detail_msg + "  (GIR shared 2 bonus hearts so you can finish strong!)"
+		_feedback_detail.text = detail_msg + "  (Pip shared 2 bonus hearts so you can finish strong!)"
 		_update_top_bar()
 
 

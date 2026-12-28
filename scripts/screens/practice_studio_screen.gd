@@ -254,7 +254,7 @@ func _build_ukulele_pane() -> void:
 	var strum_btn := Button.new()
 	strum_btn.text = "STRUM UKULELE!"
 	strum_btn.custom_minimum_size = Vector2(175, 46)
-	UITheme.style_button(strum_btn, Color("#00C2A8"), Color("#00947E"), Color.WHITE, 16)
+	UITheme.style_button(strum_btn, UITheme.TEAL, UITheme.TEAL_SHADOW, Color.WHITE, 16)
 	strum_btn.pressed.connect(func(): _ukulele_widget.strum_current())
 	act_row.add_child(strum_btn)
 
@@ -284,7 +284,7 @@ func _build_ukulele_pane() -> void:
 		var ub := Button.new()
 		ub.text = "%s\n(%s)" % [sym, ch["quality"].capitalize()]
 		ub.custom_minimum_size = Vector2(105, 58)
-		UITheme.style_button(ub, Color("#00C2A8") if ch["quality"] == "major" else UITheme.BLUE, Color("#00947E") if ch["quality"] == "major" else UITheme.BLUE_SHADOW, Color.WHITE, 15)
+		UITheme.style_button(ub, UITheme.TEAL if ch["quality"] == "major" else UITheme.BLUE, UITheme.TEAL_SHADOW if ch["quality"] == "major" else UITheme.BLUE_SHADOW, Color.WHITE, 15)
 		var usym: String = sym
 		ub.pressed.connect(func():
 			_ukulele_widget.load_chord_diagram(usym, false)

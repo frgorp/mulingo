@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://bm50p4gq6n811"
-path="res://.godot/imported/thinking.png-fdbd683be9e27b77c3a873acae97c77e.ctex"
+uid="uid://67gydrrdhc3c"
+path="res://.godot/imported/bramble_thinking.png-2e31188347bb24ec5b499cb10adc3ca0.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/mascot/thinking.png"
-dest_files=["res://.godot/imported/thinking.png-fdbd683be9e27b77c3a873acae97c77e.ctex"]
+source_file="res://assets/mascot/bramble_thinking.png"
+dest_files=["res://.godot/imported/bramble_thinking.png-2e31188347bb24ec5b499cb10adc3ca0.ctex"]
 
 [params]
 

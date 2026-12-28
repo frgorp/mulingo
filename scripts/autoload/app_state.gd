@@ -9,114 +9,114 @@ signal badge_unlocked(badge_id: String)
 
 const SAVE_VERSION := 1
 const AVATARS := [
-	{"id": "gir", "label": "GIR Bot", "color": Color("#6CE620"), "glyph": "GIR"},
-	{"id": "cat", "label": "Jazz Cat", "color": Color("#FF9600"), "glyph": "CAT"},
-	{"id": "fox", "label": "Tempo Fox", "color": Color("#FF4B4B"), "glyph": "FOX"},
-	{"id": "panda", "label": "Beat Panda", "color": Color("#1CB0F6"), "glyph": "PND"},
-	{"id": "unicorn", "label": "Melody Star", "color": Color("#CE82FF"), "glyph": "STR"},
+	{"id": "pip", "label": "Pip the Music Cat", "color": Color("#C84B4B"), "glyph": "PIP"},
+	{"id": "bramble", "label": "Bramble Spirit", "color": Color("#5A9367"), "glyph": "BRM"},
+	{"id": "coro", "label": "Coro Bakery Owl", "color": Color("#D97E4A"), "glyph": "COR"},
+	{"id": "lulu", "label": "Lulu Sea Gull", "color": Color("#4E89AE"), "glyph": "LUL"},
+	{"id": "momo", "label": "Momo Twilight", "color": Color("#6D5B8F"), "glyph": "MOM"},
 ]
 
 const BADGE_CATALOG := {
 	"first_lesson": {
 		"title": "First Note!",
 		"desc": "Complete your very first music lesson.",
-		"color": Color("#58CC02"),
+		"color": Color("#5A9367"),
 		"icon": "1ST",
 	},
 	"daily_pitch_hero": {
 		"title": "Daily Pitch Hero",
 		"desc": "Finish a Daily Pitch Training session.",
-		"color": Color("#1CB0F6"),
+		"color": Color("#4E89AE"),
 		"icon": "EAR",
 	},
 	"streak_3": {
 		"title": "3-Day Groove",
 		"desc": "Keep your practice streak alive for 3 days.",
-		"color": Color("#FF9600"),
+		"color": Color("#D97E4A"),
 		"icon": "3D",
 	},
 	"streak_7": {
 		"title": "Weekly Virtuoso",
 		"desc": "Practice 7 days in a row!",
-		"color": Color("#FF4B4B"),
+		"color": Color("#C84B4B"),
 		"icon": "7D",
 	},
 	"piano_pro": {
 		"title": "Piano Explorer",
 		"desc": "Complete a Piano track lesson.",
-		"color": Color("#1CB0F6"),
+		"color": Color("#4E89AE"),
 		"icon": "PNO",
 	},
 	"guitar_hero": {
 		"title": "Guitar Strummer",
 		"desc": "Complete a Guitar track lesson.",
-		"color": Color("#FF9600"),
+		"color": Color("#D97E4A"),
 		"icon": "GTR",
 	},
 	"ukulele_star": {
 		"title": "Island Strummer",
 		"desc": "Complete a Ukulele track lesson.",
-		"color": Color("#00C2A8"),
+		"color": Color("#4A9894"),
 		"icon": "UKE",
 	},
 	"violin_virtuoso": {
 		"title": "Violin Virtuoso",
 		"desc": "Complete a Violin intonation or play-along lesson.",
-		"color": Color("#E85D75"),
+		"color": Color("#C84B4B"),
 		"icon": "VLN",
 	},
 	"cello_champ": {
 		"title": "Cello Champion",
 		"desc": "Complete a Cello intonation or play-along lesson.",
-		"color": Color("#8B5CF6"),
+		"color": Color("#6D5B8F"),
 		"icon": "CLO",
 	},
 	"songbird": {
 		"title": "Super Songbird",
 		"desc": "Complete a Singing lesson with pitch tracking.",
-		"color": Color("#CE82FF"),
+		"color": Color("#B85D7A"),
 		"icon": "VOX",
 	},
 	"karaoke_star": {
 		"title": "Karaoke Star",
 		"desc": "Finish a song in Singing Karaoke Mode!",
-		"color": Color("#E040FB"),
+		"color": Color("#B85D7A"),
 		"icon": "KAR",
 	},
 	"chord_combo_pro": {
 		"title": "Chord Combo Pro",
 		"desc": "Master a Chord Combinations transition drill.",
-		"color": Color("#00B4D8"),
+		"color": Color("#4A9894"),
 		"icon": "CMB",
 	},
 	"scale_master": {
 		"title": "Scale Climber",
 		"desc": "Complete a Major or Minor Scale exercise.",
-		"color": Color("#58CC02"),
+		"color": Color("#5A9367"),
 		"icon": "SCL",
 	},
 	"young_composer": {
 		"title": "Young Composer",
 		"desc": "Compose your own original melody in Theory & Compose!",
-		"color": Color("#CE82FF"),
+		"color": Color("#6D5B8F"),
 		"icon": "CMP",
 	},
 	"pitch_perfect": {
 		"title": "Pitch Perfect",
 		"desc": "Finish any lesson with 100% accuracy!",
-		"color": Color("#FFC800"),
+		"color": Color("#E3A845"),
 		"icon": "100",
 	},
 	"xp_300": {
 		"title": "Rising Star",
 		"desc": "Earn 300 total XP.",
-		"color": Color("#FFC800"),
+		"color": Color("#E3A845"),
 		"icon": "XP",
 	},
 	"multi_instrument": {
 		"title": "One-Kid Band",
 		"desc": "Complete lessons on at least 2 different instruments.",
-		"color": Color("#2EC4B6"),
+		"color": Color("#4A9894"),
 		"icon": "BND",
 	},
 }
@@ -152,7 +152,7 @@ func load_state() -> void:
 				_migrate_profiles()
 
 	if (data.get("profiles", []) as Array).is_empty():
-		var default_id := create_profile("Music Explorer", "gir", MusicTheory.INSTRUMENT_PIANO, "kids")
+		var default_id := create_profile("Music Explorer", "pip", MusicTheory.INSTRUMENT_PIANO, "kids")
 		data["active_profile_id"] = default_id
 		save_state()
 	elif get_active_profile().is_empty():
@@ -213,7 +213,7 @@ func get_active_profile() -> Dictionary:
 
 func create_profile(
 	profile_name: String,
-	avatar_id: String = "gir",
+	avatar_id: String = "pip",
 	instrument_id: String = MusicTheory.INSTRUMENT_PIANO,
 	vocal_range_id: String = "kids"
 ) -> String:

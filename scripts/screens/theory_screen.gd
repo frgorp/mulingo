@@ -34,9 +34,9 @@ func _ready() -> void:
 	add_child(hdr)
 
 	_mascot = MascotWidget.new()
-	_mascot.custom_minimum_size = Vector2(68, 68)
+	_mascot.custom_minimum_size = Vector2(72, 72)
 	_mascot.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	_mascot.set_robot_mode(true)
+	_mascot.set_character("bramble")
 	_mascot.set_mood("thinking")
 	hdr.add_child(_mascot)
 
@@ -93,7 +93,7 @@ func _build_composer_pane() -> void:
 
 	# Composer Card
 	var card := PanelContainer.new()
-	card.add_theme_stylebox_override("panel", UITheme.make_panel_style(Color.WHITE, UITheme.PURPLE, 18, 2, 4))
+	card.add_theme_stylebox_override("panel", UITheme.make_panel_style(UITheme.BG_CARD, UITheme.PURPLE, 18, 2, 4))
 	_composer_pane.add_child(card)
 
 	var cv := VBoxContainer.new()
@@ -190,7 +190,7 @@ func _on_evaluated(res: Dictionary) -> void:
 		if _mascot != null:
 			_mascot.set_mood("excited")
 		AppState.record_session_complete("compose_" + _composer.challenge_id, false, 1.0, 40, 15, AppState.get_active_instrument())
-		_eval_card.add_theme_stylebox_override("panel", UITheme.make_panel_style(Color("#E5FAD4"), UITheme.GREEN, 14, 2, 2))
+		_eval_card.add_theme_stylebox_override("panel", UITheme.make_panel_style(Color("#EBF4EC"), UITheme.GREEN, 14, 2, 2))
 		_eval_title.text = str(res["headline"]) + " (+40 XP!)"
 		_eval_title.add_theme_color_override("font_color", UITheme.GREEN_SHADOW)
 	else:
@@ -241,7 +241,7 @@ func refresh_theory_path() -> void:
 		for lesson in unit["lessons"]:
 			var stars := AppState.get_lesson_stars(str(lesson["id"]))
 			var card := PanelContainer.new()
-			card.add_theme_stylebox_override("panel", UITheme.make_panel_style(Color.WHITE, UITheme.YELLOW if stars >= 3 else UITheme.BORDER_SOFT, 16, 2, 3))
+			card.add_theme_stylebox_override("panel", UITheme.make_panel_style(UITheme.BG_CARD, UITheme.YELLOW if stars >= 3 else UITheme.BORDER_SOFT, 16, 2, 3))
 			_lessons_box.add_child(card)
 
 			var hb := HBoxContainer.new()

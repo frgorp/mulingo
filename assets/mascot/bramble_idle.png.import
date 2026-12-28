@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://8kaec5vbkalw"
-path="res://.godot/imported/robot_idle.png-5db1f025b016c51035f3614774ab3d5b.ctex"
+uid="uid://c468otvxl1d45"
+path="res://.godot/imported/bramble_idle.png-19953b4a4fc9850169af787bd4d5b086.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/mascot/robot_idle.png"
-dest_files=["res://.godot/imported/robot_idle.png-5db1f025b016c51035f3614774ab3d5b.ctex"]
+source_file="res://assets/mascot/bramble_idle.png"
+dest_files=["res://.godot/imported/bramble_idle.png-19953b4a4fc9850169af787bd4d5b086.ctex"]
 
 [params]
 

@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://cpid6kjs1417a"
-path="res://.godot/imported/singing.png-00209077097b599da34dc5872ce90d0c.ctex"
+uid="uid://bume3aqu1bqs3"
+path="res://.godot/imported/bramble_excited.png-cf869efd5f86c94640d4fbe7d0c5da49.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/mascot/singing.png"
-dest_files=["res://.godot/imported/singing.png-00209077097b599da34dc5872ce90d0c.ctex"]
+source_file="res://assets/mascot/bramble_excited.png"
+dest_files=["res://.godot/imported/bramble_excited.png-cf869efd5f86c94640d4fbe7d0c5da49.ctex"]
 
 [params]
 
