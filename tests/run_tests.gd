@@ -23,6 +23,7 @@ func _run_all() -> void:
 	_test_pop_music_features()
 	_test_world_scales_and_winds_brass()
 	_test_songbook_catalog()
+	_test_sheet_music_scanner()
 	_test_curriculum_and_exercises()
 	_test_app_state_and_streaks()
 	_test_audio_and_mic_engines()
@@ -376,6 +377,44 @@ func _test_songbook_catalog() -> void:
 		_assert(ev_p.size() >= 12 and ev_d.size() == ev_p.size() and ev_c.size() == ev_p.size(), "Song %s adapts cleanly across instruments" % sid)
 
 
+func _test_sheet_music_scanner() -> void:
+	print("-- Testing SheetMusicScanner (Offline OMR Photo Scanner & Imported Songs) --")
+	# 1. Treble clef end-to-end Image -> OMR -> exact MIDI detection!
+	var expected_treble := [64, 65, 67, 69, 71, 72]
+	var t_img := SheetMusicScanner.generate_sample_sheet_image(expected_treble, "treble")
+	var t_res := SheetMusicScanner.scan_image(t_img, "treble", "C")
+	_assert(bool(t_res["ok"]) and int(t_res["staves_found"]) == 1, "OMR detects Treble staff cleanly")
+	var t_notes: Array = t_res["notes"]
+	_assert(t_notes.size() == expected_treble.size(), "OMR detects all 6 Treble noteheads (got %d)" % t_notes.size())
+	for i in range(mini(expected_treble.size(), t_notes.size())):
+		_assert(int(t_notes[i]["midi"]) == expected_treble[i], "OMR Treble note %d matches MIDI %d (got %d)" % [i, expected_treble[i], int(t_notes[i]["midi"])])
+
+	# 2. Key Signature (G Major raises F -> F#!)
+	var g_res := SheetMusicScanner.scan_image(t_img, "treble", "G")
+	var g_notes: Array = g_res["notes"]
+	_assert(g_notes.size() >= 2 and int(g_notes[1]["midi"]) == 66, "G Major key signature sharpens F4 -> F#4 (66)")
+
+	# 3. Bass clef end-to-end Image -> OMR -> exact MIDI detection!
+	var expected_bass := [43, 45, 47, 48, 50]
+	var b_img := SheetMusicScanner.generate_sample_sheet_image(expected_bass, "bass")
+	var b_res := SheetMusicScanner.scan_image(b_img, "bass", "C")
+	var b_notes: Array = b_res["notes"]
+	_assert(bool(b_res["ok"]) and b_notes.size() == expected_bass.size(), "OMR detects all 5 Bass noteheads (got %d)" % b_notes.size())
+	for i in range(mini(expected_bass.size(), b_notes.size())):
+		_assert(int(b_notes[i]["midi"]) == expected_bass[i], "OMR Bass note %d matches MIDI %d (got %d)" % [i, expected_bass[i], int(b_notes[i]["midi"])])
+
+	# 4. Imported song local save/load/delete persistence
+	var test_path := "user://test_imported_songs.json"
+	if FileAccess.file_exists(test_path):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(test_path))
+	var saved := SheetMusicScanner.save_imported_song("My Photo Song", t_notes, 100, "treble", test_path)
+	var loaded := SheetMusicScanner.load_imported_songs(test_path)
+	_assert(loaded.size() == 1 and str(loaded[0]["title"]) == "My Photo Song", "Imported sheet song persists cleanly")
+	_assert(SheetMusicScanner.delete_imported_song(str(saved["id"]), test_path), "Deleting imported song works cleanly")
+	if FileAccess.file_exists(test_path):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(test_path))
+
+
 func _test_curriculum_and_exercises() -> void:
 	print("-- Testing Curriculum & ExerciseGenerator across ALL 5 instruments --")
 	for inst in MusicTheory.INSTRUMENT_ORDER:
@@ -500,6 +539,12 @@ func _test_widgets_karaoke_and_main_scene() -> void:
 		main_node._select_nav("karaoke")
 		main_node._select_nav("pop")
 		main_node._songs_hub.select_mode("songbook")
+		main_node._song_picker_dialog.open_for_songbook("mo_li_hua")
+		_assert(main_node._song_picker_dialog.visible and main_node._song_picker_dialog._cards_grid.get_child_count() >= 18, "Song Picker modal dialog opens & lists all songs")
+		main_node._song_picker_dialog.visible = false
+		main_node._import_dialog.open_dialog()
+		_assert(main_node._import_dialog.visible and main_node._import_dialog._notes.size() >= 10, "Sheet Music Photo Import modal scans sample sheet cleanly")
+		main_node._import_dialog.visible = false
 		main_node._songbook_screen._select_song("sakura_blossoms")
 		main_node._songbook_screen.start_song()
 		_assert(main_node._songbook_screen._is_playing, "Global Songbook starts play-along cleanly")

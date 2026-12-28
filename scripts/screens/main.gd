@@ -34,6 +34,9 @@ var _nav_btns: Dictionary = {}
 
 var _lesson_overlay: LessonSessionScreen
 var _profile_overlay: ProfileScreen
+var _song_picker_dialog: SongPickerDialog
+var _import_dialog: SheetMusicImportDialog
+var _picker_target: String = "" # "songbook", "pop", "duet", "world"
 var _confetti: CelebrationParticles
 
 
@@ -155,6 +158,18 @@ func _build_shell() -> void:
 	screens_box.add_child(_songs_hub)
 	_pop_screen = _songs_hub.pop_screen
 	_songbook_screen = _songs_hub.songbook_screen
+	_songbook_screen.choose_song_requested.connect(func(cur_id: String):
+		_picker_target = "songbook"
+		_song_picker_dialog.open_for_songbook(cur_id)
+	)
+	_songbook_screen.import_sheet_requested.connect(func():
+		_songs_hub.stop_all()
+		_import_dialog.open_dialog()
+	)
+	_pop_screen.choose_song_requested.connect(func(cur_id: String):
+		_picker_target = "pop"
+		_song_picker_dialog.open_for_pop(cur_id)
+	)
 
 	_daily_screen = DailyPitchScreen.new()
 	_daily_screen.launch_daily_pitch.connect(_launch_daily_pitch)
@@ -162,10 +177,18 @@ func _build_shell() -> void:
 
 	_theory_screen = TheoryScreen.new()
 	_theory_screen.start_theory_lesson.connect(_launch_lesson)
+	_theory_screen.choose_world_scale_requested.connect(func(cur_id: String):
+		_picker_target = "world"
+		_song_picker_dialog.open_for_world_scales(cur_id)
+	)
 	_theory_screen.celebration_requested.connect(func(): _confetti.burst())
 	screens_box.add_child(_theory_screen)
 
 	_duet_screen = DuetScreen.new()
+	_duet_screen.choose_duet_requested.connect(func(cur_id: String):
+		_picker_target = "duet"
+		_song_picker_dialog.open_for_duet(cur_id)
+	)
 	_duet_screen.celebration_requested.connect(func(): _confetti.burst())
 	screens_box.add_child(_duet_screen)
 
@@ -263,6 +286,23 @@ func _build_shell() -> void:
 	)
 	add_child(_profile_overlay)
 	_profile_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+	_song_picker_dialog = SongPickerDialog.new()
+	_song_picker_dialog.item_selected.connect(_on_picker_item_selected)
+	_song_picker_dialog.import_requested.connect(func():
+		_songs_hub.stop_all()
+		_import_dialog.open_dialog()
+	)
+	add_child(_song_picker_dialog)
+
+	_import_dialog = SheetMusicImportDialog.new()
+	_import_dialog.song_imported.connect(func(song: Dictionary):
+		_select_nav("pop")
+		_songs_hub.select_mode("songbook")
+		_songbook_screen._select_song(str(song["id"]))
+		_confetti.burst()
+	)
+	add_child(_import_dialog)
 
 	_confetti = CelebrationParticles.new()
 	add_child(_confetti)
@@ -423,6 +463,18 @@ func _refresh_hud_and_screens() -> void:
 	_daily_screen.refresh()
 	_theory_screen.refresh_theory_path()
 	_badges_screen.refresh()
+
+
+func _on_picker_item_selected(item_id: String) -> void:
+	match _picker_target:
+		"songbook":
+			_songbook_screen._select_song(item_id)
+		"pop":
+			_pop_screen._select_song(item_id)
+		"duet":
+			_duet_screen._select_song(item_id)
+		"world":
+			_theory_screen._select_world_scale(item_id)
 
 
 func _open_profile_screen() -> void:

@@ -9,6 +9,7 @@ extends VBoxContainer
 # - Full mouse/touch support for tablets, dual-player PC keyboard shortcuts, and live microphone pitch tracking.
 
 signal celebration_requested
+signal choose_duet_requested(current_song_id: String)
 
 const CHORD_PALETTE := ["C", "G", "Am", "F", "Dm", "Em", "D"]
 const P1_KEY_MAP := {
@@ -35,7 +36,8 @@ var _p2_last_hit_beat: float = -99.0
 var _p1: Dictionary = {}
 var _p2: Dictionary = {}
 
-var _song_btns: Dictionary = {}
+var _song_title_lbl: Label
+var _choose_duet_btn: Button
 var _play_btn: Button
 var _bpm_lbl: Label
 var _metro_btn: Button
@@ -92,7 +94,7 @@ func _ready() -> void:
 
 
 func _build_ui() -> void:
-	# --- TOP DUET SETUP & TRANSPORT CARD ---
+	# --- CLEAN SINGLE-ROW DUET TRANSPORT BAR (Duet Song Picker opens in a modal dialog!) ---
 	var top_card := PanelContainer.new()
 	var top_sb := UITheme.make_panel_style(UITheme.BG_CARD, UITheme.BORDER_SOFT, 16, 2, 3)
 	top_sb.content_margin_top = 8
@@ -100,19 +102,22 @@ func _build_ui() -> void:
 	top_card.add_theme_stylebox_override("panel", top_sb)
 	add_child(top_card)
 
-	var tv := VBoxContainer.new()
-	tv.add_theme_constant_override("separation", 6)
-	top_card.add_child(tv)
-
 	var hdr_row := HBoxContainer.new()
 	hdr_row.add_theme_constant_override("separation", 8)
-	tv.add_child(hdr_row)
+	top_card.add_child(hdr_row)
 
-	var title_lbl := UITheme.make_label("Duet Stage — Two Instruments Together!", 19, UITheme.TEXT_DARK)
-	title_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
-	title_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	title_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	hdr_row.add_child(title_lbl)
+	_song_title_lbl = UITheme.make_label("Duet: Koriko Seaside Waltz", 18, UITheme.TEXT_DARK)
+	_song_title_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_song_title_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_song_title_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	hdr_row.add_child(_song_title_lbl)
+
+	_choose_duet_btn = Button.new()
+	_choose_duet_btn.text = "Choose Duet (%d) ▾" % DuetCatalog.SONGS.size()
+	_choose_duet_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	UITheme.style_button(_choose_duet_btn, UITheme.PURPLE, UITheme.PURPLE_SHADOW, Color.WHITE, 13)
+	_choose_duet_btn.pressed.connect(func(): choose_duet_requested.emit(_song_id))
+	hdr_row.add_child(_choose_duet_btn)
 
 	var slower := Button.new()
 	slower.text = "-8"
@@ -160,20 +165,6 @@ func _build_ui() -> void:
 	UITheme.style_button(_play_btn, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, 14)
 	_play_btn.pressed.connect(_toggle_play)
 	hdr_row.add_child(_play_btn)
-
-	# Song Picker Row (single sleek row!)
-	var bar_row := HFlowContainer.new()
-	bar_row.add_theme_constant_override("h_separation", 6)
-	bar_row.add_theme_constant_override("v_separation", 6)
-	tv.add_child(bar_row)
-
-	for s in DuetCatalog.SONGS:
-		var sid: String = str(s["id"])
-		var b := Button.new()
-		b.text = str(s["title"])
-		b.pressed.connect(func(): _select_song(sid))
-		_song_btns[sid] = b
-		bar_row.add_child(b)
 
 	# --- SHARED 2-LANE TIMELINE ---
 	_timeline = DuetTimelineWidget.new()
@@ -276,36 +267,23 @@ func _build_player_pane(p: Dictionary) -> void:
 	hdr.add_child(cue_btn)
 	p["cue_btn"] = cue_btn
 
-	# Instrument Picker Row (compact pills for all 6 instruments!)
-	var inst_row := HFlowContainer.new()
-	inst_row.add_theme_constant_override("h_separation", 5)
-	inst_row.add_theme_constant_override("v_separation", 5)
-	pv.add_child(inst_row)
+	# Single Clean Row: Compact Instrument Dropdown + Independent Difficulty (Easy / Medium / Hard)
+	var cfg_row := HBoxContainer.new()
+	cfg_row.add_theme_constant_override("separation", 6)
+	pv.add_child(cfg_row)
 
-	var inst_btns: Dictionary = {}
-	for iid in MusicTheory.INSTRUMENT_ORDER:
-		var inst_key: String = str(iid)
-		var info: Dictionary = MusicTheory.INSTRUMENTS[inst_key]
-		var ib := Button.new()
-		ib.text = str(info["name"])
-		ib.custom_minimum_size = Vector2(0, 32)
-		ib.pressed.connect(func():
-			p["inst"] = inst_key
-			_on_player_config_changed(pnum)
-		)
-		inst_btns[inst_key] = ib
-		inst_row.add_child(ib)
-	p["inst_btns"] = inst_btns
-
-	# Independent Difficulty Picker Row (Easy / Medium / Hard)
-	var diff_row := HBoxContainer.new()
-	diff_row.add_theme_constant_override("separation", 6)
-	pv.add_child(diff_row)
-
-	var dlbl := UITheme.make_label("Difficulty:", 13, UITheme.TEXT_MUTED)
-	dlbl.autowrap_mode = TextServer.AUTOWRAP_OFF
-	dlbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	diff_row.add_child(dlbl)
+	var inst_opt := OptionButton.new()
+	inst_opt.custom_minimum_size = Vector2(138, 34)
+	for i in range(MusicTheory.INSTRUMENT_ORDER.size()):
+		var iid: String = str(MusicTheory.INSTRUMENT_ORDER[i])
+		inst_opt.add_item(str(MusicTheory.INSTRUMENTS[iid]["name"]), i)
+	UITheme.style_option_button(inst_opt, pcol, UITheme.TEXT_DARK, 13)
+	inst_opt.item_selected.connect(func(idx: int):
+		p["inst"] = str(MusicTheory.INSTRUMENT_ORDER[clampi(idx, 0, MusicTheory.INSTRUMENT_ORDER.size() - 1)])
+		_on_player_config_changed(pnum)
+	)
+	cfg_row.add_child(inst_opt)
+	p["inst_opt"] = inst_opt
 
 	var diff_btns: Dictionary = {}
 	for did in DuetCatalog.DIFFICULTY_ORDER:
@@ -320,7 +298,7 @@ func _build_player_pane(p: Dictionary) -> void:
 			_on_player_config_changed(pnum)
 		)
 		diff_btns[dkey] = db
-		diff_row.add_child(db)
+		cfg_row.add_child(db)
 	p["diff_btns"] = diff_btns
 
 	# Dynamic Instrument Stage Container
@@ -338,14 +316,11 @@ func _refresh_player_controls(p: Dictionary) -> void:
 	var diff_id: String = str(p["diff"])
 	var hide_cues: bool = bool(p["hide_cues"])
 
-	var inst_btns: Dictionary = p["inst_btns"]
-	for iid in inst_btns.keys():
-		var b: Button = inst_btns[iid]
-		var info: Dictionary = MusicTheory.INSTRUMENTS[iid]
-		if iid == inst_id:
-			UITheme.style_button(b, info["color"], info["accent"], Color.WHITE, 12, 10)
-		else:
-			UITheme.style_outline_button(b, UITheme.BORDER_SOFT, UITheme.TEXT_DARK, 12)
+	var inst_opt: OptionButton = p.get("inst_opt")
+	if inst_opt != null:
+		var idx := MusicTheory.INSTRUMENT_ORDER.find(inst_id)
+		if idx >= 0:
+			inst_opt.select(idx)
 
 	var diff_btns: Dictionary = p["diff_btns"]
 	for did in diff_btns.keys():
@@ -631,13 +606,8 @@ func _select_song(song_id: String) -> void:
 	_bpm = float(song.get("bpm", 96))
 	_bpm_lbl.text = "%d BPM" % int(_bpm)
 	_result_card.visible = false
-
-	for sid in _song_btns.keys():
-		var b: Button = _song_btns[sid]
-		if sid == song_id:
-			UITheme.style_button(b, UITheme.PURPLE, UITheme.PURPLE_SHADOW, Color.WHITE, 13, 12)
-		else:
-			UITheme.style_outline_button(b, UITheme.BORDER_SOFT, UITheme.TEXT_DARK, 13)
+	if _song_title_lbl != null:
+		_song_title_lbl.text = "Duet: %s" % str(song["title"])
 
 	_rebuild_charts()
 

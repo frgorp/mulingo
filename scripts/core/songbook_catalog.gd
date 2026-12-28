@@ -15,6 +15,7 @@ const LEVEL_NAMES := {
 
 const REGION_FILTERS := [
 	{"id": "all", "label": "All Cultures"},
+	{"id": "imported", "label": "My Sheet Photos"},
 	{"id": "east_asia", "label": "East Asia"},
 	{"id": "europe_celtic", "label": "Europe & Celtic"},
 	{"id": "latin_spain", "label": "Spain & Latin"},
@@ -322,7 +323,7 @@ const SONGS := [
 	# ==================== LEVEL 3: WORLD & POP CLASSICS ====================
 	{
 		"id": "arirang_korea",
-		"title": "Arirang (아리랑)",
+		"title": "Arirang (Korean Folk Anthem)",
 		"culture": "Korea",
 		"region": "east_asia",
 		"level": 3,
@@ -608,8 +609,17 @@ const SONGS := [
 ]
 
 
-static func get_song(song_id: String) -> Dictionary:
+static func get_all_songs() -> Array[Dictionary]:
+	var all: Array[Dictionary] = []
+	for imp in SheetMusicScanner.load_imported_songs():
+		all.append(imp)
 	for s in SONGS:
+		all.append(s)
+	return all
+
+
+static func get_song(song_id: String) -> Dictionary:
+	for s in get_all_songs():
 		if str(s["id"]) == song_id:
 			return s
 	return SONGS[0]
@@ -617,7 +627,7 @@ static func get_song(song_id: String) -> Dictionary:
 
 static func filter_songs(level_filter: int = 0, region_filter: String = "all") -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
-	for s in SONGS:
+	for s in get_all_songs():
 		if level_filter > 0 and int(s["level"]) != level_filter:
 			continue
 		if region_filter != "all" and str(s["region"]) != region_filter:

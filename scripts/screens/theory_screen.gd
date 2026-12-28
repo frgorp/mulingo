@@ -8,6 +8,7 @@ extends VBoxContainer
 #  2. Interactive Composition Studio ("Create a Happy / Sad / Festive / Spooky Melody!" + Saved Songs)
 
 signal start_theory_lesson(lesson: Dictionary)
+signal choose_world_scale_requested(current_scale_id: String)
 signal celebration_requested
 
 var _subtab_btns: Dictionary = {}
@@ -17,7 +18,6 @@ var _world_pane: VBoxContainer
 var _path_pane: VBoxContainer
 
 var _world_scale_id: String = "chinese_gong"
-var _world_scale_btns: Dictionary = {}
 var _world_title: Label
 var _world_story: Label
 var _world_formula: Label
@@ -154,32 +154,18 @@ func _build_composer_pane() -> void:
 
 func _build_world_pane() -> void:
 	_world_pane = VBoxContainer.new()
-	_world_pane.add_theme_constant_override("separation", 6)
+	_world_pane.add_theme_constant_override("separation", 8)
 	add_child(_world_pane)
 
-	var btn_flow := HFlowContainer.new()
-	btn_flow.add_theme_constant_override("h_separation", 6)
-	btn_flow.add_theme_constant_override("v_separation", 5)
-	_world_pane.add_child(btn_flow)
-
-	for wid in MusicTheory.WORLD_SCALE_ORDER:
-		var wkey: String = str(wid)
-		var ws: Dictionary = MusicTheory.WORLD_SCALES[wkey]
-		var b := Button.new()
-		b.text = "%s: %s" % [str(ws["culture"]), str(ws["name"]).split(" (")[0]]
-		b.pressed.connect(func(): _select_world_scale(wkey))
-		_world_scale_btns[wkey] = b
-		btn_flow.add_child(b)
-
 	var card := PanelContainer.new()
-	var csb := UITheme.make_panel_style(UITheme.BG_CARD, UITheme.RED, 16, 2, 3)
-	csb.content_margin_top = 8
-	csb.content_margin_bottom = 8
+	var csb := UITheme.make_panel_style(UITheme.BG_CARD, UITheme.RED, 18, 2, 4)
+	csb.content_margin_top = 10
+	csb.content_margin_bottom = 10
 	card.add_theme_stylebox_override("panel", csb)
 	_world_pane.add_child(card)
 
 	var cv := VBoxContainer.new()
-	cv.add_theme_constant_override("separation", 6)
+	cv.add_theme_constant_override("separation", 8)
 	card.add_child(cv)
 
 	var hdr := HBoxContainer.new()
@@ -196,10 +182,17 @@ func _build_world_pane() -> void:
 	_world_formula = UITheme.make_label("", 13, UITheme.ORANGE_SHADOW)
 	hv.add_child(_world_formula)
 
+	var pick_scale_btn := Button.new()
+	pick_scale_btn.text = "Choose Cultural Scale (9) ▾"
+	pick_scale_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	UITheme.style_button(pick_scale_btn, UITheme.RED, UITheme.RED_SHADOW, Color.WHITE, 13)
+	pick_scale_btn.pressed.connect(func(): choose_world_scale_requested.emit(_world_scale_id))
+	hdr.add_child(pick_scale_btn)
+
 	var play_sc_btn := Button.new()
 	play_sc_btn.text = "Play Scale"
 	play_sc_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	UITheme.style_button(play_sc_btn, UITheme.BLUE, UITheme.BLUE_SHADOW, Color.WHITE, 14)
+	UITheme.style_button(play_sc_btn, UITheme.BLUE, UITheme.BLUE_SHADOW, Color.WHITE, 13)
 	play_sc_btn.pressed.connect(func():
 		var ws: Dictionary = MusicTheory.WORLD_SCALES[_world_scale_id]
 		var tim := _get_world_timbre(ws)
@@ -208,9 +201,9 @@ func _build_world_pane() -> void:
 	hdr.add_child(play_sc_btn)
 
 	var play_mel_btn := Button.new()
-	play_mel_btn.text = "Play Cultural Phrase"
+	play_mel_btn.text = "Play Phrase"
 	play_mel_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	UITheme.style_button(play_mel_btn, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, 14)
+	UITheme.style_button(play_mel_btn, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, 13)
 	play_mel_btn.pressed.connect(func():
 		var ws: Dictionary = MusicTheory.WORLD_SCALES[_world_scale_id]
 		var tim := _get_world_timbre(ws)
@@ -221,7 +214,7 @@ func _build_world_pane() -> void:
 	var quiz_btn := Button.new()
 	quiz_btn.text = "World Ear Quiz!"
 	quiz_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	UITheme.style_button(quiz_btn, UITheme.PURPLE, UITheme.PURPLE_SHADOW, Color.WHITE, 14)
+	UITheme.style_button(quiz_btn, UITheme.PURPLE, UITheme.PURPLE_SHADOW, Color.WHITE, 13)
 	quiz_btn.pressed.connect(func():
 		var lesson := Curriculum.find_lesson("world_ear_explorer", AppState.get_active_instrument())
 		if not lesson.is_empty():
@@ -229,30 +222,29 @@ func _build_world_pane() -> void:
 	)
 	hdr.add_child(quiz_btn)
 
-	_world_story = UITheme.make_label("", 14, UITheme.TEXT_MUTED)
-	cv.add_child(_world_story)
+	# Story + compact Audition Sound dropdown
+	var story_row := HBoxContainer.new()
+	story_row.add_theme_constant_override("separation", 10)
+	cv.add_child(story_row)
 
-	# Audition instrument switcher row
-	var tim_row := HFlowContainer.new()
-	tim_row.add_theme_constant_override("h_separation", 6)
-	tim_row.add_theme_constant_override("v_separation", 6)
-	cv.add_child(tim_row)
-	var tlbl := UITheme.make_label("Listen With:", 13, UITheme.TEXT_MUTED)
-	tlbl.autowrap_mode = TextServer.AUTOWRAP_OFF
-	tim_row.add_child(tlbl)
-	for tpair in [["", "Signature Instrument"], ["dizi", "Dizi"], ["flute", "Flute"], ["guitar", "Guitar"], ["trumpet", "Trumpet"], ["piano", "Piano"]]:
-		var tid: String = str(tpair[0])
-		var tb := Button.new()
-		tb.text = str(tpair[1])
-		UITheme.style_outline_button(tb, UITheme.BORDER_SOFT, UITheme.TEXT_DARK, 12)
-		tb.pressed.connect(func():
-			_world_timbre_override = tid
-			_select_world_scale(_world_scale_id)
-		)
-		tim_row.add_child(tb)
+	_world_story = UITheme.make_label("", 13, UITheme.TEXT_MUTED)
+	_world_story.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	story_row.add_child(_world_story)
+
+	var tim_opt := OptionButton.new()
+	tim_opt.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var t_choices := [["", "Sound: Signature"], ["dizi", "Sound: Dizi"], ["flute", "Sound: Flute"], ["guitar", "Sound: Guitar"], ["trumpet", "Sound: Trumpet"], ["piano", "Sound: Piano"]]
+	for i in range(t_choices.size()):
+		tim_opt.add_item(str(t_choices[i][1]), i)
+	UITheme.style_option_button(tim_opt, UITheme.BORDER_SOFT, UITheme.TEXT_DARK, 12)
+	tim_opt.item_selected.connect(func(idx: int):
+		_world_timbre_override = str(t_choices[clampi(idx, 0, t_choices.size() - 1)][0])
+		_select_world_scale(_world_scale_id)
+	)
+	story_row.add_child(tim_opt)
 
 	_world_staff = StaffWidget.new()
-	_world_staff.custom_minimum_size = Vector2(280, 88)
+	_world_staff.custom_minimum_size = Vector2(280, 102)
 	_world_staff.color_notes = true
 	cv.add_child(_world_staff)
 
@@ -282,14 +274,6 @@ func _select_world_scale(scale_id: String) -> void:
 	var col: Color = ws["color"]
 	var tim := _get_world_timbre(ws)
 	var midis := MusicTheory.get_world_scale_midis(scale_id)
-
-	for wid in _world_scale_btns.keys():
-		var b: Button = _world_scale_btns[wid]
-		var wcol: Color = MusicTheory.WORLD_SCALES[wid]["color"]
-		if wid == scale_id:
-			UITheme.style_button(b, wcol, wcol.darkened(0.22), Color.WHITE, 12, 10)
-		else:
-			UITheme.style_outline_button(b, UITheme.BORDER_SOFT, UITheme.TEXT_DARK, 12)
 
 	_world_title.text = "%s  —  %s" % [str(ws["culture"]), str(ws["name"])]
 	_world_formula.text = "Scale Pattern: %s   |   Sound: %s" % [str(ws["formula"]), tim.capitalize()]

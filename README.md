@@ -6,6 +6,10 @@
 
 ## Screenshots
 
+| Clean Song Picker Modal (Levels, Cultures & My Sheet Photos) | Import Sheet Music Photo (Built-In Offline OMR Scanner) |
+| :---: | :---: |
+| ![Song Picker Dialog](docs/screenshots/28_song_picker_dialog.png) | ![Sheet Music Import Dialog](docs/screenshots/29_sheet_music_import_dialog.png) |
+
 | Global Songbook (China — *Jasmine Flower* on Bamboo Dizi) | Global Songbook (Japan — *Sakura* on 2-Octave Piano) |
 | :---: | :---: |
 | ![Songbook Jasmine Dizi](docs/screenshots/26_songbook_jasmine_dizi.png) | ![Songbook Sakura Piano](docs/screenshots/27_songbook_sakura_piano.png) |
@@ -87,6 +91,12 @@
 - **Original Ghibli-Inspired Companions & Warm Storybook Theme:**
   - Warm hand-painted **Koriko seaside-bakery storybook color palette** (parchment cream `#F7F1E3`, Kiki-bow crimson `#C84B4B`, Koriko sky `#4E89AE`, meadow sage `#5A9367`, honey gold `#E3A845`, twilight plum `#6D5B8F`).
   - Ships with two original illustrated storybook companions — **Pip** the Little Black Music Cat (`assets/mascot/pip_*.png`) and **Bramble** the Woodland Melody Spirit (`assets/mascot/bramble_*.png`) — tap the mascot anytime to swap companions with a hop and chime! Also supports drop-in custom PNGs in `user://custom_mascot/`.
+- **Sheet Music Photo Import (Built-In Offline OMR Scanner):**
+  - Take a photo of printed sheet music or pick any PNG/JPG/WebP image right inside Mulingo (`+ Import Sheet Photo`) — works **100% offline** with zero cloud APIs or external dependencies!
+  - Pure GDScript Optical Music Recognition (`SheetMusicScanner`): adaptive luminance thresholding → 5-line horizontal projection staff detection → staff-line suppression & notehead blob detection → Treble/Bass Clef & Key Signature (`C / G / D / F / Bb`) pitch mapping → green detection overlay preview.
+  - Fine-tune any scanned note (`▲ +1`, `▼ -1`, `1b / 2b` beat duration, `+ Add Note`, `Delete`), preview the melody on live audio, and save directly into `user://imported_songs.json` so your sheet music plays across **all 9 instruments** in the **Global Songbook** (`My Sheet Photos` filter)!
+- **De-Cluttered Tablet UI with Modal Pickers:**
+  - Keeps the playing stage spacious and distraction-free: song selection (`Choose Song`), Pop Band charts (`Choose Pop Song`), Duet arrangements (`Choose Duet`), and the 9 World Cultural Scales (`Choose Cultural Scale`) open in clean full-screen modal dialogs (`SongPickerDialog`), while secondary controls (instruments, sections, keys, audition timbres) use warm storybook dropdowns.
 - **Global Songbook — 18 Fun Songs Across 4 Levels & 8+ World Cultures (`Songs` tab):**
   - Breaks up scale practice with real, recognizable songs across every level (`Lv 1: First Songs` → `Lv 2: Folk & Fun` → `Lv 3: World & Pop` → `Lv 4: Showpieces`) and culture:
     - **East Asia:** *Sakura, Sakura* (Japan), *Mo Li Hua / Jasmine Flower* (China), *Arirang* (Korea)
@@ -135,7 +145,7 @@
 
 ## Running Automated Headless Tests
 
-Mulingo includes a 1,999-assertion headless Godot test suite covering music theory math (including 2-octave scales, 9 cultural world scales, compound intervals, pop chords/inversions, key transposition, Capo calculation, Flute/Dizi/Trumpet fingerings, and 3rd/4th string positions), YIN pitch accuracy across Cello/Guitar/Voice/Violin frequencies, YouTube VTT/LRC/pitch merging, melody composition mood evaluation, offline-first CloudSync conflict-free merges, the 18-song Global Songbook, Pop Song Workshop & backing band, Duet Mode song/difficulty/instrument generation, Sight-Reading hide-cues mode, multi-octave, World Scales & Pop Bootcamp curriculum generation across all 9 instruments, multi-profile streak/badge persistence, audio/mic autoloads, and UI/lesson instantiation:
+Mulingo includes a 2,018-assertion headless Godot test suite covering music theory math (including 2-octave scales, 9 cultural world scales, compound intervals, pop chords/inversions, key transposition, Capo calculation, Flute/Dizi/Trumpet fingerings, and 3rd/4th string positions), built-in offline Sheet Music Photo OMR scanning & persistence, YIN pitch accuracy across Cello/Guitar/Voice/Violin frequencies, YouTube VTT/LRC/pitch merging, melody composition mood evaluation, offline-first CloudSync conflict-free merges, the 18-song Global Songbook, Pop Song Workshop & backing band, Duet Mode song/difficulty/instrument generation, Sight-Reading hide-cues mode, multi-octave, World Scales & Pop Bootcamp curriculum generation across all 9 instruments, multi-profile streak/badge persistence, audio/mic autoloads, and UI/dialog/lesson instantiation:
 
 ```bash
 godot --headless --path . res://tests/test_runner.tscn
@@ -177,7 +187,8 @@ mulingo/
 │   │   ├── composition_evaluator.gd      # Happy/Sad/Festive/Spooky melody evaluator & local song save
 │   │   ├── duet_catalog.gd               # 2-player duet songs & Easy/Medium/Hard per-instrument parts
 │   │   ├── pop_song_catalog.gd           # Multi-section pop song charts (Verse/Pre-Chorus/Chorus) & melodies
-│   │   ├── songbook_catalog.gd           # 18 fun songs across 4 skill levels & 8+ world cultures
+│   │   ├── songbook_catalog.gd           # 18 fun songs across 4 skill levels, 8+ cultures & imported photos
+│   │   ├── sheet_music_scanner.gd        # Pure GDScript offline OMR sheet-music photo scanner & persistence
 │   │   ├── curriculum.gd                 # Progressive & instrument-specific units/lessons (9 instruments)
 │   │   ├── exercise_generator.gd         # Exercises for theory, combos, scales, play-along & daily pitch
 │   │   └── ui_theme.gd                   # Warm Studio Ghibli storybook theme helpers
@@ -193,6 +204,8 @@ mulingo/
 │   │   ├── duet_timeline_widget.gd       # Synchronized 2-lane Duet Mode scrolling note/harmony canvas
 │   │   ├── pop_band_stage_widget.gd      # Live Pop chord chart, Nashville numbers & 8-slot groove strip
 │   │   ├── song_play_along_widget.gd     # Scrolling Songbook note/chord ribbon (Wait Mode & Band Mode)
+│   │   ├── song_picker_dialog.gd         # Clean full-screen modal picker for Songbook, Pop, Duets & World Scales
+│   │   ├── sheet_music_import_dialog.gd  # Photo picker, OMR detection overlay & interactive note editor modal
 │   │   ├── staff_widget.gd               # Treble/Bass/Grand musical staff & rhythm symbols
 │   │   ├── rhythm_pad_widget.gd          # Count-in & tap-the-beat drum pad
 │   │   ├── mascot_widget.gd              # Original Ghibli-inspired companions (Pip & Bramble)

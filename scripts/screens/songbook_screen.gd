@@ -9,6 +9,8 @@ extends VBoxContainer
 # Sight-Reading (Hide Cues / Staff Only), and live backing drums & bass!
 
 signal celebration_requested
+signal choose_song_requested(current_song_id: String)
+signal import_sheet_requested
 
 var _level_filter: int = 0 # 0 = All, 1..4
 var _region_filter: String = "all"
@@ -27,11 +29,9 @@ var _hits: int = 0
 var _combo: int = 0
 var _mic_cooldown: float = 0.0
 
-var _level_btns: Dictionary = {}
-var _region_btns: Dictionary = {}
-var _song_grid: HFlowContainer
 var _song_title_lbl: Label
 var _song_meta_lbl: Label
+var _choose_song_btn: Button
 var _mode_btn: Button
 var _speed_btn: Button
 var _band_btn: Button
@@ -55,10 +55,9 @@ var _meter: PitchMeterWidget
 
 func _ready() -> void:
 	size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	add_theme_constant_override("separation", 8)
+	add_theme_constant_override("separation", 10)
 	_hide_cues = AppState.get_hide_visual_cues()
 	_build_ui()
-	_refresh_song_list()
 	_select_song(_song_id)
 	MicPitchEngine.pitch_updated.connect(_on_mic_pitch)
 
@@ -68,106 +67,75 @@ func refresh() -> void:
 	if inst != _active_inst_built:
 		_rebuild_instrument_stage()
 		_reload_song_events()
-	_refresh_song_list()
+	_update_choose_song_label()
 
 
 func _build_ui() -> void:
-	# --- COMPACT FILTER & SONG SHELF CARD ---
-	var shelf_card := PanelContainer.new()
-	var ssb := UITheme.make_panel_style(UITheme.BG_CARD, UITheme.BORDER_SOFT, 16, 2, 3)
-	ssb.content_margin_top = 8
-	ssb.content_margin_bottom = 8
-	shelf_card.add_theme_stylebox_override("panel", ssb)
-	add_child(shelf_card)
-
-	var sv := VBoxContainer.new()
-	sv.add_theme_constant_override("separation", 6)
-	shelf_card.add_child(sv)
-
-	# Row 1: Level Filters + Culture Filters
-	var filter_row := HFlowContainer.new()
-	filter_row.add_theme_constant_override("h_separation", 5)
-	filter_row.add_theme_constant_override("v_separation", 5)
-	sv.add_child(filter_row)
-
-	for lv in [[0, "All Levels"], [1, "Lv 1 Easy"], [2, "Lv 2 Folk"], [3, "Lv 3 World"], [4, "Lv 4 Pro"]]:
-		var lnum: int = int(lv[0])
-		var lb := Button.new()
-		lb.text = str(lv[1])
-		lb.pressed.connect(func():
-			_level_filter = lnum
-			_refresh_filter_styles()
-			_refresh_song_list()
-		)
-		_level_btns[lnum] = lb
-		filter_row.add_child(lb)
-
-	var div := UITheme.make_label("|", 14, UITheme.BORDER_SOFT)
-	div.autowrap_mode = TextServer.AUTOWRAP_OFF
-	filter_row.add_child(div)
-
-	for reg in SongbookCatalog.REGION_FILTERS:
-		var rid: String = str(reg["id"])
-		var rb := Button.new()
-		rb.text = str(reg["label"])
-		rb.pressed.connect(func():
-			_region_filter = rid
-			_refresh_filter_styles()
-			_refresh_song_list()
-		)
-		_region_btns[rid] = rb
-		filter_row.add_child(rb)
-
-	# Compact horizontal/wrapping song picker chips inside a sleek short scroll
-	var song_scroll := ScrollContainer.new()
-	song_scroll.custom_minimum_size = Vector2(0, 82)
-	song_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	sv.add_child(song_scroll)
-
-	_song_grid = HFlowContainer.new()
-	_song_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_song_grid.add_theme_constant_override("h_separation", 6)
-	_song_grid.add_theme_constant_override("v_separation", 5)
-	song_scroll.add_child(_song_grid)
-
-	# --- ACTIVE SONG STAGE HEADER & CONTROLS ---
+	# --- CLEAN, SPACIOUS SINGLE-CARD SONG STAGE (Song picker & Import live in modal dialogs!) ---
 	var stage_card := PanelContainer.new()
-	var st_sb := UITheme.make_panel_style(UITheme.BG_CARD, UITheme.BORDER_SOFT, 16, 2, 3)
-	st_sb.content_margin_top = 8
-	st_sb.content_margin_bottom = 8
+	var st_sb := UITheme.make_panel_style(UITheme.BG_CARD, UITheme.BORDER_SOFT, 18, 2, 4)
+	st_sb.content_margin_top = 12
+	st_sb.content_margin_bottom = 12
 	stage_card.add_theme_stylebox_override("panel", st_sb)
 	add_child(stage_card)
 
 	var stv := VBoxContainer.new()
-	stv.add_theme_constant_override("separation", 6)
+	stv.add_theme_constant_override("separation", 10)
 	stage_card.add_child(stv)
 
+	# Row 1: Current Song Title + Choose Song Dialog Button + Import Sheet Photo Button + PLAY!
 	var hdr := HBoxContainer.new()
 	hdr.add_theme_constant_override("separation", 8)
 	stv.add_child(hdr)
 
 	var tv := VBoxContainer.new()
 	tv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	tv.add_theme_constant_override("separation", 1)
+	tv.add_theme_constant_override("separation", 2)
 	hdr.add_child(tv)
 
-	_song_title_lbl = UITheme.make_label("", 18, UITheme.TEXT_DARK)
+	_song_title_lbl = UITheme.make_label("", 20, UITheme.TEXT_DARK)
 	_song_title_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
 	tv.add_child(_song_title_lbl)
 
-	_song_meta_lbl = UITheme.make_label("", 12, UITheme.TEXT_MUTED)
+	_song_meta_lbl = UITheme.make_label("", 13, UITheme.TEXT_MUTED)
 	tv.add_child(_song_meta_lbl)
+
+	_choose_song_btn = Button.new()
+	_choose_song_btn.text = "Choose Song (18) ▾"
+	_choose_song_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	UITheme.style_button(_choose_song_btn, UITheme.BLUE, UITheme.BLUE_SHADOW, Color.WHITE, 14)
+	_choose_song_btn.pressed.connect(func(): choose_song_requested.emit(_song_id))
+	hdr.add_child(_choose_song_btn)
+
+	var import_btn := Button.new()
+	import_btn.text = "+ Import Sheet Photo"
+	import_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	UITheme.style_outline_button(import_btn, UITheme.PURPLE, UITheme.PURPLE_SHADOW, 13)
+	import_btn.pressed.connect(func(): import_sheet_requested.emit())
+	hdr.add_child(import_btn)
+
+	_play_btn = Button.new()
+	_play_btn.text = "▶ PLAY SONG"
+	_play_btn.custom_minimum_size = Vector2(146, 40)
+	_play_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	UITheme.style_button(_play_btn, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, 15)
+	_play_btn.pressed.connect(_toggle_play)
+	hdr.add_child(_play_btn)
+
+	# Row 2: Slim Secondary Practice Controls
+	var ctrl_row := HFlowContainer.new()
+	ctrl_row.add_theme_constant_override("h_separation", 8)
+	ctrl_row.add_theme_constant_override("v_separation", 6)
+	stv.add_child(ctrl_row)
 
 	var demo_btn := Button.new()
 	demo_btn.text = "Hear Demo"
-	demo_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	UITheme.style_outline_button(demo_btn, UITheme.BLUE, UITheme.BLUE_SHADOW, 12)
+	UITheme.style_outline_button(demo_btn, UITheme.BORDER_SOFT, UITheme.TEXT_DARK, 12)
 	demo_btn.pressed.connect(_play_demo)
-	hdr.add_child(demo_btn)
+	ctrl_row.add_child(demo_btn)
 
 	_mode_btn = Button.new()
 	_mode_btn.text = "Mode: Wait For Me"
-	_mode_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	UITheme.style_outline_button(_mode_btn, UITheme.TEAL, UITheme.TEAL_SHADOW, 12)
 	_mode_btn.pressed.connect(func():
 		_wait_mode = not _wait_mode
@@ -176,11 +144,10 @@ func _build_ui() -> void:
 			_play_lane.wait_mode = _wait_mode
 			_play_lane.queue_redraw()
 	)
-	hdr.add_child(_mode_btn)
+	ctrl_row.add_child(_mode_btn)
 
 	_speed_btn = Button.new()
 	_speed_btn.text = "Speed: 100%"
-	_speed_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	UITheme.style_outline_button(_speed_btn, UITheme.BORDER_SOFT, UITheme.TEXT_DARK, 12)
 	_speed_btn.pressed.connect(func():
 		if _speed_mult > 0.9:
@@ -193,39 +160,30 @@ func _build_ui() -> void:
 			_speed_mult = 1.0
 			_speed_btn.text = "Speed: 100%"
 	)
-	hdr.add_child(_speed_btn)
+	ctrl_row.add_child(_speed_btn)
 
 	_band_btn = Button.new()
 	_band_btn.text = "Band: ON"
-	_band_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	UITheme.style_outline_button(_band_btn, UITheme.ORANGE, UITheme.ORANGE_SHADOW, 12)
 	_band_btn.pressed.connect(func():
 		_band_on = not _band_on
 		_band_btn.text = "Band: ON" if _band_on else "Band: OFF"
 	)
-	hdr.add_child(_band_btn)
+	ctrl_row.add_child(_band_btn)
 
 	_cue_btn = Button.new()
-	_cue_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_cue_btn.pressed.connect(func():
 		_hide_cues = not _hide_cues
 		_refresh_cue_btn()
 		_rebuild_instrument_stage()
 		_sync_active_note_guides()
 	)
-	hdr.add_child(_cue_btn)
+	ctrl_row.add_child(_cue_btn)
 	_refresh_cue_btn()
 
-	_play_btn = Button.new()
-	_play_btn.text = "▶ PLAY SONG"
-	_play_btn.custom_minimum_size = Vector2(138, 36)
-	_play_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	UITheme.style_button(_play_btn, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, 14)
-	_play_btn.pressed.connect(_toggle_play)
-	hdr.add_child(_play_btn)
-
-	# Scrolling Note Lane
+	# Scrolling Note Lane (bigger & more readable now that clutter is gone!)
 	_play_lane = SongPlayAlongWidget.new()
+	_play_lane.custom_minimum_size = Vector2(360, 146)
 	stv.add_child(_play_lane)
 
 	# Celebration Banner (hidden until song finishes)
@@ -239,10 +197,9 @@ func _build_ui() -> void:
 
 	# Active Instrument Stage
 	_inst_stage = VBoxContainer.new()
-	_inst_stage.add_theme_constant_override("separation", 6)
+	_inst_stage.add_theme_constant_override("separation", 8)
 	stv.add_child(_inst_stage)
 
-	_refresh_filter_styles()
 	_rebuild_instrument_stage()
 
 
@@ -257,48 +214,9 @@ func _refresh_cue_btn() -> void:
 		UITheme.style_outline_button(_cue_btn, UITheme.PURPLE, UITheme.PURPLE_SHADOW, 12)
 
 
-func _refresh_filter_styles() -> void:
-	for lv in _level_btns.keys():
-		var b: Button = _level_btns[lv]
-		if int(lv) == _level_filter:
-			UITheme.style_button(b, UITheme.RED, UITheme.RED_SHADOW, Color.WHITE, 11, 10)
-		else:
-			UITheme.style_outline_button(b, UITheme.BORDER_SOFT, UITheme.TEXT_DARK, 11)
-	for rid in _region_btns.keys():
-		var b: Button = _region_btns[rid]
-		if rid == _region_filter:
-			UITheme.style_button(b, UITheme.BLUE, UITheme.BLUE_SHADOW, Color.WHITE, 11, 10)
-		else:
-			UITheme.style_outline_button(b, UITheme.BORDER_SOFT, UITheme.TEXT_DARK, 11)
-
-
-func _refresh_song_list() -> void:
-	if _song_grid == null:
-		return
-	for c in _song_grid.get_children():
-		c.queue_free()
-
-	var songs := SongbookCatalog.filter_songs(_level_filter, _region_filter)
-	if songs.is_empty():
-		_song_grid.add_child(UITheme.make_label("No songs match that filter — pick All Levels or All Cultures!", 13, UITheme.TEXT_MUTED))
-		return
-
-	for s in songs:
-		var sid: String = str(s["id"])
-		var stars := AppState.get_lesson_stars("songbook_" + sid)
-		var st_txt := ""
-		for i in range(stars):
-			st_txt += "★"
-		var lbl := "Lv%d · %s (%s)%s" % [int(s["level"]), str(s["title"]), str(s["culture"]).split(" /")[0], (" " + st_txt) if not st_txt.is_empty() else ""]
-		var b := Button.new()
-		b.text = lbl
-		b.custom_minimum_size = Vector2(0, 32)
-		if sid == _song_id:
-			UITheme.style_button(b, UITheme.PURPLE, UITheme.PURPLE_SHADOW, Color.WHITE, 12, 10)
-		else:
-			UITheme.style_outline_button(b, UITheme.YELLOW if stars >= 3 else UITheme.BORDER_SOFT, UITheme.TEXT_DARK, 12)
-		b.pressed.connect(func(): _select_song(sid))
-		_song_grid.add_child(b)
+func _update_choose_song_label() -> void:
+	if _choose_song_btn != null:
+		_choose_song_btn.text = "Choose Song (%d) ▾" % SongbookCatalog.get_all_songs().size()
 
 
 func _select_song(song_id: String) -> void:
@@ -308,9 +226,9 @@ func _select_song(song_id: String) -> void:
 	var song := SongbookCatalog.get_song(song_id)
 	var rec_name := str(MusicTheory.INSTRUMENTS[str(song["recommended_inst"])]["name"])
 	_song_title_lbl.text = "%s  —  %s (Lv %d)" % [str(song["title"]), str(song["culture"]), int(song["level"])]
-	_song_meta_lbl.text = "%s  |  Great on %s (playable on ALL 9 instruments!)  —  %s" % [str(song["scale_tag"]), rec_name, str(song["story"])]
+	_song_meta_lbl.text = "%s  |  Great on %s (playable on all 9 instruments) — %s" % [str(song["scale_tag"]), rec_name, str(song["story"])]
 	_reload_song_events()
-	_refresh_song_list()
+	_update_choose_song_label()
 
 
 func _reload_song_events() -> void:
@@ -741,7 +659,7 @@ func _finish_song() -> void:
 		20,
 		AppState.get_active_instrument()
 	)
-	_refresh_song_list()
+	_update_choose_song_label()
 
 	for c in _result_inner.get_children():
 		c.queue_free()

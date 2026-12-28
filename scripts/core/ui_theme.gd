@@ -105,6 +105,36 @@ static func style_outline_button(
 	style_button(btn, BG_CARD, border_color, text_color, font_size, 15)
 
 
+static func style_option_button(
+	opt: OptionButton,
+	border_color: Color = BORDER_SOFT,
+	text_color: Color = TEXT_DARK,
+	font_size: int = 14
+) -> void:
+	style_button(opt, BG_CARD, border_color, text_color, font_size, 14)
+	opt.add_theme_color_override("font_focus_color", text_color)
+	opt.add_theme_color_override("font_hover_pressed_color", text_color)
+	var popup := opt.get_popup()
+	if popup != null:
+		var psb := StyleBoxFlat.new()
+		psb.bg_color = BG_CARD
+		psb.border_color = border_color
+		psb.set_border_width_all(2)
+		psb.set_corner_radius_all(12)
+		psb.content_margin_left = 8
+		psb.content_margin_right = 8
+		psb.content_margin_top = 6
+		psb.content_margin_bottom = 6
+		popup.add_theme_stylebox_override("panel", psb)
+		var hsb := StyleBoxFlat.new()
+		hsb.bg_color = Color("#EDE3CF")
+		hsb.set_corner_radius_all(8)
+		popup.add_theme_stylebox_override("hover", hsb)
+		popup.add_theme_color_override("font_color", TEXT_DARK)
+		popup.add_theme_color_override("font_hover_color", TEXT_DARK)
+		popup.add_theme_font_size_override("font_size", font_size)
+
+
 static func make_label(text: String, font_size: int = 18, color: Color = TEXT_DARK, align := HORIZONTAL_ALIGNMENT_LEFT) -> Label:
 	var lbl := Label.new()
 	lbl.text = text

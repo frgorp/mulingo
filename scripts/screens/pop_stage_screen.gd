@@ -11,6 +11,7 @@ extends VBoxContainer
 #  - Sight-Reading "Hide Cues (Read Staff)" mode & instrument-tailored interactive stage!
 
 signal celebration_requested
+signal choose_song_requested(current_song_id: String)
 
 var _song_id: String = "starlight_anthem"
 var _transpose_semis: int = 0
@@ -29,9 +30,10 @@ var _slot_accum: float = 0.0
 var _hits: int = 0
 var _total_slots_hit: int = 0
 
-var _song_btns: Dictionary = {}
-var _key_btns: Dictionary = {}
-var _sec_btns: Dictionary = {}
+var _song_title_lbl: Label
+var _choose_song_btn: Button
+var _sec_opt: OptionButton
+var _key_opt: OptionButton
 var _play_btn: Button
 var _bpm_lbl: Label
 var _band_btn: Button
@@ -74,68 +76,35 @@ func refresh() -> void:
 
 
 func _build_ui() -> void:
-	# --- COMPACT TOP CONTROL DECK ---
+	# --- CLEAN 2-ROW CONTROL DECK (Pop Song Picker opens in a modal dialog!) ---
 	var top_card := PanelContainer.new()
-	var top_sb := UITheme.make_panel_style(UITheme.BG_CARD, UITheme.BORDER_SOFT, 16, 2, 3)
-	top_sb.content_margin_top = 8
-	top_sb.content_margin_bottom = 8
+	var top_sb := UITheme.make_panel_style(UITheme.BG_CARD, UITheme.BORDER_SOFT, 18, 2, 4)
+	top_sb.content_margin_top = 10
+	top_sb.content_margin_bottom = 10
 	top_card.add_theme_stylebox_override("panel", top_sb)
 	add_child(top_card)
 
 	var tv := VBoxContainer.new()
-	tv.add_theme_constant_override("separation", 6)
+	tv.add_theme_constant_override("separation", 8)
 	top_card.add_child(tv)
 
-	# Row 1: Title + Tempo + Band Toggle + Hide Cues + Play with Band
+	# Row 1: Current Song + Choose Song Dialog + PLAY WITH BAND!
 	var r1 := HBoxContainer.new()
 	r1.add_theme_constant_override("separation", 8)
 	tv.add_child(r1)
 
-	var title := UITheme.make_label("Pop Song Workshop & Backing Band", 19, UITheme.TEXT_DARK)
-	title.autowrap_mode = TextServer.AUTOWRAP_OFF
-	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	title.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	r1.add_child(title)
+	_song_title_lbl = UITheme.make_label("Starlight Anthem", 20, UITheme.TEXT_DARK)
+	_song_title_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_song_title_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_song_title_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	r1.add_child(_song_title_lbl)
 
-	var slower := Button.new()
-	slower.text = "-8"
-	slower.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	UITheme.style_outline_button(slower, UITheme.BORDER_SOFT, UITheme.TEXT_DARK, 12)
-	slower.pressed.connect(func(): _adjust_bpm(-8.0))
-	r1.add_child(slower)
-
-	var bpm_p := UITheme.make_pill("106 BPM", Color("#EDE4D2"), UITheme.TEXT_DARK, 12)
-	bpm_p.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	_bpm_lbl = bpm_p.get_child(0) as Label
-	r1.add_child(bpm_p)
-
-	var faster := Button.new()
-	faster.text = "+8"
-	faster.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	UITheme.style_outline_button(faster, UITheme.BORDER_SOFT, UITheme.TEXT_DARK, 12)
-	faster.pressed.connect(func(): _adjust_bpm(8.0))
-	r1.add_child(faster)
-
-	_band_btn = Button.new()
-	_band_btn.text = "Band: ON"
-	_band_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	UITheme.style_outline_button(_band_btn, UITheme.ORANGE, UITheme.ORANGE_SHADOW, 12)
-	_band_btn.pressed.connect(func():
-		_band_on = not _band_on
-		_band_btn.text = "Band: ON" if _band_on else "Band: OFF"
-	)
-	r1.add_child(_band_btn)
-
-	_cue_btn = Button.new()
-	_cue_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	_cue_btn.pressed.connect(func():
-		_hide_cues = not _hide_cues
-		_refresh_cue_btn()
-		_rebuild_instrument_stage()
-		_sync_stage_to_current_bar()
-	)
-	r1.add_child(_cue_btn)
-	_refresh_cue_btn()
+	_choose_song_btn = Button.new()
+	_choose_song_btn.text = "Choose Pop Song ▾"
+	_choose_song_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	UITheme.style_button(_choose_song_btn, UITheme.BLUE, UITheme.BLUE_SHADOW, Color.WHITE, 13)
+	_choose_song_btn.pressed.connect(func(): choose_song_requested.emit(_song_id))
+	r1.add_child(_choose_song_btn)
 
 	_play_btn = Button.new()
 	_play_btn.text = "▶ PLAY WITH BAND"
@@ -145,55 +114,72 @@ func _build_ui() -> void:
 	_play_btn.pressed.connect(_toggle_play)
 	r1.add_child(_play_btn)
 
-	# Row 2: Song Picker Pills + Section Looper
+	# Row 2: Compact Dropdowns (Section, Key) + Capo Pill + Tempo + Band + Hide Cues
 	var r2 := HFlowContainer.new()
-	r2.add_theme_constant_override("h_separation", 6)
+	r2.add_theme_constant_override("h_separation", 8)
 	r2.add_theme_constant_override("v_separation", 6)
 	tv.add_child(r2)
 
-	for s in PopSongCatalog.SONGS:
-		var sid: String = str(s["id"])
-		var b := Button.new()
-		b.text = str(s["title"])
-		b.pressed.connect(func(): _select_song(sid))
-		_song_btns[sid] = b
-		r2.add_child(b)
+	_sec_opt = OptionButton.new()
+	_sec_opt.add_item("Full Song", 0)
+	_sec_opt.add_item("Loop Verse", 1)
+	_sec_opt.add_item("Loop Chorus", 2)
+	UITheme.style_option_button(_sec_opt, UITheme.BORDER_SOFT, UITheme.TEXT_DARK, 12)
+	_sec_opt.item_selected.connect(func(idx: int):
+		var modes := ["all", "verse", "chorus"]
+		_select_section_mode(modes[clampi(idx, 0, 2)])
+	)
+	r2.add_child(_sec_opt)
 
-	var div_lbl := UITheme.make_label("|", 14, UITheme.BORDER_SOFT)
-	div_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
-	r2.add_child(div_lbl)
-
-	for sec_item in [["all", "Full Song"], ["verse", "Loop Verse"], ["chorus", "Loop Chorus"]]:
-		var sc_id: String = str(sec_item[0])
-		var sb := Button.new()
-		sb.text = str(sec_item[1])
-		sb.pressed.connect(func(): _select_section_mode(sc_id))
-		_sec_btns[sc_id] = sb
-		r2.add_child(sb)
-
-	# Row 3: Key & Capo Transposer + Live Capo Suggestion Pill!
-	var r3 := HFlowContainer.new()
-	r3.add_theme_constant_override("h_separation", 6)
-	r3.add_theme_constant_override("v_separation", 6)
-	tv.add_child(r3)
-
-	var klbl := UITheme.make_label("Transpose Key:", 13, UITheme.TEXT_MUTED)
-	klbl.autowrap_mode = TextServer.AUTOWRAP_OFF
-	r3.add_child(klbl)
-
-	for k in MusicTheory.POP_KEYS:
-		var kname: String = str(k["name"])
-		var semis: int = int(k["semis"])
-		var kb := Button.new()
-		kb.text = kname
-		kb.custom_minimum_size = Vector2(44, 30)
-		kb.pressed.connect(func(): _select_key(semis))
-		_key_btns[semis] = kb
-		r3.add_child(kb)
+	_key_opt = OptionButton.new()
+	for i in range(MusicTheory.POP_KEYS.size()):
+		var k: Dictionary = MusicTheory.POP_KEYS[i]
+		_key_opt.add_item("Key: %s" % str(k["name"]), i)
+	UITheme.style_option_button(_key_opt, UITheme.BORDER_SOFT, UITheme.TEXT_DARK, 12)
+	_key_opt.item_selected.connect(func(idx: int):
+		var k: Dictionary = MusicTheory.POP_KEYS[clampi(idx, 0, MusicTheory.POP_KEYS.size() - 1)]
+		_select_key(int(k["semis"]))
+	)
+	r2.add_child(_key_opt)
 
 	var capo_pill := UITheme.make_pill("No Capo needed — easy Key of C shapes!", Color("#EEF4F6"), UITheme.BLUE_SHADOW, 12)
 	_capo_lbl = capo_pill.get_child(0) as Label
-	r3.add_child(capo_pill)
+	r2.add_child(capo_pill)
+
+	var slower := Button.new()
+	slower.text = "-8"
+	UITheme.style_outline_button(slower, UITheme.BORDER_SOFT, UITheme.TEXT_DARK, 12)
+	slower.pressed.connect(func(): _adjust_bpm(-8.0))
+	r2.add_child(slower)
+
+	var bpm_p := UITheme.make_pill("106 BPM", Color("#EDE4D2"), UITheme.TEXT_DARK, 12)
+	_bpm_lbl = bpm_p.get_child(0) as Label
+	r2.add_child(bpm_p)
+
+	var faster := Button.new()
+	faster.text = "+8"
+	UITheme.style_outline_button(faster, UITheme.BORDER_SOFT, UITheme.TEXT_DARK, 12)
+	faster.pressed.connect(func(): _adjust_bpm(8.0))
+	r2.add_child(faster)
+
+	_band_btn = Button.new()
+	_band_btn.text = "Band: ON"
+	UITheme.style_outline_button(_band_btn, UITheme.ORANGE, UITheme.ORANGE_SHADOW, 12)
+	_band_btn.pressed.connect(func():
+		_band_on = not _band_on
+		_band_btn.text = "Band: ON" if _band_on else "Band: OFF"
+	)
+	r2.add_child(_band_btn)
+
+	_cue_btn = Button.new()
+	_cue_btn.pressed.connect(func():
+		_hide_cues = not _hide_cues
+		_refresh_cue_btn()
+		_rebuild_instrument_stage()
+		_sync_stage_to_current_bar()
+	)
+	r2.add_child(_cue_btn)
+	_refresh_cue_btn()
 
 	# --- LIVE CHORD CHART & GROOVE STRIP ---
 	_stage_widget = PopBandStageWidget.new()
@@ -244,13 +230,8 @@ func _select_song(song_id: String) -> void:
 	_bpm = float(song.get("bpm", 104))
 	_bpm_lbl.text = "%d BPM" % int(_bpm)
 	_result_card.visible = false
-
-	for sid in _song_btns.keys():
-		var b: Button = _song_btns[sid]
-		if sid == song_id:
-			UITheme.style_button(b, UITheme.RED, UITheme.RED_SHADOW, Color.WHITE, 12, 10)
-		else:
-			UITheme.style_outline_button(b, UITheme.BORDER_SOFT, UITheme.TEXT_DARK, 12)
+	if _song_title_lbl != null:
+		_song_title_lbl.text = "%s — Pop Band Jam" % str(song["title"])
 
 	var groove: Dictionary = MusicTheory.POP_GROOVES.get(str(song["groove_id"]), MusicTheory.POP_GROOVES["island_strum"])
 	_groove_tip_lbl.text = "%s — %s  |  %s" % [str(song["vibe"]), str(groove["name"]), str(song["tip"])]
@@ -262,24 +243,20 @@ func _select_song(song_id: String) -> void:
 func _select_section_mode(sec_mode: String) -> void:
 	stop_pop_jam()
 	_section_mode = sec_mode
-	for sid in _sec_btns.keys():
-		var b: Button = _sec_btns[sid]
-		if sid == sec_mode:
-			UITheme.style_button(b, UITheme.TEAL, UITheme.TEAL_SHADOW, Color.WHITE, 12, 10)
-		else:
-			UITheme.style_outline_button(b, UITheme.BORDER_SOFT, UITheme.TEXT_DARK, 12)
+	if _sec_opt != null:
+		var idx := 0 if sec_mode == "all" else (1 if sec_mode == "verse" else 2)
+		_sec_opt.select(idx)
 	_rebuild_chart()
 
 
 func _select_key(semis: int) -> void:
 	stop_pop_jam()
 	_transpose_semis = semis
-	for k in _key_btns.keys():
-		var b: Button = _key_btns[k]
-		if int(k) == semis:
-			UITheme.style_button(b, UITheme.BLUE, UITheme.BLUE_SHADOW, Color.WHITE, 12, 10)
-		else:
-			UITheme.style_outline_button(b, UITheme.BORDER_SOFT, UITheme.TEXT_DARK, 12)
+	if _key_opt != null:
+		for i in range(MusicTheory.POP_KEYS.size()):
+			if int(MusicTheory.POP_KEYS[i]["semis"]) == semis:
+				_key_opt.select(i)
+				break
 	_refresh_capo_banner()
 	_rebuild_chart()
 
