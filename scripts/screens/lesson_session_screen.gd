@@ -360,6 +360,8 @@ func _load_current_exercise() -> void:
 			_mount_mic_pitch(ex, false)
 		"mic_melody_sing":
 			_mount_mic_pitch(ex, true)
+		"compose_melody":
+			_mount_compose_melody(ex)
 
 	if has_audio and ex_type != "bowed_play_along":
 		get_tree().create_timer(0.22).timeout.connect(func():
@@ -1209,6 +1211,24 @@ func _mount_rhythm_tap(ex: Dictionary) -> void:
 			_handle_answer(true, "Great groove! You nailed %d / %d beats!" % [hits, total])
 		else:
 			_handle_answer(false, "You hit %d / %d beats — steady rhythm comes with practice!" % [hits, total])
+	)
+
+
+func _mount_compose_melody(ex: Dictionary) -> void:
+	var cid: String = str(ex.get("challenge_id", "happy"))
+	var comp := MelodyComposerWidget.new()
+	_stage_box.add_child(comp)
+	comp.configure_challenge(cid, false, false)
+	comp.composition_evaluated.connect(func(res: Dictionary):
+		if _answered_current:
+			return
+		if bool(res.get("passed", false)):
+			_handle_answer(true, "%s %s" % [str(res["headline"]), str(res["feedback"])])
+		else:
+			AudioEngine.play_sfx_wrong()
+			_mascot.set_mood("thinking")
+			_hint_lbl.text = "%s — %s" % [str(res["headline"]), str(res["feedback"])]
+			_hint_lbl.visible = true
 	)
 
 

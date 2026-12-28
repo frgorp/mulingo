@@ -14,12 +14,16 @@
 | :---: | :---: |
 | ![Karaoke Pitch Coach](docs/screenshots/09_karaoke_pitch_coach.png) | ![Guitar Chord Combos](docs/screenshots/10_chord_combos_guitar.png) |
 
-| Major & Minor Scale Workout (Staff + Rainbow Keys) | Daily Pitch Training Hub |
+| Major & Minor Scale Workout (Staff + Rainbow Keys) | Music Theory & Melody Composer ("Sad / Happy / Festive") |
 | :---: | :---: |
-| ![Major Scale Piano](docs/screenshots/11_major_scale_piano.png) | ![Daily Pitch Training](docs/screenshots/02_daily_pitch.png) |
+| ![Major Scale Piano](docs/screenshots/11_major_scale_piano.png) | ![Melody Composer](docs/screenshots/14_theory_composer_sad.png) |
 
 <details>
-<summary>More Screenshots (Piano Chords, Guitar Chords, Singing Lesson, Practice Studio & Badges)</summary>
+<summary>More Screenshots (Theory -> Songwriter Path, Daily Pitch, Ukulele, Piano/Guitar Chords, Singing & Badges)</summary>
+
+| Theory -> Songwriter Path | Daily Pitch Training Hub |
+| :---: | :---: |
+| ![Theory Path](docs/screenshots/15_theory_songwriter_path.png) | ![Daily Pitch Training](docs/screenshots/02_daily_pitch.png) |
 
 | Piano Chord Lesson | Guitar Chord Lesson |
 | :---: | :---: |
@@ -49,6 +53,11 @@
   - Scrolling pitch bars + synchronized sing-along lyrics + real-time **Pitch Meter** (`-50c Flat` ← `0c IN TUNE` → `+50c Sharp`).
   - **Automatic Trouble-Note Vocal Coach:** Tracks which lyrics/notes the singer went sharp, flat, or missed, and launches a slowed-down looping coaching drill with a louder guide tone to nail tricky notes.
   - **YouTube URL & Lyrics Import:** Paste a YouTube URL on desktop (uses `yt-dlp` + optional `ffmpeg` + built-in YIN pitch scanner to extract timed lyrics and/or melody pitch contours offline to `user://karaoke_songs/`), paste LRC/WebVTT/plain lyrics directly on any platform (including Android), or use the companion CLI script [tools/import_youtube_song.py](tools/import_youtube_song.py).
+- **Dedicated Music Theory & Composition Section (`Theory & Compose` tab):**
+  - **Theory -> Songwriter Curriculum:** Guided lessons progressing from *Whole Steps, Half Steps & `#`/`b`* → *Major vs. Minor Moods* → *Tension & Coming Home (`Do–Sol–Do`)* → *Chords & Progressions (`I–IV–V–vi`)* → hands-on composition lessons.
+  - **Interactive Melody Composer Lab (`MelodyComposerWidget` & `CompositionEvaluator`):** Rainbow 8-beat piano-roll grid + live Musical Staff + optional backing chords + instrument sound switcher. Includes guided composition challenges (**"Create a Happy Melody!"**, **"Create a Sad Melody!"**, **"Create a Festive Melody!"**, **"Create a Spooky Melody!"**, and **Free Songwriter**), music-theory evaluation feedback, and local song saving (`user://compositions/`).
+- **Custom Drop-In Mascot Art Support:**
+  - Ships with illustrated cartoon dog-hoodie robot sprites (`assets/mascot/*.png`) animated with squash-and-stretch hops and wiggles, and also supports dropping your own custom PNG sprites into `user://custom_mascot/` (`idle.png`, `happy.png`, `excited.png`, `singing.png`, `thinking.png`, `oops.png`).
 - **Daily Pitch Training:**
   - Three modes: **Daily Mix (Ear + Mic)**, **Live Mic & Singing/Intonation Challenge**, and **Quiet Ear Training** (no mic needed).
   - Every microphone exercise includes a 1-tap quiet-room tap fallback.
@@ -66,7 +75,7 @@
 
 ## Running Automated Headless Tests
 
-Mulingo includes a 747-assertion headless Godot test suite covering music theory math, YIN pitch accuracy across Cello/Guitar/Voice/Violin frequencies, YouTube VTT/LRC/pitch merging, curriculum generation across all 6 instruments, multi-profile streak/badge persistence, audio/mic autoloads, and UI/lesson instantiation:
+Mulingo includes a 756-assertion headless Godot test suite covering music theory math, YIN pitch accuracy across Cello/Guitar/Voice/Violin frequencies, YouTube VTT/LRC/pitch merging, melody composition mood evaluation, curriculum generation across all 6 instruments, multi-profile streak/badge persistence, audio/mic autoloads, and UI/lesson instantiation:
 
 ```bash
 godot --headless --path . res://tests/test_runner.tscn
@@ -104,6 +113,7 @@ mulingo/
 │   │   ├── music_theory.gd               # Notes, scales, chords, progressions, Violin/Cello fingerings, Karaoke songs
 │   │   ├── yin_detector.gd               # Stateless YIN fundamental frequency estimator
 │   │   ├── youtube_importer.gd           # YouTube URL (yt-dlp), VTT/LRC & WAV pitch contour importer
+│   │   ├── composition_evaluator.gd      # Happy/Sad/Festive/Spooky melody evaluator & local song save
 │   │   ├── curriculum.gd                 # Progressive & instrument-specific units/lessons (5 instruments)
 │   │   ├── exercise_generator.gd         # Exercises for theory, combos, scales, play-along & daily pitch
 │   │   └── ui_theme.gd                   # Kid-friendly Duolingo-style theme helpers
@@ -116,13 +126,15 @@ mulingo/
 │   │   ├── vocal_pitch_lane_widget.gd    # Real-time singing pitch ribbon & target lane
 │   │   ├── staff_widget.gd               # Treble/Bass musical staff & rhythm symbols
 │   │   ├── rhythm_pad_widget.gd          # Count-in & tap-the-beat drum pad
-│   │   ├── mascot_widget.gd              # Goofy green dog-suit robot mascot ("GIR") & animations
+│   │   ├── mascot_widget.gd              # Illustrated cartoon mascot (bundled + user://custom_mascot/)
+│   │   ├── melody_composer_widget.gd     # Interactive rainbow piano-roll + live staff melody composer
 │   │   ├── instrument_icon_widget.gd     # Compact Duolingo-style miniature instrument flag icons
 │   │   └── celebration_particles.gd      # Procedural confetti bursts
 │   └── screens/
 │       ├── main.gd                       # Responsive shell, HUD bar, 5-tab navigation
 │       ├── learn_path_screen.gd          # Winding Duolingo-style lesson map
 │       ├── daily_pitch_screen.gd         # Daily Pitch Training hub & mic tester
+│       ├── theory_screen.gd              # Dedicated Music Theory -> Songwriter & Melody Composer hub
 │       ├── karaoke_screen.gd             # Singing Karaoke mode, trouble-note coach & YouTube import
 │       ├── practice_studio_screen.gd     # 5-instrument free-play & tuner studio
 │       ├── lesson_session_screen.gd      # Interactive exercise runner (11 exercise types)

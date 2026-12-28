@@ -95,6 +95,12 @@ const BADGE_CATALOG := {
 		"color": Color("#58CC02"),
 		"icon": "SCL",
 	},
+	"young_composer": {
+		"title": "Young Composer",
+		"desc": "Compose your own original melody in Theory & Compose!",
+		"color": Color("#CE82FF"),
+		"icon": "CMP",
+	},
 	"pitch_perfect": {
 		"title": "Pitch Perfect",
 		"desc": "Finish any lesson with 100% accuracy!",
@@ -480,6 +486,8 @@ func _check_and_award_badges(p: Dictionary, session_id: String, is_daily_pitch: 
 		candidates.append("chord_combo_pro")
 	if session_id.contains("scale"):
 		candidates.append("scale_master")
+	if session_id.begins_with("compose_"):
+		candidates.append("young_composer")
 	if (p.get("instruments_played", []) as Array).size() >= 2:
 		candidates.append("multi_instrument")
 

@@ -17,6 +17,7 @@ func _run_all() -> void:
 	_test_music_theory()
 	_test_yin_detector()
 	_test_youtube_importer()
+	_test_composition_evaluator()
 	_test_curriculum_and_exercises()
 	_test_app_state_and_streaks()
 	_test_audio_and_mic_engines()
@@ -139,6 +140,27 @@ func _test_youtube_importer() -> void:
 	_assert(pitch_only.size() == 2 and str(pitch_only[0]["lyric"]).contains("E"), "Pitch-only merge works without captions")
 
 
+func _test_composition_evaluator() -> void:
+	print("-- Testing CompositionEvaluator (Happy, Sad, Festive, Spooky melodies) --")
+	var too_short := CompositionEvaluator.evaluate([60, 64, -1, -1, -1, -1, -1, -1], "happy")
+	_assert(not bool(too_short["passed"]), "Too few notes fails gracefully")
+
+	var happy_ok := CompositionEvaluator.evaluate([60, 64, 67, 69, 67, 64, 62, 60], "happy")
+	_assert(bool(happy_ok["passed"]), "Bright C Major melody passes Happy challenge")
+
+	var sad_fail_major := CompositionEvaluator.evaluate([60, 62, 64, 65, 67, 65, 64, 60], "sad")
+	_assert(not bool(sad_fail_major["passed"]), "Pure Major melody without Minor tones fails Sad challenge")
+
+	var sad_ok := CompositionEvaluator.evaluate([67, 65, 63, 62, 60, 63, 62, 60], "sad")
+	_assert(bool(sad_ok["passed"]), "Expressive C Minor melody with Eb passes Sad challenge")
+
+	var festive_ok := CompositionEvaluator.evaluate([60, 64, 67, 72, 67, 69, 71, 72], "festive")
+	_assert(bool(festive_ok["passed"]), "Bouncy Major fanfare melody passes Festive challenge")
+
+	var spooky_ok := CompositionEvaluator.evaluate([60, 63, 66, 67, 68, 67, 63, 60], "spooky")
+	_assert(bool(spooky_ok["passed"]), "Chromatic half-step minor melody passes Spooky challenge")
+
+
 func _test_curriculum_and_exercises() -> void:
 	print("-- Testing Curriculum & ExerciseGenerator across ALL 5 instruments --")
 	for inst in MusicTheory.INSTRUMENT_ORDER:
@@ -235,6 +257,9 @@ func _test_widgets_karaoke_and_main_scene() -> void:
 		add_child(main_node)
 
 		main_node._select_nav("karaoke")
+		main_node._select_nav("theory")
+		main_node._theory_screen.select_subtab("track")
+		main_node._theory_screen.select_subtab("compose")
 		main_node._select_nav("studio")
 		for iid in MusicTheory.INSTRUMENT_ORDER:
 			main_node._studio_screen.select_studio_tab(iid)
@@ -253,6 +278,9 @@ func _test_widgets_karaoke_and_main_scene() -> void:
 			["ukulele_chord_combos", MusicTheory.INSTRUMENT_UKULELE],
 			["scales_major_play", MusicTheory.INSTRUMENT_PIANO],
 			["scales_minor_play", MusicTheory.INSTRUMENT_VIOLIN],
+			["theory_moods_major_minor", MusicTheory.INSTRUMENT_PIANO],
+			["compose_happy_sad", MusicTheory.INSTRUMENT_PIANO],
+			["compose_festive_spooky", MusicTheory.INSTRUMENT_PIANO],
 		]
 		for tc in test_cases:
 			var lid: String = tc[0]

@@ -43,12 +43,91 @@ static func find_lesson(lesson_id: String, instrument_id: String) -> Dictionary:
 		for lesson in unit["lessons"]:
 			if lesson["id"] == lesson_id:
 				return lesson
+	for unit in get_theory_and_composition_units():
+		for lesson in unit["lessons"]:
+			if lesson["id"] == lesson_id:
+				return lesson
 	for inst in MusicTheory.INSTRUMENT_ORDER:
 		for unit in get_units_for_instrument(inst):
 			for lesson in unit["lessons"]:
 				if lesson["id"] == lesson_id:
 					return lesson
 	return {}
+
+
+static func get_theory_and_composition_units() -> Array[Dictionary]:
+	return [
+		{
+			"id": "unit_theory_core",
+			"title": "Theory Lab 1: How Music Works",
+			"subtitle": "Master steps, moods, home notes, and harmony — the building blocks of songwriting!",
+			"color": Color("#2EC4B6"),
+			"lessons": [
+				{
+					"id": "theory_steps_accidentals",
+					"title": "Whole Steps, Half Steps & # / b",
+					"subtitle": "Learn how every scale and melody moves step by step.",
+					"xp": 35,
+					"gems": 15,
+					"icon": "W/H",
+					"generator": "theory_steps_accidentals",
+				},
+				{
+					"id": "theory_moods_major_minor",
+					"title": "The Secret of Happy vs. Sad Music",
+					"subtitle": "Discover how lowering just ONE note turns Major into Minor!",
+					"xp": 40,
+					"gems": 16,
+					"icon": "M/m",
+					"generator": "theory_moods_major_minor",
+				},
+				{
+					"id": "theory_tension_home",
+					"title": "Tension & Coming Home (Do–Sol–Do)",
+					"subtitle": "Why some notes feel like a question and Do feels like home!",
+					"xp": 40,
+					"gems": 18,
+					"icon": "DO",
+					"generator": "theory_tension_home",
+				},
+				{
+					"id": "theory_chords_harmony",
+					"title": "Chords & Song Progressions (I–IV–V–vi)",
+					"subtitle": "See how pop, folk, and movie songs build chord stories!",
+					"xp": 45,
+					"gems": 20,
+					"icon": "I-V",
+					"generator": "theory_chords_harmony",
+				},
+			],
+		},
+		{
+			"id": "unit_theory_compose",
+			"title": "Theory Lab 2: Compose Your Own Music!",
+			"subtitle": "Put your theory superpowers to work and write real melodies with mood!",
+			"color": Color("#CE82FF"),
+			"lessons": [
+				{
+					"id": "compose_happy_sad",
+					"title": "Write a Happy & a Sad Melody!",
+					"subtitle": "Use Major & Minor scales to compose two opposite musical moods.",
+					"xp": 55,
+					"gems": 25,
+					"icon": "CMP",
+					"generator": "compose_happy_sad",
+				},
+				{
+					"id": "compose_festive_spooky",
+					"title": "Write a Festive Fanfare & Spooky Tune!",
+					"subtitle": "Use bouncy celebration leaps and mysterious half-steps!",
+					"xp": 60,
+					"gems": 28,
+					"icon": "FAN",
+					"generator": "compose_festive_spooky",
+				},
+			],
+		},
+	]
 
 
 static func _unit_sound_and_pitch(instrument_id: String) -> Dictionary:

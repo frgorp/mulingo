@@ -22,6 +22,7 @@ var _mute_btn: Button
 var _content_margin: MarginContainer
 var _learn_screen: LearnPathScreen
 var _daily_screen: DailyPitchScreen
+var _theory_screen: TheoryScreen
 var _karaoke_screen: KaraokeScreen
 var _studio_screen: PracticeStudioScreen
 var _badges_screen: BadgesScreen
@@ -149,6 +150,11 @@ func _build_shell() -> void:
 	_daily_screen.launch_daily_pitch.connect(_launch_daily_pitch)
 	screens_box.add_child(_daily_screen)
 
+	_theory_screen = TheoryScreen.new()
+	_theory_screen.start_theory_lesson.connect(_launch_lesson)
+	_theory_screen.celebration_requested.connect(func(): _confetti.burst())
+	screens_box.add_child(_theory_screen)
+
 	_karaoke_screen = KaraokeScreen.new()
 	_karaoke_screen.celebration_requested.connect(func(): _confetti.burst())
 	screens_box.add_child(_karaoke_screen)
@@ -170,8 +176,9 @@ func _build_shell() -> void:
 	bottom_bar.add_child(nav_hb)
 
 	var nav_items := [
-		{"id": "learn", "label": "Learn Path", "color": UITheme.GREEN, "shadow": UITheme.GREEN_SHADOW},
+		{"id": "learn", "label": "Learn", "color": UITheme.GREEN, "shadow": UITheme.GREEN_SHADOW},
 		{"id": "daily", "label": "Daily Pitch", "color": UITheme.BLUE, "shadow": UITheme.BLUE_SHADOW},
+		{"id": "theory", "label": "Theory & Compose", "color": UITheme.TEAL, "shadow": UITheme.TEAL_SHADOW},
 		{"id": "karaoke", "label": "Karaoke", "color": Color("#E040FB"), "shadow": Color("#B025CC")},
 		{"id": "studio", "label": "Studio", "color": UITheme.PURPLE, "shadow": UITheme.PURPLE_SHADOW},
 		{"id": "badges", "label": "Badges", "color": UITheme.ORANGE, "shadow": UITheme.ORANGE_SHADOW},
@@ -340,12 +347,14 @@ func _rebuild_instrument_popover() -> void:
 func _select_nav(nav_id: String) -> void:
 	_inst_popover.visible = false
 	_daily_screen.stop_mic_test()
+	_theory_screen.stop_all()
 	_karaoke_screen.stop_karaoke()
 	_studio_screen.stop_all_mics()
 	_active_nav = nav_id
 
 	_learn_screen.visible = (nav_id == "learn")
 	_daily_screen.visible = (nav_id == "daily")
+	_theory_screen.visible = (nav_id == "theory")
 	_karaoke_screen.visible = (nav_id == "karaoke")
 	_studio_screen.visible = (nav_id == "studio")
 	_badges_screen.visible = (nav_id == "badges")
@@ -381,11 +390,13 @@ func _refresh_hud_and_screens() -> void:
 
 	_learn_screen.refresh()
 	_daily_screen.refresh()
+	_theory_screen.refresh_theory_path()
 	_badges_screen.refresh()
 
 
 func _open_profile_screen() -> void:
 	_daily_screen.stop_mic_test()
+	_theory_screen.stop_all()
 	_karaoke_screen.stop_karaoke()
 	_studio_screen.stop_all_mics()
 	_profile_overlay.refresh()
@@ -399,6 +410,7 @@ func _toggle_mute() -> void:
 
 func _launch_lesson(lesson: Dictionary) -> void:
 	_daily_screen.stop_mic_test()
+	_theory_screen.stop_all()
 	_karaoke_screen.stop_karaoke()
 	_studio_screen.stop_all_mics()
 	var inst_id := AppState.get_active_instrument()
@@ -417,6 +429,7 @@ func _launch_lesson(lesson: Dictionary) -> void:
 
 func _launch_daily_pitch(mode: String) -> void:
 	_daily_screen.stop_mic_test()
+	_theory_screen.stop_all()
 	_karaoke_screen.stop_karaoke()
 	_studio_screen.stop_all_mics()
 	var inst_id := AppState.get_active_instrument()

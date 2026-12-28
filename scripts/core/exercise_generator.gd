@@ -96,6 +96,18 @@ static func generate_for_lesson(
 			return _gen_major_minor(timbre)
 		"scales_chord_boss":
 			return _gen_boss(instrument_id, timbre, home)
+		"theory_steps_accidentals":
+			return _gen_theory_steps(timbre)
+		"theory_moods_major_minor":
+			return _gen_theory_moods(timbre)
+		"theory_tension_home":
+			return _gen_theory_tension(timbre)
+		"theory_chords_harmony":
+			return _gen_theory_harmony(timbre)
+		"compose_happy_sad":
+			return _gen_compose_happy_sad()
+		"compose_festive_spooky":
+			return _gen_compose_festive_spooky()
 		_:
 			return _gen_high_low(timbre)
 
@@ -879,3 +891,178 @@ static func _make_mic_melody_ex(midis: Array, prompt: String, timbre: String) ->
 		"hold_per_note": 0.55,
 		"timbre": timbre,
 	}
+
+
+# --- Dedicated Music Theory & Composition Generators ---
+
+static func _gen_theory_steps(timbre: String) -> Array[Dictionary]:
+	return [
+		{
+			"type": "multiple_choice",
+			"prompt": "Listen to C -> C# (the very next key with nothing in between). What size step is that?",
+			"hint": "The smallest distance between two adjacent notes is a Half Step (1 semitone)!",
+			"audio_melody": [60, 61],
+			"timbre": timbre,
+			"choices": ["Half Step (1 semitone)", "Whole Step (2 semitones)", "Octave (12 semitones)"],
+			"correct_index": 0,
+		},
+		{
+			"type": "multiple_choice",
+			"prompt": "What does a Sharp symbol (#) do to a musical note?",
+			"hint": "Think of stepping onto something sharp — you jump UP slightly!",
+			"staff_clef": "treble",
+			"staff_midis": [66],
+			"audio_note": 66,
+			"timbre": timbre,
+			"choices": ["Raises it by 1 Half Step", "Lowers it by 1 Half Step", "Makes it twice as fast"],
+			"correct_index": 0,
+		},
+		{
+			"type": "multiple_choice",
+			"prompt": "What does a Flat symbol (b) do to a musical note?",
+			"hint": "A flat tire goes DOWN slightly — lower by 1 half step!",
+			"audio_melody": [64, 63],
+			"timbre": timbre,
+			"choices": ["Raises it by 1 Half Step", "Lowers it by 1 Half Step", "Repeats it twice"],
+			"correct_index": 1,
+		},
+		{
+			"type": "multiple_choice",
+			"prompt": "How many Half Steps equal 1 Whole Step (like C -> D)?",
+			"hint": "C -> C# (1) -> D (2)!",
+			"audio_melody": [60, 62],
+			"timbre": timbre,
+			"choices": ["1 Half Step", "2 Half Steps", "4 Half Steps"],
+			"correct_index": 1,
+		},
+	]
+
+
+static func _gen_theory_moods(timbre: String) -> Array[Dictionary]:
+	return [
+		_make_major_minor_ex(60, "major", timbre),
+		_make_major_minor_ex(60, "minor", timbre),
+		{
+			"type": "multiple_choice",
+			"prompt": "Which single note changes C Major (C–E–G) into C Minor (C–Eb–G) to make it sound sad?",
+			"hint": "Lowering the middle 3rd note by just 1 half-step changes the entire mood!",
+			"audio_chord": [60, 63, 67],
+			"timbre": timbre,
+			"choices": ["Lowering the 3rd (E -> Eb)", "Changing C to D", "Playing louder"],
+			"correct_index": 0,
+		},
+		{
+			"type": "multiple_choice",
+			"prompt": "If you want to compose a FESTIVE celebration song, which scale & feel works best?",
+			"hint": "Celebrations love bright Major scales and lively bouncy leaps!",
+			"audio_melody": [60, 64, 67, 72],
+			"timbre": timbre,
+			"choices": ["Bright Major scale + bouncy leaps", "Slow tiny creeping half-steps", "One single repeated note"],
+			"correct_index": 0,
+		},
+	]
+
+
+static func _gen_theory_tension(timbre: String) -> Array[Dictionary]:
+	return [
+		{
+			"type": "multiple_choice",
+			"prompt": "Listen to this scale stop right on B (Ti)... Which note feels like 'Home' to finish it?",
+			"hint": "Ti pulls strongly up by a half-step to High Do (C)!",
+			"audio_melody": [60, 62, 64, 65, 67, 69, 71],
+			"timbre": timbre,
+			"choices": ["C (Home / Tonic!)", "F# (Far away)", "D#"],
+			"correct_index": 0,
+		},
+		{
+			"type": "multiple_choice",
+			"prompt": "In songwriting, what is the 'Tonic' (Do) of a key?",
+			"hint": "Most melodies feel complete and relaxed when they land back on the Tonic!",
+			"audio_note": 60,
+			"timbre": timbre,
+			"choices": ["The 'Home' note the song resolves to", "The loudest drum", "The fastest tempo"],
+			"correct_index": 0,
+		},
+		{
+			"type": "multiple_choice",
+			"prompt": "Listen to this musical phrase ending on G (Sol) then resolving to C (Do). Which feels more finished?",
+			"hint": "Sol asks a musical question; Do gives the peaceful answer!",
+			"audio_melody": [64, 65, 67, 60],
+			"timbre": timbre,
+			"choices": ["Ending on Do (C) feels finished!", "Ending on Ti feels finished", "Neither note matters"],
+			"correct_index": 0,
+		},
+	]
+
+
+static func _gen_theory_harmony(timbre: String) -> Array[Dictionary]:
+	return [
+		{
+			"type": "multiple_choice",
+			"prompt": "How many notes make a standard triad chord (like C – E – G)?",
+			"hint": "Tri-ad means THREE (like triangle or tricycle)!",
+			"audio_chord": [60, 64, 67],
+			"timbre": timbre,
+			"choices": ["2 notes", "3 notes", "5 notes"],
+			"correct_index": 1,
+		},
+		{
+			"type": "multiple_choice",
+			"prompt": "In the key of C Major, which chord is the 'I' (Home) chord?",
+			"hint": "Chord I is always built right on the home note of the key!",
+			"audio_chord": [60, 64, 67],
+			"timbre": timbre,
+			"choices": ["C Major", "G Major", "A Minor"],
+			"correct_index": 0,
+		},
+		{
+			"type": "multiple_choice",
+			"prompt": "Why do C -> G -> Am -> F sound so awesome together in hundreds of pop songs?",
+			"hint": "They all live inside the C Major scale and balance bright Major + warm Minor!",
+			"audio_chord": [60, 64, 67],
+			"timbre": timbre,
+			"choices": ["They share the C Major scale & blend Major + Minor!", "They are random notes", "They only use black keys"],
+			"correct_index": 0,
+		},
+	]
+
+
+static func _gen_compose_happy_sad() -> Array[Dictionary]:
+	return [
+		{
+			"type": "compose_melody",
+			"challenge_id": "happy",
+			"prompt": "Composition Challenge 1: Create a HAPPY Melody!",
+			"hint": CompositionEvaluator.CHALLENGES["happy"]["theory_tip"],
+		},
+		{
+			"type": "compose_melody",
+			"challenge_id": "sad",
+			"prompt": "Composition Challenge 2: Now create a SAD Melody!",
+			"hint": CompositionEvaluator.CHALLENGES["sad"]["theory_tip"],
+		},
+		_make_major_minor_ex(60, "minor", "piano"),
+	]
+
+
+static func _gen_compose_festive_spooky() -> Array[Dictionary]:
+	return [
+		{
+			"type": "compose_melody",
+			"challenge_id": "festive",
+			"prompt": "Composition Challenge 1: Create a FESTIVE Celebration Melody!",
+			"hint": CompositionEvaluator.CHALLENGES["festive"]["theory_tip"],
+		},
+		{
+			"type": "compose_melody",
+			"challenge_id": "spooky",
+			"prompt": "Composition Challenge 2: Create a SPOOKY Mystery Melody!",
+			"hint": CompositionEvaluator.CHALLENGES["spooky"]["theory_tip"],
+		},
+		{
+			"type": "compose_melody",
+			"challenge_id": "free",
+			"prompt": "Songwriter Finale: Compose ANY original melody you love!",
+			"hint": CompositionEvaluator.CHALLENGES["free"]["theory_tip"],
+		},
+	]
