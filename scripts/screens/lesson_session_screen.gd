@@ -1257,7 +1257,7 @@ func _handle_answer(is_correct: bool, detail_msg: String) -> void:
 
 	if _hearts == 0:
 		_hearts = 2
-		_feedback_detail.text = detail_msg + "  (Melo shared 2 bonus hearts so you can finish strong!)"
+		_feedback_detail.text = detail_msg + "  (GIR shared 2 bonus hearts so you can finish strong!)"
 		_update_top_bar()
 
 

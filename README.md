@@ -2,7 +2,7 @@
 
 > **Note: AI-Generated Project** — This project (code, procedural audio synthesis, custom UI widgets, curriculum, tests, and documentation) was designed and built with AI assistance.
 
-**Gamified music theory, daily pitch training, karaoke vocal coaching, and instrument lessons for kids** — built in **Godot 4** (4.3+) for **Windows, macOS, and Android**.
+**Gamified music theory, daily pitch training, karaoke vocal coaching, and instrument lessons for kids** — built in **Godot 4** (4.3+) for **Linux, Windows, macOS, and Android**.
 
 ## Screenshots
 
@@ -49,7 +49,7 @@
   - Every microphone exercise includes a 1-tap quiet-room tap fallback.
 - **Progressive Duolingo-Style Curriculum & Gamification:**
   - Sound & Pitch Explorer → Instrument Spotlight Lab → **Major & Minor Scales + Chords** → Reading Sheet Music (Treble & Bass) → Rhythm & Beat Lab (interactive tap-the-beat drum pad) → Intervals & Super Ears.
-  - Offline-first multi-profile local save (`user://mulingo_save.json`) with daily streaks, XP & levels, gems, 1–3 star ratings, combos, friendly hearts, animated owl mascot ("Melo"), confetti bursts, and 15 unlockable badges.
+  - Offline-first multi-profile local save (`user://mulingo_save.json`) with daily streaks, XP & levels, gems, 1–3 star ratings, combos, friendly hearts, goofy green dog-suit robot mascot ("GIR") with chaotic cartoon animations, confetti bursts, and 15 unlockable badges.
 
 ## Running the Project
 
@@ -67,10 +67,16 @@ Mulingo includes a 622-assertion headless Godot test suite covering music theory
 godot --headless --path . res://tests/test_runner.tscn
 ```
 
-## Exporting for Windows, macOS, and Android
+## Exporting for Linux, Windows, macOS, and Android
 
 Pre-configured export presets are included in `export_presets.cfg`:
 
+- **Linux/X11 (Native Binary):** Install Godot 4.3+ Export Templates → **Project → Export → Linux/X11 → Export Project** (`builds/linux/Mulingo.x86_64`), or from the CLI:
+  ```bash
+  mkdir -p builds/linux
+  godot --headless --path . --export-release "Linux/X11" builds/linux/Mulingo.x86_64
+  ./builds/linux/Mulingo.x86_64
+  ```
 - **Windows Desktop:** Install Godot Export Templates → **Project → Export → Windows Desktop → Export Project** (`builds/windows/Mulingo.exe`).
 - **macOS:** Includes `NSMicrophoneUsageDescription` in `export_presets.cfg` → **Project → Export → macOS → Export Project** (`builds/macos/Mulingo.dmg`).
 - **Android:** Includes `RECORD_AUDIO` and `MODIFY_AUDIO_SETTINGS` permissions in `export_presets.cfg`. Install Android SDK + OpenJDK 17 and configure paths under **Editor → Editor Settings → Export → Android**, then **Project → Export → Android → Export Project** (`builds/android/Mulingo.apk`).
@@ -104,7 +110,7 @@ mulingo/
 │   │   ├── vocal_pitch_lane_widget.gd    # Real-time singing pitch ribbon & target lane
 │   │   ├── staff_widget.gd               # Treble/Bass musical staff & rhythm symbols
 │   │   ├── rhythm_pad_widget.gd          # Count-in & tap-the-beat drum pad
-│   │   ├── mascot_widget.gd              # Animated musical owl mascot ("Melo")
+│   │   ├── mascot_widget.gd              # Goofy green dog-suit robot mascot ("GIR") & animations
 │   │   └── celebration_particles.gd      # Procedural confetti bursts
 │   └── screens/
 │       ├── main.gd                       # Responsive shell, HUD bar, 5-tab navigation

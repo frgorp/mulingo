@@ -9,7 +9,7 @@ signal badge_unlocked(badge_id: String)
 
 const SAVE_VERSION := 1
 const AVATARS := [
-	{"id": "owl", "label": "Melo Owl", "color": Color("#58CC02"), "glyph": "OWL"},
+	{"id": "gir", "label": "GIR Bot", "color": Color("#6CE620"), "glyph": "GIR"},
 	{"id": "cat", "label": "Jazz Cat", "color": Color("#FF9600"), "glyph": "CAT"},
 	{"id": "fox", "label": "Tempo Fox", "color": Color("#FF4B4B"), "glyph": "FOX"},
 	{"id": "panda", "label": "Beat Panda", "color": Color("#1CB0F6"), "glyph": "PND"},
@@ -140,7 +140,7 @@ func load_state() -> void:
 				_migrate_profiles()
 
 	if (data.get("profiles", []) as Array).is_empty():
-		var default_id := create_profile("Music Explorer", "owl", MusicTheory.INSTRUMENT_PIANO, "kids")
+		var default_id := create_profile("Music Explorer", "gir", MusicTheory.INSTRUMENT_PIANO, "kids")
 		data["active_profile_id"] = default_id
 		save_state()
 	elif get_active_profile().is_empty():
@@ -201,7 +201,7 @@ func get_active_profile() -> Dictionary:
 
 func create_profile(
 	profile_name: String,
-	avatar_id: String = "owl",
+	avatar_id: String = "gir",
 	instrument_id: String = MusicTheory.INSTRUMENT_PIANO,
 	vocal_range_id: String = "kids"
 ) -> String:

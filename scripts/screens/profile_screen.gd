@@ -7,7 +7,7 @@ signal closed
 
 var _profiles_box: VBoxContainer
 var _name_input: LineEdit
-var _selected_avatar: String = "owl"
+var _selected_avatar: String = "gir"
 var _selected_instrument: String = MusicTheory.INSTRUMENT_PIANO
 var _selected_range: String = "kids"
 var _avatar_btns: Dictionary = {}
@@ -178,7 +178,7 @@ func refresh() -> void:
 	for p in profiles:
 		var pid := str(p.get("id", ""))
 		var is_active := pid == active_id
-		var av := AppState.get_avatar_info(str(p.get("avatar", "owl")))
+		var av := AppState.get_avatar_info(str(p.get("avatar", "gir")))
 		var inst_info: Dictionary = MusicTheory.INSTRUMENTS.get(str(p.get("instrument", "piano")), MusicTheory.INSTRUMENTS["piano"])
 
 		var row_panel := PanelContainer.new()

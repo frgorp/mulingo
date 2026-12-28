@@ -30,7 +30,6 @@ func _ready() -> void:
 	hero.add_child(hb)
 
 	_mascot = MascotWidget.new()
-	_mascot.accent_color = UITheme.BLUE
 	_mascot.set_mood("singing")
 	hb.add_child(_mascot)
 

@@ -221,7 +221,7 @@ func _select_nav(nav_id: String) -> void:
 
 func _refresh_hud_and_screens() -> void:
 	var p := AppState.get_active_profile()
-	var av := AppState.get_avatar_info(str(p.get("avatar", "owl")))
+	var av := AppState.get_avatar_info(str(p.get("avatar", "gir")))
 	var inst_id := AppState.get_active_instrument()
 	var inst_info: Dictionary = MusicTheory.INSTRUMENTS.get(inst_id, MusicTheory.INSTRUMENTS[MusicTheory.INSTRUMENT_PIANO])
 
