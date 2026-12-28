@@ -487,10 +487,10 @@ static func adapt_midi_for_instrument(midi: int, instrument_id: String) -> int:
 			while m < 60:
 				m += 12
 		_:
-			# Piano half-screen keyboard spans C4 (60) .. D5 (74)
-			while m > 74:
+			# Piano half-screen keyboard spans G3 (55) .. E5 (76) (~2 octaves)
+			while m > 76:
 				m -= 12
-			while m < 60:
+			while m < 55:
 				m += 12
 	return m
 

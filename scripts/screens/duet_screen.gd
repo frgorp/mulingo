@@ -414,8 +414,7 @@ func _rebuild_player_instrument(p: Dictionary) -> void:
 	match inst_id:
 		MusicTheory.INSTRUMENT_PIANO:
 			var piano := PianoWidget.new()
-			piano.start_midi = 60
-			piano.end_midi = 74
+			piano.set_range(55, 76) # Wide G3 -> E5 range (~2 octaves!) in split-screen
 			piano.custom_minimum_size = Vector2(280, 170)
 			piano.color_keys = AppState.get_color_keys_enabled()
 			piano.show_labels = (str(p["diff"]) != "hard")

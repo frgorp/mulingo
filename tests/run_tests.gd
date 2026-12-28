@@ -81,11 +81,20 @@ func _test_music_theory() -> void:
 	var tip_flat := MusicTheory.get_intonation_tip(MusicTheory.INSTRUMENT_CELLO, -30.0, 20.0)
 	_assert(str(tip_flat["status"]) == "flat" and str(tip_flat["tip"]).contains("bridge"), "Cello flat tip mentions bridge")
 
-	# Major & Natural Minor scales (ascending & descending)
+	# Major & Natural Minor scales (1-octave AND 2-octave!)
 	var c_maj_up_down := MusicTheory.get_scale_midis(60, "major", true)
 	_assert(c_maj_up_down.size() == 15 and c_maj_up_down[7] == 72 and c_maj_up_down[14] == 60, "C Major up & down has 15 notes")
+	var c_maj_2oct := MusicTheory.get_scale_midis(48, "major", false, 2)
+	_assert(c_maj_2oct.size() == 15 and c_maj_2oct[0] == 48 and c_maj_2oct[7] == 60 and c_maj_2oct[14] == 72, "2-Octave C Major spans C3 -> C4 -> C5 (15 notes)")
+	var c_maj_2oct_ud := MusicTheory.get_scale_midis(48, "major", true, 2)
+	_assert(c_maj_2oct_ud.size() == 29 and c_maj_2oct_ud[14] == 72 and c_maj_2oct_ud[28] == 48, "2-Octave up & down has 29 notes")
 	var a_min := MusicTheory.get_scale_midis(57, "minor", false)
 	_assert(a_min.size() == 8 and a_min[2] == 60 and a_min[5] == 65, "A Natural Minor has C and F")
+	_assert(MusicTheory.interval_name(16) == "Major 10th" and MusicTheory.interval_name(24) == "Double Octave", "Compound & double-octave intervals supported")
+	var v_3rd := MusicTheory.bowed_finger_position(MusicTheory.INSTRUMENT_VIOLIN, 84) # C6 on E string (3rd pos)
+	_assert(str(v_3rd["string_name"]) == "E" and str(v_3rd["label"]).contains("3rd pos"), "Violin 3rd position fingerings work up to C6")
+	var c_4th := MusicTheory.bowed_finger_position(MusicTheory.INSTRUMENT_CELLO, 64) # E4 on A string (4th pos)
+	_assert(str(c_4th["string_name"]) == "A" and str(c_4th["label"]).contains("4th pos"), "Cello 4th position fingerings work up to E4")
 
 	# Built-in Karaoke song charts
 	var k_chart := MusicTheory.build_karaoke_chart(MusicTheory.KARAOKE_SONGS[0], "kids")
@@ -324,6 +333,9 @@ func _test_app_state_and_streaks() -> void:
 	var r6: Dictionary = st.record_session_complete("duet_koriko_waltz", false, 0.92, 50, 20, MusicTheory.INSTRUMENT_PIANO)
 	_assert((r6["new_badges"] as Array).has("duet_partner"), "Duet session unlocks duet_partner badge")
 
+	var r7: Dictionary = st.record_session_complete("multi_oct_2oct_scales", false, 0.96, 55, 24, MusicTheory.INSTRUMENT_PIANO)
+	_assert((r7["new_badges"] as Array).has("multi_octave_pro"), "Multi-octave lesson unlocks multi_octave_pro badge")
+
 	_assert(not st.get_hide_visual_cues(), "Sight-Reading hide visual cues defaults to false")
 	st.set_hide_visual_cues(true)
 	_assert(st.get_hide_visual_cues(), "Sight-Reading hide visual cues toggles and persists")
@@ -406,6 +418,15 @@ func _test_widgets_karaoke_and_main_scene() -> void:
 			["ukulele_chord_combos", MusicTheory.INSTRUMENT_UKULELE],
 			["scales_major_play", MusicTheory.INSTRUMENT_PIANO],
 			["scales_minor_play", MusicTheory.INSTRUMENT_VIOLIN],
+			["staff_ledger_lines", MusicTheory.INSTRUMENT_PIANO],
+			["multi_oct_range_explorer", MusicTheory.INSTRUMENT_PIANO],
+			["multi_oct_2oct_scales", MusicTheory.INSTRUMENT_PIANO],
+			["multi_oct_2oct_scales", MusicTheory.INSTRUMENT_VIOLIN],
+			["multi_oct_2oct_scales", MusicTheory.INSTRUMENT_CELLO],
+			["multi_oct_2oct_scales", MusicTheory.INSTRUMENT_GUITAR],
+			["multi_oct_2oct_scales", MusicTheory.INSTRUMENT_UKULELE],
+			["multi_oct_ledger_grand", MusicTheory.INSTRUMENT_PIANO],
+			["multi_oct_wide_intervals", MusicTheory.INSTRUMENT_PIANO],
 			["theory_moods_major_minor", MusicTheory.INSTRUMENT_PIANO],
 			["compose_happy_sad", MusicTheory.INSTRUMENT_PIANO],
 			["compose_festive_spooky", MusicTheory.INSTRUMENT_PIANO],

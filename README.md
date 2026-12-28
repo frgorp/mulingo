@@ -18,6 +18,10 @@
 | :---: | :---: |
 | ![Karaoke Pitch Coach](docs/screenshots/09_karaoke_pitch_coach.png) | ![Guitar Chord Combos](docs/screenshots/10_chord_combos_guitar.png) |
 
+| 2-Octave Scales & Grand Staff (`C3 → C5`) | 2-Octave Piano Studio (`C2 – C7` Octave Shift) |
+| :---: | :---: |
+| ![2-Octave Scale](docs/screenshots/19_multi_octave_2oct_scale.png) | ![2-Octave Piano Studio](docs/screenshots/20_piano_studio_2oct.png) |
+
 | Major & Minor Scale Workout (Staff + Rainbow Keys) | Music Theory & Melody Composer ("Sad / Happy / Festive") |
 | :---: | :---: |
 | ![Major Scale Piano](docs/screenshots/11_major_scale_piano.png) | ![Melody Composer](docs/screenshots/14_theory_composer_sad.png) |
@@ -69,6 +73,12 @@
   - Separate from the lesson plans: **two instruments play simultaneously side-by-side** (e.g., Piano + Ukulele, Violin + Cello, Piano + Guitar) with synchronized 2-lane scrolling notes (`DuetTimelineWidget`) and a live **Harmony!** sync indicator.
   - **Independent Per-Player Instrument & Difficulty (`Easy` / `Medium` / `Hard`):** A beginner can play Easy chord accompaniment while a more advanced partner plays Hard ornamented melody on any of the 6 instruments!
   - Includes 4 arranged duet pieces (*Koriko Seaside Waltz*, *Twinkle Twinkle Harmony*, *Ode to Joy Duet*, *Sunny Canon in C*) plus **Free Jam Duet**, adjustable BPM, optional metronome & guide audio, tablet split-screen touch, dual PC keyboard mappings (`Z–,` for P1 and `Q–I` for P2), live mic support, and an unlockable **Duet Harmony** badge.
+- **Multi-Octave Progression & Extended Range Mastery (`Unit: Multi-Octave Mastery`):**
+  - Progresses learners well beyond a single octave across every instrument:
+    - **Piano:** Full **2-octave interactive keyboard (`C3–C5` / `C4–C6`)** with crimson octave landmarks (`C2–C6`), exact-octave exercises, **2-octave scales & arpeggios**, **Grand Staff (Treble + Bass)** sight-reading, and a 5-octave (`C2–C7`) shifter in the Piano Studio.
+    - **Violin & Cello:** Full 4-string crossings spanning **2+ octaves** (`G3–B5` / `C6` on Violin, `C2–D4` / `F4` on Cello), **2-octave scales** (`G Major` / `A Minor` on Violin; `C Major` / `G Major` on Cello), and **3rd/4th position fingerboard expansion** (`BowedStringWidget`).
+    - **Guitar & Ukulele:** Dynamic fretboard neck windows (**Frets 1–7** and **Frets 5–11/12**) for **2-octave scales** across all 6 guitar strings (`E2–E4`, `G2–G4`) and up-the-neck ukulele melodies (`C4–A5`).
+    - **Singing & Theory:** Extended 1.5-octave vocal register bridges, **Ledger Lines & Grand Staff** lessons, **Wide & Compound Intervals** (`6ths`, `7ths`, `Major 9th`, `Major 10th`, `Perfect 12th`, `Double Octave`), a 3-octave shifter (`C3–C6`) in the Melody Composer, and an unlockable **Multi-Octave Explorer (`2X8`)** badge.
 - **Sight-Reading Mode (Hide Keyboard & Visual Cues):**
   - Learners can graduate from visual guides to reading real notes! Toggle **"Hide Keys & Cues (Read Staff)"** directly inside lessons, per-player in **Duet Mode** (`Hide Keys` → `Staff Only`), or globally per kid profile in **Kid Profiles & Settings**.
   - Hides the on-screen keyboard, fretboard guides, note-name labels, and Suzuki finger tapes, replacing them with crisp black-ink sheet music (`StaffWidget`) + live microphone pitch listening (or blind PC key input) so learners read straight from the staff!
@@ -80,7 +90,7 @@
   - Every microphone exercise includes a 1-tap quiet-room tap fallback.
 - **Progressive Duolingo-Style Curriculum & Gamification:**
   - Sound & Pitch Explorer → Instrument Spotlight Lab → **Major & Minor Scales + Chords** → Reading Sheet Music (Treble & Bass) → Rhythm & Beat Lab (interactive tap-the-beat drum pad) → Intervals & Super Ears.
-  - Offline-first multi-profile local save (`user://mulingo_save.json`) with optional Google / Firebase cloud sync, daily streaks, XP & levels, gems, 1–3 star ratings, combos, friendly hearts, original Ghibli-inspired companions (**Pip** & **Bramble**), watercolor confetti bursts, and 18 unlockable badges.
+  - Offline-first multi-profile local save (`user://mulingo_save.json`) with optional Google / Firebase cloud sync, daily streaks, XP & levels, gems, 1–3 star ratings, combos, friendly hearts, original Ghibli-inspired companions (**Pip** & **Bramble**), watercolor confetti bursts, and 19 unlockable badges.
 
 ## Running the Project
 
@@ -92,7 +102,7 @@
 
 ## Running Automated Headless Tests
 
-Mulingo includes an 847-assertion headless Godot test suite covering music theory math, YIN pitch accuracy across Cello/Guitar/Voice/Violin frequencies, YouTube VTT/LRC/pitch merging, melody composition mood evaluation, offline-first CloudSync conflict-free merges, Duet Mode song/difficulty/instrument generation, Sight-Reading hide-cues mode, curriculum generation across all 6 instruments, multi-profile streak/badge persistence, audio/mic autoloads, and UI/lesson instantiation:
+Mulingo includes a 1,021-assertion headless Godot test suite covering music theory math (including 2-octave scales, compound intervals, and 3rd/4th string positions), YIN pitch accuracy across Cello/Guitar/Voice/Violin frequencies, YouTube VTT/LRC/pitch merging, melody composition mood evaluation, offline-first CloudSync conflict-free merges, Duet Mode song/difficulty/instrument generation, Sight-Reading hide-cues mode, multi-octave curriculum generation across all 6 instruments, multi-profile streak/badge persistence, audio/mic autoloads, and UI/lesson instantiation:
 
 ```bash
 godot --headless --path . res://tests/test_runner.tscn

@@ -81,20 +81,49 @@ func _build_piano_pane() -> void:
 	cv.add_theme_constant_override("separation", 8)
 	card.add_child(cv)
 
-	_piano_info_lbl = UITheme.make_label("Tap keys (or press A-S-D-F-G-H-J-K) — or tap a chord below to light up its keys!", 14, UITheme.TEXT_MUTED)
+	_piano_info_lbl = UITheme.make_label("2-Octave Piano Studio (C3–C5) — shift octaves to explore C2–C7, or tap a chord below!", 14, UITheme.TEXT_MUTED)
 	cv.add_child(_piano_info_lbl)
 
+	var oct_row := HBoxContainer.new()
+	oct_row.add_theme_constant_override("separation", 8)
+	cv.add_child(oct_row)
+
+	var oct_lbl := UITheme.make_pill("Range: C3 – C5 (2 Octaves)", Color("#EDE4D2"), UITheme.TEXT_DARK, 13)
+	var oct_lbl_txt := oct_lbl.get_child(0) as Label
+
+	var oct_down := Button.new()
+	oct_down.text = "◀ Lower Octave"
+	UITheme.style_outline_button(oct_down, UITheme.BORDER_SOFT, UITheme.TEXT_DARK, 13)
+	oct_down.pressed.connect(func():
+		var ns := maxi(36, _piano_widget.start_midi - 12)
+		_piano_widget.set_range(ns, ns + 24)
+		oct_lbl_txt.text = "Range: %s – %s (2 Octaves)" % [MusicTheory.midi_to_full_name(ns), MusicTheory.midi_to_full_name(ns + 24)]
+	)
+	oct_row.add_child(oct_down)
+	oct_row.add_child(oct_lbl)
+
+	var oct_up := Button.new()
+	oct_up.text = "Higher Octave ▶"
+	UITheme.style_outline_button(oct_up, UITheme.BORDER_SOFT, UITheme.TEXT_DARK, 13)
+	oct_up.pressed.connect(func():
+		var ns := mini(72, _piano_widget.start_midi + 12)
+		_piano_widget.set_range(ns, ns + 24)
+		oct_lbl_txt.text = "Range: %s – %s (2 Octaves)" % [MusicTheory.midi_to_full_name(ns), MusicTheory.midi_to_full_name(ns + 24)]
+	)
+	oct_row.add_child(oct_up)
+
 	_piano_staff = StaffWidget.new()
-	_piano_staff.custom_minimum_size = Vector2(260, 112)
-	_piano_staff.show_notes([60], "treble")
+	_piano_staff.custom_minimum_size = Vector2(260, 152)
+	_piano_staff.show_notes([60], "grand")
 	cv.add_child(_piano_staff)
 
 	_piano_widget = PianoWidget.new()
-	_piano_widget.custom_minimum_size = Vector2(320, 175)
+	_piano_widget.custom_minimum_size = Vector2(320, 178)
+	_piano_widget.set_range(48, 72) # Full 2-octave C3 -> C5 by default!
 	_piano_widget.keyboard_input_enabled = true
 	_piano_widget.note_pressed.connect(func(midi: int):
 		_piano_widget.selected_midis.clear()
-		_piano_staff.show_notes([midi], "treble")
+		_piano_staff.show_notes([midi], "grand")
 		_piano_info_lbl.text = "Note: %s (%s) — %.1f Hz" % [
 			MusicTheory.midi_to_full_name(midi),
 			MusicTheory.midi_to_solfege(midi),
@@ -174,15 +203,31 @@ func _build_guitar_pane() -> void:
 	act_row.add_child(strum_btn)
 
 	var clear_btn := Button.new()
-	clear_btn.text = "Open Strings"
-	UITheme.style_outline_button(clear_btn, UITheme.BORDER_SOFT, UITheme.TEXT_DARK, 15)
+	clear_btn.text = "Open"
+	UITheme.style_outline_button(clear_btn, UITheme.BORDER_SOFT, UITheme.TEXT_DARK, 14)
 	clear_btn.pressed.connect(func():
 		_guitar_widget.chord_title = "Open Strings (E A D G B e)"
 		_guitar_widget.locked_muted.clear()
+		_guitar_widget.set_fret_window(1, 4)
 		_guitar_widget.clear_frets()
 		_guitar_widget.strum_current()
 	)
 	act_row.add_child(clear_btn)
+
+	var neck_btn := Button.new()
+	neck_btn.text = "Frets 5–11"
+	UITheme.style_outline_button(neck_btn, UITheme.PURPLE, UITheme.PURPLE_SHADOW, 14)
+	neck_btn.pressed.connect(func():
+		if _guitar_widget.start_fret == 1:
+			_guitar_widget.set_fret_window(5, 7)
+			_guitar_widget.chord_title = "Upper Neck (Frets 5–11)"
+			neck_btn.text = "Frets 1–4"
+		else:
+			_guitar_widget.set_fret_window(1, 4)
+			_guitar_widget.chord_title = "Open Position (Frets 1–4)"
+			neck_btn.text = "Frets 5–11"
+	)
+	act_row.add_child(neck_btn)
 
 	var g_right := VBoxContainer.new()
 	g_right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -259,14 +304,30 @@ func _build_ukulele_pane() -> void:
 	act_row.add_child(strum_btn)
 
 	var clear_btn := Button.new()
-	clear_btn.text = "Open Strings"
-	UITheme.style_outline_button(clear_btn, UITheme.BORDER_SOFT, UITheme.TEXT_DARK, 15)
+	clear_btn.text = "Open"
+	UITheme.style_outline_button(clear_btn, UITheme.BORDER_SOFT, UITheme.TEXT_DARK, 14)
 	clear_btn.pressed.connect(func():
 		_ukulele_widget.chord_title = "Open Strings (G C E A)"
+		_ukulele_widget.set_fret_window(1, 4)
 		_ukulele_widget.clear_frets()
 		_ukulele_widget.strum_current()
 	)
 	act_row.add_child(clear_btn)
+
+	var uneck_btn := Button.new()
+	uneck_btn.text = "Frets 5–11"
+	UITheme.style_outline_button(uneck_btn, UITheme.PURPLE, UITheme.PURPLE_SHADOW, 14)
+	uneck_btn.pressed.connect(func():
+		if _ukulele_widget.start_fret == 1:
+			_ukulele_widget.set_fret_window(5, 7)
+			_ukulele_widget.chord_title = "Upper Neck (Frets 5–11)"
+			uneck_btn.text = "Frets 1–4"
+		else:
+			_ukulele_widget.set_fret_window(1, 4)
+			_ukulele_widget.chord_title = "Open Position (Frets 1–4)"
+			uneck_btn.text = "Frets 5–11"
+	)
+	act_row.add_child(uneck_btn)
 
 	var u_right := VBoxContainer.new()
 	u_right.size_flags_horizontal = Control.SIZE_EXPAND_FILL

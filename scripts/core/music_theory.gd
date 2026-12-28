@@ -103,9 +103,17 @@ const INTERVALS := {
 	3: {"name": "Minor 3rd", "short": "m3", "kid_hint": "Cozy / mysterious skip"},
 	4: {"name": "Major 3rd", "short": "M3", "kid_hint": "Bright happy skip (Oh When the Saints)"},
 	5: {"name": "Perfect 4th", "short": "P4", "kid_hint": "Here Comes the Bride jump"},
+	6: {"name": "Tritone", "short": "TT", "kid_hint": "Dramatic cartoon leap (The Simpsons!)"},
 	7: {"name": "Perfect 5th", "short": "P5", "kid_hint": "Twinkle Twinkle / Star Wars leap!"},
+	8: {"name": "Minor 6th", "short": "m6", "kid_hint": "Bittersweet soaring leap"},
 	9: {"name": "Major 6th", "short": "M6", "kid_hint": "My Bonnie wide leap"},
+	10: {"name": "Minor 7th", "short": "m7", "kid_hint": "Bold Star Trek / jazzy leap"},
+	11: {"name": "Major 7th", "short": "M7", "kid_hint": "Dreamy wide leap just below the octave!"},
 	12: {"name": "Octave", "short": "P8", "kid_hint": "Same note name, one floor up!"},
+	14: {"name": "Major 9th", "short": "M9", "kid_hint": "One octave + one whole step!"},
+	16: {"name": "Major 10th", "short": "M10", "kid_hint": "One octave + a bright Major 3rd!"},
+	19: {"name": "Perfect 12th", "short": "P12", "kid_hint": "One octave + a Perfect 5th!"},
+	24: {"name": "Double Octave", "short": "P15", "kid_hint": "Same note name, TWO full octaves apart!"},
 }
 
 const SCALES := {
@@ -534,7 +542,7 @@ static func ukulele_chord_midis(chord_symbol: String) -> Array[int]:
 	return result
 
 
-# Maps a MIDI note onto first-position Violin or Cello string + finger instruction
+# Maps a MIDI note onto Violin or Cello string + finger instruction (1st through 3rd/4th position!)
 static func bowed_finger_position(instrument_id: String, midi: int) -> Dictionary:
 	var tuning: Dictionary = BOWED_TUNINGS.get(instrument_id, BOWED_TUNINGS[INSTRUMENT_VIOLIN])
 	var opens: Array = tuning["open_midis"]
@@ -544,7 +552,7 @@ static func bowed_finger_position(instrument_id: String, midi: int) -> Dictionar
 	for s in range(opens.size()):
 		if midi >= int(opens[s]):
 			chosen_s = s
-	var offset: int = clampi(midi - int(opens[chosen_s]), 0, 7)
+	var offset: int = clampi(midi - int(opens[chosen_s]), 0, 12)
 
 	var finger := 0
 	var label := "Open %s string" % names[chosen_s]
@@ -556,7 +564,12 @@ static func bowed_finger_position(instrument_id: String, midi: int) -> Dictionar
 			3: finger = 2; label = "2nd finger (%s)" % names[chosen_s]
 			4: finger = 3; label = "3rd finger (%s)" % names[chosen_s]
 			5: finger = 4; label = "4th finger (%s)" % names[chosen_s]
-			_: finger = 4; label = "Extended 4th (%s)" % names[chosen_s]
+			6: finger = 1; label = "3rd pos 1st finger (%s)" % names[chosen_s]
+			7: finger = 1; label = "4th pos 1st finger (%s)" % names[chosen_s]
+			8: finger = 2; label = "4th pos 2nd finger (%s)" % names[chosen_s]
+			9: finger = 3; label = "4th pos 3rd finger (%s)" % names[chosen_s]
+			10: finger = 4; label = "4th pos 4th finger (%s)" % names[chosen_s]
+			_: finger = 3; label = "High pos (%s)" % names[chosen_s]
 	else:
 		match offset:
 			0: finger = 0; label = "Open %s" % names[chosen_s]
@@ -566,7 +579,12 @@ static func bowed_finger_position(instrument_id: String, midi: int) -> Dictionar
 			4: finger = 2; label = "High 2nd finger (%s)" % names[chosen_s]
 			5: finger = 3; label = "3rd finger (%s)" % names[chosen_s]
 			6: finger = 3; label = "High 3rd finger (%s)" % names[chosen_s]
-			_: finger = 4; label = "4th finger (%s)" % names[chosen_s]
+			7: finger = 4; label = "4th finger (%s)" % names[chosen_s]
+			8: finger = 2; label = "3rd pos 2nd finger (%s)" % names[chosen_s]
+			9: finger = 3; label = "3rd pos 3rd finger (%s)" % names[chosen_s]
+			10: finger = 3; label = "3rd pos high 3rd (%s)" % names[chosen_s]
+			11: finger = 4; label = "3rd pos 4th finger (%s)" % names[chosen_s]
+			_: finger = 4; label = "High pos 4th (%s)" % names[chosen_s]
 
 	return {
 		"string_idx": chosen_s,
@@ -577,15 +595,23 @@ static func bowed_finger_position(instrument_id: String, midi: int) -> Dictionar
 	}
 
 
-static func get_scale_midis(root_midi: int, scale_id: String = "major", include_descending: bool = false) -> Array[int]:
+static func get_scale_midis(
+	root_midi: int,
+	scale_id: String = "major",
+	include_descending: bool = false,
+	octaves: int = 1
+) -> Array[int]:
 	var result: Array[int] = []
 	var sc: Dictionary = SCALES.get(scale_id, SCALES["major"])
 	var semis: Array = sc["semitones"]
-	for semi in semis:
-		result.append(root_midi + int(semi))
+	var oct_count := clampi(octaves, 1, 3)
+	for oct in range(oct_count):
+		var start_idx := 0 if oct == 0 else 1
+		for i in range(start_idx, semis.size()):
+			result.append(root_midi + oct * 12 + int(semis[i]))
 	if include_descending:
-		for i in range(semis.size() - 2, -1, -1):
-			result.append(root_midi + int(semis[i]))
+		for i in range(result.size() - 2, -1, -1):
+			result.append(result[i])
 	return result
 
 

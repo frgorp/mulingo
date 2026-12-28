@@ -4,7 +4,7 @@ extends Control
 # Clean custom-drawn musical staff renderer (Treble & Bass clef, notes, intervals, ledger lines,
 # sharp accidentals, and rhythm symbol cards).
 
-@export var clef: String = "treble" # "treble" or "bass"
+@export var clef: String = "treble" # "treble", "bass", or "grand" (2-octave+ Treble + Bass!)
 @export var color_notes: bool = true
 
 var note_midis: Array[int] = []
@@ -39,8 +39,12 @@ func _draw() -> void:
 		_draw_rhythm_symbol(font)
 		return
 
+	if clef == "grand":
+		_draw_grand_staff(font)
+		return
+
 	var pad_x := 22.0
-	var line_gap := clampf(size.y * 0.115, 12.0, 18.0)
+	var line_gap := clampf(size.y * 0.115, 11.0, 17.0)
 	var staff_h := line_gap * 4.0
 	var top_y := (size.y - staff_h) * 0.5
 	var bottom_y := top_y + staff_h
@@ -52,57 +56,99 @@ func _draw() -> void:
 
 	# Draw left barline and clef badge
 	draw_line(Vector2(pad_x, top_y), Vector2(pad_x, bottom_y), Color("#364156"), 3.0)
-	_draw_clef(pad_x + 26.0, top_y, line_gap, font)
+	_draw_clef(pad_x + 26.0, top_y, line_gap, font, clef)
 
 	# Draw notes evenly spaced across middle of staff
 	if note_midis.is_empty():
 		return
 
-	var start_x := pad_x + 96.0
-	var avail_w := maxf(80.0, size.x - start_x - pad_x - 24.0)
+	var start_x := pad_x + 86.0
+	var avail_w := maxf(80.0, size.x - start_x - pad_x - 16.0)
 	for i in range(note_midis.size()):
 		var midi := note_midis[i]
-		var info := MusicTheory.midi_to_staff_step(midi, clef)
-		var step: int = int(info["step"]) # 0 = bottom line, 8 = top line
-		var acc: String = str(info["accidental"])
 		var nx := start_x + avail_w * (float(i) + 0.5) / float(note_midis.size())
-		var ny := bottom_y - float(step) * (line_gap * 0.5)
+		_draw_note_on_staff(midi, clef, nx, bottom_y, line_gap, font)
 
-		# Ledger lines below staff (step <= -2)
-		if step <= -2:
-			var s := -2
-			while s >= step:
-				var ly := bottom_y - float(s) * (line_gap * 0.5)
-				draw_line(Vector2(nx - 16.0, ly), Vector2(nx + 16.0, ly), Color("#364156"), 2.0)
-				s -= 2
 
-		# Ledger lines above staff (step >= 10)
-		if step >= 10:
-			var s2 := 10
-			while s2 <= step:
-				var ly := bottom_y - float(s2) * (line_gap * 0.5)
-				draw_line(Vector2(nx - 16.0, ly), Vector2(nx + 16.0, ly), Color("#364156"), 2.0)
-				s2 += 2
+func _draw_grand_staff(font: Font) -> void:
+	var pad_x := 26.0
+	var line_gap := clampf(size.y * 0.068, 8.5, 13.5)
+	var staff_h := line_gap * 4.0
+	var gap_between := line_gap * 3.0
+	var total_h := staff_h * 2.0 + gap_between
+	var top_treble := (size.y - total_h) * 0.5
+	var bot_treble := top_treble + staff_h
+	var top_bass := bot_treble + gap_between
+	var bot_bass := top_bass + staff_h
 
-		var col := MusicTheory.midi_to_color(midi) if color_notes else UITheme.TEXT_DARK
-		# Notehead (oval via scaled circle / polygon)
-		_draw_notehead(Vector2(nx, ny), line_gap * 0.55, line_gap * 0.42, col, true)
+	# Connecting Grand Staff brace & barline
+	draw_line(Vector2(pad_x, top_treble), Vector2(pad_x, bot_bass), Color("#364156"), 3.2)
+	draw_line(Vector2(pad_x - 6.0, top_treble + 2.0), Vector2(pad_x - 6.0, bot_bass - 2.0), UITheme.PURPLE, 2.5)
+	draw_line(Vector2(pad_x - 6.0, top_treble + 2.0), Vector2(pad_x, top_treble + 2.0), UITheme.PURPLE, 2.5)
+	draw_line(Vector2(pad_x - 6.0, bot_bass - 2.0), Vector2(pad_x, bot_bass - 2.0), UITheme.PURPLE, 2.5)
 
-		# Stem (up if below middle line step < 4, down otherwise)
-		var stem_len := line_gap * 3.1
-		if step < 4:
-			draw_line(Vector2(nx + line_gap * 0.48, ny), Vector2(nx + line_gap * 0.48, ny - stem_len), col, 2.5)
+	for i in range(5):
+		var ty := top_treble + float(i) * line_gap
+		var by := top_bass + float(i) * line_gap
+		draw_line(Vector2(pad_x, ty), Vector2(size.x - pad_x, ty), Color("#364156"), 1.8)
+		draw_line(Vector2(pad_x, by), Vector2(size.x - pad_x, by), Color("#364156"), 1.8)
+
+	_draw_clef(pad_x + 22.0, top_treble, line_gap, font, "treble")
+	_draw_clef(pad_x + 22.0, top_bass, line_gap, font, "bass")
+
+	if note_midis.is_empty():
+		return
+
+	var start_x := pad_x + 76.0
+	var avail_w := maxf(80.0, size.x - start_x - pad_x - 16.0)
+	for i in range(note_midis.size()):
+		var midi := note_midis[i]
+		var nx := start_x + avail_w * (float(i) + 0.5) / float(note_midis.size())
+		if midi >= 60:
+			_draw_note_on_staff(midi, "treble", nx, bot_treble, line_gap, font)
 		else:
-			draw_line(Vector2(nx - line_gap * 0.48, ny), Vector2(nx - line_gap * 0.48, ny + stem_len), col, 2.5)
-
-		if acc == "#" and font != null:
-			draw_string(font, Vector2(nx - 24.0, ny + 6.0), "#", HORIZONTAL_ALIGNMENT_LEFT, -1, 18, col)
+			_draw_note_on_staff(midi, "bass", nx, bot_bass, line_gap, font)
 
 
-func _draw_clef(cx: float, top_y: float, gap: float, font: Font) -> void:
-	var badge_col := UITheme.BLUE if clef == "treble" else UITheme.PURPLE
+func _draw_note_on_staff(midi: int, target_clef: String, nx: float, bottom_y: float, line_gap: float, font: Font) -> void:
+	var info := MusicTheory.midi_to_staff_step(midi, target_clef)
+	var step: int = int(info["step"]) # 0 = bottom line, 8 = top line
+	var acc: String = str(info["accidental"])
+	var ny := bottom_y - float(step) * (line_gap * 0.5)
+
+	# Ledger lines below staff (step <= -2)
+	if step <= -2:
+		var s := -2
+		while s >= step:
+			var ly := bottom_y - float(s) * (line_gap * 0.5)
+			draw_line(Vector2(nx - line_gap * 0.95, ly), Vector2(nx + line_gap * 0.95, ly), Color("#364156"), 1.8)
+			s -= 2
+
+	# Ledger lines above staff (step >= 10)
+	if step >= 10:
+		var s2 := 10
+		while s2 <= step:
+			var ly := bottom_y - float(s2) * (line_gap * 0.5)
+			draw_line(Vector2(nx - line_gap * 0.95, ly), Vector2(nx + line_gap * 0.95, ly), Color("#364156"), 1.8)
+			s2 += 2
+
+	var col := MusicTheory.midi_to_color(midi) if color_notes else UITheme.TEXT_DARK
+	_draw_notehead(Vector2(nx, ny), line_gap * 0.55, line_gap * 0.42, col, true)
+
+	var stem_len := line_gap * 2.9
+	if step < 4:
+		draw_line(Vector2(nx + line_gap * 0.48, ny), Vector2(nx + line_gap * 0.48, ny - stem_len), col, 2.2)
+	else:
+		draw_line(Vector2(nx - line_gap * 0.48, ny), Vector2(nx - line_gap * 0.48, ny + stem_len), col, 2.2)
+
+	if acc == "#" and font != null:
+		draw_string(font, Vector2(nx - line_gap * 1.45, ny + 5.0), "#", HORIZONTAL_ALIGNMENT_LEFT, -1, clampi(int(line_gap * 1.15), 12, 18), col)
+
+
+func _draw_clef(cx: float, top_y: float, gap: float, font: Font, clef_kind: String = "treble") -> void:
+	var badge_col := UITheme.BLUE if clef_kind == "treble" else UITheme.PURPLE
 	var center_y := top_y + gap * 2.0
-	if clef == "treble":
+	if clef_kind == "treble":
 		# Stylized G-clef swirl around G4 line (2nd line from bottom = top_y + gap * 3)
 		var g_y := top_y + gap * 3.0
 		draw_line(Vector2(cx, top_y - gap * 0.6), Vector2(cx, top_y + gap * 4.5), badge_col, 3.0)

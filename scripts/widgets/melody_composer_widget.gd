@@ -18,6 +18,7 @@ var timbre: String = "piano"
 var bpm: float = 112.0
 var backing_on: bool = true
 var show_save_controls: bool = true
+var octave_shift: int = 0 # -12 (C3–C4), 0 (C4–C5), +12 (C5–C6)
 
 var _playing: bool = false
 var _play_accum: float = 0.0
@@ -28,6 +29,7 @@ var _grid_ctrl: Control
 var _play_btn: Button
 var _backing_btn: Button
 var _timbre_btn: Button
+var _oct_btn: Button
 var _title_input: LineEdit
 var _save_row: HBoxContainer
 var _theory_tip_lbl: Label
@@ -78,6 +80,12 @@ func _build_ui() -> void:
 	UITheme.style_outline_button(_timbre_btn, UITheme.BORDER_SOFT, UITheme.TEXT_DARK, 14)
 	_timbre_btn.pressed.connect(_cycle_timbre)
 	ctrl_row.add_child(_timbre_btn)
+
+	_oct_btn = Button.new()
+	_oct_btn.text = "Octave: Mid (C4–C5)"
+	UITheme.style_outline_button(_oct_btn, UITheme.TEAL, UITheme.TEAL_SHADOW, 14)
+	_oct_btn.pressed.connect(_cycle_octave)
+	ctrl_row.add_child(_oct_btn)
 
 	_backing_btn = Button.new()
 	_backing_btn.text = "Chords: ON"
@@ -179,7 +187,27 @@ func _cycle_timbre() -> void:
 	var idx := TIMBRE_CYCLE.find(timbre)
 	timbre = TIMBRE_CYCLE[(idx + 1) % TIMBRE_CYCLE.size()]
 	_timbre_btn.text = "Sound: " + timbre.capitalize()
-	AudioEngine.play_note(64, 0.4, timbre)
+	AudioEngine.play_note(64 + octave_shift, 0.4, timbre)
+
+
+func _cycle_octave() -> void:
+	var prev_shift := octave_shift
+	if octave_shift == 0:
+		octave_shift = 12
+		_oct_btn.text = "Octave: High (C5–C6)"
+	elif octave_shift == 12:
+		octave_shift = -12
+		_oct_btn.text = "Octave: Low (C3–C4)"
+	else:
+		octave_shift = 0
+		_oct_btn.text = "Octave: Mid (C4–C5)"
+	var delta_shift := octave_shift - prev_shift
+	for i in range(steps.size()):
+		if steps[i] >= 0:
+			steps[i] += delta_shift
+	AudioEngine.play_note(60 + octave_shift, 0.35, timbre)
+	_refresh_staff()
+	_grid_ctrl.queue_redraw()
 
 
 func stop_playback() -> void:
@@ -227,7 +255,10 @@ func _process(delta: float) -> void:
 
 
 func _on_check() -> void:
-	var res := CompositionEvaluator.evaluate(steps, challenge_id)
+	var norm_steps: Array[int] = []
+	for m in steps:
+		norm_steps.append(m - octave_shift if m >= 0 else -1)
+	var res := CompositionEvaluator.evaluate(norm_steps, challenge_id)
 	if bool(res["passed"]):
 		_toggle_play()
 	composition_evaluated.emit(res)
@@ -247,7 +278,8 @@ func _refresh_staff() -> void:
 	for m in steps:
 		if m >= 0:
 			notes.append(m)
-	_staff.show_notes(notes, "treble")
+	var clef_choice := "bass" if octave_shift < 0 else "treble"
+	_staff.show_notes(notes, clef_choice)
 
 
 func _get_grid_rect() -> Rect2:
@@ -265,7 +297,7 @@ func _on_grid_input(event: InputEvent) -> void:
 		return
 	var col := clampi(int(floor((event.position.x - gr.position.x) / (gr.size.x / float(NUM_STEPS)))), 0, NUM_STEPS - 1)
 	var row := clampi(int(floor((event.position.y - gr.position.y) / (gr.size.y / float(PITCH_ROWS.size())))), 0, PITCH_ROWS.size() - 1)
-	var midi := int(PITCH_ROWS[row])
+	var midi := int(PITCH_ROWS[row]) + octave_shift
 
 	if steps[col] == midi:
 		steps[col] = -1
@@ -300,10 +332,11 @@ func _draw_grid() -> void:
 
 	# Pitch rows
 	for r in range(PITCH_ROWS.size()):
-		var midi := int(PITCH_ROWS[r])
+		var base_midi := int(PITCH_ROWS[r])
+		var midi := base_midi + octave_shift
 		var ry := gr.position.y + float(r) * cell_h
-		var in_sc := scale.has(midi)
-		var is_mood_star := color_notes.has(midi)
+		var in_sc := scale.has(base_midi)
+		var is_mood_star := color_notes.has(base_midi)
 
 		# Highlight in-scale rows cleanly so kids see the scale pattern!
 		var row_bg := Color("#2B3554") if in_sc else Color("#181E30")
@@ -318,10 +351,8 @@ func _draw_grid() -> void:
 				if n_lbl == "D#": n_lbl = "Eb"
 				elif n_lbl == "G#": n_lbl = "Ab"
 				elif n_lbl == "A#": n_lbl = "Bb"
-			if midi == 72:
-				n_lbl = "C5"
-			elif midi == 60:
-				n_lbl = "C4"
+			if posmod(midi, 12) == 0:
+				n_lbl = MusicTheory.midi_to_full_name(midi)
 			var lcol := MusicTheory.midi_to_color(midi).lightened(0.25) if in_sc else Color("#56627D")
 			_grid_ctrl.draw_string(font, Vector2(8.0, ry + cell_h * 0.78), n_lbl + (" ★" if (is_mood_star and in_sc) else ""), HORIZONTAL_ALIGNMENT_LEFT, 56.0, 11, lcol)
 
@@ -337,7 +368,7 @@ func _draw_grid() -> void:
 		var m := steps[c]
 		if m < 0:
 			continue
-		var r_idx := PITCH_ROWS.find(m)
+		var r_idx := PITCH_ROWS.find(m - octave_shift)
 		if r_idx < 0:
 			continue
 		var rx := gr.position.x + float(c) * cell_w + 3.0

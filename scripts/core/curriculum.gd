@@ -31,6 +31,7 @@ static func get_units_for_instrument(instrument_id: String) -> Array[Dictionary]
 	units.append(_unit_staff_reading(instrument_id))
 	units.append(_unit_rhythm_lab())
 	units.append(_unit_intervals(instrument_id))
+	units.append(_unit_multi_octave_mastery(instrument_id))
 
 	if instrument_id != MusicTheory.INSTRUMENT_VOICE:
 		units.append(_unit_singing_spotlight())
@@ -534,6 +535,15 @@ static func _unit_staff_reading(instrument_id: String) -> Dictionary:
 				"icon": "BAS",
 				"generator": "staff_bass_basics",
 			},
+			{
+				"id": "staff_ledger_lines",
+				"title": "Ledger Lines & Grand Staff",
+				"subtitle": "Read notes above & below the staff across 2+ octaves!",
+				"xp": 45,
+				"gems": 20,
+				"icon": "LDG",
+				"generator": "staff_ledger_lines",
+			},
 		],
 	}
 
@@ -600,6 +610,79 @@ static func _unit_intervals(_instrument_id: String) -> Dictionary:
 				"gems": 18,
 				"icon": "P5",
 				"generator": "intervals_fifths_octaves",
+			},
+		],
+	}
+
+
+static func _unit_multi_octave_mastery(instrument_id: String) -> Dictionary:
+	var range_title := "Across the Octaves (C3 – C6)"
+	var range_sub := "Navigate Low Bass, Middle & High octaves cleanly!"
+	var scale_sub := "Play full 2-octave Major & Minor scales + arpeggios!"
+
+	match instrument_id:
+		MusicTheory.INSTRUMENT_VIOLIN:
+			range_title = "All 4 Strings & 3rd Position (G3 – B5)"
+			range_sub = "Cross smoothly from low G string up to high E string & 3rd position!"
+			scale_sub = "Play 2-octave G Major & A Minor scales across all 4 strings!"
+		MusicTheory.INSTRUMENT_CELLO:
+			range_title = "All 4 Strings & 4th Position (C2 – D4)"
+			range_sub = "Cross smoothly from deep C string up to high A string & 4th position!"
+			scale_sub = "Play 2-octave C Major & G Major scales across all 4 strings!"
+		MusicTheory.INSTRUMENT_GUITAR:
+			range_title = "Up the Neck Explorer (Frets 1 – 9)"
+			range_sub = "Break out of open position and explore higher frets across 2+ octaves!"
+			scale_sub = "Play 2-octave E Minor & G Major scales spanning all 6 strings!"
+		MusicTheory.INSTRUMENT_UKULELE:
+			range_title = "Up the Neck Island Explorer (Frets 1 – 10)"
+			range_sub = "Climb past fret 4 to unlock bright high-octave notes & melodies!"
+			scale_sub = "Play extended-range scales & 2-octave-feel arpeggios up the fretboard!"
+		MusicTheory.INSTRUMENT_VOICE:
+			range_title = "Extended Vocal Range & Register Bridges"
+			range_sub = "Connect warm low tones and bright high head-voice notes cleanly!"
+			scale_sub = "Sing wide arpeggios & extended 1.5-octave agility patterns!"
+
+	return {
+		"id": "unit_multi_octave",
+		"title": "Multi-Octave Mastery & Extended Range",
+		"subtitle": "Grow beyond a single octave: 2-octave scales, high positions, Grand Staff & compound intervals!",
+		"color": Color("#6D5B8F"),
+		"lessons": [
+			{
+				"id": "multi_oct_range_explorer",
+				"title": range_title,
+				"subtitle": range_sub,
+				"xp": 45,
+				"gems": 20,
+				"icon": "2X8",
+				"generator": "multi_oct_range_explorer",
+			},
+			{
+				"id": "multi_oct_2oct_scales",
+				"title": "2-Octave Scales & Arpeggios",
+				"subtitle": scale_sub,
+				"xp": 55,
+				"gems": 24,
+				"icon": "2OC",
+				"generator": "multi_oct_2oct_scales",
+			},
+			{
+				"id": "multi_oct_ledger_grand",
+				"title": "Grand Staff & Ledger Sight-Reading",
+				"subtitle": "Read low Bass, high Treble & 2-octave leaps like a real musician!",
+				"xp": 50,
+				"gems": 22,
+				"icon": "GRD",
+				"generator": "multi_oct_ledger_grand",
+			},
+			{
+				"id": "multi_oct_wide_intervals",
+				"title": "Wide & Compound Intervals (6ths – 2 Octaves)",
+				"subtitle": "Train your ear on 6ths, 7ths, 9ths, 10ths & Double Octaves!",
+				"xp": 55,
+				"gems": 25,
+				"icon": "M10",
+				"generator": "multi_oct_wide_intervals",
 			},
 		],
 	}

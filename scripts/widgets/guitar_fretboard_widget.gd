@@ -12,10 +12,11 @@ signal string_fret_tapped(string_idx: int, fret: int, midi: int)
 signal chord_shape_changed(frets: Array)
 
 const NUM_STRINGS := 6
-const NUM_FRETS := 4
 
 @export var mode: String = "free_play" # "free_play", "string_find", "chord_build", "diagram_view"
 @export var show_string_names: bool = true
+@export var start_fret: int = 1
+@export var num_frets: int = 4
 
 var placed_frets: Array[int] = [0, 0, 0, 0, 0, 0] # -1 muted, 0 open, 1..4 fretted
 var guide_frets: Array[int] = []
@@ -34,7 +35,15 @@ func _ready() -> void:
 	mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 
 
+func set_fret_window(new_start_fret: int, new_num_frets: int) -> void:
+	start_fret = clampi(new_start_fret, 1, 12)
+	num_frets = clampi(new_num_frets, 4, 9)
+	queue_redraw()
+
+
 func load_chord_diagram(chord_symbol: String, as_guide_only: bool = false) -> void:
+	start_fret = 1
+	num_frets = 4
 	if not MusicTheory.GUITAR_CHORDS.has(chord_symbol):
 		return
 	var chord: Dictionary = MusicTheory.GUITAR_CHORDS[chord_symbol]
@@ -119,7 +128,7 @@ func _gui_input(event: InputEvent) -> void:
 
 	var board := _get_board_rect()
 	var str_spacing := board.size.x / float(NUM_STRINGS - 1)
-	var fret_h := board.size.y / float(NUM_FRETS)
+	var fret_h := board.size.y / float(num_frets)
 
 	# Determine closest string
 	var best_s := -1
@@ -139,7 +148,8 @@ func _gui_input(event: InputEvent) -> void:
 	if event.position.y >= board.position.y - 34.0 and event.position.y < board.position.y:
 		fret = 0
 	elif event.position.y >= board.position.y and event.position.y <= board.end.y + 8.0:
-		fret = clampi(int(floor((event.position.y - board.position.y) / fret_h)) + 1, 1, NUM_FRETS)
+		var rel_f := clampi(int(floor((event.position.y - board.position.y) / fret_h)), 0, num_frets - 1)
+		fret = start_fret + rel_f
 	else:
 		return
 
@@ -190,7 +200,7 @@ func _draw() -> void:
 	var font := ThemeDB.fallback_font
 	var board := _get_board_rect()
 	var str_spacing := board.size.x / float(NUM_STRINGS - 1)
-	var fret_h := board.size.y / float(NUM_FRETS)
+	var fret_h := board.size.y / float(num_frets)
 	var pulse := 0.5 + 0.5 * sin(_pulse_time * 5.0)
 
 	# Card background
@@ -206,20 +216,23 @@ func _draw() -> void:
 	draw_rect(wood_rect, Color("#5D3A24"), true)
 	draw_rect(wood_rect, Color("#3E2516"), false, 2.0)
 
-	# Fret 3 inlay dot
-	if NUM_FRETS >= 3:
-		var inlay_pos := Vector2(board.position.x + board.size.x * 0.5, board.position.y + fret_h * 2.5)
-		draw_circle(inlay_pos, 7.0, Color("#EADBC8", 0.45))
+	# Fret inlay dots at classic positions (3, 5, 7, 9, 12)
+	for rel in range(num_frets):
+		var abs_f := start_fret + rel
+		if abs_f in [3, 5, 7, 9, 12]:
+			var inlay_pos := Vector2(board.position.x + board.size.x * 0.5, board.position.y + (float(rel) + 0.5) * fret_h)
+			draw_circle(inlay_pos, 6.5, Color("#EADBC8", 0.45))
 
-	# Nut (thick cream bar at top)
-	draw_rect(Rect2(wood_rect.position.x, board.position.y - 4.0, wood_rect.size.x, 7.0), Color("#F5EFE6"), true)
+	# Nut (thick cream bar when showing fret 1, thin metal fret bar when shifted up neck)
+	var nut_col := Color("#F5EFE6") if start_fret == 1 else Color("#C9D1DC")
+	draw_rect(Rect2(wood_rect.position.x, board.position.y - 4.0, wood_rect.size.x, 7.0 if start_fret == 1 else 3.5), nut_col, true)
 
-	# Metal fret wires + fret numbers on left
-	for f in range(1, NUM_FRETS + 1):
+	# Metal fret wires + actual fret numbers on left
+	for f in range(1, num_frets + 1):
 		var fy := board.position.y + float(f) * fret_h
 		draw_line(Vector2(wood_rect.position.x, fy), Vector2(wood_rect.end.x, fy), Color("#C9D1DC"), 2.5)
 		if font != null:
-			draw_string(font, Vector2(wood_rect.position.x - 20.0, fy - fret_h * 0.4), str(f), HORIZONTAL_ALIGNMENT_LEFT, -1, 13, UITheme.TEXT_MUTED)
+			draw_string(font, Vector2(wood_rect.position.x - 24.0, fy - fret_h * 0.4), str(start_fret + f - 1), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, UITheme.TEXT_MUTED)
 
 	# Draw 6 strings (thicker on left E2 -> thinner on right e4)
 	for s in range(NUM_STRINGS):
@@ -249,22 +262,23 @@ func _draw() -> void:
 			var sname: String = MusicTheory.GUITAR_STRING_NAMES[s]
 			draw_string(font, Vector2(sx - 5.0, board.end.y + 19.0), sname, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, UITheme.TEXT_DARK)
 
+	var end_fret := start_fret + num_frets - 1
 	# Draw ghost guide circles (in chord_build mode when guide enabled)
 	if mode == "chord_build" and guide_frets.size() == NUM_STRINGS:
 		for s in range(NUM_STRINGS):
 			var gf := guide_frets[s]
-			if gf >= 1 and gf <= NUM_FRETS and placed_frets[s] != gf:
+			if gf >= start_fret and gf <= end_fret and placed_frets[s] != gf:
 				var gx := board.position.x + float(s) * str_spacing
-				var gy := board.position.y + (float(gf) - 0.5) * fret_h
+				var gy := board.position.y + (float(gf - start_fret) + 0.5) * fret_h
 				draw_circle(Vector2(gx, gy), 13.0 + pulse * 3.0, Color(UITheme.ORANGE.r, UITheme.ORANGE.g, UITheme.ORANGE.b, 0.30))
 				draw_arc(Vector2(gx, gy), 11.5, 0.0, TAU, 24, UITheme.ORANGE, 2.2)
 
 	# Draw placed finger dots
 	for s in range(NUM_STRINGS):
 		var pf := placed_frets[s]
-		if pf >= 1 and pf <= NUM_FRETS:
+		if pf >= start_fret and pf <= end_fret:
 			var px := board.position.x + float(s) * str_spacing
-			var py := board.position.y + (float(pf) - 0.5) * fret_h
+			var py := board.position.y + (float(pf - start_fret) + 0.5) * fret_h
 			var midi := MusicTheory.guitar_midi_at(s, pf)
 			var dot_col := UITheme.ORANGE
 			if mode == "diagram_view":

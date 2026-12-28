@@ -445,11 +445,14 @@ func _play_current_prompt_audio() -> void:
 func _mount_multiple_choice(ex: Dictionary) -> void:
 	if ex.has("staff_midis") or ex.has("rhythm_symbol"):
 		var staff := StaffWidget.new()
+		var sclef := str(ex.get("staff_clef", "treble"))
+		if sclef == "grand":
+			staff.custom_minimum_size = Vector2(300, 178)
 		staff.color_notes = AppState.get_color_keys_enabled()
 		if ex.has("rhythm_symbol"):
 			staff.show_rhythm_symbol(str(ex["rhythm_symbol"]))
 		else:
-			staff.show_notes(ex["staff_midis"], str(ex.get("staff_clef", "treble")))
+			staff.show_notes(ex["staff_midis"], sclef)
 		_stage_box.add_child(staff)
 
 	if ex.has("guitar_diagram"):
@@ -499,13 +502,17 @@ func _mount_multiple_choice(ex: Dictionary) -> void:
 func _mount_piano_find(ex: Dictionary) -> void:
 	var target_midi: int = int(ex["target_midi"])
 	var ear_only: bool = bool(ex.get("ear_only", false))
+	var exact_octave: bool = bool(ex.get("exact_octave", false))
+	var p_start: int = int(ex.get("piano_start_midi", 60))
+	var p_end: int = int(ex.get("piano_end_midi", 76))
 	var hide_cues: bool = AppState.get_hide_visual_cues()
 
 	if hide_cues and not ear_only:
 		var staff := StaffWidget.new()
-		staff.custom_minimum_size = Vector2(280, 140)
+		var clef_pick := "grand" if (p_start < 60 or target_midi < 60) else "treble"
+		staff.custom_minimum_size = Vector2(280, 172 if clef_pick == "grand" else 140)
 		staff.color_notes = false
-		staff.show_notes([target_midi], "treble")
+		staff.show_notes([target_midi], clef_pick)
 		_stage_box.add_child(staff)
 
 		var meter := PitchMeterWidget.new()
@@ -526,6 +533,7 @@ func _mount_piano_find(ex: Dictionary) -> void:
 
 	var piano := PianoWidget.new()
 	piano.custom_minimum_size = Vector2(320, 195)
+	piano.set_range(p_start, p_end)
 	piano.color_keys = AppState.get_color_keys_enabled() and not hide_cues
 	piano.show_labels = (not ear_only) and (not hide_cues)
 	piano.keyboard_input_enabled = true
@@ -538,7 +546,7 @@ func _mount_piano_find(ex: Dictionary) -> void:
 	piano.note_pressed.connect(func(midi: int):
 		if _answered_current:
 			return
-		var match_ok := (midi == target_midi) or (posmod(midi, 12) == posmod(target_midi, 12) and not ear_only)
+		var match_ok := (midi == target_midi) or ((not exact_octave) and posmod(midi, 12) == posmod(target_midi, 12) and not ear_only)
 		if match_ok:
 			piano.highlight_correct = [midi]
 			piano.queue_redraw()
@@ -547,7 +555,8 @@ func _mount_piano_find(ex: Dictionary) -> void:
 			piano.highlight_wrong = [midi]
 			piano.highlight_correct = [target_midi]
 			piano.queue_redraw()
-			_handle_answer(false, "You pressed %s — the target note was %s!" % [MusicTheory.midi_to_note_name(midi), MusicTheory.midi_to_full_name(target_midi)])
+			var wrong_lbl := MusicTheory.midi_to_full_name(midi) if exact_octave else MusicTheory.midi_to_note_name(midi)
+			_handle_answer(false, "You pressed %s — the target note was %s!" % [wrong_lbl, MusicTheory.midi_to_full_name(target_midi)])
 	)
 
 
@@ -965,10 +974,22 @@ func _mount_scale_play(ex: Dictionary) -> void:
 		_scale_notes.append(int(m))
 	_scale_step = 0
 
+	var lo_m: int = _scale_notes[0]
+	var hi_m: int = _scale_notes[0]
+	for nm in _scale_notes:
+		lo_m = mini(lo_m, nm)
+		hi_m = maxi(hi_m, nm)
+	var is_multi_oct: bool = (hi_m - lo_m) > 12
+	var sc_clef := "treble"
+	if lo_m < 60 and hi_m >= 62:
+		sc_clef = "grand"
+	elif hi_m < 60:
+		sc_clef = "bass"
+
 	var staff := StaffWidget.new()
-	staff.custom_minimum_size = Vector2(280, 122 if hide_cues else 108)
+	staff.custom_minimum_size = Vector2(280, 168 if sc_clef == "grand" else (122 if hide_cues else 108))
 	staff.color_notes = AppState.get_color_keys_enabled() and not hide_cues
-	staff.show_notes(_scale_notes.slice(0, mini(8, _scale_notes.size())), "treble")
+	staff.show_notes(_scale_notes.slice(0, mini(16, _scale_notes.size())), sc_clef)
 	_stage_box.add_child(staff)
 
 	var pills_row := HFlowContainer.new()
@@ -979,8 +1000,8 @@ func _mount_scale_play(ex: Dictionary) -> void:
 
 	_scale_pills.clear()
 	for i in range(_scale_notes.size()):
-		var lbl := str(i + 1) if hide_cues else MusicTheory.midi_to_note_name(_scale_notes[i])
-		var pill := UITheme.make_pill(lbl, UITheme.BLUE if i == 0 else Color("#DCE4F0"), Color.WHITE if i == 0 else UITheme.TEXT_DARK, 14)
+		var lbl := str(i + 1) if hide_cues else (MusicTheory.midi_to_full_name(_scale_notes[i]) if is_multi_oct else MusicTheory.midi_to_note_name(_scale_notes[i]))
+		var pill := UITheme.make_pill(lbl, UITheme.BLUE if i == 0 else Color("#DCE4F0"), Color.WHITE if i == 0 else UITheme.TEXT_DARK, 13 if is_multi_oct else 14)
 		_scale_pills.append(pill)
 		pills_row.add_child(pill)
 
@@ -1000,11 +1021,15 @@ func _mount_scale_play(ex: Dictionary) -> void:
 		_sight_read_mode_kind = "scale_play"
 		MicPitchEngine.start_listening()
 
+	var sf: int = int(ex.get("start_fret", 1))
+	var nf: int = int(ex.get("num_frets", 4))
+
 	if inst_id == MusicTheory.INSTRUMENT_GUITAR:
 		var gf := GuitarFretboardWidget.new()
 		gf.mode = "free_play"
+		gf.set_fret_window(sf, nf)
 		gf.visible = not hide_cues
-		gf.custom_minimum_size = Vector2(290, 235)
+		gf.custom_minimum_size = Vector2(290, 275 if nf > 4 else 235)
 		gf.chord_title = "Tap fret for: %s" % MusicTheory.midi_to_full_name(_scale_notes[0])
 		_active_guitar = gf
 		_stage_box.add_child(gf)
@@ -1012,14 +1037,15 @@ func _mount_scale_play(ex: Dictionary) -> void:
 			if _answered_current:
 				return
 			var expected := _scale_notes[_scale_step]
-			if posmod(midi, 12) == posmod(expected, 12):
+			if midi == expected or ((not is_multi_oct) and posmod(midi, 12) == posmod(expected, 12)):
 				_advance_scale_step(inst_id)
 		)
 	elif inst_id == MusicTheory.INSTRUMENT_UKULELE:
 		var uf := UkuleleFretboardWidget.new()
 		uf.mode = "free_play"
+		uf.set_fret_window(sf, nf)
 		uf.visible = not hide_cues
-		uf.custom_minimum_size = Vector2(250, 235)
+		uf.custom_minimum_size = Vector2(250, 275 if nf > 4 else 235)
 		uf.chord_title = "Tap Ukulele fret for: %s" % MusicTheory.midi_to_full_name(_scale_notes[0])
 		_active_ukulele = uf
 		_stage_box.add_child(uf)
@@ -1027,13 +1053,16 @@ func _mount_scale_play(ex: Dictionary) -> void:
 			if _answered_current:
 				return
 			var expected := _scale_notes[_scale_step]
-			if posmod(midi, 12) == posmod(expected, 12):
+			if midi == expected or ((not is_multi_oct) and posmod(midi, 12) == posmod(expected, 12)):
 				_advance_scale_step(inst_id)
 		)
 	else:
+		var p_start: int = int(ex.get("piano_start_midi", 60))
+		var p_end: int = int(ex.get("piano_end_midi", 76))
 		var piano := PianoWidget.new()
 		piano.visible = not hide_cues
-		piano.custom_minimum_size = Vector2(320, 170)
+		piano.custom_minimum_size = Vector2(320, 175)
+		piano.set_range(p_start, p_end)
 		piano.color_keys = AppState.get_color_keys_enabled() and not hide_cues
 		piano.show_labels = not hide_cues
 		piano.keyboard_input_enabled = true
@@ -1045,7 +1074,8 @@ func _mount_scale_play(ex: Dictionary) -> void:
 			if _answered_current:
 				return
 			var expected := _scale_notes[_scale_step]
-			if midi == expected or posmod(midi, 12) == posmod(expected, 12):
+			var ok := (midi == expected) or ((not is_multi_oct) and posmod(midi, 12) == posmod(expected, 12))
+			if ok:
 				_advance_scale_step(inst_id)
 			else:
 				piano.highlight_wrong = [midi]

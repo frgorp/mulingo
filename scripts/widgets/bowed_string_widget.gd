@@ -7,7 +7,7 @@ extends Control
 
 signal note_tapped(midi: int)
 
-const MAX_SEMITONES := 7 # 1st position range per string (0 = open .. 7 = 4th finger)
+var max_semitones: int = 7 # Automatically expands up to 12 for 3rd/4th position!
 
 @export var instrument_id: String = MusicTheory.INSTRUMENT_VIOLIN
 
@@ -35,6 +35,9 @@ func set_instrument(inst_id: String) -> void:
 
 func set_target_note(midi: int) -> void:
 	target_midi = midi
+	var fpos := MusicTheory.bowed_finger_position(instrument_id, target_midi)
+	var off: int = int(fpos["semitone_offset"])
+	max_semitones = 12 if off > 7 else 7
 	queue_redraw()
 
 
@@ -86,7 +89,7 @@ func _gui_input(event: InputEvent) -> void:
 	var semi := 0
 	if event.position.y >= board.position.y:
 		var frac := clampf((event.position.y - board.position.y) / board.size.y, 0.0, 1.0)
-		semi = clampi(int(round(frac * float(MAX_SEMITONES))), 0, MAX_SEMITONES)
+		semi = clampi(int(round(frac * float(max_semitones))), 0, max_semitones)
 
 	var midi := int(opens[best_s]) + semi
 	_string_vib[best_s] = 0.55
@@ -136,8 +139,8 @@ func _draw() -> void:
 		var tape_colors := [Color("#FF4B4B"), Color("#FFC800"), Color("#58CC02"), Color("#1CB0F6")]
 		for i in range(tapes.size()):
 			var semi := int(tapes[i])
-			var ty := board.position.y + (float(semi) / float(MAX_SEMITONES)) * board.size.y
-			var extra := lerpf(top_extra, bot_extra, float(semi) / float(MAX_SEMITONES))
+			var ty := board.position.y + (float(semi) / float(max_semitones)) * board.size.y
+			var extra := lerpf(top_extra, bot_extra, float(semi) / float(max_semitones))
 			draw_line(
 				Vector2(board.position.x - extra + 2.0, ty),
 				Vector2(board.end.x + extra - 2.0, ty),
@@ -166,7 +169,7 @@ func _draw() -> void:
 	var ts := int(fpos["string_idx"])
 	var toff := int(fpos["semitone_offset"])
 	var tx := board.position.x + float(ts) * spacing
-	var ty_target := board.position.y - 13.0 if toff == 0 else board.position.y + (float(toff) / float(MAX_SEMITONES)) * board.size.y
+	var ty_target := board.position.y - 13.0 if toff == 0 else board.position.y + (float(toff) / float(max_semitones)) * board.size.y
 	var pulse := 0.5 + 0.5 * sin(_pulse * 5.0)
 	var accent := UITheme.RED if instrument_id == MusicTheory.INSTRUMENT_VIOLIN else UITheme.PURPLE
 
@@ -181,8 +184,8 @@ func _draw() -> void:
 	if live_detected and live_midi_float > 0.0:
 		var open_m := float(opens[ts])
 		var live_offset := live_midi_float - open_m
-		if live_offset >= -0.8 and live_offset <= float(MAX_SEMITONES) + 0.8:
-			var ly := board.position.y + clampf(live_offset / float(MAX_SEMITONES), -0.05, 1.04) * board.size.y
+		if live_offset >= -0.8 and live_offset <= float(max_semitones) + 0.8:
+			var ly := board.position.y + clampf(live_offset / float(max_semitones), -0.05, 1.04) * board.size.y
 			var cents_err := MusicTheory.signed_cents_error(live_midi_float, target_midi)
 			var lcol := UITheme.GREEN if absf(cents_err) <= 22.0 else (UITheme.ORANGE if cents_err > 0.0 else UITheme.BLUE)
 			draw_circle(Vector2(tx + 22.0, ly), 7.5, lcol)

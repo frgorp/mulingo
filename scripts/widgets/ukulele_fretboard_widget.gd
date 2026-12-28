@@ -8,10 +8,11 @@ signal string_fret_tapped(string_idx: int, fret: int, midi: int)
 signal chord_shape_changed(frets: Array)
 
 const NUM_STRINGS := 4
-const NUM_FRETS := 4
 
 @export var mode: String = "free_play"
 @export var show_string_names: bool = true
+@export var start_fret: int = 1
+@export var num_frets: int = 4
 
 var placed_frets: Array[int] = [0, 0, 0, 0]
 var guide_frets: Array[int] = []
@@ -29,7 +30,15 @@ func _ready() -> void:
 	mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 
 
+func set_fret_window(new_start_fret: int, new_num_frets: int) -> void:
+	start_fret = clampi(new_start_fret, 1, 12)
+	num_frets = clampi(new_num_frets, 4, 9)
+	queue_redraw()
+
+
 func load_chord_diagram(chord_symbol: String, as_guide_only: bool = false) -> void:
+	start_fret = 1
+	num_frets = 4
 	if not MusicTheory.UKULELE_CHORDS.has(chord_symbol):
 		return
 	var chord: Dictionary = MusicTheory.UKULELE_CHORDS[chord_symbol]
@@ -107,7 +116,7 @@ func _gui_input(event: InputEvent) -> void:
 
 	var board := _get_board_rect()
 	var str_spacing := board.size.x / float(NUM_STRINGS - 1)
-	var fret_h := board.size.y / float(NUM_FRETS)
+	var fret_h := board.size.y / float(num_frets)
 
 	var best_s := -1
 	var best_dist := 9999.0
@@ -124,7 +133,8 @@ func _gui_input(event: InputEvent) -> void:
 	if event.position.y >= board.position.y - 34.0 and event.position.y < board.position.y:
 		fret = 0
 	elif event.position.y >= board.position.y and event.position.y <= board.end.y + 8.0:
-		fret = clampi(int(floor((event.position.y - board.position.y) / fret_h)) + 1, 1, NUM_FRETS)
+		var rel_f := clampi(int(floor((event.position.y - board.position.y) / fret_h)), 0, num_frets - 1)
+		fret = start_fret + rel_f
 	else:
 		return
 
@@ -169,7 +179,7 @@ func _draw() -> void:
 	var font := ThemeDB.fallback_font
 	var board := _get_board_rect()
 	var str_spacing := board.size.x / float(NUM_STRINGS - 1)
-	var fret_h := board.size.y / float(NUM_FRETS)
+	var fret_h := board.size.y / float(num_frets)
 	var pulse := 0.5 + 0.5 * sin(_pulse_time * 5.0)
 	var teal := UITheme.TEAL
 
@@ -185,19 +195,23 @@ func _draw() -> void:
 	draw_rect(wood_rect, Color("#8A4E2A"), true)
 	draw_rect(wood_rect, Color("#5A3018"), false, 2.0)
 
-	# Pearl fret inlay dot on fret 3
-	var inlay_pos := Vector2(board.position.x + board.size.x * 0.5, board.position.y + fret_h * 2.5)
-	draw_circle(inlay_pos, 6.5, Color("#FFF4DE", 0.55))
+	# Pearl fret inlay dots (3, 5, 7, 10, 12)
+	for rel in range(num_frets):
+		var abs_f := start_fret + rel
+		if abs_f in [3, 5, 7, 10, 12]:
+			var inlay_pos := Vector2(board.position.x + board.size.x * 0.5, board.position.y + (float(rel) + 0.5) * fret_h)
+			draw_circle(inlay_pos, 6.0, Color("#FFF4DE", 0.55))
 
-	# Cream nut bar at top
-	draw_rect(Rect2(wood_rect.position.x, board.position.y - 4.0, wood_rect.size.x, 7.0), Color("#FFF7EA"), true)
+	# Cream nut bar at top (or fret wire when shifted up the neck)
+	var nut_col := Color("#FFF7EA") if start_fret == 1 else Color("#DCE4F0")
+	draw_rect(Rect2(wood_rect.position.x, board.position.y - 4.0, wood_rect.size.x, 7.0 if start_fret == 1 else 3.5), nut_col, true)
 
 	# Fret wires + fret numbers
-	for f in range(1, NUM_FRETS + 1):
+	for f in range(1, num_frets + 1):
 		var fy := board.position.y + float(f) * fret_h
 		draw_line(Vector2(wood_rect.position.x, fy), Vector2(wood_rect.end.x, fy), Color("#DCE4F0"), 2.4)
 		if font != null:
-			draw_string(font, Vector2(wood_rect.position.x - 20.0, fy - fret_h * 0.4), str(f), HORIZONTAL_ALIGNMENT_LEFT, -1, 13, UITheme.TEXT_MUTED)
+			draw_string(font, Vector2(wood_rect.position.x - 24.0, fy - fret_h * 0.4), str(start_fret + f - 1), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, UITheme.TEXT_MUTED)
 
 	# 4 Nylon Ukulele strings (G - C - E - A)
 	for s in range(NUM_STRINGS):
@@ -220,22 +234,23 @@ func _draw() -> void:
 		if show_string_names and font != null:
 			draw_string(font, Vector2(sx - 5.0, board.end.y + 19.0), str(MusicTheory.UKULELE_STRING_NAMES[s]), HORIZONTAL_ALIGNMENT_LEFT, -1, 14, UITheme.TEXT_DARK)
 
+	var end_fret := start_fret + num_frets - 1
 	# Ghost guide circles
 	if mode == "chord_build" and guide_frets.size() == NUM_STRINGS:
 		for s in range(NUM_STRINGS):
 			var gf := guide_frets[s]
-			if gf >= 1 and gf <= NUM_FRETS and placed_frets[s] != gf:
+			if gf >= start_fret and gf <= end_fret and placed_frets[s] != gf:
 				var gx := board.position.x + float(s) * str_spacing
-				var gy := board.position.y + (float(gf) - 0.5) * fret_h
+				var gy := board.position.y + (float(gf - start_fret) + 0.5) * fret_h
 				draw_circle(Vector2(gx, gy), 13.5 + pulse * 3.0, Color(teal.r, teal.g, teal.b, 0.35))
 				draw_arc(Vector2(gx, gy), 12.0, 0.0, TAU, 24, teal, 2.4)
 
 	# Placed finger dots
 	for s in range(NUM_STRINGS):
 		var pf := placed_frets[s]
-		if pf >= 1 and pf <= NUM_FRETS:
+		if pf >= start_fret and pf <= end_fret:
 			var px := board.position.x + float(s) * str_spacing
-			var py := board.position.y + (float(pf) - 0.5) * fret_h
+			var py := board.position.y + (float(pf - start_fret) + 0.5) * fret_h
 			var midi := MusicTheory.ukulele_midi_at(s, pf)
 			var dot_col := teal if mode != "free_play" else MusicTheory.midi_to_color(midi)
 			draw_circle(Vector2(px, py), 13.5, dot_col)

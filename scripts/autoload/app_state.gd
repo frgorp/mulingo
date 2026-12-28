@@ -125,6 +125,12 @@ const BADGE_CATALOG := {
 		"color": Color("#C84B4B"),
 		"icon": "DUE",
 	},
+	"multi_octave_pro": {
+		"title": "Multi-Octave Explorer",
+		"desc": "Complete a 2-Octave or Extended Range mastery lesson!",
+		"color": Color("#6D5B8F"),
+		"icon": "2X8",
+	},
 }
 
 var save_path := "user://mulingo_save.json"
@@ -513,6 +519,8 @@ func _check_and_award_badges(p: Dictionary, session_id: String, is_daily_pitch: 
 		candidates.append("young_composer")
 	if session_id.begins_with("duet_"):
 		candidates.append("duet_partner")
+	if session_id.begins_with("multi_oct_") or session_id == "staff_ledger_lines":
+		candidates.append("multi_octave_pro")
 	if (p.get("instruments_played", []) as Array).size() >= 2:
 		candidates.append("multi_instrument")
 

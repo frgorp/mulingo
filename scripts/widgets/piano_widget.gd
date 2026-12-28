@@ -39,6 +39,12 @@ func _ready() -> void:
 	_rebuild_layout()
 
 
+func set_range(new_start_midi: int, new_end_midi: int) -> void:
+	start_midi = clampi(new_start_midi, 24, 96)
+	end_midi = clampi(maxi(new_start_midi + 12, new_end_midi), 36, 108)
+	_rebuild_layout()
+
+
 func reset_state() -> void:
 	selected_midis.clear()
 	guide_midis.clear()
@@ -212,10 +218,11 @@ func _draw() -> void:
 			draw_circle(dot_pos, 7.0, note_col)
 
 		if show_labels and font != null:
-			var lbl := MusicTheory.midi_to_note_name(m)
-			var fsize := clampi(int(r.size.x * 0.36), 11, 16)
-			var text_pos := Vector2(r.position.x + r.size.x * 0.5 - float(fsize) * 0.32, r.end.y - 20.0)
-			draw_string(font, text_pos, lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, UITheme.TEXT_DARK)
+			var is_c := (posmod(m, 12) == 0)
+			var lbl := MusicTheory.midi_to_full_name(m) if is_c else MusicTheory.midi_to_note_name(m)
+			var fsize := clampi(int(r.size.x * (0.31 if is_c else 0.36)), 10, 15)
+			var text_pos := Vector2(r.position.x + r.size.x * 0.5 - float(lbl.length()) * float(fsize) * 0.30, r.end.y - 20.0)
+			draw_string(font, text_pos, lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, UITheme.RED if is_c else UITheme.TEXT_DARK)
 
 	# Draw black keys
 	for bk in _black_rects:

@@ -82,6 +82,16 @@ static func generate_for_lesson(
 			return _gen_staff_notes([64, 67, 71, 74, 77], "treble", timbre)
 		"staff_bass_basics":
 			return _gen_staff_notes([43, 45, 47, 48, 50, 52, 55], "bass", timbre)
+		"staff_ledger_lines":
+			return _gen_staff_ledger_and_grand(timbre, false)
+		"multi_oct_range_explorer":
+			return _gen_multi_oct_range_explorer(instrument_id, timbre, home)
+		"multi_oct_2oct_scales":
+			return _gen_multi_oct_2oct_scales(instrument_id, timbre, home)
+		"multi_oct_ledger_grand":
+			return _gen_staff_ledger_and_grand(timbre, true)
+		"multi_oct_wide_intervals":
+			return _gen_wide_intervals(timbre)
 		"rhythm_values":
 			return _gen_rhythm_values()
 		"rhythm_tap_steady":
@@ -760,13 +770,23 @@ static func _make_major_minor_ex(root: int, quality: String, timbre: String) -> 
 	}
 
 
-static func _make_piano_find_ex(target_midi: int, prompt: String, ear_only: bool) -> Dictionary:
+static func _make_piano_find_ex(
+	target_midi: int,
+	prompt: String,
+	ear_only: bool,
+	piano_start: int = 60,
+	piano_end: int = 76,
+	exact_octave: bool = false
+) -> Dictionary:
 	return {
 		"type": "piano_find",
 		"prompt": prompt,
-		"hint": "Look for the pattern of 2 black keys (C-D-E) and 3 black keys (F-G-A-B)!",
+		"hint": "Look for C3, C4, and C5 landmarks right before each group of 2 black keys!",
 		"target_midi": target_midi,
 		"ear_only": ear_only,
+		"piano_start_midi": piano_start,
+		"piano_end_midi": piano_end,
+		"exact_octave": exact_octave,
 		"timbre": "piano",
 	}
 
@@ -853,22 +873,219 @@ static func _make_bowed_ex(instrument_id: String, notes: Array, prompt: String, 
 	}
 
 
-static func _make_scale_play_ex(instrument_id: String, notes: Array, prompt: String, scale_id: String) -> Dictionary:
+static func _make_scale_play_ex(
+	instrument_id: String,
+	notes: Array,
+	prompt: String,
+	scale_id: String,
+	start_fret: int = 1,
+	num_frets: int = 4
+) -> Dictionary:
 	var formula: String = str(MusicTheory.SCALES.get(scale_id, MusicTheory.SCALES["major"])["formula"])
 	var timbre := "piano"
 	if instrument_id == MusicTheory.INSTRUMENT_GUITAR:
 		timbre = "guitar"
 	elif instrument_id == MusicTheory.INSTRUMENT_UKULELE:
 		timbre = "ukulele"
+	var lo: int = 60
+	var hi: int = 76
+	if not notes.is_empty():
+		lo = int(notes[0])
+		hi = int(notes[0])
+		for m in notes:
+			lo = mini(lo, int(m))
+			hi = maxi(hi, int(m))
+	var p_start := clampi(lo - posmod(lo, 12), 36, 60)
+	var p_end := clampi(maxi(p_start + 16, hi + (12 - posmod(hi, 12)) % 12), 60, 84)
 	return {
 		"type": "scale_play",
 		"instrument_id": instrument_id,
 		"scale_id": scale_id,
 		"prompt": prompt,
-		"hint": "Scale step pattern: %s. Follow the glowing dot one note at a time!" % formula,
+		"hint": "Scale step pattern: %s. Follow each note cleanly across the octaves!" % formula,
 		"target_midis": notes,
+		"piano_start_midi": p_start,
+		"piano_end_midi": p_end,
+		"start_fret": start_fret,
+		"num_frets": num_frets,
 		"timbre": timbre,
 	}
+
+
+# --- Multi-Octave Progression Generators (2+ Octaves, Ledger Lines, Grand Staff, Compound Intervals) ---
+
+static func _gen_multi_oct_range_explorer(instrument_id: String, timbre: String, home: int) -> Array[Dictionary]:
+	match instrument_id:
+		MusicTheory.INSTRUMENT_VIOLIN:
+			return [
+				_make_bowed_ex(MusicTheory.INSTRUMENT_VIOLIN, [55, 59, 62, 67, 71, 74, 79], "All 4 Strings Crossing: G3 -> B3 -> D4 -> G4 -> B4 -> D5 -> G5 (2 full octaves!)", false, 72),
+				_make_bowed_ex(MusicTheory.INSTRUMENT_VIOLIN, [69, 71, 73, 74, 76, 78, 80, 81], "High A & E String Climb: A4 up to high A5!", false, 74),
+				_make_bowed_ex(MusicTheory.INSTRUMENT_VIOLIN, [76, 78, 80, 81, 83, 84], "3rd Position Peak: Climb up the E string to C6!", false, 70),
+			]
+		MusicTheory.INSTRUMENT_CELLO:
+			return [
+				_make_bowed_ex(MusicTheory.INSTRUMENT_CELLO, [36, 40, 43, 48, 52, 55, 60], "All 4 Strings Crossing: C2 -> E2 -> G2 -> C3 -> E3 -> G3 -> C4 (2 full octaves!)", false, 66),
+				_make_bowed_ex(MusicTheory.INSTRUMENT_CELLO, [50, 52, 54, 55, 57, 59, 60, 62], "D & A String Climb: D3 up to D4!", false, 68),
+				_make_bowed_ex(MusicTheory.INSTRUMENT_CELLO, [57, 59, 60, 62, 64, 65], "4th Position Intro: Shift up the A string to F4!", false, 64),
+			]
+		MusicTheory.INSTRUMENT_GUITAR:
+			return [
+				_make_scale_play_ex(MusicTheory.INSTRUMENT_GUITAR, [40, 45, 50, 55, 59, 64, 67, 69], "Across All 6 Strings (E2 -> A4, Frets 0–5): Over 2 octaves!", "major", 1, 7),
+				_make_scale_play_ex(MusicTheory.INSTRUMENT_GUITAR, [45, 48, 50, 52, 55, 57, 60, 64, 67, 69], "Up-the-Neck Position 5 (Frets 5–8): 2-Octave A Minor Pentatonic!", "pentatonic", 5, 5),
+				_make_ear_note_ex(69, [45, 57, 64, 69], "guitar"),
+			]
+		MusicTheory.INSTRUMENT_UKULELE:
+			return [
+				_make_scale_play_ex(MusicTheory.INSTRUMENT_UKULELE, [60, 62, 64, 65, 67, 69, 71, 72, 74, 76], "Extended Ukulele Climb (C4 -> E5, Frets 0–7)!", "major", 1, 7),
+				_make_scale_play_ex(MusicTheory.INSTRUMENT_UKULELE, [69, 71, 72, 74, 76, 77, 79, 81], "High-Neck Ukulele (Frets 5–12): A4 up to high A5!", "minor", 5, 8),
+				_make_ear_note_ex(76, [64, 69, 72, 76], "ukulele"),
+			]
+		MusicTheory.INSTRUMENT_VOICE:
+			var low_start := maxi(48, home - 3)
+			return [
+				_make_mic_melody_ex([low_start, home, home + 4, home + 7, home + 12], "Register Bridge: Warm low %s up to high %s!" % [MusicTheory.midi_to_full_name(low_start), MusicTheory.midi_to_full_name(home + 12)], "voice"),
+				_make_mic_melody_ex([home, home + 4, home + 7, home + 12, home + 14, home + 12], "Extended Head Voice Peak: Reach up to %s!" % MusicTheory.midi_to_full_name(home + 14), "voice"),
+				_make_mic_melody_ex([home + 12, home + 7, home + 4, home, low_start], "Smooth 1.5-Octave Descending Glide!", "voice"),
+			]
+		_:
+			# Piano: 2-Octave C3-C5 & High C4-C6 exact-octave navigation!
+			return [
+				_make_piano_find_ex(48, "Find Low C3 (Left-Hand Bass Octave) on the 2-Octave Piano!", false, 48, 72, true),
+				_make_piano_find_ex(60, "Now jump up to Middle C4!", false, 48, 72, true),
+				_make_piano_find_ex(72, "Now leap to High C5 (top of the 2-Octave keyboard)!", false, 48, 72, true),
+				_make_piano_find_ex(55, "Find Bass G3 in the lower octave!", false, 48, 72, true),
+				_make_piano_find_ex(84, "High Treble Explorer: Find High C6 (2 octaves above Middle C)!", false, 60, 84, true),
+			]
+
+
+static func _gen_multi_oct_2oct_scales(instrument_id: String, timbre: String, home: int) -> Array[Dictionary]:
+	match instrument_id:
+		MusicTheory.INSTRUMENT_VIOLIN:
+			return [
+				_make_bowed_ex(MusicTheory.INSTRUMENT_VIOLIN, MusicTheory.get_scale_midis(55, "major", false, 2), "Violin 2-Octave G Major Scale (G3 -> G5 across all 4 strings!)", false, 76),
+				_make_bowed_ex(MusicTheory.INSTRUMENT_VIOLIN, MusicTheory.get_scale_midis(57, "minor", false, 2), "Violin 2-Octave A Natural Minor Scale (A3 -> A5)!", true, 78),
+				_make_bowed_ex(MusicTheory.INSTRUMENT_VIOLIN, [55, 59, 62, 67, 71, 74, 79, 74, 71, 67, 62, 59, 55], "2-Octave G Major Arpeggio (Up & Down)!", true, 76),
+			]
+		MusicTheory.INSTRUMENT_CELLO:
+			return [
+				_make_bowed_ex(MusicTheory.INSTRUMENT_CELLO, MusicTheory.get_scale_midis(36, "major", false, 2), "Cello 2-Octave C Major Scale (C2 -> C4 across all 4 strings!)", false, 70),
+				_make_bowed_ex(MusicTheory.INSTRUMENT_CELLO, MusicTheory.get_scale_midis(43, "major", false, 2), "Cello 2-Octave G Major Scale (G2 -> G4)!", true, 72),
+				_make_bowed_ex(MusicTheory.INSTRUMENT_CELLO, [36, 40, 43, 48, 52, 55, 60, 55, 52, 48, 43, 40, 36], "2-Octave C Major Arpeggio (Up & Down)!", true, 70),
+			]
+		MusicTheory.INSTRUMENT_GUITAR:
+			return [
+				_make_scale_play_ex(MusicTheory.INSTRUMENT_GUITAR, MusicTheory.get_scale_midis(40, "minor", false, 2), "Guitar 2-Octave E Natural Minor Scale (E2 -> E4, all 6 strings!)", "minor", 1, 5),
+				_make_scale_play_ex(MusicTheory.INSTRUMENT_GUITAR, MusicTheory.get_scale_midis(43, "major", false, 2), "Guitar 2-Octave G Major Scale (G2 -> G4, Frets 1–7)!", "major", 1, 7),
+				_make_scale_play_ex(MusicTheory.INSTRUMENT_GUITAR, [40, 43, 47, 52, 55, 59, 64], "2-Octave E Minor Arpeggio across all 6 strings!", "minor", 1, 5),
+			]
+		MusicTheory.INSTRUMENT_UKULELE:
+			return [
+				_make_scale_play_ex(MusicTheory.INSTRUMENT_UKULELE, [60, 62, 64, 65, 67, 69, 71, 72, 74, 76, 77, 79], "Extended Ukulele C Major (C4 -> G5, Frets 0–10)!", "major", 1, 9),
+				_make_scale_play_ex(MusicTheory.INSTRUMENT_UKULELE, [60, 64, 67, 72, 76, 79], "Extended C Major Arpeggio (1.5 Octaves up the neck)!", "major", 1, 9),
+				_make_major_minor_ex(72, "major", "ukulele"),
+			]
+		MusicTheory.INSTRUMENT_VOICE:
+			var sc := MusicTheory.get_scale_midis(home, "major", false, 1)
+			sc.append(home + 14)
+			sc.append(home + 16)
+			return [
+				_make_mic_melody_ex([home, home + 4, home + 7, home + 12, home + 16], "Extended Arpeggio Climb (1.3 Octaves: Do-Mi-Sol-Do-Mi)!", "voice"),
+				_make_mic_melody_ex(sc, "Extended Major Scale Past the Octave!", "voice"),
+				_make_mic_melody_ex([home + 12, home + 11, home + 9, home + 7, home + 5, home + 4, home + 2, home], "Full Descending Octave Control!", "voice"),
+			]
+		_:
+			# Piano 2-Octave Scales & Arpeggios!
+			return [
+				_make_scale_play_ex(MusicTheory.INSTRUMENT_PIANO, MusicTheory.get_scale_midis(48, "major", false, 2), "2-Octave C Major Scale (C3 -> C5 across Bass & Treble!)", "major"),
+				_make_scale_play_ex(MusicTheory.INSTRUMENT_PIANO, MusicTheory.get_scale_midis(55, "major", false, 2), "2-Octave G Major Scale (G3 -> G5 — watch F# in both octaves!)", "major"),
+				_make_scale_play_ex(MusicTheory.INSTRUMENT_PIANO, [48, 52, 55, 60, 64, 67, 72], "2-Octave C Major Arpeggio (C3–E3–G3–C4–E4–G4–C5)!", "major"),
+				_make_scale_play_ex(MusicTheory.INSTRUMENT_PIANO, MusicTheory.get_scale_midis(57, "minor", false, 2), "2-Octave A Natural Minor Scale (A3 -> A5)!", "minor"),
+			]
+
+
+static func _gen_staff_ledger_and_grand(timbre: String, include_grand: bool) -> Array[Dictionary]:
+	var items := [
+		{"midi": 57, "clef": "treble", "prompt": "Ledger Lines Below Treble: Which low note sits 2 ledger lines under Treble?"},
+		{"midi": 81, "clef": "treble", "prompt": "Ledger Lines Above Treble: Which high note sits on the first ledger line above Treble?"},
+		{"midi": 84, "clef": "treble", "prompt": "High Treble Ledger Line: Identify this soaring note (2 octaves above Middle C)!"},
+		{"midi": 36, "clef": "bass", "prompt": "Ledger Lines Below Bass: Which deep note sits 2 ledger lines under Bass Clef?"},
+		{"midi": 64, "clef": "bass", "prompt": "Ledger Lines Above Bass: Which note climbs above the Bass staff?"},
+	]
+	if include_grand:
+		items = [
+			{"midi": 48, "clef": "grand", "prompt": "Grand Staff (2-Octave Reading): Name this Bass-staff note!"},
+			{"midi": 72, "clef": "grand", "prompt": "Grand Staff (2-Octave Reading): Name this high Treble-staff note!"},
+			{"midi": 81, "clef": "grand", "prompt": "Grand Staff + Ledger Lines: Identify this high note above the Treble staff!"},
+			{"midi": 43, "clef": "grand", "prompt": "Grand Staff (Low Bass): Name this low note on the bottom line of Bass Clef!"},
+			{"midi": 84, "clef": "grand", "prompt": "Grand Staff Boss: Spot High C6 two octaves above Middle C!"},
+		]
+
+	var all_choices := ["C", "D", "E", "F", "G", "A", "B"]
+	var exs: Array[Dictionary] = []
+	for i in range(items.size()):
+		var it: Dictionary = items[i]
+		var m: int = int(it["midi"])
+		var cl: String = str(it["clef"])
+		var correct := MusicTheory.midi_to_full_name(m) if include_grand else MusicTheory.midi_to_note_name(m)
+		var choices: Array[String] = [correct]
+		var oct := int(floor(float(m) / 12.0)) - 1
+		for c in all_choices:
+			var cand: String = ("%s%d" % [str(c), oct]) if include_grand else str(c)
+			if cand != correct and choices.size() < 4:
+				choices.append(cand)
+		var shift := (i + m) % choices.size()
+		var rotated: Array[String] = []
+		for k in range(choices.size()):
+			rotated.append(choices[(k + shift) % choices.size()])
+		exs.append({
+			"type": "multiple_choice",
+			"prompt": str(it["prompt"]),
+			"hint": "Count step-by-step from the top/bottom staff line onto each ledger line!",
+			"staff_clef": cl,
+			"staff_midis": [m],
+			"audio_note": m,
+			"timbre": timbre,
+			"choices": rotated,
+			"correct_index": rotated.find(correct),
+		})
+	return exs
+
+
+static func _gen_wide_intervals(timbre: String) -> Array[Dictionary]:
+	var pairs := [
+		{"root": 55, "semi": 9},  # Major 6th (G3 -> E4)
+		{"root": 53, "semi": 11}, # Major 7th (F3 -> E4)
+		{"root": 55, "semi": 14}, # Major 9th (G3 -> A4)
+		{"root": 48, "semi": 16}, # Major 10th (C3 -> E4)
+		{"root": 48, "semi": 24}, # Double Octave (C3 -> C5!)
+	]
+	var pool_semis := [8, 9, 10, 11, 12, 14, 16, 19, 24]
+	var exs: Array[Dictionary] = []
+	for i in range(pairs.size()):
+		var root: int = int(pairs[i]["root"])
+		var semi: int = int(pairs[i]["semi"])
+		var correct_name := MusicTheory.interval_name(semi)
+		var choices: Array[String] = [correct_name]
+		for s in pool_semis:
+			var nm := MusicTheory.interval_name(s)
+			if nm != correct_name and choices.size() < 4:
+				choices.append(nm)
+		var shift := (root + semi) % choices.size()
+		var rotated: Array[String] = []
+		for k in range(choices.size()):
+			rotated.append(choices[(k + shift) % choices.size()])
+		exs.append({
+			"type": "multiple_choice",
+			"prompt": "Wide & Compound Interval! Listen & read the Grand Staff — what jump is this?",
+			"hint": MusicTheory.INTERVALS.get(semi, {}).get("kid_hint", "Compare to 1 Octave (12 semitones) or 2 Octaves (24 semitones)!"),
+			"audio_melody": [root, root + semi],
+			"staff_clef": "grand",
+			"staff_midis": [root, root + semi],
+			"timbre": timbre,
+			"choices": rotated,
+			"correct_index": rotated.find(correct_name),
+		})
+	return exs
 
 
 static func _make_mic_note_ex(target_midi: int, prompt: String, timbre: String) -> Dictionary:
