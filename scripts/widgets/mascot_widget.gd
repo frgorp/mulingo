@@ -1,21 +1,17 @@
 class_name MascotWidget
 extends Control
 
-# Goofy, hyperactive green dog-suit robot mascot with chaotic cartoon animations!
-# Features:
-#  - Lime-green stitched dog hoodie with giant floppy bouncing ears & black belly zipper
-#  - Expressive moods: idle (derpy tongue-out), thinking (mismatched googly eyes + chin scratch),
-#    singing (huge opera mouth + floating notes + sway), happy (arms up + big grin),
-#    excited (full chaos hop + flailing arms + glowing cyan robot eyes + orbiting stars!),
-#    oops (shocked jaw-drop + dizzy spiral eyes + flailing panic arms!)
-#  - Click/tap the mascot anytime for a goofy wiggle & squeak!
+# Sharp, angular, cel-shaded cartoon green dog-suit robot mascot inspired by early-2000s
+# gothic-cute sci-fi animation (crisp dark linework, angular floppy ears, chibi proportions,
+# glossy expressive eyes, belly zipper, and lively animations).
+# Click/tap the mascot anytime for a playful hop & squeak!
 
 var mood: String = "idle" # "idle", "happy", "excited", "thinking", "oops", "singing"
-var accent_color: Color = Color("#6CE620") # Classic bright cartoon lime-green dog suit
+var accent_color: Color = Color("#7BE82E") # Crisp chartreuse-lime dog suit
 var _t := 0.0
 var _bounce := 0.0
 var _wiggle := 0.0
-var _robot_flash := 0.0
+var _glow := 0.0
 
 
 func _ready() -> void:
@@ -28,19 +24,19 @@ func set_mood(new_mood: String) -> void:
 	_bounce = 1.0
 	if new_mood == "excited":
 		_wiggle = 1.4
-		_robot_flash = 0.8
+		_glow = 1.0
 	elif new_mood == "oops":
-		_wiggle = 1.0
+		_wiggle = 0.9
 	queue_redraw()
 
 
 func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		_bounce = 1.0
-		_wiggle = 1.2
-		_robot_flash = 0.45
-		AudioEngine.play_note(76, 0.14, "marimba", 0.65)
-		AudioEngine.play_note(84, 0.16, "marimba", 0.55)
+		_wiggle = 1.1
+		_glow = 0.7
+		AudioEngine.play_note(76, 0.12, "marimba", 0.65)
+		AudioEngine.play_note(84, 0.14, "marimba", 0.55)
 		queue_redraw()
 
 
@@ -50,253 +46,366 @@ func _process(delta: float) -> void:
 		_bounce = maxf(0.0, _bounce - delta * 3.0)
 	if _wiggle > 0.0:
 		_wiggle = maxf(0.0, _wiggle - delta * 1.4)
-	if _robot_flash > 0.0:
-		_robot_flash = maxf(0.0, _robot_flash - delta * 1.6)
+	if _glow > 0.0:
+		_glow = maxf(0.0, _glow - delta * 1.5)
 	if is_visible_in_tree():
 		queue_redraw()
 
 
 func _draw() -> void:
 	var s := minf(size.x, size.y)
+	var u := s / 100.0
 	var cx := size.x * 0.5
-	var speed := 14.0 if mood == "excited" else (7.0 if mood == "singing" else 4.2)
-	var hop := absf(sin(_t * speed)) * (7.0 if mood == "excited" else 2.2) + sin(_bounce * PI) * 10.0
-	var tilt := sin(_t * (12.0 if mood == "excited" else 4.0)) * (0.16 if (mood == "excited" or _wiggle > 0.0) else 0.05)
-	var cy := size.y * 0.54 - hop
+	var ink := Color("#14171F")
+	var sw := maxf(2.2, 2.8 * u)
 
-	var suit_col := accent_color
-	var suit_dark := suit_col.darkened(0.24)
-	var belly_col := Color("#C9F9B4")
-	var ink := Color("#1E242B")
-	var cyan_glow := Color("#2CF6FF")
+	var suit := accent_color
+	var suit_shade := suit.darkened(0.20)
+	var suit_hi := suit.lightened(0.18)
+	var belly := Color("#D8FCC7")
+	var cyan := Color("#19F0FF")
+	var pink := Color("#FF6B9D")
+	var mouth_dark := Color("#4A1424")
 
-	# Floor shadow shrinks when hopping
-	var sh_scale := clampf(1.0 - hop * 0.03, 0.65, 1.0)
-	_draw_ellipse(Vector2(cx, size.y * 0.91), s * 0.25 * sh_scale, s * 0.055 * sh_scale, Color(0, 0, 0, 0.13))
+	# Playful cartoon motion curves
+	var spd := 13.0 if mood == "excited" else (6.5 if mood == "singing" else 3.8)
+	var hop := absf(sin(_t * spd)) * (6.5 * u if mood == "excited" else 2.0 * u) + sin(_bounce * PI) * 9.0 * u
+	var sway_x := sin(_t * (10.0 if mood == "excited" else 3.5)) * (3.2 * u if mood in ["excited", "singing"] or _wiggle > 0.05 else 0.8 * u)
+	var base_y := size.y * 0.56 - hop
 
-	# Wagging stubby dog tail behind body
-	var tail_wag := sin(_t * (22.0 if mood in ["happy", "excited"] else 9.0)) * 7.0
-	var tail_base := Vector2(cx + s * 0.16, cy + s * 0.22)
-	var tail_tip := tail_base + Vector2(s * 0.15, -s * 0.07 + tail_wag)
-	draw_line(tail_base, tail_tip, ink, 7.0)
-	draw_line(tail_base, tail_tip, suit_col, 4.0)
+	# Ground shadow
+	var sh_k := clampf(1.0 - hop / (30.0 * u), 0.68, 1.0)
+	_draw_oval(Vector2(cx, size.y * 0.91), 22.0 * u * sh_k, 4.8 * u * sh_k, Color(0.08, 0.1, 0.16, 0.14))
 
-	# --- BODY (chunky cute dog hoodie torso) ---
-	var body_top := cy + s * 0.07
-	var body_w := s * 0.34
-	var body_h := s * 0.27
-	var body_rect := Rect2(cx - body_w * 0.5, body_top, body_w, body_h)
-	_draw_rounded_box(body_rect, 8.0, suit_col, ink, 2.5)
+	# --- WAGGING ANGULAR DOG TAIL ---
+	var tail_wag := sin(_t * (20.0 if mood in ["happy", "excited"] else 8.0)) * 5.0 * u
+	var tail_pts := PackedVector2Array([
+		Vector2(cx + 12.0 * u, base_y + 18.0 * u),
+		Vector2(cx + 26.0 * u, base_y + 10.0 * u + tail_wag),
+		Vector2(cx + 22.0 * u, base_y + 22.0 * u + tail_wag * 0.6),
+	])
+	_draw_poly_outlined(tail_pts, suit, ink, sw)
 
-	# Pale mint belly patch + BLACK ZIPPER down the front!
-	var belly_rect := Rect2(cx - body_w * 0.31, body_top + 4.0, body_w * 0.62, body_h - 8.0)
-	_draw_rounded_box(belly_rect, 5.0, belly_col, Color.TRANSPARENT, 0.0)
-	draw_line(Vector2(cx, body_top + 2.0), Vector2(cx, body_rect.end.y - 3.0), ink, 2.2)
-	# Zipper teeth dashes & silver pull tab
-	for z in range(4):
-		var zy := body_top + 6.0 + float(z) * (body_h * 0.18)
-		draw_line(Vector2(cx - 2.5, zy), Vector2(cx + 2.5, zy), ink, 1.4)
-	draw_circle(Vector2(cx, body_top + 7.0), 3.0, Color("#B7C4D4"))
-	draw_arc(Vector2(cx, body_top + 7.0), 3.0, 0.0, TAU, 12, ink, 1.3)
+	# --- LITTLE STUBBY FEET ---
+	var kick := sin(_t * 16.0) * (4.0 * u if mood == "excited" else 0.0)
+	var fl := PackedVector2Array([
+		Vector2(cx - 12.0 * u, base_y + 24.0 * u),
+		Vector2(cx - 4.0 * u, base_y + 24.0 * u),
+		Vector2(cx - 5.0 * u, base_y + 33.0 * u - kick),
+		Vector2(cx - 14.0 * u, base_y + 33.0 * u - kick),
+	])
+	var fr := PackedVector2Array([
+		Vector2(cx + 4.0 * u, base_y + 24.0 * u),
+		Vector2(cx + 12.0 * u, base_y + 24.0 * u),
+		Vector2(cx + 14.0 * u, base_y + 33.0 * u + kick),
+		Vector2(cx + 5.0 * u, base_y + 33.0 * u + kick),
+	])
+	_draw_poly_outlined(fl, suit_shade, ink, sw)
+	_draw_poly_outlined(fr, suit_shade, ink, sw)
 
-	# Little stubby feet (kicking wildly when excited!)
-	var kick := sin(_t * 18.0) * (5.0 if mood == "excited" else 0.0)
-	_draw_ellipse(Vector2(cx - body_w * 0.28, body_rect.end.y + 3.0 - kick), s * 0.075, s * 0.048, suit_dark)
-	_draw_ellipse(Vector2(cx + body_w * 0.28, body_rect.end.y + 3.0 + kick), s * 0.075, s * 0.048, suit_dark)
+	# --- CHIBI ANGULAR TORSO (onesie trapezoid) ---
+	var body_pts := PackedVector2Array([
+		Vector2(cx - 13.0 * u, base_y + 3.0 * u),
+		Vector2(cx + 13.0 * u, base_y + 3.0 * u),
+		Vector2(cx + 16.5 * u, base_y + 26.0 * u),
+		Vector2(cx - 16.5 * u, base_y + 26.0 * u),
+	])
+	_draw_poly_outlined(body_pts, suit, ink, sw)
 
-	# --- GOOFY FLAILING ARMS ---
-	var arm_l_start := Vector2(body_rect.position.x + 2.0, body_top + 6.0)
-	var arm_r_start := Vector2(body_rect.end.x - 2.0, body_top + 6.0)
-	var arm_l_end := arm_l_start + Vector2(-s * 0.14, s * 0.10)
-	var arm_r_end := arm_r_start + Vector2(s * 0.14, s * 0.10)
+	# Cel-shade shadow on right side of torso
+	var body_sh := PackedVector2Array([
+		Vector2(cx + 8.0 * u, base_y + 4.0 * u),
+		Vector2(cx + 12.0 * u, base_y + 4.0 * u),
+		Vector2(cx + 15.0 * u, base_y + 24.8 * u),
+		Vector2(cx + 10.0 * u, base_y + 24.8 * u),
+	])
+	draw_colored_polygon(body_sh, suit_shade)
+
+	# Pale mint belly + crisp zipper + chunky silver zipper pull
+	var belly_pts := PackedVector2Array([
+		Vector2(cx - 8.5 * u, base_y + 6.5 * u),
+		Vector2(cx + 8.5 * u, base_y + 6.5 * u),
+		Vector2(cx + 10.0 * u, base_y + 23.0 * u),
+		Vector2(cx - 10.0 * u, base_y + 23.0 * u),
+	])
+	draw_colored_polygon(belly_pts, belly)
+	draw_line(Vector2(cx, base_y + 4.5 * u), Vector2(cx, base_y + 24.5 * u), ink, maxf(1.8, 2.0 * u))
+	# Chunky cartoon silver zipper pull
+	var pull_r := Rect2(cx - 2.6 * u, base_y + 6.5 * u, 5.2 * u, 6.2 * u)
+	draw_rect(pull_r, Color("#CBD5E4"), true)
+	draw_rect(pull_r, ink, false, maxf(1.4, 1.6 * u))
+
+	# --- ANGULAR MITTEN ARMS ---
+	var al_base := Vector2(cx - 14.0 * u, base_y + 9.0 * u)
+	var ar_base := Vector2(cx + 14.0 * u, base_y + 9.0 * u)
+	var al_tip := al_base + Vector2(-11.0 * u, 9.0 * u)
+	var ar_tip := ar_base + Vector2(11.0 * u, 9.0 * u)
 
 	if mood == "excited" or _wiggle > 0.1:
-		var flail_l := sin(_t * 24.0) * s * 0.14
-		var flail_r := cos(_t * 24.0) * s * 0.14
-		arm_l_end = arm_l_start + Vector2(-s * 0.16, -s * 0.12 + flail_l)
-		arm_r_end = arm_r_start + Vector2(s * 0.16, -s * 0.12 + flail_r)
-	elif mood == "happy" or mood == "oops":
-		arm_l_end = arm_l_start + Vector2(-s * 0.15, -s * 0.16)
-		arm_r_end = arm_r_start + Vector2(s * 0.15, -s * 0.16)
-	elif mood == "thinking":
-		arm_r_end = Vector2(cx + s * 0.09, cy + s * 0.04) # Scratching chin!
-	elif mood == "singing":
-		var sway := sin(_t * 7.0) * 6.0
-		arm_l_end = arm_l_start + Vector2(-s * 0.16, -s * 0.05 + sway)
-		arm_r_end = arm_r_start + Vector2(s * 0.16, -s * 0.05 - sway)
-
-	draw_line(arm_l_start, arm_l_end, ink, 8.5)
-	draw_line(arm_l_start, arm_l_end, suit_col, 4.5)
-	draw_line(arm_r_start, arm_r_end, ink, 8.5)
-	draw_line(arm_r_start, arm_r_end, suit_col, 4.5)
-
-	# --- GIANT FLOPPY STITCHED DOG EARS (springy cartoon flop!) ---
-	var head_c := Vector2(cx + tilt * 14.0, cy - s * 0.11)
-	var head_w := s * 0.48
-	var head_h := s * 0.40
-	var ear_flop := sin(_t * (16.0 if mood == "excited" else 5.5) - 0.7) * (10.0 if mood == "excited" else 4.0)
-
-	# Left big floppy dog ear
-	var ear_l_pts := PackedVector2Array([
-		head_c + Vector2(-head_w * 0.44, -head_h * 0.34),
-		head_c + Vector2(-head_w * 0.96, -head_h * 0.56 - ear_flop),
-		head_c + Vector2(-head_w * 1.02, -head_h * 0.10 - ear_flop * 1.1),
-		head_c + Vector2(-head_w * 0.46, -head_h * 0.04),
-	])
-	draw_colored_polygon(ear_l_pts, suit_col)
-	var ear_l_out := ear_l_pts.duplicate()
-	ear_l_out.append(ear_l_pts[0])
-	draw_polyline(ear_l_out, ink, 2.4)
-	# Cute black stitches on left ear
-	draw_line(head_c + Vector2(-head_w * 0.74, -head_h * 0.40 - ear_flop * 0.6), head_c + Vector2(-head_w * 0.68, -head_h * 0.25 - ear_flop * 0.6), ink, 1.8)
-
-	# Right big floppy dog ear (slightly lopsided for goofy charm!)
-	var ear_r_pts := PackedVector2Array([
-		head_c + Vector2(head_w * 0.44, -head_h * 0.34),
-		head_c + Vector2(head_w * 0.98, -head_h * 0.42 + ear_flop),
-		head_c + Vector2(head_w * 0.94, head_h * 0.06 + ear_flop * 1.1),
-		head_c + Vector2(head_w * 0.46, -head_h * 0.02),
-	])
-	draw_colored_polygon(ear_r_pts, suit_col)
-	var ear_r_out := ear_r_pts.duplicate()
-	ear_r_out.append(ear_r_pts[0])
-	draw_polyline(ear_r_out, ink, 2.4)
-	# Cute black stitch on right ear
-	draw_line(head_c + Vector2(head_w * 0.72, -head_h * 0.24 + ear_flop * 0.6), head_c + Vector2(head_w * 0.67, -head_h * 0.10 + ear_flop * 0.6), ink, 1.8)
-
-	# --- HEAD (blocky-round iconic cartoon dog hood!) ---
-	var head_rect := Rect2(head_c.x - head_w * 0.5, head_c.y - head_h * 0.5, head_w, head_h)
-	_draw_rounded_box(head_rect, 11.0, suit_col, ink, 2.6)
-
-	# Little forehead stitch seam
-	draw_line(Vector2(head_c.x, head_rect.position.y + 1.0), Vector2(head_c.x, head_rect.position.y + 8.0), ink, 1.8)
-	draw_line(Vector2(head_c.x - 3.0, head_rect.position.y + 5.0), Vector2(head_c.x + 3.0, head_rect.position.y + 5.0), ink, 1.5)
-
-	# --- GIANT GOOFY EYES ---
-	var eye_y := head_c.y - head_h * 0.06
-	var eye_dx := head_w * 0.24
-	var eye_r_l := head_h * (0.28 if mood != "thinking" else 0.31)
-	var eye_r_r := head_h * (0.25 if mood != "thinking" else 0.19) # Mismatched derpy sizing!
-
-	var eye_bg := cyan_glow if (mood == "excited" or _robot_flash > 0.05) else Color.WHITE
-	var el := Vector2(head_c.x - eye_dx, eye_y)
-	var er := Vector2(head_c.x + eye_dx, eye_y)
-
-	draw_circle(el, eye_r_l, eye_bg)
-	draw_arc(el, eye_r_l, 0.0, TAU, 22, ink, 2.4)
-	draw_circle(er, eye_r_r, eye_bg)
-	draw_arc(er, eye_r_r, 0.0, TAU, 22, ink, 2.4)
-
-	var blink := fmod(_t, 3.8) > 3.66 and mood == "idle"
-	if mood == "oops":
-		# Dizzy spiral eyes!
-		_draw_spiral(el, eye_r_l * 0.62, ink, _t * 9.0)
-		_draw_spiral(er, eye_r_r * 0.62, ink, -_t * 9.0)
-	elif blink:
-		draw_line(el + Vector2(-eye_r_l * 0.7, 0), el + Vector2(eye_r_l * 0.7, 0), ink, 2.8)
-		draw_line(er + Vector2(-eye_r_r * 0.7, 0), er + Vector2(eye_r_r * 0.7, 0), ink, 2.8)
-	else:
-		# Googly pupils! Cross-eyed when thinking, bouncing wild when excited!
-		var pl_off := Vector2(eye_r_l * 0.28, 0.0) if mood == "thinking" else Vector2(sin(_t * 2.1) * 1.8, cos(_t * 1.7) * 1.2)
-		var pr_off := Vector2(-eye_r_r * 0.28, 0.0) if mood == "thinking" else Vector2(cos(_t * 2.4) * 1.8, sin(_t * 1.9) * 1.2)
-		var p_rad := eye_r_r * (0.36 if mood != "excited" else 0.26)
-		draw_circle(el + pl_off, p_rad, ink)
-		draw_circle(er + pr_off, p_rad, ink)
-		# Big anime shine glints
-		draw_circle(el + Vector2(-eye_r_l * 0.30, -eye_r_l * 0.30), eye_r_l * 0.22, Color.WHITE)
-		draw_circle(er + Vector2(-eye_r_r * 0.30, -eye_r_r * 0.30), eye_r_r * 0.22, Color.WHITE)
-
-	# Tiny black dog button nose
-	_draw_ellipse(Vector2(head_c.x, head_c.y + head_h * 0.14), 3.4, 2.2, ink)
-
-	# --- GOOFY MOUTH & WAGGING TONGUE ---
-	var mouth_y := head_c.y + head_h * 0.28
-	if mood == "singing":
-		# HUGE opera-singing oval mouth + vibrating pink tongue!
-		var open_r := head_h * (0.20 + 0.04 * sin(_t * 18.0))
-		_draw_ellipse(Vector2(head_c.x, mouth_y), head_w * 0.17, open_r, Color("#5A1424"))
-		draw_arc(Vector2(head_c.x, mouth_y), head_w * 0.17, 0.0, TAU, 18, ink, 2.0)
-		_draw_ellipse(Vector2(head_c.x, mouth_y + open_r * 0.45), head_w * 0.10, open_r * 0.42, Color("#FF6B9D"))
+		var flail := sin(_t * 22.0) * 9.0 * u
+		al_tip = al_base + Vector2(-13.0 * u, -11.0 * u + flail)
+		ar_tip = ar_base + Vector2(13.0 * u, -11.0 * u - flail)
+	elif mood == "happy":
+		al_tip = al_base + Vector2(-13.0 * u, -13.0 * u)
+		ar_tip = ar_base + Vector2(13.0 * u, -13.0 * u)
 	elif mood == "oops":
-		# Dramatic wobbly shock mouth + sweat drop
-		_draw_ellipse(Vector2(head_c.x, mouth_y + 1.0), head_w * 0.14, head_h * 0.15, Color("#5A1424"))
-		draw_circle(Vector2(head_rect.end.x - 2.0, head_rect.position.y + 8.0), 4.0, UITheme.BLUE)
+		al_tip = al_base + Vector2(-12.0 * u, -10.0 * u)
+		ar_tip = ar_base + Vector2(12.0 * u, -10.0 * u)
 	elif mood == "thinking":
-		# Squiggly puzzled mouth
-		var pts := PackedVector2Array([
-			Vector2(head_c.x - 8.0, mouth_y),
-			Vector2(head_c.x - 2.0, mouth_y - 3.0),
-			Vector2(head_c.x + 3.0, mouth_y + 2.0),
-			Vector2(head_c.x + 9.0, mouth_y - 2.0),
-		])
-		draw_polyline(pts, ink, 2.4)
-	else:
-		# Big happy goofy grin + PINK TONGUE STICKING OUT!
-		var grin_w := head_w * (0.28 if mood == "excited" else 0.24)
-		var grin_h := head_h * (0.20 if mood == "excited" else 0.14)
-		var grin_pts := PackedVector2Array([
-			Vector2(head_c.x - grin_w, mouth_y - 2.0),
-			Vector2(head_c.x + grin_w, mouth_y - 2.0),
-			Vector2(head_c.x + grin_w * 0.72, mouth_y + grin_h),
-			Vector2(head_c.x - grin_w * 0.72, mouth_y + grin_h),
-		])
-		draw_colored_polygon(grin_pts, Color("#5A1424"))
-		# Goofy wagging pink tongue sticking out the side!
-		var tongue_wag := sin(_t * (18.0 if mood == "excited" else 6.0)) * 2.5
-		var t_pos := Vector2(head_c.x + grin_w * 0.42, mouth_y + grin_h * 0.75 + tongue_wag * 0.5)
-		_draw_ellipse(t_pos, 5.5, 6.8, Color("#FF6B9D"))
-		draw_line(t_pos + Vector2(0, -3.0), t_pos + Vector2(0, 3.0), Color("#D63E72"), 1.3)
+		al_tip = al_base + Vector2(-9.0 * u, 10.0 * u)
+		ar_tip = Vector2(cx + 8.0 * u + sway_x, base_y + 3.0 * u)
+	elif mood == "singing":
+		var swy := sin(_t * 6.5) * 4.0 * u
+		al_tip = al_base + Vector2(-13.0 * u, -3.0 * u + swy)
+		ar_tip = ar_base + Vector2(13.0 * u, -3.0 * u - swy)
 
-	# --- FLOATING CHAOS EXTRAS (Musical notes when singing, Orbiting stars when excited!) ---
+	_draw_arm(al_base, al_tip, 4.4 * u, suit, ink, sw)
+	_draw_arm(ar_base, ar_tip, 4.4 * u, suit, ink, sw)
+
+	# --- HEAD CENTER ---
+	var hc := Vector2(cx + sway_x, base_y - 16.0 * u)
+
+	# --- LONG ANGULAR DOG EARS (signature sharp gothic-cute ears!) ---
+	var e_flap := sin(_t * (15.0 if mood == "excited" else 4.8) - 0.5) * (7.5 * u if mood == "excited" else 2.5 * u)
+	var ear_l := PackedVector2Array([
+		hc + Vector2(-19.0 * u, -11.0 * u),
+		hc + Vector2(-36.0 * u, -21.0 * u - e_flap),
+		hc + Vector2(-46.0 * u, -9.0 * u - e_flap * 1.25),
+		hc + Vector2(-35.0 * u, -4.0 * u - e_flap * 0.8),
+		hc + Vector2(-21.0 * u, -1.0 * u),
+	])
+	_draw_poly_outlined(ear_l, suit, ink, sw)
+	# Crisp inner ear fold shadow
+	draw_line(hc + Vector2(-23.0 * u, -7.0 * u), hc + Vector2(-38.0 * u, -11.0 * u - e_flap), suit_shade, maxf(2.0, 2.6 * u))
+
+	var ear_r := PackedVector2Array([
+		hc + Vector2(19.0 * u, -11.0 * u),
+		hc + Vector2(36.0 * u, -19.0 * u + e_flap),
+		hc + Vector2(45.0 * u, -5.0 * u + e_flap * 1.25),
+		hc + Vector2(34.0 * u, -1.0 * u + e_flap * 0.8),
+		hc + Vector2(21.0 * u, -1.0 * u),
+	])
+	_draw_poly_outlined(ear_r, suit, ink, sw)
+	draw_line(hc + Vector2(23.0 * u, -7.0 * u), hc + Vector2(37.0 * u, -9.0 * u + e_flap), suit_shade, maxf(2.0, 2.6 * u))
+
+	# --- CHIBI ANGULAR HEAD SILHOUETTE (wider cheeks, cute tapered jaw!) ---
+	var head_pts := PackedVector2Array([
+		hc + Vector2(-19.0 * u, -19.0 * u),
+		hc + Vector2(19.0 * u, -19.0 * u),
+		hc + Vector2(24.5 * u, -4.0 * u),
+		hc + Vector2(22.0 * u, 13.0 * u),
+		hc + Vector2(13.0 * u, 20.5 * u),
+		hc + Vector2(-13.0 * u, 20.5 * u),
+		hc + Vector2(-22.0 * u, 13.0 * u),
+		hc + Vector2(-24.5 * u, -4.0 * u),
+	])
+	_draw_poly_outlined(head_pts, suit, ink, sw)
+
+	# Cel-shade top highlight & right-cheek shadow
+	var hi_pts := PackedVector2Array([
+		hc + Vector2(-15.5 * u, -16.5 * u),
+		hc + Vector2(12.0 * u, -16.5 * u),
+		hc + Vector2(10.0 * u, -12.5 * u),
+		hc + Vector2(-16.5 * u, -12.5 * u),
+	])
+	draw_colored_polygon(hi_pts, suit_hi)
+
+	var sh_pts := PackedVector2Array([
+		hc + Vector2(16.0 * u, -16.0 * u),
+		hc + Vector2(22.5 * u, -4.0 * u),
+		hc + Vector2(20.0 * u, 12.0 * u),
+		hc + Vector2(12.0 * u, 18.5 * u),
+		hc + Vector2(15.5 * u, 8.0 * u),
+		hc + Vector2(17.0 * u, -5.0 * u),
+	])
+	draw_colored_polygon(sh_pts, suit_shade)
+
+	# Subtle hood seam stitch at very top center
+	draw_line(hc + Vector2(0.0, -19.0 * u), hc + Vector2(0.0, -12.5 * u), ink, maxf(1.5, 1.8 * u))
+	draw_line(hc + Vector2(-2.5 * u, -15.5 * u), hc + Vector2(2.5 * u, -15.5 * u), ink, maxf(1.3, 1.5 * u))
+
+	# --- EXPRESSIVE ANIME-GOTHIC-CUTE EYES ---
+	var ey := hc.y - 1.5 * u
+	var edx := 11.2 * u
+	var el := Vector2(hc.x - edx, ey)
+	var er := Vector2(hc.x + edx, ey)
+	var blink := fmod(_t, 4.0) > 3.86 and mood == "idle"
+
+	if mood == "happy":
+		# Super cute thick happy ^ ^ arcs + rosy cheeks!
+		_draw_happy_arc(el, 7.5 * u, ink, sw * 1.2)
+		_draw_happy_arc(er, 7.5 * u, ink, sw * 1.2)
+		_draw_oval(el + Vector2(-3.0 * u, 7.0 * u), 4.0 * u, 2.2 * u, Color(pink.r, pink.g, pink.b, 0.55))
+		_draw_oval(er + Vector2(3.0 * u, 7.0 * u), 4.0 * u, 2.2 * u, Color(pink.r, pink.g, pink.b, 0.55))
+	elif mood == "oops":
+		# Classic funny cartoon > < wince eyes!
+		var wl := PackedVector2Array([
+			el + Vector2(-6.0 * u, -5.0 * u),
+			el + Vector2(4.0 * u, 0.0),
+			el + Vector2(-6.0 * u, 5.0 * u),
+		])
+		var wr := PackedVector2Array([
+			er + Vector2(6.0 * u, -5.0 * u),
+			er + Vector2(-4.0 * u, 0.0),
+			er + Vector2(6.0 * u, 5.0 * u),
+		])
+		draw_polyline(wl, ink, sw * 1.2)
+		draw_polyline(wr, ink, sw * 1.2)
+		# Comic sweat drop
+		var sd := hc + Vector2(21.0 * u, -11.0 * u)
+		draw_circle(sd, 3.2 * u, UITheme.BLUE)
+		draw_colored_polygon(PackedVector2Array([sd + Vector2(-2.8 * u, -1.0 * u), sd + Vector2(2.8 * u, -1.0 * u), sd + Vector2(0, -6.5 * u)]), UITheme.BLUE)
+	elif blink:
+		draw_line(el + Vector2(-6.8 * u, 0), el + Vector2(6.8 * u, 0), ink, sw * 1.1)
+		draw_line(er + Vector2(-6.8 * u, 0), er + Vector2(6.8 * u, 0), ink, sw * 1.1)
+	else:
+		# HUGE glossy cute eyes with big dark pupils + cyan glow rim + double highlights!
+		var use_cyan := (mood == "excited" or _glow > 0.05)
+		var iris_col := cyan if use_cyan else Color("#1FC8E8")
+		var look := Vector2(2.0 * u, -2.0 * u) if mood == "thinking" else (Vector2(0.0, -1.8 * u) if mood == "singing" else Vector2(sin(_t * 1.8) * 1.0 * u, 0.0))
+
+		_draw_glossy_eye(el, 8.2 * u, 8.8 * u, look, iris_col, ink, sw, use_cyan)
+		_draw_glossy_eye(er, 8.2 * u, 8.8 * u, look, iris_col, ink, sw, use_cyan)
+
+		# Cute half-lidded eyebrow on right eye when thinking!
+		if mood == "thinking":
+			var lid := PackedVector2Array([
+				er + Vector2(-9.0 * u, -9.5 * u),
+				er + Vector2(9.0 * u, -9.5 * u),
+				er + Vector2(9.0 * u, -2.0 * u),
+				er + Vector2(-9.0 * u, -5.0 * u),
+			])
+			draw_colored_polygon(lid, suit)
+			draw_line(er + Vector2(-8.8 * u, -5.0 * u), er + Vector2(8.8 * u, -2.0 * u), ink, sw)
+
+	# Cute tiny rounded black button dog nose
+	_draw_oval(Vector2(hc.x, hc.y + 6.2 * u), 3.0 * u, 2.0 * u, ink)
+
+	# --- CLEAN EXPRESSIVE CARTOON MOUTHS ---
+	var my := hc.y + 12.2 * u
 	if mood == "singing":
-		var n_off := fmod(_t * 22.0, 22.0)
-		var np := Vector2(head_rect.end.x + 2.0 + sin(_t * 4.0) * 4.0, head_rect.position.y + 10.0 - n_off * 0.6)
-		draw_circle(np, 3.8, UITheme.PURPLE)
-		draw_line(np + Vector2(3.0, 0), np + Vector2(3.0, -11.0), UITheme.PURPLE, 2.0)
-		draw_line(np + Vector2(3.0, -11.0), np + Vector2(9.0, -9.0), UITheme.PURPLE, 2.0)
+		# Crisp joyful oval singing mouth + neat pink tongue inside
+		var open_ry := (5.8 + 1.1 * sin(_t * 16.0)) * u
+		_draw_oval(Vector2(hc.x, my + 0.5 * u), 6.4 * u, open_ry, mouth_dark)
+		_draw_oval(Vector2(hc.x, my + open_ry * 0.48), 4.0 * u, open_ry * 0.42, pink)
+		_draw_oval_outline(Vector2(hc.x, my + 0.5 * u), 6.4 * u, open_ry, ink, maxf(1.8, 2.0 * u))
+	elif mood == "oops":
+		# Cute wavy "uh-oh" cartoon mouth
+		var wpts := PackedVector2Array([
+			Vector2(hc.x - 7.5 * u, my + 1.5 * u),
+			Vector2(hc.x - 3.5 * u, my - 1.5 * u),
+			Vector2(hc.x, my + 1.5 * u),
+			Vector2(hc.x + 3.5 * u, my - 1.5 * u),
+			Vector2(hc.x + 7.5 * u, my + 1.5 * u),
+		])
+		draw_polyline(wpts, ink, sw)
+	elif mood == "thinking":
+		# Cute little tilted cartoon smirk
+		draw_arc(Vector2(hc.x + 2.0 * u, my - 2.0 * u), 5.5 * u, 0.25 * PI, 0.85 * PI, 10, ink, sw)
+	elif mood == "happy" or mood == "excited":
+		# Big adorable cartoon D-grin with cute pink tongue tucked cleanly inside!
+		var gw := (10.5 if mood == "excited" else 9.0) * u
+		var gh := (7.0 if mood == "excited" else 5.8) * u
+		var mpts := PackedVector2Array([Vector2(hc.x - gw, my - 2.2 * u), Vector2(hc.x + gw, my - 2.2 * u)])
+		for i in range(1, 10):
+			var a := float(i) / 10.0 * PI
+			mpts.append(Vector2(hc.x + cos(a) * gw, my - 2.2 * u + sin(a) * gh))
+		draw_colored_polygon(mpts, mouth_dark)
+		# Neat pink tongue inside bottom of grin
+		_draw_oval(Vector2(hc.x, my + gh * 0.42), gw * 0.52, gh * 0.36, pink)
+		# Clean crisp outline
+		var mout := mpts.duplicate()
+		mout.append(mpts[0])
+		draw_polyline(mout, ink, maxf(1.8, 2.1 * u))
+	else:
+		# Classic cute dog-suit smile (clean "w" curve + tiny happy tongue peek!)
+		draw_arc(Vector2(hc.x - 4.0 * u, my - 2.5 * u), 4.2 * u, 0.1 * PI, 0.9 * PI, 10, ink, maxf(1.8, 2.2 * u))
+		draw_arc(Vector2(hc.x + 4.0 * u, my - 2.5 * u), 4.2 * u, 0.1 * PI, 0.9 * PI, 10, ink, maxf(1.8, 2.2 * u))
+		var t_pos := Vector2(hc.x + 1.5 * u, my + 2.8 * u)
+		_draw_oval(t_pos, 3.0 * u, 2.8 * u, pink)
+		_draw_oval_outline(t_pos, 3.0 * u, 2.8 * u, ink, maxf(1.3, 1.5 * u))
+
+	# --- CARTOON SPARKLES / FLOATING NOTES ---
+	if mood == "singing":
+		var ny := fmod(_t * 18.0, 18.0) * u
+		var np := hc + Vector2(24.0 * u + sin(_t * 4.0) * 3.0 * u, -10.0 * u - ny * 0.6)
+		draw_circle(np, 3.5 * u, UITheme.PURPLE)
+		draw_line(np + Vector2(2.8 * u, 0), np + Vector2(2.8 * u, -10.0 * u), UITheme.PURPLE, maxf(1.8, 2.0 * u))
+		draw_line(np + Vector2(2.8 * u, -10.0 * u), np + Vector2(8.5 * u, -8.0 * u), UITheme.PURPLE, maxf(1.8, 2.0 * u))
 	elif mood == "excited":
 		for k in range(3):
-			var a := _t * 4.5 + float(k) * (TAU / 3.0)
-			var sp := head_c + Vector2(cos(a) * head_w * 0.75, sin(a) * head_h * 0.65 - 6.0)
-			draw_circle(sp, 3.5, UITheme.YELLOW if k % 2 == 0 else cyan_glow)
+			var a := _t * 4.2 + float(k) * (TAU / 3.0)
+			var sp := hc + Vector2(cos(a) * 32.0 * u, sin(a) * 23.0 * u - 4.0 * u)
+			_draw_four_point_star(sp, 5.2 * u, UITheme.YELLOW if k % 2 == 0 else cyan, ink)
 
 
-func _draw_ellipse(center: Vector2, rx: float, ry: float, col: Color) -> void:
+func _draw_glossy_eye(center: Vector2, rx: float, ry: float, look: Vector2, iris_col: Color, ink: Color, sw: float, sparkle_mode: bool) -> void:
+	# Clean white sclera
+	_draw_oval(center, rx, ry, Color.WHITE)
+	# Big lovable glossy dark pupil + bright cyan iris rim (huge pupils = cute, never creepy!)
+	var pc := center + look
+	_draw_oval(pc, rx * 0.68, ry * 0.70, iris_col)
+	_draw_oval(pc, rx * 0.48, ry * 0.50, ink)
+	# Double crisp glossy shine dots
+	draw_circle(pc + Vector2(-rx * 0.28, -ry * 0.28), rx * 0.25, Color.WHITE)
+	draw_circle(pc + Vector2(rx * 0.24, ry * 0.24), rx * 0.12, Color.WHITE)
+	if sparkle_mode:
+		_draw_four_point_star(pc + Vector2(-rx * 0.24, -ry * 0.24), rx * 0.34, Color.WHITE, Color.TRANSPARENT)
+	# Bold outline
+	_draw_oval_outline(center, rx, ry, ink, sw)
+
+
+func _draw_happy_arc(center: Vector2, r: float, col: Color, width: float) -> void:
+	draw_arc(center + Vector2(0, r * 0.3), r, PI * 1.15, PI * 1.85, 14, col, width)
+
+
+func _draw_arm(a: Vector2, b: Vector2, radius: float, fill: Color, ink: Color, sw: float) -> void:
+	var dir := (b - a).normalized()
+	var perp := Vector2(-dir.y, dir.x) * radius
+	var pts := PackedVector2Array([a + perp, b + perp * 0.85, b - perp * 0.85, a - perp])
+	draw_colored_polygon(pts, fill)
+	draw_circle(b, radius * 0.9, fill)
+	draw_line(a + perp, b + perp * 0.85, ink, sw)
+	draw_line(a - perp, b - perp * 0.85, ink, sw)
+	draw_arc(b, radius * 0.9, 0.0, TAU, 14, ink, sw)
+
+
+func _draw_poly_outlined(pts: PackedVector2Array, fill: Color, ink: Color, sw: float) -> void:
+	draw_colored_polygon(pts, fill)
+	var closed := pts.duplicate()
+	closed.append(pts[0])
+	draw_polyline(closed, ink, sw)
+
+
+func _draw_oval(center: Vector2, rx: float, ry: float, col: Color) -> void:
 	var pts := PackedVector2Array()
-	for i in range(18):
-		var a := TAU * float(i) / 18.0
+	for i in range(20):
+		var a := TAU * float(i) / 20.0
 		pts.append(center + Vector2(cos(a) * rx, sin(a) * ry))
 	draw_colored_polygon(pts, col)
 
 
-func _draw_rounded_box(r: Rect2, rad: float, fill: Color, stroke: Color, stroke_w: float) -> void:
-	var cr := minf(rad, minf(r.size.x, r.size.y) * 0.45)
+func _draw_oval_outline(center: Vector2, rx: float, ry: float, col: Color, width: float) -> void:
 	var pts := PackedVector2Array()
-	var corners := [
-		Vector2(r.position.x + cr, r.position.y + cr),
-		Vector2(r.end.x - cr, r.position.y + cr),
-		Vector2(r.end.x - cr, r.end.y - cr),
-		Vector2(r.position.x + cr, r.end.y - cr),
-	]
-	var angles := [PI, PI * 1.5, 0.0, PI * 0.5]
-	for c_i in range(4):
-		var c: Vector2 = corners[c_i]
-		var a0: float = angles[c_i]
-		for step in range(5):
-			var a := a0 + (PI * 0.5) * (float(step) / 4.0)
-			pts.append(c + Vector2(cos(a) * cr, sin(a) * cr))
+	for i in range(21):
+		var a := TAU * float(i) / 20.0
+		pts.append(center + Vector2(cos(a) * rx, sin(a) * ry))
+	draw_polyline(pts, col, width)
+
+
+func _draw_four_point_star(center: Vector2, r: float, fill: Color, stroke: Color) -> void:
+	var pts := PackedVector2Array([
+		center + Vector2(0, -r),
+		center + Vector2(r * 0.28, -r * 0.28),
+		center + Vector2(r, 0),
+		center + Vector2(r * 0.28, r * 0.28),
+		center + Vector2(0, r),
+		center + Vector2(-r * 0.28, r * 0.28),
+		center + Vector2(-r, 0),
+		center + Vector2(-r * 0.28, -r * 0.28),
+	])
 	draw_colored_polygon(pts, fill)
-	if stroke_w > 0.0 and stroke.a > 0.0:
-		var outline := pts.duplicate()
-		outline.append(pts[0])
-		draw_polyline(outline, stroke, stroke_w)
-
-
-func _draw_spiral(center: Vector2, max_r: float, col: Color, phase: float) -> void:
-	var pts := PackedVector2Array()
-	for i in range(18):
-		var t := float(i) / 17.0
-		var a := phase + t * TAU * 1.75
-		var rr := t * max_r
-		pts.append(center + Vector2(cos(a) * rr, sin(a) * rr))
-	draw_polyline(pts, col, 2.0)
+	if stroke.a > 0.0:
+		var closed := pts.duplicate()
+		closed.append(pts[0])
+		draw_polyline(closed, stroke, 1.3)
