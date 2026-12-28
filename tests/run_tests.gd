@@ -234,6 +234,9 @@ func _test_widgets_karaoke_and_main_scene() -> void:
 		for iid in MusicTheory.INSTRUMENT_ORDER:
 			main_node._studio_screen.select_studio_tab(iid)
 		main_node._select_nav("learn")
+		main_node._toggle_instrument_popover()
+		_assert(main_node._inst_popover.visible and main_node._inst_popover_list.get_child_count() == 5, "Compact instrument picker popover lists all 5 instruments")
+		main_node._toggle_instrument_popover()
 
 		# Launch Violin Play-Along, Cello Play-Along, Piano Chord Combos, Guitar Chord Combos, Major Scale!
 		var test_cases := [

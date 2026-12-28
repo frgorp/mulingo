@@ -25,11 +25,13 @@
 | :---: | :---: |
 | ![Piano Chord Lesson](docs/screenshots/04_lesson_piano_chords.png) | ![Guitar Chord Lesson](docs/screenshots/05_lesson_guitar_chords.png) |
 
-| Singing Lesson Pitch Lane | Badges & Trophy Shelf |
+| Singing Lesson Pitch Lane | Compact Instrument Switcher |
 | :---: | :---: |
-| ![Singing Pitch Lane](docs/screenshots/06_lesson_singing_pitch.png) | ![Badges](docs/screenshots/07_badges.png) |
+| ![Singing Pitch Lane](docs/screenshots/06_lesson_singing_pitch.png) | ![Instrument Switcher](docs/screenshots/12_instrument_picker.png) |
 
-![Piano Practice Studio](docs/screenshots/03_studio_piano.png)
+| Piano Practice Studio | Badges & Trophy Shelf |
+| :---: | :---: |
+| ![Piano Practice Studio](docs/screenshots/03_studio_piano.png) | ![Badges](docs/screenshots/07_badges.png) |
 
 </details>
 
@@ -111,6 +113,7 @@ mulingo/
 │   │   ├── staff_widget.gd               # Treble/Bass musical staff & rhythm symbols
 │   │   ├── rhythm_pad_widget.gd          # Count-in & tap-the-beat drum pad
 │   │   ├── mascot_widget.gd              # Goofy green dog-suit robot mascot ("GIR") & animations
+│   │   ├── instrument_icon_widget.gd     # Compact Duolingo-style miniature instrument flag icons
 │   │   └── celebration_particles.gd      # Procedural confetti bursts
 │   └── screens/
 │       ├── main.gd                       # Responsive shell, HUD bar, 5-tab navigation

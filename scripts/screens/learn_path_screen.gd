@@ -1,13 +1,13 @@
 class_name LearnPathScreen
 extends VBoxContainer
 
-# Duolingo-style progressive learning map with 1-tap Instrument Switcher (Piano / Guitar / Singing)
-# and quick Daily Pitch Training banner.
+# Duolingo-style progressive learning map!
+# Instrument switching lives compactly in the top HUD bar (just like Duolingo's language flag chooser),
+# keeping maximum vertical space for the Daily Pitch banner and winding lesson path.
 
 signal start_lesson(lesson: Dictionary)
 signal start_daily_pitch
 
-var _inst_btns: Dictionary = {}
 var _daily_btn: Button
 var _daily_desc: Label
 var _units_container: VBoxContainer
@@ -15,42 +15,6 @@ var _units_container: VBoxContainer
 
 func _ready() -> void:
 	add_theme_constant_override("separation", 18)
-
-	# Instrument Picker Card
-	var inst_card := PanelContainer.new()
-	inst_card.add_theme_stylebox_override("panel", UITheme.make_panel_style())
-	add_child(inst_card)
-
-	var iv := VBoxContainer.new()
-	iv.add_theme_constant_override("separation", 10)
-	inst_card.add_child(iv)
-	iv.add_child(UITheme.make_label("Choose Your Instrument Track", 17, UITheme.TEXT_MUTED))
-
-	var inst_row := HBoxContainer.new()
-	inst_row.add_theme_constant_override("separation", 8)
-	iv.add_child(inst_row)
-
-	for iid in MusicTheory.INSTRUMENT_ORDER:
-		var info: Dictionary = MusicTheory.INSTRUMENTS[iid]
-		var b := Button.new()
-		b.text = info["name"]
-		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		b.custom_minimum_size = Vector2(0, 46)
-		var inst_id: String = iid
-		b.pressed.connect(func():
-			AppState.set_active_instrument(inst_id)
-			var sample_midi := 60
-			if inst_id == MusicTheory.INSTRUMENT_GUITAR:
-				sample_midi = 52
-			elif inst_id == MusicTheory.INSTRUMENT_VIOLIN:
-				sample_midi = 69
-			elif inst_id == MusicTheory.INSTRUMENT_CELLO:
-				sample_midi = 48
-			AudioEngine.play_note(sample_midi, 0.5, info["timbre"])
-			refresh()
-		)
-		_inst_btns[iid] = b
-		inst_row.add_child(b)
 
 	# Daily Pitch Quick-Launch Banner
 	var daily_card := PanelContainer.new()
@@ -78,7 +42,7 @@ func _ready() -> void:
 
 	# Winding Curriculum Units
 	_units_container = VBoxContainer.new()
-	_units_container.add_theme_constant_override("separation", 22)
+	_units_container.add_theme_constant_override("separation", 20)
 	add_child(_units_container)
 
 	refresh()
@@ -86,13 +50,6 @@ func _ready() -> void:
 
 func refresh() -> void:
 	var active_inst := AppState.get_active_instrument()
-	for iid in _inst_btns.keys():
-		var b: Button = _inst_btns[iid]
-		var info: Dictionary = MusicTheory.INSTRUMENTS[iid]
-		if iid == active_inst:
-			UITheme.style_button(b, info["color"], info["accent"], Color.WHITE, 17)
-		else:
-			UITheme.style_outline_button(b, UITheme.BORDER_SOFT, UITheme.TEXT_DARK, 16)
 
 	if AppState.is_daily_pitch_done_today():
 		_daily_desc.text = "Done for today! Great streak — play a bonus pitch round anytime."
@@ -107,7 +64,7 @@ func refresh() -> void:
 		c.queue_free()
 
 	var units := Curriculum.get_units_for_instrument(active_inst)
-	var offset_pattern := [0, 1, 2, 1] # Winding left -> center -> right -> center path
+	var offset_pattern := [0, 1, 2, 1]
 
 	for u_idx in range(units.size()):
 		var unit: Dictionary = units[u_idx]
@@ -135,7 +92,6 @@ func refresh() -> void:
 			row.add_theme_constant_override("separation", 0)
 			_units_container.add_child(row)
 
-			# Subtle winding offset spacers for Duolingo path feel
 			var left_sp := Control.new()
 			left_sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			left_sp.size_flags_stretch_ratio = 0.08 if lane_slot == 0 else (0.28 if lane_slot == 1 else 0.45)
@@ -157,7 +113,6 @@ func refresh() -> void:
 			lhb.add_theme_constant_override("separation", 12)
 			lcard.add_child(lhb)
 
-			# Circular-style Icon Badge
 			var icon_pill := UITheme.make_pill(str(lesson["icon"]), ucol if stars == 0 else UITheme.YELLOW, Color.WHITE, 16)
 			icon_pill.custom_minimum_size = Vector2(64, 48)
 			icon_pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER

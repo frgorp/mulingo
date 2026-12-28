@@ -8,8 +8,12 @@ extends Control
 
 var _active_nav: String = "learn"
 var _profile_btn: Button
-var _inst_pill_lbl: Label
-var _inst_pill: PanelContainer
+var _inst_btn: Button
+var _inst_btn_icon: InstrumentIconWidget
+var _inst_btn_lbl: Label
+var _inst_popover: Control
+var _inst_popover_card: PanelContainer
+var _inst_popover_list: VBoxContainer
 var _streak_lbl: Label
 var _xp_lbl: Label
 var _gems_lbl: Label
@@ -68,9 +72,30 @@ func _build_shell() -> void:
 	_profile_btn.pressed.connect(_open_profile_screen)
 	top_hb.add_child(_profile_btn)
 
-	_inst_pill = UITheme.make_pill("Piano", UITheme.BLUE, Color.WHITE, 13)
-	_inst_pill_lbl = _inst_pill.get_child(0) as Label
-	top_hb.add_child(_inst_pill)
+	# Duolingo-style compact Instrument Flag Picker right in the top HUD bar!
+	_inst_btn = Button.new()
+	_inst_btn.custom_minimum_size = Vector2(128, 38)
+	_inst_btn.tooltip_text = "Switch Instrument"
+	UITheme.style_outline_button(_inst_btn, UITheme.BORDER_SOFT, UITheme.TEXT_DARK, 14)
+	_inst_btn.pressed.connect(_toggle_instrument_popover)
+	top_hb.add_child(_inst_btn)
+
+	var ib_hb := HBoxContainer.new()
+	ib_hb.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	ib_hb.alignment = BoxContainer.ALIGNMENT_CENTER
+	ib_hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ib_hb.add_theme_constant_override("separation", 7)
+	_inst_btn.add_child(ib_hb)
+
+	_inst_btn_icon = InstrumentIconWidget.new()
+	_inst_btn_icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	ib_hb.add_child(_inst_btn_icon)
+
+	_inst_btn_lbl = UITheme.make_label("Piano ▾", 14, UITheme.TEXT_DARK)
+	_inst_btn_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_inst_btn_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_inst_btn_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	ib_hb.add_child(_inst_btn_lbl)
 
 	var spacer := Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -161,6 +186,39 @@ func _build_shell() -> void:
 		_nav_btns[nid] = {"btn": b, "color": item["color"], "shadow": item["shadow"]}
 		nav_hb.add_child(b)
 
+	# --- COMPACT INSTRUMENT PICKER POPOVER (Duolingo language-flag style) ---
+	_inst_popover = Control.new()
+	_inst_popover.visible = false
+	add_child(_inst_popover)
+	_inst_popover.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+	var backdrop := ColorRect.new()
+	backdrop.color = Color(0.1, 0.14, 0.22, 0.25)
+	backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	backdrop.gui_input.connect(func(ev: InputEvent):
+		if ev is InputEventMouseButton and ev.pressed:
+			_inst_popover.visible = false
+	)
+	_inst_popover.add_child(backdrop)
+
+	_inst_popover_card = PanelContainer.new()
+	_inst_popover_card.position = Vector2(180, 58)
+	_inst_popover_card.custom_minimum_size = Vector2(315, 0)
+	_inst_popover_card.add_theme_stylebox_override("panel", UITheme.make_panel_style(Color.WHITE, UITheme.BORDER_SOFT, 18, 2, 5))
+	_inst_popover.add_child(_inst_popover_card)
+
+	var pop_v := VBoxContainer.new()
+	pop_v.add_theme_constant_override("separation", 8)
+	_inst_popover_card.add_child(pop_v)
+
+	var pop_hdr := UITheme.make_label("Switch Instrument", 15, UITheme.TEXT_MUTED)
+	pop_hdr.autowrap_mode = TextServer.AUTOWRAP_OFF
+	pop_v.add_child(pop_hdr)
+
+	_inst_popover_list = VBoxContainer.new()
+	_inst_popover_list.add_theme_constant_override("separation", 6)
+	pop_v.add_child(_inst_popover_list)
+
 	# --- FULL-SCREEN OVERLAYS ---
 	_lesson_overlay = LessonSessionScreen.new()
 	_lesson_overlay.visible = false
@@ -193,7 +251,92 @@ func _update_responsive_width() -> void:
 	_content_margin.custom_minimum_size = Vector2(target_w, 0)
 
 
+func _toggle_instrument_popover() -> void:
+	_inst_popover.visible = not _inst_popover.visible
+	if _inst_popover.visible:
+		_rebuild_instrument_popover()
+		var anchor_x := clampf(_inst_btn.global_position.x, 12.0, maxf(12.0, size.x - 332.0))
+		var anchor_y := _inst_btn.global_position.y + _inst_btn.size.y + 8.0
+		_inst_popover_card.position = Vector2(anchor_x, anchor_y)
+
+
+func _rebuild_instrument_popover() -> void:
+	for c in _inst_popover_list.get_children():
+		c.queue_free()
+	var active_inst := AppState.get_active_instrument()
+	for iid in MusicTheory.INSTRUMENT_ORDER:
+		var inst_key: String = str(iid)
+		var info: Dictionary = MusicTheory.INSTRUMENTS[inst_key]
+		var is_sel: bool = (inst_key == active_inst)
+		var row_btn := Button.new()
+		row_btn.custom_minimum_size = Vector2(285, 52)
+		if is_sel:
+			UITheme.style_button(row_btn, Color("#EEF8FF"), info["color"], UITheme.TEXT_DARK, 15, 14)
+		else:
+			UITheme.style_outline_button(row_btn, UITheme.BORDER_SOFT, UITheme.TEXT_DARK, 15)
+
+		var hb := HBoxContainer.new()
+		hb.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		hb.add_theme_constant_override("separation", 10)
+		var mg := MarginContainer.new()
+		mg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		mg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		mg.add_theme_constant_override("margin_left", 10)
+		mg.add_theme_constant_override("margin_right", 10)
+		mg.add_child(hb)
+		row_btn.add_child(mg)
+
+		var ic := InstrumentIconWidget.new()
+		ic.set_instrument(iid)
+		ic.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		hb.add_child(ic)
+
+		var tv := VBoxContainer.new()
+		tv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		tv.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		tv.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		tv.add_theme_constant_override("separation", 1)
+		hb.add_child(tv)
+
+		var nm := UITheme.make_label(str(info["name"]), 15, UITheme.TEXT_DARK)
+		nm.autowrap_mode = TextServer.AUTOWRAP_OFF
+		nm.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		tv.add_child(nm)
+
+		var tag := UITheme.make_label(str(info["tagline"]), 11, UITheme.TEXT_MUTED)
+		tag.autowrap_mode = TextServer.AUTOWRAP_OFF
+		tag.clip_text = true
+		tag.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		tv.add_child(tag)
+
+		if is_sel:
+			var chk := UITheme.make_pill("ACTIVE", info["color"], Color.WHITE, 11)
+			chk.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			chk.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			hb.add_child(chk)
+
+		var chosen_id: String = iid
+		row_btn.pressed.connect(func():
+			AppState.set_active_instrument(chosen_id)
+			var sample_midi := 60
+			if chosen_id == MusicTheory.INSTRUMENT_GUITAR:
+				sample_midi = 52
+			elif chosen_id == MusicTheory.INSTRUMENT_VIOLIN:
+				sample_midi = 69
+			elif chosen_id == MusicTheory.INSTRUMENT_CELLO:
+				sample_midi = 48
+			AudioEngine.play_note(sample_midi, 0.45, str(info["timbre"]))
+			_inst_popover.visible = false
+			if _active_nav == "studio":
+				_studio_screen.select_studio_tab(chosen_id)
+			_refresh_hud_and_screens()
+		)
+		_inst_popover_list.add_child(row_btn)
+
+
 func _select_nav(nav_id: String) -> void:
+	_inst_popover.visible = false
 	_daily_screen.stop_mic_test()
 	_karaoke_screen.stop_karaoke()
 	_studio_screen.stop_all_mics()
@@ -226,10 +369,9 @@ func _refresh_hud_and_screens() -> void:
 	var inst_info: Dictionary = MusicTheory.INSTRUMENTS.get(inst_id, MusicTheory.INSTRUMENTS[MusicTheory.INSTRUMENT_PIANO])
 
 	_profile_btn.text = "[%s] %s" % [av["glyph"], str(p.get("name", "Player"))]
-	_inst_pill_lbl.text = str(inst_info["name"])
-	var sb := _inst_pill.get_theme_stylebox("panel") as StyleBoxFlat
-	if sb != null:
-		sb.bg_color = inst_info["color"]
+	_inst_btn_icon.set_instrument(inst_id)
+	_inst_btn_lbl.text = "%s ▾" % str(inst_info["name"])
+	UITheme.style_outline_button(_inst_btn, inst_info["color"], UITheme.TEXT_DARK, 14)
 
 	_streak_lbl.text = "Streak %d" % int(p.get("streak", 0))
 	_xp_lbl.text = "%d XP" % int(p.get("xp", 0))
