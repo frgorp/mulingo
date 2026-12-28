@@ -81,6 +81,7 @@ var _summary_overlay: PanelContainer
 
 var _active_piano: PianoWidget
 var _active_guitar: GuitarFretboardWidget
+var _active_ukulele: UkuleleFretboardWidget
 var _active_vocal_lane: VocalPitchLaneWidget
 var _active_pitch_meter: PitchMeterWidget
 
@@ -292,6 +293,7 @@ func _load_current_exercise() -> void:
 	AudioEngine.stop_all()
 	_active_piano = null
 	_active_guitar = null
+	_active_ukulele = null
 	_active_vocal_lane = null
 	_active_pitch_meter = null
 	_bowed_active = false
@@ -325,8 +327,8 @@ func _load_current_exercise() -> void:
 	_hint_lbl.visible = false
 	_mascot.set_mood("singing" if (ex_type.begins_with("mic_") or ex_type == "bowed_play_along") else "thinking")
 
-	var has_audio := ex.has("audio_note") or ex.has("audio_melody") or ex.has("audio_chord") or ex.has("audio_guitar_chord") or ex_type in [
-		"piano_find", "piano_chord_build", "guitar_chord_build", "mic_pitch_match",
+	var has_audio := ex.has("audio_note") or ex.has("audio_melody") or ex.has("audio_chord") or ex.has("audio_guitar_chord") or ex.has("audio_ukulele_chord") or ex_type in [
+		"piano_find", "piano_chord_build", "guitar_chord_build", "ukulele_chord_build", "mic_pitch_match",
 		"mic_melody_sing", "bowed_play_along", "chord_progression", "scale_play"
 	]
 	_listen_btn.visible = has_audio
@@ -342,6 +344,10 @@ func _load_current_exercise() -> void:
 			_mount_guitar_string_find(ex)
 		"guitar_chord_build":
 			_mount_guitar_chord_build(ex)
+		"ukulele_string_find":
+			_mount_ukulele_string_find(ex)
+		"ukulele_chord_build":
+			_mount_ukulele_chord_build(ex)
 		"chord_progression":
 			_mount_chord_progression(ex)
 		"scale_play":
@@ -377,17 +383,23 @@ func _play_current_prompt_audio() -> void:
 		AudioEngine.play_chord(ex["audio_chord"], 1.5, timbre, 0.03)
 	elif ex.has("audio_guitar_chord"):
 		AudioEngine.play_guitar_chord(str(ex["audio_guitar_chord"]), 1.8)
+	elif ex.has("audio_ukulele_chord"):
+		AudioEngine.play_ukulele_chord(str(ex["audio_ukulele_chord"]), 1.5)
 	elif ex_type == "piano_find":
 		AudioEngine.play_note(int(ex["target_midi"]), 1.0, "piano")
 	elif ex_type == "piano_chord_build":
 		AudioEngine.play_chord(ex["target_midis"], 1.4, "piano", 0.03)
 	elif ex_type == "guitar_chord_build":
 		AudioEngine.play_guitar_chord(str(ex["chord_symbol"]), 1.8)
+	elif ex_type == "ukulele_chord_build":
+		AudioEngine.play_ukulele_chord(str(ex["chord_symbol"]), 1.5)
 	elif ex_type == "chord_progression":
 		if _combo_step < _combo_chords.size():
 			var sym := str(_combo_chords[_combo_step])
 			if timbre == "guitar":
 				AudioEngine.play_guitar_chord(sym, 1.5)
+			elif timbre == "ukulele":
+				AudioEngine.play_ukulele_chord(sym, 1.45)
 			else:
 				AudioEngine.play_chord(MusicTheory.PIANO_CHORDS[sym]["midis"], 1.4, "piano", 0.03)
 	elif ex_type == "scale_play":
@@ -417,6 +429,14 @@ func _mount_multiple_choice(ex: Dictionary) -> void:
 		gd.load_chord_diagram(str(ex["guitar_diagram"]), false)
 		gd.chord_title = "Tap to Strum!"
 		_stage_box.add_child(gd)
+
+	if ex.has("ukulele_diagram"):
+		var ud := UkuleleFretboardWidget.new()
+		ud.mode = "diagram_view"
+		ud.custom_minimum_size = Vector2(240, 225)
+		ud.load_chord_diagram(str(ex["ukulele_diagram"]), false)
+		ud.chord_title = "Tap to Strum Ukulele!"
+		_stage_box.add_child(ud)
 
 	var choices: Array = ex.get("choices", [])
 	var correct_idx: int = int(ex.get("correct_index", 0))
@@ -620,6 +640,73 @@ func _mount_guitar_chord_build(ex: Dictionary) -> void:
 	btn_row.add_child(check_btn)
 
 
+func _mount_ukulele_string_find(ex: Dictionary) -> void:
+	var target_s: int = int(ex["target_string"])
+	var uf := UkuleleFretboardWidget.new()
+	uf.mode = "string_find"
+	uf.custom_minimum_size = Vector2(250, 240)
+	uf.chord_title = "Tap above the nut to pluck an open ukulele string!"
+	_active_ukulele = uf
+	_stage_box.add_child(uf)
+
+	uf.string_fret_tapped.connect(func(s_idx: int, _fret: int, _midi: int):
+		if _answered_current:
+			return
+		if s_idx == target_s:
+			uf.highlight_string = target_s
+			uf.queue_redraw()
+			_handle_answer(true, "Nailed it! That's the %s string!" % MusicTheory.UKULELE_STRING_NAMES[target_s])
+		else:
+			uf.highlight_string = target_s
+			uf.queue_redraw()
+			_handle_answer(false, "That was the %s string — the glowing green one is %s!" % [
+				MusicTheory.UKULELE_STRING_NAMES[s_idx], MusicTheory.UKULELE_STRING_NAMES[target_s]
+			])
+	)
+
+
+func _mount_ukulele_chord_build(ex: Dictionary) -> void:
+	var chord_sym: String = str(ex["chord_symbol"])
+	var show_guide: bool = bool(ex.get("show_guide", true))
+
+	var uf := UkuleleFretboardWidget.new()
+	uf.mode = "chord_build"
+	uf.custom_minimum_size = Vector2(250, 250)
+	uf.load_chord_diagram(chord_sym, true)
+	if not show_guide:
+		uf.guide_frets.clear()
+	_active_ukulele = uf
+	_stage_box.add_child(uf)
+
+	var btn_row := HBoxContainer.new()
+	btn_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	btn_row.add_theme_constant_override("separation", 12)
+	_stage_box.add_child(btn_row)
+
+	var strum_btn := Button.new()
+	strum_btn.text = "STRUM!"
+	UITheme.style_button(strum_btn, Color("#00C2A8"), Color("#00947E"), Color.WHITE, 16)
+	strum_btn.pressed.connect(func(): uf.strum_current())
+	btn_row.add_child(strum_btn)
+
+	var check_btn := Button.new()
+	check_btn.text = "CHECK CHORD"
+	check_btn.custom_minimum_size = Vector2(180, 50)
+	UITheme.style_button(check_btn, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, 17)
+	check_btn.pressed.connect(func():
+		if _answered_current:
+			return
+		if uf.matches_chord(chord_sym):
+			uf.strum_current()
+			_handle_answer(true, "Island vibes! You nailed the %s ukulele chord!" % chord_sym)
+		else:
+			uf.load_chord_diagram(chord_sym, false)
+			uf.strum_current()
+			_handle_answer(false, "Here's the %s shape! %s" % [chord_sym, str(ex.get("hint", ""))])
+	)
+	btn_row.add_child(check_btn)
+
+
 # --- NEW: Chord Combinations / Progression Practice (Piano & Guitar) ---
 
 func _mount_chord_progression(ex: Dictionary) -> void:
@@ -696,6 +783,43 @@ func _mount_chord_progression(ex: Dictionary) -> void:
 				_hint_lbl.visible = true
 		)
 		row.add_child(next_b)
+	elif inst_id == MusicTheory.INSTRUMENT_UKULELE:
+		var uf := UkuleleFretboardWidget.new()
+		uf.mode = "chord_build"
+		uf.custom_minimum_size = Vector2(250, 240)
+		uf.load_chord_diagram(str(_combo_chords[0]), true)
+		_active_ukulele = uf
+		_stage_box.add_child(uf)
+
+		var urow := HBoxContainer.new()
+		urow.alignment = BoxContainer.ALIGNMENT_CENTER
+		urow.add_theme_constant_override("separation", 12)
+		_stage_box.add_child(urow)
+
+		var ustrum_b := Button.new()
+		ustrum_b.text = "STRUM!"
+		UITheme.style_button(ustrum_b, Color("#00C2A8"), Color("#00947E"), Color.WHITE, 16)
+		ustrum_b.pressed.connect(func(): uf.strum_current())
+		urow.add_child(ustrum_b)
+
+		var unext_b := Button.new()
+		unext_b.text = "PLAY CHORD & SWITCH"
+		unext_b.custom_minimum_size = Vector2(220, 48)
+		UITheme.style_button(unext_b, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, 16)
+		unext_b.pressed.connect(func():
+			if _answered_current:
+				return
+			var sym := str(_combo_chords[_combo_step])
+			if uf.matches_chord(sym):
+				uf.strum_current()
+				_advance_chord_combo(inst_id)
+			else:
+				AudioEngine.play_sfx_wrong()
+				_mascot.set_mood("oops")
+				_hint_lbl.text = "Check the glowing teal circles for %s! %s" % [sym, str(MusicTheory.UKULELE_CHORDS[sym]["hint"])]
+				_hint_lbl.visible = true
+		)
+		urow.add_child(unext_b)
 	else:
 		var piano := PianoWidget.new()
 		piano.custom_minimum_size = Vector2(320, 175)
@@ -755,6 +879,8 @@ func _advance_chord_combo(inst_id: String) -> void:
 
 	if inst_id == MusicTheory.INSTRUMENT_GUITAR and _active_guitar != null:
 		_active_guitar.load_chord_diagram(next_sym, true)
+	elif inst_id == MusicTheory.INSTRUMENT_UKULELE and _active_ukulele != null:
+		_active_ukulele.load_chord_diagram(next_sym, true)
 	elif _active_piano != null:
 		_active_piano.reset_state()
 		_active_piano.set_guides(MusicTheory.PIANO_CHORDS[next_sym]["midis"])
@@ -802,6 +928,20 @@ func _mount_scale_play(ex: Dictionary) -> void:
 			if posmod(midi, 12) == posmod(expected, 12):
 				_advance_scale_step(inst_id)
 		)
+	elif inst_id == MusicTheory.INSTRUMENT_UKULELE:
+		var uf := UkuleleFretboardWidget.new()
+		uf.mode = "free_play"
+		uf.custom_minimum_size = Vector2(250, 235)
+		uf.chord_title = "Tap Ukulele fret for: %s" % MusicTheory.midi_to_full_name(_scale_notes[0])
+		_active_ukulele = uf
+		_stage_box.add_child(uf)
+		uf.string_fret_tapped.connect(func(_s: int, _f: int, midi: int):
+			if _answered_current:
+				return
+			var expected := _scale_notes[_scale_step]
+			if posmod(midi, 12) == posmod(expected, 12):
+				_advance_scale_step(inst_id)
+		)
 	else:
 		var piano := PianoWidget.new()
 		piano.custom_minimum_size = Vector2(320, 170)
@@ -841,6 +981,9 @@ func _advance_scale_step(inst_id: String) -> void:
 	if inst_id == MusicTheory.INSTRUMENT_GUITAR and _active_guitar != null:
 		_active_guitar.chord_title = "Tap fret for: %s" % MusicTheory.midi_to_full_name(next_m)
 		_active_guitar.queue_redraw()
+	elif inst_id == MusicTheory.INSTRUMENT_UKULELE and _active_ukulele != null:
+		_active_ukulele.chord_title = "Tap Ukulele fret for: %s" % MusicTheory.midi_to_full_name(next_m)
+		_active_ukulele.queue_redraw()
 	elif _active_piano != null:
 		_active_piano.highlight_wrong.clear()
 		_active_piano.set_guides([next_m])

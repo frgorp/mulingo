@@ -44,6 +44,14 @@ static func generate_for_lesson(
 			return _gen_guitar_chords(["D", "Am", "E", "A"])
 		"guitar_chord_combos":
 			return _gen_chord_combos(MusicTheory.INSTRUMENT_GUITAR)
+		"ukulele_strings":
+			return _gen_ukulele_strings()
+		"ukulele_chords_1":
+			return _gen_ukulele_chords(["C", "Am", "F"])
+		"ukulele_chords_2":
+			return _gen_ukulele_chords(["G", "G7", "Dm", "A"])
+		"ukulele_chord_combos":
+			return _gen_chord_combos(MusicTheory.INSTRUMENT_UKULELE)
 		"violin_open_strings":
 			return _gen_bowed_open_strings(MusicTheory.INSTRUMENT_VIOLIN)
 		"violin_first_pos":
@@ -148,6 +156,8 @@ static func generate_daily_pitch(
 	exs.append(_make_interval_ex(60, 7, timbre))
 	if instrument_id == MusicTheory.INSTRUMENT_GUITAR:
 		exs.append(_make_chord_progression_ex(MusicTheory.INSTRUMENT_GUITAR, "two_chord_jam"))
+	elif instrument_id == MusicTheory.INSTRUMENT_UKULELE:
+		exs.append(_make_chord_progression_ex(MusicTheory.INSTRUMENT_UKULELE, "two_chord_jam"))
 	elif instrument_id == MusicTheory.INSTRUMENT_PIANO:
 		exs.append(_make_piano_find_ex(67, "Listen closely & tap this note on the piano!", true))
 	elif instrument_id == MusicTheory.INSTRUMENT_VIOLIN or instrument_id == MusicTheory.INSTRUMENT_CELLO:
@@ -180,6 +190,8 @@ static func _gen_basics_notes(instrument_id: String, timbre: String, home: int) 
 			_make_guitar_string_ex(5, "Tap the thinnest, highest string: High e!"),
 			_make_ear_note_ex(64, [60, 62, 64, 67], timbre),
 		]
+	if instrument_id == MusicTheory.INSTRUMENT_UKULELE:
+		return _gen_ukulele_strings()
 	if instrument_id == MusicTheory.INSTRUMENT_VIOLIN:
 		return _gen_bowed_open_strings(MusicTheory.INSTRUMENT_VIOLIN)
 	if instrument_id == MusicTheory.INSTRUMENT_CELLO:
@@ -311,6 +323,39 @@ static func _gen_chord_combos(instrument_id: String) -> Array[Dictionary]:
 	]
 
 
+static func _gen_ukulele_strings() -> Array[Dictionary]:
+	return [
+		_make_ukulele_string_ex(0, "Pluck String 4 — Top G string (Good)!"),
+		_make_ukulele_string_ex(1, "Pluck String 3 — Thickest C string (Cats)!"),
+		_make_ukulele_string_ex(2, "Pluck String 2 — E string (Eat)!"),
+		_make_ukulele_string_ex(3, "Pluck String 1 — High A string (Apples)!"),
+	]
+
+
+static func _gen_ukulele_chords(symbols: Array) -> Array[Dictionary]:
+	var exs: Array[Dictionary] = []
+	for i in range(symbols.size()):
+		var sym: String = str(symbols[i])
+		exs.append(_make_ukulele_chord_ex(sym, i < 2))
+	var quiz_sym: String = str(symbols[0])
+	var choices: Array[String] = []
+	for s in symbols:
+		choices.append(str(MusicTheory.UKULELE_CHORDS[s]["name"]))
+	if choices.size() < 3:
+		choices.append("G Major")
+	exs.append({
+		"type": "multiple_choice",
+		"prompt": "Look at this Ukulele Chord Diagram and hear it strummed! Which chord is it?",
+		"hint": MusicTheory.UKULELE_CHORDS[quiz_sym]["hint"],
+		"ukulele_diagram": quiz_sym,
+		"audio_ukulele_chord": quiz_sym,
+		"timbre": "ukulele",
+		"choices": choices,
+		"correct_index": 0,
+	})
+	return exs
+
+
 # --- Violin & Cello Bowed String Generators ---
 
 static func _gen_bowed_open_strings(instrument_id: String) -> Array[Dictionary]:
@@ -392,6 +437,15 @@ static func _gen_scale_lesson(scale_id: String, instrument_id: String, home: int
 			_make_scale_play_ex(MusicTheory.INSTRUMENT_GUITAR, g_scale, "Guitar %s %s (%s)" % [MusicTheory.midi_to_note_name(g_root), sc_name, formula], scale_id),
 			_make_scale_play_ex(MusicTheory.INSTRUMENT_GUITAR, MusicTheory.get_scale_midis(55 if scale_id == "major" else 57, scale_id, false), "High-String %s %s!" % [MusicTheory.midi_to_note_name(55 if scale_id == "major" else 57), sc_name], scale_id),
 			_make_major_minor_ex(60, scale_id, "guitar"),
+		]
+
+	if instrument_id == MusicTheory.INSTRUMENT_UKULELE:
+		var u_root := 60 if scale_id == "major" else 69 # C4 Major or A4 Minor
+		var u_scale := MusicTheory.get_scale_midis(u_root, scale_id, false)
+		return [
+			_make_scale_play_ex(MusicTheory.INSTRUMENT_UKULELE, u_scale, "Ukulele %s %s (%s)!" % [MusicTheory.midi_to_note_name(u_root), sc_name, formula], scale_id),
+			_make_scale_play_ex(MusicTheory.INSTRUMENT_UKULELE, MusicTheory.get_scale_midis(60, scale_id, false), "Play %s %s on Ukulele frets!" % [MusicTheory.midi_to_note_name(60), sc_name], scale_id),
+			_make_major_minor_ex(60, scale_id, "ukulele"),
 		]
 
 	# Piano default: play 1-octave scales step-by-step on the keyboard!
@@ -597,6 +651,8 @@ static func _gen_boss(instrument_id: String, timbre: String, home: int) -> Array
 	]
 	if instrument_id == MusicTheory.INSTRUMENT_GUITAR:
 		exs.append(_make_chord_progression_ex(MusicTheory.INSTRUMENT_GUITAR, "pop_classic"))
+	elif instrument_id == MusicTheory.INSTRUMENT_UKULELE:
+		exs.append(_make_chord_progression_ex(MusicTheory.INSTRUMENT_UKULELE, "pop_classic"))
 	elif instrument_id == MusicTheory.INSTRUMENT_VIOLIN:
 		exs.append(_make_bowed_ex(MusicTheory.INSTRUMENT_VIOLIN, MusicTheory.get_scale_midis(62, "major", false), "Violin Boss: D Major Scale in tune!", true, 78))
 	elif instrument_id == MusicTheory.INSTRUMENT_CELLO:
@@ -726,18 +782,48 @@ static func _make_guitar_chord_ex(chord_symbol: String, show_guide: bool) -> Dic
 	}
 
 
+static func _make_ukulele_string_ex(string_idx: int, prompt: String) -> Dictionary:
+	return {
+		"type": "ukulele_string_find",
+		"prompt": prompt,
+		"hint": "From left to right: G – C – E – A (Good Cats Eat Apples)!",
+		"target_string": string_idx,
+		"target_fret": 0,
+		"timbre": "ukulele",
+	}
+
+
+static func _make_ukulele_chord_ex(chord_symbol: String, show_guide: bool) -> Dictionary:
+	var chord: Dictionary = MusicTheory.UKULELE_CHORDS[chord_symbol]
+	return {
+		"type": "ukulele_chord_build",
+		"prompt": "Build & Strum %s (%s) on the Ukulele!" % [chord["name"], chord_symbol],
+		"hint": chord["hint"],
+		"chord_symbol": chord_symbol,
+		"show_guide": show_guide,
+		"timbre": "ukulele",
+	}
+
+
 static func _make_chord_progression_ex(instrument_id: String, prog_id: String) -> Dictionary:
 	var prog: Dictionary = MusicTheory.CHORD_PROGRESSIONS.get(prog_id, MusicTheory.CHORD_PROGRESSIONS["pop_classic"])
-	var tip_key := "tip_guitar" if instrument_id == MusicTheory.INSTRUMENT_GUITAR else "tip_piano"
+	var tip_key := "tip_piano"
+	var timbre := "piano"
+	if instrument_id == MusicTheory.INSTRUMENT_GUITAR:
+		tip_key = "tip_guitar"
+		timbre = "guitar"
+	elif instrument_id == MusicTheory.INSTRUMENT_UKULELE:
+		tip_key = "tip_ukulele"
+		timbre = "ukulele"
 	return {
 		"type": "chord_progression",
 		"instrument_id": instrument_id,
 		"progression_id": prog_id,
 		"prompt": "Chord Combo: Play %s in order!" % str(prog["name"]),
-		"hint": str(prog[tip_key]),
+		"hint": str(prog.get(tip_key, prog["tip_piano"])),
 		"chords": prog["chords"],
 		"bpm": 72,
-		"timbre": "guitar" if instrument_id == MusicTheory.INSTRUMENT_GUITAR else "piano",
+		"timbre": timbre,
 	}
 
 
@@ -757,6 +843,11 @@ static func _make_bowed_ex(instrument_id: String, notes: Array, prompt: String, 
 
 static func _make_scale_play_ex(instrument_id: String, notes: Array, prompt: String, scale_id: String) -> Dictionary:
 	var formula: String = str(MusicTheory.SCALES.get(scale_id, MusicTheory.SCALES["major"])["formula"])
+	var timbre := "piano"
+	if instrument_id == MusicTheory.INSTRUMENT_GUITAR:
+		timbre = "guitar"
+	elif instrument_id == MusicTheory.INSTRUMENT_UKULELE:
+		timbre = "ukulele"
 	return {
 		"type": "scale_play",
 		"instrument_id": instrument_id,
@@ -764,7 +855,7 @@ static func _make_scale_play_ex(instrument_id: String, notes: Array, prompt: Str
 		"prompt": prompt,
 		"hint": "Scale step pattern: %s. Follow the glowing dot one note at a time!" % formula,
 		"target_midis": notes,
-		"timbre": "guitar" if instrument_id == MusicTheory.INSTRUMENT_GUITAR else "piano",
+		"timbre": timbre,
 	}
 
 

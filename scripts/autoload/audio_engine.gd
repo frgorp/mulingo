@@ -75,6 +75,13 @@ func play_guitar_chord(chord_symbol: String, duration: float = 1.8) -> void:
 	play_chord(midis, duration, "guitar", 0.026)
 
 
+func play_ukulele_chord(chord_symbol: String, duration: float = 1.45) -> void:
+	var midis := MusicTheory.ukulele_chord_midis(chord_symbol)
+	if midis.is_empty():
+		return
+	play_chord(midis, duration, "ukulele", 0.022)
+
+
 func play_melody(midis: Array, step_sec: float = 0.48, timbre: String = "piano", note_dur: float = 0.44) -> void:
 	if _muted:
 		return
@@ -146,21 +153,21 @@ func _spawn_voice(freq: float, duration: float, timbre: String, velocity: float)
 		"phase": 0.0,
 	}
 
-	if timbre == "guitar":
+	if timbre == "guitar" or timbre == "ukulele":
 		var period := maxi(8, int(round(MIX_RATE / freq)))
 		var buf := PackedFloat32Array()
 		buf.resize(period)
-		# Band-limited softened noise burst for warm nylon/acoustic guitar pluck
 		var prev := 0.0
+		var bright := 0.70 if timbre == "ukulele" else 0.55
 		for i in range(period):
 			var r := _rng.randf_range(-1.0, 1.0)
-			prev = 0.55 * r + 0.45 * prev
+			prev = bright * r + (1.0 - bright) * prev
 			buf[i] = prev
 		voice["ks_buf"] = buf
 		voice["ks_idx"] = 0
 		voice["ks_len"] = period
-		# Slightly higher damping on higher notes for realism
-		voice["ks_decay"] = clampf(0.9965 - (freq / 45000.0), 0.985, 0.997)
+		var base_decay := 0.9925 if timbre == "ukulele" else 0.9965
+		voice["ks_decay"] = clampf(base_decay - (freq / 45000.0), 0.980, 0.997)
 
 	_voices.append(voice)
 
@@ -216,7 +223,7 @@ func _sample_voice(v: Dictionary, age: float, dur: float, dt: float) -> float:
 	var timbre: String = v["timbre"]
 	var freq: float = v["freq"]
 
-	if timbre == "guitar":
+	if timbre == "guitar" or timbre == "ukulele":
 		var buf: PackedFloat32Array = v["ks_buf"]
 		var k_idx: int = v["ks_idx"]
 		var k_len: int = v["ks_len"]

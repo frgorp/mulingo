@@ -322,6 +322,8 @@ func _rebuild_instrument_popover() -> void:
 			var sample_midi := 60
 			if chosen_id == MusicTheory.INSTRUMENT_GUITAR:
 				sample_midi = 52
+			elif chosen_id == MusicTheory.INSTRUMENT_UKULELE:
+				sample_midi = 69
 			elif chosen_id == MusicTheory.INSTRUMENT_VIOLIN:
 				sample_midi = 69
 			elif chosen_id == MusicTheory.INSTRUMENT_CELLO:

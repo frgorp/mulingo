@@ -3,6 +3,7 @@ extends RefCounted
 
 const INSTRUMENT_PIANO := "piano"
 const INSTRUMENT_GUITAR := "guitar"
+const INSTRUMENT_UKULELE := "ukulele"
 const INSTRUMENT_VIOLIN := "violin"
 const INSTRUMENT_CELLO := "cello"
 const INSTRUMENT_VOICE := "voice"
@@ -10,6 +11,7 @@ const INSTRUMENT_VOICE := "voice"
 const INSTRUMENT_ORDER := [
 	INSTRUMENT_PIANO,
 	INSTRUMENT_GUITAR,
+	INSTRUMENT_UKULELE,
 	INSTRUMENT_VIOLIN,
 	INSTRUMENT_CELLO,
 	INSTRUMENT_VOICE,
@@ -32,6 +34,15 @@ const INSTRUMENTS := {
 		"color": Color("#FF9600"),
 		"accent": Color("#D97700"),
 		"timbre": "guitar",
+		"category": "chord",
+	},
+	INSTRUMENT_UKULELE: {
+		"id": INSTRUMENT_UKULELE,
+		"name": "Ukulele",
+		"tagline": "4 strings, easy island chords, combos & scales",
+		"color": Color("#00C2A8"),
+		"accent": Color("#00947E"),
+		"timbre": "ukulele",
 		"category": "chord",
 	},
 	INSTRUMENT_VIOLIN: {
@@ -182,6 +193,58 @@ const GUITAR_CHORDS := {
 	},
 }
 
+# Standard re-entrant Ukulele tuning: G4, C4, E4, A4 ("My Dog Has Fleas!")
+const UKULELE_OPEN_MIDI := [67, 60, 64, 69]
+const UKULELE_STRING_NAMES := ["G", "C", "E", "A"]
+
+const UKULELE_CHORDS := {
+	"C": {
+		"name": "C Major", "symbol": "C", "quality": "major",
+		"frets": [0, 0, 0, 3], "fingers": [0, 0, 0, 3],
+		"hint": "Just 1 finger on fret 3 of the A string — easiest ukulele chord!",
+	},
+	"Am": {
+		"name": "A Minor", "symbol": "Am", "quality": "minor",
+		"frets": [2, 0, 0, 0], "fingers": [2, 0, 0, 0],
+		"hint": "Just 1 finger on fret 2 of the top G string!",
+	},
+	"F": {
+		"name": "F Major", "symbol": "F", "quality": "major",
+		"frets": [2, 0, 1, 0], "fingers": [2, 0, 1, 0],
+		"hint": "Start with Am (G fret 2) and add finger 1 on E-string fret 1!",
+	},
+	"G": {
+		"name": "G Major", "symbol": "G", "quality": "major",
+		"frets": [0, 2, 3, 2], "fingers": [0, 1, 3, 2],
+		"hint": "Cute triangle across C, E, and A strings (G string stays open)!",
+	},
+	"G7": {
+		"name": "G7 Chord", "symbol": "G7", "quality": "major",
+		"frets": [0, 2, 1, 2], "fingers": [0, 2, 1, 3],
+		"hint": "Pointy reverse triangle — wants to jump right back to C!",
+	},
+	"Dm": {
+		"name": "D Minor", "symbol": "Dm", "quality": "minor",
+		"frets": [2, 2, 1, 0], "fingers": [2, 3, 1, 0],
+		"hint": "Start from F and tuck finger 3 onto C-string fret 2!",
+	},
+	"Em": {
+		"name": "E Minor", "symbol": "Em", "quality": "minor",
+		"frets": [0, 4, 3, 2], "fingers": [0, 3, 2, 1],
+		"hint": "Diagonal staircase stepping down frets 2, 3, and 4!",
+	},
+	"A": {
+		"name": "A Major", "symbol": "A", "quality": "major",
+		"frets": [2, 1, 0, 0], "fingers": [2, 1, 0, 0],
+		"hint": "Two easy fingers on G fret 2 and C fret 1!",
+	},
+	"D": {
+		"name": "D Major", "symbol": "D", "quality": "major",
+		"frets": [2, 2, 2, 0], "fingers": [1, 2, 3, 0],
+		"hint": "Three fingers lined up together on fret 2 (leave A string open)!",
+	},
+}
+
 # Chord combinations / progressions for Piano & Guitar practice!
 const CHORD_PROGRESSIONS := {
 	"pop_classic": {
@@ -190,6 +253,7 @@ const CHORD_PROGRESSIONS := {
 		"chords": ["C", "G", "Am", "F"],
 		"tip_piano": "Watch how C and Am share C & E! Smooth small hand moves!",
 		"tip_guitar": "Keep your index finger hovering near B-string fret 1 for C, Am, and F!",
+		"tip_ukulele": "Am -> F only adds 1 finger! This 4-chord combo plays hundreds of songs!",
 	},
 	"campfire": {
 		"id": "campfire",
@@ -197,13 +261,15 @@ const CHORD_PROGRESSIONS := {
 		"chords": ["G", "D", "Em", "C"],
 		"tip_piano": "G and Em share G & B — move just one finger between them!",
 		"tip_guitar": "Move cleanly from G -> D -> Em -> C; try keeping a steady strum!",
+		"tip_ukulele": "End on easy 1-finger C Major — keep your strumming hand breezy!",
 	},
 	"two_chord_jam": {
 		"id": "two_chord_jam",
-		"name": "Easy Switch Jam (Em – C – G – C)",
-		"chords": ["Em", "C", "G", "C"],
+		"name": "Easy Switch Jam (C – Am – F – C)",
+		"chords": ["C", "Am", "F", "C"],
 		"tip_piano": "All white keys! Great for building chord memory fast.",
-		"tip_guitar": "Anchor finger 2 on D-string fret 2 when switching Em -> C!",
+		"tip_guitar": "Focus on smooth finger landings between C, Am, and F!",
+		"tip_ukulele": "Super beginner-friendly! Only 1 or 2 fingers per chord!",
 	},
 	"minor_story": {
 		"id": "minor_story",
@@ -211,13 +277,15 @@ const CHORD_PROGRESSIONS := {
 		"chords": ["Am", "Dm", "Em", "Am"],
 		"tip_piano": "Every chord here is a natural minor white-key triad!",
 		"tip_guitar": "Notice how Am and Dm move your triangle one string thinner!",
+		"tip_ukulele": "Keep finger 2 anchored on G-string fret 2 when moving Am -> Dm!",
 	},
 	"rock_power": {
 		"id": "rock_power",
-		"name": "Sunny Rock Combo (A – D – E – A)",
-		"chords": ["A", "D", "E", "A"],
-		"tip_piano": "All three chords have one black key right in the middle!",
-		"tip_guitar": "Classic three-chord rock & blues combo — keep your wrist relaxed!",
+		"name": "Sunny Rock Combo (A – D – G – C)",
+		"chords": ["A", "D", "G", "C"],
+		"tip_piano": "Bright upbeat major chords!",
+		"tip_guitar": "Classic strumming combo — keep your wrist relaxed!",
+		"tip_ukulele": "Cheerful island rhythm — keep all 4 strings ringing bright!",
 	},
 }
 
@@ -445,6 +513,24 @@ static func guitar_chord_midis(chord_symbol: String) -> Array[int]:
 		var f: int = int(frets[i])
 		if f >= 0:
 			result.append(int(GUITAR_OPEN_MIDI[i]) + f)
+	return result
+
+
+static func ukulele_midi_at(string_idx: int, fret: int) -> int:
+	if string_idx < 0 or string_idx >= UKULELE_OPEN_MIDI.size() or fret < 0:
+		return -1
+	return int(UKULELE_OPEN_MIDI[string_idx]) + fret
+
+
+static func ukulele_chord_midis(chord_symbol: String) -> Array[int]:
+	var result: Array[int] = []
+	if not UKULELE_CHORDS.has(chord_symbol):
+		return result
+	var frets: Array = UKULELE_CHORDS[chord_symbol]["frets"]
+	for i in range(frets.size()):
+		var f: int = int(frets[i])
+		if f >= 0:
+			result.append(int(UKULELE_OPEN_MIDI[i]) + f)
 	return result
 
 

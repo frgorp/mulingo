@@ -6,7 +6,7 @@
 
 ## Screenshots
 
-| Learn Path (5 Instruments + Winding Map) | Violin & Cello Teacher Play-Along (Intonation + Metronome) |
+| Learn Path (6 Instruments + Winding Map) | Violin & Cello Teacher Play-Along (Intonation + Metronome) |
 | :---: | :---: |
 | ![Learn Path](docs/screenshots/01_learn_path.png) | ![Violin Teacher Play-Along](docs/screenshots/08_violin_teacher_play_along.png) |
 
@@ -25,21 +25,24 @@
 | :---: | :---: |
 | ![Piano Chord Lesson](docs/screenshots/04_lesson_piano_chords.png) | ![Guitar Chord Lesson](docs/screenshots/05_lesson_guitar_chords.png) |
 
-| Singing Lesson Pitch Lane | Compact Instrument Switcher |
+| Ukulele Chord Lesson | Compact Instrument Switcher |
 | :---: | :---: |
-| ![Singing Pitch Lane](docs/screenshots/06_lesson_singing_pitch.png) | ![Instrument Switcher](docs/screenshots/12_instrument_picker.png) |
+| ![Ukulele Chord Lesson](docs/screenshots/13_lesson_ukulele_chords.png) | ![Instrument Switcher](docs/screenshots/12_instrument_picker.png) |
 
-| Piano Practice Studio | Badges & Trophy Shelf |
+| Singing Lesson Pitch Lane | Piano Practice Studio |
 | :---: | :---: |
-| ![Piano Practice Studio](docs/screenshots/03_studio_piano.png) | ![Badges](docs/screenshots/07_badges.png) |
+| ![Singing Pitch Lane](docs/screenshots/06_lesson_singing_pitch.png) | ![Piano Practice Studio](docs/screenshots/03_studio_piano.png) |
+
+![Badges & Trophy Shelf](docs/screenshots/07_badges.png)
 
 </details>
 
 ## What's Included
 
-- **5 Selectable Instruments with Dedicated Components** (switchable anytime per kid profile):
+- **6 Selectable Instruments with Dedicated Components** (compact Duolingo-flag top-bar switcher):
   - **Piano:** Interactive keyboard (`PianoWidget`) with rainbow Boomwhacker note colors, desktop keyboard shortcuts (`A–K`), live musical staff, triad builders, **Chord Combinations** (`C–G–Am–F`, `G–D–Em–C`, `Am–Dm–Em–Am`), and **Major & Minor Scales**.
   - **Guitar:** Interactive 6-string fretboard & chord diagrams (`GuitarFretboardWidget`), Karplus-Strong plucked & strummed acoustic guitar synthesis, open chords (`Em, C, G, D, Am, E, A, Dm, F`), **Chord Combinations** transition trainer with optional metronome, and scales.
+  - **Ukulele:** Interactive 4-string Hawaiian koa fretboard (`UkuleleFretboardWidget`, re-entrant `G4–C4–E4–A4` tuning), bright nylon-string Karplus-Strong pluck & strum synthesis, easy 1- & 2-finger open chords (`C, Am, F, G, G7, Dm, Em, A, D`), **Chord Combinations**, and scales.
   - **Violin & Cello:** Custom ebony fingerboards (`BowedStringWidget`) with Suzuki-style colored 1st-position finger tapes (`F1–F4`), bowed string synthesis, Treble/Bass staff reading, **Precision Intonation Pitch Meter** (`PitchMeterWidget`) showing exact cents sharp/flat with teacher-style finger tips (*"slide slightly back toward scroll"* / *"roll forward toward bridge"*), and **Play-Along Mode** with an optional **Metronome toggle** (`48–120 BPM`) plus an end-of-piece Teacher Intonation Report.
   - **Singing (Voice):** Dedicated **Singing Lessons**, live **Vocal Pitch Lane**, precision **Pitch Meter**, vocal range presets (*Kids/Soprano C4–C5*, *Mid/Alto G3–G4*, *Low/Tenor-Bass C3–C4*), and full **Karaoke Mode**.
 - **Singing Karaoke Mode, Pitch Meter & YouTube URL Importer:**
@@ -63,7 +66,7 @@
 
 ## Running Automated Headless Tests
 
-Mulingo includes a 622-assertion headless Godot test suite covering music theory math, YIN pitch accuracy across Cello/Guitar/Voice/Violin frequencies, YouTube VTT/LRC/pitch merging, curriculum generation across all 5 instruments, multi-profile streak/badge persistence, audio/mic autoloads, and UI/lesson instantiation:
+Mulingo includes a 747-assertion headless Godot test suite covering music theory math, YIN pitch accuracy across Cello/Guitar/Voice/Violin frequencies, YouTube VTT/LRC/pitch merging, curriculum generation across all 6 instruments, multi-profile streak/badge persistence, audio/mic autoloads, and UI/lesson instantiation:
 
 ```bash
 godot --headless --path . res://tests/test_runner.tscn
@@ -107,6 +110,7 @@ mulingo/
 │   ├── widgets/
 │   │   ├── piano_widget.gd               # Interactive Piano keyboard
 │   │   ├── guitar_fretboard_widget.gd    # Interactive 6-string Guitar fretboard & chord diagrams
+│   │   ├── ukulele_fretboard_widget.gd   # Interactive 4-string Ukulele fretboard & chord diagrams
 │   │   ├── bowed_string_widget.gd        # Violin & Cello fingerboard with Suzuki tapes & live pitch dot
 │   │   ├── pitch_meter_widget.gd         # Precision cents pitch meter (-50c Flat ... 0c ... +50c Sharp)
 │   │   ├── vocal_pitch_lane_widget.gd    # Real-time singing pitch ribbon & target lane

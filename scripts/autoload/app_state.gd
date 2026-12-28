@@ -53,6 +53,12 @@ const BADGE_CATALOG := {
 		"color": Color("#FF9600"),
 		"icon": "GTR",
 	},
+	"ukulele_star": {
+		"title": "Island Strummer",
+		"desc": "Complete a Ukulele track lesson.",
+		"color": Color("#00C2A8"),
+		"icon": "UKE",
+	},
 	"violin_virtuoso": {
 		"title": "Violin Virtuoso",
 		"desc": "Complete a Violin intonation or play-along lesson.",
@@ -460,6 +466,8 @@ func _check_and_award_badges(p: Dictionary, session_id: String, is_daily_pitch: 
 		candidates.append("piano_pro")
 	if session_id.begins_with("guitar_"):
 		candidates.append("guitar_hero")
+	if session_id.begins_with("ukulele_"):
+		candidates.append("ukulele_star")
 	if session_id.begins_with("violin_"):
 		candidates.append("violin_virtuoso")
 	if session_id.begins_with("cello_"):

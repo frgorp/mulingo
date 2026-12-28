@@ -54,11 +54,15 @@ func _test_music_theory() -> void:
 	_assert(int(MusicTheory.midi_to_staff_step(60, "treble")["step"]) == -2, "C4 is ledger line below treble")
 	_assert(int(MusicTheory.midi_to_staff_step(43, "bass")["step"]) == 0, "G2 is bottom line of bass staff")
 
-	# Guitar chord MIDI verification
+	# Guitar & Ukulele chord MIDI verification
 	var em_midis := MusicTheory.guitar_chord_midis("Em")
 	_assert(em_midis.size() == 6 and em_midis[0] == 40, "Em rings all 6 strings from E2")
 	var c_midis := MusicTheory.guitar_chord_midis("C")
 	_assert(c_midis.size() == 5 and c_midis[0] == 48, "C rings 5 strings from C3")
+	var uke_c := MusicTheory.ukulele_chord_midis("C")
+	_assert(uke_c.size() == 4 and uke_c == [67, 60, 64, 72], "Ukulele C chord is G4-C4-E4-C5")
+	var uke_f := MusicTheory.ukulele_chord_midis("F")
+	_assert(uke_f.size() == 4 and uke_f == [69, 60, 65, 69], "Ukulele F chord is A4-C4-F4-A4")
 
 	# Violin & Cello finger positions
 	var v_fsharp := MusicTheory.bowed_finger_position(MusicTheory.INSTRUMENT_VIOLIN, 66) # F#4 on D string
@@ -197,6 +201,7 @@ func _test_audio_and_mic_engines() -> void:
 	print("-- Testing AudioEngine (Piano, Guitar, Violin, Cello, Voice) & MicPitchEngine --")
 	AudioEngine.play_note(60, 0.25, "piano")
 	AudioEngine.play_guitar_chord("G", 0.35)
+	AudioEngine.play_ukulele_chord("C", 0.35)
 	AudioEngine.play_note(69, 0.3, "violin")
 	AudioEngine.play_note(48, 0.3, "cello")
 	AudioEngine.play_note(64, 0.25, "voice")
@@ -235,15 +240,17 @@ func _test_widgets_karaoke_and_main_scene() -> void:
 			main_node._studio_screen.select_studio_tab(iid)
 		main_node._select_nav("learn")
 		main_node._toggle_instrument_popover()
-		_assert(main_node._inst_popover.visible and main_node._inst_popover_list.get_child_count() == 5, "Compact instrument picker popover lists all 5 instruments")
+		_assert(main_node._inst_popover.visible and main_node._inst_popover_list.get_child_count() == 6, "Compact instrument picker popover lists all 6 instruments")
 		main_node._toggle_instrument_popover()
 
-		# Launch Violin Play-Along, Cello Play-Along, Piano Chord Combos, Guitar Chord Combos, Major Scale!
+		# Launch Violin Play-Along, Cello Play-Along, Piano/Guitar/Ukulele Chord Combos, Major/Minor Scale!
 		var test_cases := [
 			["violin_play_along", MusicTheory.INSTRUMENT_VIOLIN],
 			["cello_play_along", MusicTheory.INSTRUMENT_CELLO],
 			["piano_chord_combos", MusicTheory.INSTRUMENT_PIANO],
 			["guitar_chord_combos", MusicTheory.INSTRUMENT_GUITAR],
+			["ukulele_chords_1", MusicTheory.INSTRUMENT_UKULELE],
+			["ukulele_chord_combos", MusicTheory.INSTRUMENT_UKULELE],
 			["scales_major_play", MusicTheory.INSTRUMENT_PIANO],
 			["scales_minor_play", MusicTheory.INSTRUMENT_VIOLIN],
 		]

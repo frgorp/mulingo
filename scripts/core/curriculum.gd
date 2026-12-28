@@ -16,6 +16,8 @@ static func get_units_for_instrument(instrument_id: String) -> Array[Dictionary]
 			units.append(_unit_piano_spotlight())
 		MusicTheory.INSTRUMENT_GUITAR:
 			units.append(_unit_guitar_spotlight())
+		MusicTheory.INSTRUMENT_UKULELE:
+			units.append(_unit_ukulele_spotlight())
 		MusicTheory.INSTRUMENT_VIOLIN:
 			units.append(_unit_violin_spotlight())
 		MusicTheory.INSTRUMENT_CELLO:
@@ -53,6 +55,8 @@ static func _unit_sound_and_pitch(instrument_id: String) -> Dictionary:
 	var note_lesson_title := "Meet the Notes (C–G)"
 	if instrument_id == MusicTheory.INSTRUMENT_GUITAR:
 		note_lesson_title = "Open Strings & Pitch"
+	elif instrument_id == MusicTheory.INSTRUMENT_UKULELE:
+		note_lesson_title = "Ukulele Open Strings (G-C-E-A)"
 	elif instrument_id == MusicTheory.INSTRUMENT_VIOLIN:
 		note_lesson_title = "Violin Open Strings (G-D-A-E)"
 	elif instrument_id == MusicTheory.INSTRUMENT_CELLO:
@@ -186,6 +190,53 @@ static func _unit_guitar_spotlight() -> Dictionary:
 				"gems": 25,
 				"icon": "CMB",
 				"generator": "guitar_chord_combos",
+			},
+		],
+	}
+
+
+static func _unit_ukulele_spotlight() -> Dictionary:
+	return {
+		"id": "unit_ukulele",
+		"title": "Ukulele Lab: 4 Strings, Chords & Combos",
+		"subtitle": "Learn G–C–E–A strings, easy 1-finger chords, and breezy island progressions!",
+		"color": Color("#00C2A8"),
+		"lessons": [
+			{
+				"id": "ukulele_strings",
+				"title": "Meet the 4 Strings (G-C-E-A)",
+				"subtitle": "Good Cats Eat Apples — pluck all 4 ukulele strings!",
+				"xp": 30,
+				"gems": 12,
+				"icon": "GCE",
+				"generator": "ukulele_strings",
+			},
+			{
+				"id": "ukulele_chords_1",
+				"title": "Easy 1- & 2-Finger Chords",
+				"subtitle": "Build & strum C, Am, and F Major in seconds!",
+				"xp": 40,
+				"gems": 18,
+				"icon": "C-F",
+				"generator": "ukulele_chords_1",
+			},
+			{
+				"id": "ukulele_chords_2",
+				"title": "Island Chord Shapes",
+				"subtitle": "Master G, G7, Dm, and A chords by sight and ear!",
+				"xp": 45,
+				"gems": 20,
+				"icon": "G7",
+				"generator": "ukulele_chords_2",
+			},
+			{
+				"id": "ukulele_chord_combos",
+				"title": "Ukulele Chord Combinations",
+				"subtitle": "Practice real song progressions (C–Am–F–C & C–G–Am–F)!",
+				"xp": 55,
+				"gems": 25,
+				"icon": "CMB",
+				"generator": "ukulele_chord_combos",
 			},
 		],
 	}

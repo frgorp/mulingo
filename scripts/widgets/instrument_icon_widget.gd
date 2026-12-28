@@ -48,6 +48,13 @@ func _draw() -> void:
 		draw_circle(Vector2(cx - 5.0, cy + 4.0), 5.2, Color("#FFF4E0"))
 		draw_circle(Vector2(cx - 1.0, cy + 1.0), 3.8, Color("#FFF4E0"))
 		draw_circle(Vector2(cx - 4.0, cy + 3.0), 1.8, Color("#4A2C16"))
+	elif instrument_id == MusicTheory.INSTRUMENT_UKULELE:
+		# Cute compact island ukulele silhouette
+		draw_line(Vector2(cx - 6.0, cy + 5.0), Vector2(cx + 9.0, cy - 6.0), Color("#5A3018"), 2.2)
+		draw_circle(Vector2(cx - 4.0, cy + 3.5), 4.6, Color("#FFE8B6"))
+		draw_circle(Vector2(cx - 0.5, cy + 0.8), 3.2, Color("#FFE8B6"))
+		draw_circle(Vector2(cx - 3.0, cy + 2.8), 1.5, Color("#5A3018"))
+		draw_circle(Vector2(cx + 9.5, cy - 6.5), 2.0, Color("#5A3018"))
 	elif instrument_id == MusicTheory.INSTRUMENT_VIOLIN:
 		# Mini violin + diagonal bow
 		draw_line(Vector2(cx - 10.0, cy - 6.0), Vector2(cx + 10.0, cy + 6.0), Color("#FFF3D1"), 1.6)

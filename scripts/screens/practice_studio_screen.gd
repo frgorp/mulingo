@@ -19,6 +19,10 @@ var _guitar_pane: VBoxContainer
 var _guitar_widget: GuitarFretboardWidget
 var _guitar_info_lbl: Label
 
+var _ukulele_pane: VBoxContainer
+var _ukulele_widget: UkuleleFretboardWidget
+var _ukulele_info_lbl: Label
+
 var _bowed_pane: VBoxContainer
 var _bowed_board: BowedStringWidget
 var _bowed_meter: PitchMeterWidget
@@ -57,6 +61,7 @@ func _ready() -> void:
 
 	_build_piano_pane()
 	_build_guitar_pane()
+	_build_ukulele_pane()
 	_build_bowed_pane()
 	_build_voice_pane()
 
@@ -190,6 +195,76 @@ func _build_guitar_pane() -> void:
 			_guitar_info_lbl.text = "%s (%s): %s" % [cdata["name"], gsym, cdata["hint"]]
 		)
 		gflow.add_child(gb)
+
+
+func _build_ukulele_pane() -> void:
+	_ukulele_pane = VBoxContainer.new()
+	_ukulele_pane.add_theme_constant_override("separation", 10)
+	add_child(_ukulele_pane)
+
+	var card := PanelContainer.new()
+	card.add_theme_stylebox_override("panel", UITheme.make_panel_style())
+	_ukulele_pane.add_child(card)
+	var cv := VBoxContainer.new()
+	cv.add_theme_constant_override("separation", 8)
+	card.add_child(cv)
+
+	_ukulele_info_lbl = UITheme.make_label("Tap any string/fret to pluck, or pick a Ukulele Chord below & hit STRUM!", 14, UITheme.TEXT_MUTED)
+	cv.add_child(_ukulele_info_lbl)
+
+	_ukulele_widget = UkuleleFretboardWidget.new()
+	_ukulele_widget.mode = "free_play"
+	_ukulele_widget.custom_minimum_size = Vector2(250, 225)
+	_ukulele_widget.string_fret_tapped.connect(func(s_idx: int, fret: int, midi: int):
+		_ukulele_info_lbl.text = "String %s Fret %d -> %s (%s)" % [
+			MusicTheory.UKULELE_STRING_NAMES[s_idx], fret,
+			MusicTheory.midi_to_full_name(midi), MusicTheory.midi_to_solfege(midi)
+		]
+	)
+	cv.add_child(_ukulele_widget)
+
+	var act_row := HBoxContainer.new()
+	act_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	act_row.add_theme_constant_override("separation", 12)
+	cv.add_child(act_row)
+
+	var strum_btn := Button.new()
+	strum_btn.text = "STRUM UKULELE!"
+	strum_btn.custom_minimum_size = Vector2(180, 46)
+	UITheme.style_button(strum_btn, Color("#00C2A8"), Color("#00947E"), Color.WHITE, 16)
+	strum_btn.pressed.connect(func(): _ukulele_widget.strum_current())
+	act_row.add_child(strum_btn)
+
+	var clear_btn := Button.new()
+	clear_btn.text = "Open Strings"
+	UITheme.style_outline_button(clear_btn, UITheme.BORDER_SOFT, UITheme.TEXT_DARK, 15)
+	clear_btn.pressed.connect(func():
+		_ukulele_widget.chord_title = "Open Strings (G C E A)"
+		_ukulele_widget.clear_frets()
+		_ukulele_widget.strum_current()
+	)
+	act_row.add_child(clear_btn)
+
+	cv.add_child(UITheme.make_label("Ukulele Chord Diagrams (tap to load & strum):", 15, UITheme.TEXT_DARK))
+	var uflow := HFlowContainer.new()
+	uflow.add_theme_constant_override("h_separation", 8)
+	uflow.add_theme_constant_override("v_separation", 8)
+	cv.add_child(uflow)
+
+	for sym in ["C", "Am", "F", "G", "G7", "Dm", "Em", "A", "D"]:
+		var ch: Dictionary = MusicTheory.UKULELE_CHORDS[sym]
+		var ub := Button.new()
+		ub.text = "%s" % sym
+		ub.custom_minimum_size = Vector2(64, 42)
+		UITheme.style_button(ub, Color("#00C2A8") if ch["quality"] == "major" else UITheme.BLUE, Color("#00947E") if ch["quality"] == "major" else UITheme.BLUE_SHADOW, Color.WHITE, 15)
+		var usym: String = sym
+		ub.pressed.connect(func():
+			_ukulele_widget.load_chord_diagram(usym, false)
+			_ukulele_widget.strum_current()
+			var cdata: Dictionary = MusicTheory.UKULELE_CHORDS[usym]
+			_ukulele_info_lbl.text = "%s (%s): %s" % [cdata["name"], usym, cdata["hint"]]
+		)
+		uflow.add_child(ub)
 
 
 func _build_bowed_pane() -> void:
@@ -375,6 +450,7 @@ func select_studio_tab(instrument_id: String) -> void:
 	var is_bowed := (instrument_id == MusicTheory.INSTRUMENT_VIOLIN or instrument_id == MusicTheory.INSTRUMENT_CELLO)
 	_piano_pane.visible = (instrument_id == MusicTheory.INSTRUMENT_PIANO)
 	_guitar_pane.visible = (instrument_id == MusicTheory.INSTRUMENT_GUITAR)
+	_ukulele_pane.visible = (instrument_id == MusicTheory.INSTRUMENT_UKULELE)
 	_bowed_pane.visible = is_bowed
 	_voice_pane.visible = (instrument_id == MusicTheory.INSTRUMENT_VOICE)
 
