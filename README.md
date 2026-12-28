@@ -2,7 +2,7 @@
 
 > **Note: AI-Generated Project** — This project (code, procedural audio synthesis, custom UI widgets, curriculum, tests, and documentation) was designed and built with AI assistance.
 
-**Gamified music theory, daily pitch training, karaoke vocal coaching, and instrument lessons for kids** — built in **Godot 4** (4.3+) for **Linux, Windows, macOS, and Android**.
+**Gamified music theory, daily pitch training, karaoke vocal coaching, and instrument lessons for kids** — built in **Godot 4** (4.3+) with a **tablet-first landscape layout (1280×800)** (plus desktop & graceful phone scrolling fallback) for **Linux, Windows, macOS, and Android**.
 
 ## Screenshots
 
@@ -33,9 +33,9 @@
 | :---: | :---: |
 | ![Ukulele Chord Lesson](docs/screenshots/13_lesson_ukulele_chords.png) | ![Instrument Switcher](docs/screenshots/12_instrument_picker.png) |
 
-| Singing Lesson Pitch Lane | Piano Practice Studio |
+| Singing Lesson Pitch Lane | Tablet Practice Studio (2-Column Ukulele) |
 | :---: | :---: |
-| ![Singing Pitch Lane](docs/screenshots/06_lesson_singing_pitch.png) | ![Piano Practice Studio](docs/screenshots/03_studio_piano.png) |
+| ![Singing Pitch Lane](docs/screenshots/06_lesson_singing_pitch.png) | ![Practice Studio](docs/screenshots/03_studio_piano.png) |
 
 ![Badges & Trophy Shelf](docs/screenshots/07_badges.png)
 

@@ -11,6 +11,7 @@ signal launch_daily_pitch(mode: String)
 
 var _status_lbl: Label
 var _mascot: MascotWidget
+var _modes_grid: GridContainer
 var _range_btns: Dictionary = {}
 var _mic_test_btn: Button
 var _tuner_lane: VocalPitchLaneWidget
@@ -70,32 +71,44 @@ func _ready() -> void:
 		},
 	]
 
+	# Tablet-first 3-column mode cards (falls back to 1 column on narrow phones)
+	_modes_grid = GridContainer.new()
+	_modes_grid.columns = 3
+	_modes_grid.add_theme_constant_override("h_separation", 14)
+	_modes_grid.add_theme_constant_override("v_separation", 14)
+	add_child(_modes_grid)
+	resized.connect(func():
+		if _modes_grid != null:
+			_modes_grid.columns = 3 if size.x >= 780.0 else 1
+	)
+
 	for m in modes:
 		var card := PanelContainer.new()
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		card.add_theme_stylebox_override("panel", UITheme.make_panel_style(Color.WHITE, m["color"], 18, 2, 4))
-		add_child(card)
+		_modes_grid.add_child(card)
 
-		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", 14)
-		card.add_child(row)
+		var col := VBoxContainer.new()
+		col.add_theme_constant_override("separation", 10)
+		card.add_child(col)
 
 		var tv := VBoxContainer.new()
-		tv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		tv.add_theme_constant_override("separation", 4)
-		row.add_child(tv)
-		tv.add_child(UITheme.make_label(m["title"], 19, UITheme.TEXT_DARK))
+		tv.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		tv.add_theme_constant_override("separation", 6)
+		col.add_child(tv)
+		tv.add_child(UITheme.make_label(m["title"], 18, UITheme.TEXT_DARK))
 		tv.add_child(UITheme.make_label(m["desc"], 14, UITheme.TEXT_MUTED))
 
 		var b := Button.new()
 		b.text = m["btn"]
-		b.custom_minimum_size = Vector2(185, 52)
+		b.custom_minimum_size = Vector2(0, 48)
 		UITheme.style_button(b, m["color"], m["shadow"], Color.WHITE, 15)
 		var mode_id: String = m["id"]
 		b.pressed.connect(func():
 			stop_mic_test()
 			launch_daily_pitch.emit(mode_id)
 		)
-		row.add_child(b)
+		col.add_child(b)
 
 	# Vocal Range + Live Mic Check Card
 	var mic_card := PanelContainer.new()

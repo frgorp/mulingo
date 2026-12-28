@@ -131,10 +131,10 @@ func _build_shell() -> void:
 	scroll.add_child(center)
 
 	_content_margin = MarginContainer.new()
-	_content_margin.add_theme_constant_override("margin_left", 16)
-	_content_margin.add_theme_constant_override("margin_right", 16)
-	_content_margin.add_theme_constant_override("margin_top", 18)
-	_content_margin.add_theme_constant_override("margin_bottom", 26)
+	_content_margin.add_theme_constant_override("margin_left", 20)
+	_content_margin.add_theme_constant_override("margin_right", 20)
+	_content_margin.add_theme_constant_override("margin_top", 14)
+	_content_margin.add_theme_constant_override("margin_bottom", 18)
 	center.add_child(_content_margin)
 
 	var screens_box := VBoxContainer.new()
@@ -254,7 +254,8 @@ func _build_shell() -> void:
 func _update_responsive_width() -> void:
 	if _content_margin == null:
 		return
-	var target_w := minf(maxf(340.0, size.x - 16.0), 820.0)
+	# Tablet-first wide canvas (up to 1140px on tablets/desktop; gracefully shrinks for phones)
+	var target_w := minf(maxf(340.0, size.x - 24.0), 1140.0)
 	_content_margin.custom_minimum_size = Vector2(target_w, 0)
 
 

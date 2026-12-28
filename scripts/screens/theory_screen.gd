@@ -29,19 +29,20 @@ func _ready() -> void:
 	add_theme_constant_override("separation", 14)
 
 	var hdr := HBoxContainer.new()
-	hdr.add_theme_constant_override("separation", 12)
+	hdr.add_theme_constant_override("separation", 14)
 	add_child(hdr)
 
 	var tv := VBoxContainer.new()
 	tv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hdr.add_child(tv)
-	tv.add_child(UITheme.make_label("Music Theory & Song Composition", 24, UITheme.TEXT_DARK))
-	tv.add_child(UITheme.make_label("Learn how music works — then compose your own Happy, Sad, Festive, or Spooky melodies!", 14, UITheme.TEXT_MUTED))
+	tv.add_child(UITheme.make_label("Music Theory & Song Composition", 22, UITheme.TEXT_DARK))
+	tv.add_child(UITheme.make_label("Learn how music works — then compose Happy, Sad, Festive, or Spooky melodies!", 13, UITheme.TEXT_MUTED))
 
-	# Sub-tab bar: Composition Studio | Theory-to-Composer Track
+	# Compact inline sub-tab switcher in header for maximum tablet workspace!
 	var sub_row := HBoxContainer.new()
-	sub_row.add_theme_constant_override("separation", 10)
-	add_child(sub_row)
+	sub_row.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	sub_row.add_theme_constant_override("separation", 8)
+	hdr.add_child(sub_row)
 
 	for st in [
 		{"id": "compose", "label": "Melody Composer Lab", "col": UITheme.PURPLE, "sh": UITheme.PURPLE_SHADOW},
@@ -49,8 +50,7 @@ func _ready() -> void:
 	]:
 		var b := Button.new()
 		b.text = st["label"]
-		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		b.custom_minimum_size = Vector2(0, 46)
+		b.custom_minimum_size = Vector2(195, 42)
 		var sid: String = st["id"]
 		b.pressed.connect(func(): select_subtab(sid))
 		_subtab_btns[sid] = {"btn": b, "col": st["col"], "sh": st["sh"]}

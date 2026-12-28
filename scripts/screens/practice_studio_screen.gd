@@ -85,12 +85,12 @@ func _build_piano_pane() -> void:
 	cv.add_child(_piano_info_lbl)
 
 	_piano_staff = StaffWidget.new()
-	_piano_staff.custom_minimum_size = Vector2(260, 102)
+	_piano_staff.custom_minimum_size = Vector2(260, 112)
 	_piano_staff.show_notes([60], "treble")
 	cv.add_child(_piano_staff)
 
 	_piano_widget = PianoWidget.new()
-	_piano_widget.custom_minimum_size = Vector2(320, 134)
+	_piano_widget.custom_minimum_size = Vector2(320, 175)
 	_piano_widget.keyboard_input_enabled = true
 	_piano_widget.note_pressed.connect(func(midi: int):
 		_piano_widget.selected_midis.clear()
@@ -138,28 +138,37 @@ func _build_guitar_pane() -> void:
 	cv.add_theme_constant_override("separation", 8)
 	card.add_child(cv)
 
-	_guitar_info_lbl = UITheme.make_label("Tap any string/fret to pluck, or pick a Guitar Open Chord below & hit STRUM!", 14, UITheme.TEXT_MUTED)
+	_guitar_info_lbl = UITheme.make_label("Tap any string/fret to pluck, or pick a Guitar Open Chord & hit STRUM!", 14, UITheme.TEXT_MUTED)
 	cv.add_child(_guitar_info_lbl)
+
+	# Tablet 2-column layout: Fretboard + Strum on left, Chord Library on right!
+	var g_split := HBoxContainer.new()
+	g_split.add_theme_constant_override("separation", 18)
+	cv.add_child(g_split)
+
+	var g_left := VBoxContainer.new()
+	g_left.add_theme_constant_override("separation", 10)
+	g_split.add_child(g_left)
 
 	_guitar_widget = GuitarFretboardWidget.new()
 	_guitar_widget.mode = "free_play"
-	_guitar_widget.custom_minimum_size = Vector2(280, 230)
+	_guitar_widget.custom_minimum_size = Vector2(310, 270)
 	_guitar_widget.string_fret_tapped.connect(func(s_idx: int, fret: int, midi: int):
 		_guitar_info_lbl.text = "String %s Fret %d -> %s (%s)" % [
 			MusicTheory.GUITAR_STRING_NAMES[s_idx], fret,
 			MusicTheory.midi_to_full_name(midi), MusicTheory.midi_to_solfege(midi)
 		]
 	)
-	cv.add_child(_guitar_widget)
+	g_left.add_child(_guitar_widget)
 
 	var act_row := HBoxContainer.new()
 	act_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	act_row.add_theme_constant_override("separation", 12)
-	cv.add_child(act_row)
+	act_row.add_theme_constant_override("separation", 10)
+	g_left.add_child(act_row)
 
 	var strum_btn := Button.new()
 	strum_btn.text = "STRUM GUITAR!"
-	strum_btn.custom_minimum_size = Vector2(180, 46)
+	strum_btn.custom_minimum_size = Vector2(170, 46)
 	UITheme.style_button(strum_btn, UITheme.ORANGE, UITheme.ORANGE_SHADOW, Color.WHITE, 16)
 	strum_btn.pressed.connect(func(): _guitar_widget.strum_current())
 	act_row.add_child(strum_btn)
@@ -175,17 +184,22 @@ func _build_guitar_pane() -> void:
 	)
 	act_row.add_child(clear_btn)
 
-	cv.add_child(UITheme.make_label("Guitar Chord Diagrams (tap to load & strum):", 15, UITheme.TEXT_DARK))
+	var g_right := VBoxContainer.new()
+	g_right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	g_right.add_theme_constant_override("separation", 10)
+	g_split.add_child(g_right)
+
+	g_right.add_child(UITheme.make_label("Guitar Open Chord Library (tap to load & strum):", 16, UITheme.TEXT_DARK))
 	var gflow := HFlowContainer.new()
-	gflow.add_theme_constant_override("h_separation", 8)
-	gflow.add_theme_constant_override("v_separation", 8)
-	cv.add_child(gflow)
+	gflow.add_theme_constant_override("h_separation", 10)
+	gflow.add_theme_constant_override("v_separation", 10)
+	g_right.add_child(gflow)
 
 	for sym in ["Em", "C", "G", "D", "Am", "E", "A", "Dm", "F"]:
 		var ch: Dictionary = MusicTheory.GUITAR_CHORDS[sym]
 		var gb := Button.new()
-		gb.text = "%s" % sym
-		gb.custom_minimum_size = Vector2(64, 42)
+		gb.text = "%s\n(%s)" % [sym, ch["quality"].capitalize()]
+		gb.custom_minimum_size = Vector2(105, 58)
 		UITheme.style_button(gb, UITheme.ORANGE if ch["quality"] == "major" else UITheme.TEAL, UITheme.ORANGE_SHADOW if ch["quality"] == "major" else UITheme.TEAL_SHADOW, Color.WHITE, 15)
 		var gsym: String = sym
 		gb.pressed.connect(func():
@@ -206,31 +220,40 @@ func _build_ukulele_pane() -> void:
 	card.add_theme_stylebox_override("panel", UITheme.make_panel_style())
 	_ukulele_pane.add_child(card)
 	var cv := VBoxContainer.new()
-	cv.add_theme_constant_override("separation", 8)
+	cv.add_theme_constant_override("separation", 10)
 	card.add_child(cv)
 
-	_ukulele_info_lbl = UITheme.make_label("Tap any string/fret to pluck, or pick a Ukulele Chord below & hit STRUM!", 14, UITheme.TEXT_MUTED)
+	_ukulele_info_lbl = UITheme.make_label("Tap any string/fret to pluck, or pick a Ukulele Chord & hit STRUM!", 14, UITheme.TEXT_MUTED)
 	cv.add_child(_ukulele_info_lbl)
+
+	# Tablet 2-column layout: 4-String Koa Fretboard on left, Chord Library on right!
+	var u_split := HBoxContainer.new()
+	u_split.add_theme_constant_override("separation", 18)
+	cv.add_child(u_split)
+
+	var u_left := VBoxContainer.new()
+	u_left.add_theme_constant_override("separation", 10)
+	u_split.add_child(u_left)
 
 	_ukulele_widget = UkuleleFretboardWidget.new()
 	_ukulele_widget.mode = "free_play"
-	_ukulele_widget.custom_minimum_size = Vector2(250, 225)
+	_ukulele_widget.custom_minimum_size = Vector2(290, 270)
 	_ukulele_widget.string_fret_tapped.connect(func(s_idx: int, fret: int, midi: int):
 		_ukulele_info_lbl.text = "String %s Fret %d -> %s (%s)" % [
 			MusicTheory.UKULELE_STRING_NAMES[s_idx], fret,
 			MusicTheory.midi_to_full_name(midi), MusicTheory.midi_to_solfege(midi)
 		]
 	)
-	cv.add_child(_ukulele_widget)
+	u_left.add_child(_ukulele_widget)
 
 	var act_row := HBoxContainer.new()
 	act_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	act_row.add_theme_constant_override("separation", 12)
-	cv.add_child(act_row)
+	act_row.add_theme_constant_override("separation", 10)
+	u_left.add_child(act_row)
 
 	var strum_btn := Button.new()
 	strum_btn.text = "STRUM UKULELE!"
-	strum_btn.custom_minimum_size = Vector2(180, 46)
+	strum_btn.custom_minimum_size = Vector2(175, 46)
 	UITheme.style_button(strum_btn, Color("#00C2A8"), Color("#00947E"), Color.WHITE, 16)
 	strum_btn.pressed.connect(func(): _ukulele_widget.strum_current())
 	act_row.add_child(strum_btn)
@@ -245,17 +268,22 @@ func _build_ukulele_pane() -> void:
 	)
 	act_row.add_child(clear_btn)
 
-	cv.add_child(UITheme.make_label("Ukulele Chord Diagrams (tap to load & strum):", 15, UITheme.TEXT_DARK))
+	var u_right := VBoxContainer.new()
+	u_right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	u_right.add_theme_constant_override("separation", 10)
+	u_split.add_child(u_right)
+
+	u_right.add_child(UITheme.make_label("Ukulele Chord Library (tap to load & strum):", 16, UITheme.TEXT_DARK))
 	var uflow := HFlowContainer.new()
-	uflow.add_theme_constant_override("h_separation", 8)
-	uflow.add_theme_constant_override("v_separation", 8)
-	cv.add_child(uflow)
+	uflow.add_theme_constant_override("h_separation", 10)
+	uflow.add_theme_constant_override("v_separation", 10)
+	u_right.add_child(uflow)
 
 	for sym in ["C", "Am", "F", "G", "G7", "Dm", "Em", "A", "D"]:
 		var ch: Dictionary = MusicTheory.UKULELE_CHORDS[sym]
 		var ub := Button.new()
-		ub.text = "%s" % sym
-		ub.custom_minimum_size = Vector2(64, 42)
+		ub.text = "%s\n(%s)" % [sym, ch["quality"].capitalize()]
+		ub.custom_minimum_size = Vector2(105, 58)
 		UITheme.style_button(ub, Color("#00C2A8") if ch["quality"] == "major" else UITheme.BLUE, Color("#00947E") if ch["quality"] == "major" else UITheme.BLUE_SHADOW, Color.WHITE, 15)
 		var usym: String = sym
 		ub.pressed.connect(func():

@@ -63,6 +63,7 @@ var _scale_notes: Array[int] = []
 var _scale_step: int = 0
 var _scale_pills: Array[PanelContainer] = []
 
+var _body_margin: MarginContainer
 var _progress_bar: ProgressBar
 var _hearts_lbl: Label
 var _combo_pill: PanelContainer
@@ -89,7 +90,16 @@ var _active_pitch_meter: PitchMeterWidget
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_build_ui()
+	resized.connect(_update_responsive_body)
+	_update_responsive_body()
 	MicPitchEngine.pitch_updated.connect(_on_mic_pitch)
+
+
+func _update_responsive_body() -> void:
+	if _body_margin == null:
+		return
+	var target_w := minf(maxf(340.0, size.x - 24.0), 1040.0)
+	_body_margin.custom_minimum_size = Vector2(target_w, 0)
 
 
 func start_session(
@@ -179,17 +189,17 @@ func _build_ui() -> void:
 	center.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.add_child(center)
 
-	var margin := MarginContainer.new()
-	margin.add_theme_constant_override("margin_left", 16)
-	margin.add_theme_constant_override("margin_right", 16)
-	margin.add_theme_constant_override("margin_top", 14)
-	margin.add_theme_constant_override("margin_bottom", 20)
-	margin.custom_minimum_size = Vector2(760, 0)
-	center.add_child(margin)
+	_body_margin = MarginContainer.new()
+	_body_margin.add_theme_constant_override("margin_left", 20)
+	_body_margin.add_theme_constant_override("margin_right", 20)
+	_body_margin.add_theme_constant_override("margin_top", 14)
+	_body_margin.add_theme_constant_override("margin_bottom", 18)
+	_body_margin.custom_minimum_size = Vector2(1040, 0)
+	center.add_child(_body_margin)
 
 	var body := VBoxContainer.new()
 	body.add_theme_constant_override("separation", 12)
-	margin.add_child(body)
+	_body_margin.add_child(body)
 
 	# Mascot + Speech Prompt Card
 	var prompt_card := PanelContainer.new()
