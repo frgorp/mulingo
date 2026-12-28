@@ -1,0 +1,20 @@
+# Godot 4 ignores
+.godot/
+*.translation
+export.cfg
+export_credentials.cfg
+docs/screenshots/*.import
+
+# Builds & exports
+builds/
+*.apk
+*.aab
+*.exe
+*.dmg
+*.zip
+*.pck
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+*~

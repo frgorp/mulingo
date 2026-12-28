@@ -1,0 +1,245 @@
+class_name PianoWidget
+extends Control
+
+# Interactive custom-drawn Piano Keyboard widget (mouse, touch, and PC keyboard friendly).
+# Supports single-note tapping, multi-note chord building, Boomwhacker kid colors, and guide dots.
+
+signal note_pressed(midi: int)
+signal selection_changed(selected_midis: Array)
+
+@export var start_midi: int = 60 # C4
+@export var end_midi: int = 76   # E5 (10 white keys, 7 black keys)
+@export var color_keys: bool = true
+@export var show_labels: bool = true
+@export var chord_select_mode: bool = false
+@export var keyboard_input_enabled: bool = false
+
+var selected_midis: Array[int] = []
+var guide_midis: Array[int] = []
+var highlight_correct: Array[int] = []
+var highlight_wrong: Array[int] = []
+
+var _pressed_timers: Dictionary = {} # midi -> remaining highlight sec
+var _white_rects: Array[Dictionary] = [] # {midi, rect}
+var _black_rects: Array[Dictionary] = [] # {midi, rect}
+var _pulse_time := 0.0
+
+const PC_KEY_MAP := {
+	KEY_A: 60, KEY_W: 61, KEY_S: 62, KEY_E: 63, KEY_D: 64,
+	KEY_F: 65, KEY_T: 66, KEY_G: 67, KEY_Y: 68, KEY_H: 69,
+	KEY_U: 70, KEY_J: 71, KEY_K: 72, KEY_O: 73, KEY_L: 74,
+	KEY_P: 75, KEY_SEMICOLON: 76,
+}
+
+
+func _ready() -> void:
+	custom_minimum_size = Vector2(320, 165)
+	mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	resized.connect(_rebuild_layout)
+	_rebuild_layout()
+
+
+func reset_state() -> void:
+	selected_midis.clear()
+	guide_midis.clear()
+	highlight_correct.clear()
+	highlight_wrong.clear()
+	_pressed_timers.clear()
+	queue_redraw()
+
+
+func set_guides(midis: Array) -> void:
+	guide_midis.clear()
+	for m in midis:
+		guide_midis.append(int(m))
+	queue_redraw()
+
+
+func set_selected(midis: Array) -> void:
+	selected_midis.clear()
+	for m in midis:
+		selected_midis.append(int(m))
+	queue_redraw()
+
+
+func flash_note(midi: int, duration: float = 0.35) -> void:
+	_pressed_timers[midi] = duration
+	queue_redraw()
+
+
+func _process(delta: float) -> void:
+	_pulse_time += delta
+	var changed := not guide_midis.is_empty()
+	var keys := _pressed_timers.keys()
+	for k in keys:
+		var t: float = float(_pressed_timers[k]) - delta
+		if t <= 0.0:
+			_pressed_timers.erase(k)
+		else:
+			_pressed_timers[k] = t
+		changed = true
+	if changed:
+		queue_redraw()
+
+
+func _unhandled_key_input(event: InputEvent) -> void:
+	if not keyboard_input_enabled or not is_visible_in_tree():
+		return
+	if event is InputEventKey and event.pressed and not event.echo:
+		var code: int = event.keycode
+		if PC_KEY_MAP.has(code):
+			var midi: int = int(PC_KEY_MAP[code])
+			if midi >= start_midi and midi <= end_midi:
+				_trigger_midi(midi)
+				get_viewport().set_input_as_handled()
+
+
+func _gui_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		var midi := _hit_test(event.position)
+		if midi >= 0:
+			_trigger_midi(midi)
+
+
+func _trigger_midi(midi: int) -> void:
+	_pressed_timers[midi] = 0.28
+	AudioEngine.play_note(midi, 0.85, "piano", 0.85)
+	if chord_select_mode:
+		if selected_midis.has(midi):
+			selected_midis.erase(midi)
+		else:
+			selected_midis.append(midi)
+			selected_midis.sort()
+		selection_changed.emit(selected_midis.duplicate())
+	note_pressed.emit(midi)
+	queue_redraw()
+
+
+func _hit_test(pos: Vector2) -> int:
+	# Check black keys first since they sit on top of white keys
+	for bk in _black_rects:
+		if (bk["rect"] as Rect2).has_point(pos):
+			return int(bk["midi"])
+	for wk in _white_rects:
+		if (wk["rect"] as Rect2).has_point(pos):
+			return int(wk["midi"])
+	return -1
+
+
+func _rebuild_layout() -> void:
+	_white_rects.clear()
+	_black_rects.clear()
+	var white_midis: Array[int] = []
+	for m in range(start_midi, end_midi + 1):
+		if not MusicTheory.is_black_key(m):
+			white_midis.append(m)
+
+	if white_midis.is_empty():
+		return
+
+	var pad := 6.0
+	var avail_w := maxf(10.0, size.x - pad * 2.0)
+	var avail_h := maxf(10.0, size.y - pad * 2.0)
+	var white_w := avail_w / float(white_midis.size())
+	var black_w := white_w * 0.62
+	var black_h := avail_h * 0.58
+
+	var white_x_by_midi: Dictionary = {}
+	for i in range(white_midis.size()):
+		var m := white_midis[i]
+		var rx := pad + float(i) * white_w
+		white_x_by_midi[m] = rx
+		_white_rects.append({
+			"midi": m,
+			"rect": Rect2(rx + 1.5, pad, white_w - 3.0, avail_h),
+		})
+
+	for m in range(start_midi, end_midi + 1):
+		if MusicTheory.is_black_key(m):
+			var prev_white := m - 1
+			if white_x_by_midi.has(prev_white):
+				var bx := float(white_x_by_midi[prev_white]) + white_w - black_w * 0.5
+				_black_rects.append({
+					"midi": m,
+					"rect": Rect2(bx, pad, black_w, black_h),
+				})
+	queue_redraw()
+
+
+func _draw() -> void:
+	if _white_rects.is_empty():
+		_rebuild_layout()
+
+	# Outer keyboard chassis
+	var bg_rect := Rect2(Vector2.ZERO, size)
+	draw_rect(bg_rect, Color("#243044"), true)
+	draw_rect(bg_rect, Color("#172030"), false, 3.0)
+
+	var font := ThemeDB.fallback_font
+	var pulse := 0.5 + 0.5 * sin(_pulse_time * 5.0)
+
+	# Draw white keys
+	for wk in _white_rects:
+		var m: int = int(wk["midi"])
+		var r: Rect2 = wk["rect"]
+		var is_pressed := _pressed_timers.has(m)
+		var is_selected := selected_midis.has(m)
+		var note_col := MusicTheory.midi_to_color(m)
+
+		var fill := Color("#FFFFFF")
+		if highlight_correct.has(m):
+			fill = Color("#C9F7A8")
+		elif highlight_wrong.has(m):
+			fill = Color("#FFD0D0")
+		elif is_selected:
+			fill = note_col.lightened(0.45)
+		elif is_pressed:
+			fill = Color("#E7F4FF")
+
+		draw_rect(r, fill, true)
+		# Key shadow bottom lip
+		draw_rect(Rect2(r.position.x, r.end.y - 7.0, r.size.x, 7.0), Color("#D2DCE9"), true)
+		if color_keys:
+			draw_rect(Rect2(r.position.x + 3.0, r.end.y - 14.0, r.size.x - 6.0, 7.0), note_col, true)
+		draw_rect(r, Color("#B9C6D8"), false, 1.5)
+
+		if is_selected:
+			draw_rect(r.grow(-2.0), note_col, false, 3.5)
+
+		if guide_midis.has(m) and not is_selected:
+			var dot_pos := Vector2(r.position.x + r.size.x * 0.5, r.end.y - 44.0)
+			draw_circle(dot_pos, 9.0 + pulse * 3.0, Color(note_col.r, note_col.g, note_col.b, 0.35))
+			draw_circle(dot_pos, 7.0, note_col)
+
+		if show_labels and font != null:
+			var lbl := MusicTheory.midi_to_note_name(m)
+			var fsize := clampi(int(r.size.x * 0.36), 11, 16)
+			var text_pos := Vector2(r.position.x + r.size.x * 0.5 - float(fsize) * 0.32, r.end.y - 20.0)
+			draw_string(font, text_pos, lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, UITheme.TEXT_DARK)
+
+	# Draw black keys
+	for bk in _black_rects:
+		var m: int = int(bk["midi"])
+		var r: Rect2 = bk["rect"]
+		var is_pressed := _pressed_timers.has(m)
+		var is_selected := selected_midis.has(m)
+		var note_col := MusicTheory.midi_to_color(m)
+
+		var fill := Color("#232B3A")
+		if highlight_correct.has(m):
+			fill = Color("#46A302")
+		elif highlight_wrong.has(m):
+			fill = Color("#D43535")
+		elif is_selected:
+			fill = note_col
+		elif is_pressed:
+			fill = Color("#3D4E6B")
+
+		draw_rect(r, fill, true)
+		draw_rect(Rect2(r.position.x + 2.0, r.position.y + 2.0, r.size.x - 4.0, r.size.y - 10.0), fill.lightened(0.1), true)
+		draw_rect(r, Color("#111722"), false, 1.5)
+
+		if guide_midis.has(m) and not is_selected:
+			var dot_pos := Vector2(r.position.x + r.size.x * 0.5, r.end.y - 16.0)
+			draw_circle(dot_pos, 7.0 + pulse * 2.5, Color(note_col.r, note_col.g, note_col.b, 0.5))
+			draw_circle(dot_pos, 5.5, Color.WHITE)
