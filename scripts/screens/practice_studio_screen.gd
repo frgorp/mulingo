@@ -1,10 +1,11 @@
 class_name PracticeStudioScreen
 extends VBoxContainer
 
-# Instrument-Specific Free-Play Practice Studio!
-# - Piano Mode: Interactive Piano + Chord Library buttons + Live Musical Staff
-# - Guitar Mode: Interactive 6-String Fretboard + Guitar Open Chord Diagrams + Strum!
-# - Singing Mode: Live Vocal Pitch Lane + Mic Toggle + Solfege Reference Tones!
+# Instrument-Specific Free-Play Practice Studio across all 5 instruments:
+# - Piano: Interactive Keyboard + Chord Library + Live Staff
+# - Guitar: 6-String Fretboard + Open Chord Diagrams + Strum
+# - Violin & Cello: Bowed Fingerboard (Suzuki Finger Tapes) + Precision Intonation Pitch Meter + Live Mic Tuner
+# - Singing: Live Vocal Pitch Lane + Precision Pitch Meter + Solfege Reference Tones
 
 var _active_tab: String = MusicTheory.INSTRUMENT_PIANO
 var _tab_btns: Dictionary = {}
@@ -18,36 +19,45 @@ var _guitar_pane: VBoxContainer
 var _guitar_widget: GuitarFretboardWidget
 var _guitar_info_lbl: Label
 
+var _bowed_pane: VBoxContainer
+var _bowed_board: BowedStringWidget
+var _bowed_meter: PitchMeterWidget
+var _bowed_mic_btn: Button
+var _bowed_mic_on := false
+var _bowed_info_lbl: Label
+var _bowed_strings_flow: HFlowContainer
+
 var _voice_pane: VBoxContainer
 var _voice_lane: VocalPitchLaneWidget
+var _voice_meter: PitchMeterWidget
 var _voice_mic_btn: Button
 var _voice_mic_on := false
 var _voice_target_lbl: Label
 
 
 func _ready() -> void:
-	add_theme_constant_override("separation", 14)
+	add_theme_constant_override("separation", 12)
 
-	var title := UITheme.make_label("Instrument Practice Studio", 25, UITheme.TEXT_DARK)
-	add_child(title)
-	add_child(UITheme.make_label("Explore chords, hear real sounds, or warm up your singing voice anytime!", 15, UITheme.TEXT_MUTED))
+	add_child(UITheme.make_label("Instrument Practice Studio", 24, UITheme.TEXT_DARK))
+	add_child(UITheme.make_label("Explore chords, tune your Violin or Cello with a live pitch meter, or warm up your singing voice!", 14, UITheme.TEXT_MUTED))
 
-	# Instrument tab bar
 	var tabs := HBoxContainer.new()
-	tabs.add_theme_constant_override("separation", 10)
+	tabs.add_theme_constant_override("separation", 8)
 	add_child(tabs)
-	for iid in [MusicTheory.INSTRUMENT_PIANO, MusicTheory.INSTRUMENT_GUITAR, MusicTheory.INSTRUMENT_VOICE]:
+	for iid in MusicTheory.INSTRUMENT_ORDER:
 		var info: Dictionary = MusicTheory.INSTRUMENTS[iid]
 		var b := Button.new()
 		b.text = info["name"]
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		b.custom_minimum_size = Vector2(0, 46)
-		b.pressed.connect(func(): select_studio_tab(iid))
+		b.custom_minimum_size = Vector2(0, 44)
+		var inst_id: String = iid
+		b.pressed.connect(func(): select_studio_tab(inst_id))
 		_tab_btns[iid] = b
 		tabs.add_child(b)
 
 	_build_piano_pane()
 	_build_guitar_pane()
+	_build_bowed_pane()
 	_build_voice_pane()
 
 	MicPitchEngine.pitch_updated.connect(_on_pitch_updated)
@@ -56,17 +66,17 @@ func _ready() -> void:
 
 func _build_piano_pane() -> void:
 	_piano_pane = VBoxContainer.new()
-	_piano_pane.add_theme_constant_override("separation", 12)
+	_piano_pane.add_theme_constant_override("separation", 10)
 	add_child(_piano_pane)
 
 	var card := PanelContainer.new()
 	card.add_theme_stylebox_override("panel", UITheme.make_panel_style())
 	_piano_pane.add_child(card)
 	var cv := VBoxContainer.new()
-	cv.add_theme_constant_override("separation", 10)
+	cv.add_theme_constant_override("separation", 8)
 	card.add_child(cv)
 
-	_piano_info_lbl = UITheme.make_label("Tap keys (or press A-S-D-F-G-H-J-K) — or tap a chord below to light up its keys!", 15, UITheme.TEXT_MUTED)
+	_piano_info_lbl = UITheme.make_label("Tap keys (or press A-S-D-F-G-H-J-K) — or tap a chord below to light up its keys!", 14, UITheme.TEXT_MUTED)
 	cv.add_child(_piano_info_lbl)
 
 	_piano_staff = StaffWidget.new()
@@ -88,7 +98,7 @@ func _build_piano_pane() -> void:
 	)
 	cv.add_child(_piano_widget)
 
-	cv.add_child(UITheme.make_label("Piano Chord Library (tap to hear & see keys):", 16, UITheme.TEXT_DARK))
+	cv.add_child(UITheme.make_label("Piano Chord Library (tap to hear & see keys):", 15, UITheme.TEXT_DARK))
 	var chord_flow := HFlowContainer.new()
 	chord_flow.add_theme_constant_override("h_separation", 8)
 	chord_flow.add_theme_constant_override("v_separation", 8)
@@ -98,7 +108,7 @@ func _build_piano_pane() -> void:
 		var ch: Dictionary = MusicTheory.PIANO_CHORDS[sym]
 		var cb := Button.new()
 		cb.text = "%s (%s)" % [sym, ch["quality"].capitalize()]
-		UITheme.style_button(cb, UITheme.BLUE if ch["quality"] == "major" else UITheme.PURPLE, UITheme.BLUE_SHADOW if ch["quality"] == "major" else UITheme.PURPLE_SHADOW, Color.WHITE, 15)
+		UITheme.style_button(cb, UITheme.BLUE if ch["quality"] == "major" else UITheme.PURPLE, UITheme.BLUE_SHADOW if ch["quality"] == "major" else UITheme.PURPLE_SHADOW, Color.WHITE, 14)
 		var csym: String = sym
 		cb.pressed.connect(func():
 			var cdata: Dictionary = MusicTheory.PIANO_CHORDS[csym]
@@ -113,22 +123,22 @@ func _build_piano_pane() -> void:
 
 func _build_guitar_pane() -> void:
 	_guitar_pane = VBoxContainer.new()
-	_guitar_pane.add_theme_constant_override("separation", 12)
+	_guitar_pane.add_theme_constant_override("separation", 10)
 	add_child(_guitar_pane)
 
 	var card := PanelContainer.new()
 	card.add_theme_stylebox_override("panel", UITheme.make_panel_style())
 	_guitar_pane.add_child(card)
 	var cv := VBoxContainer.new()
-	cv.add_theme_constant_override("separation", 10)
+	cv.add_theme_constant_override("separation", 8)
 	card.add_child(cv)
 
-	_guitar_info_lbl = UITheme.make_label("Tap any string/fret to pluck, or pick a Guitar Open Chord below & hit STRUM!", 15, UITheme.TEXT_MUTED)
+	_guitar_info_lbl = UITheme.make_label("Tap any string/fret to pluck, or pick a Guitar Open Chord below & hit STRUM!", 14, UITheme.TEXT_MUTED)
 	cv.add_child(_guitar_info_lbl)
 
 	_guitar_widget = GuitarFretboardWidget.new()
 	_guitar_widget.mode = "free_play"
-	_guitar_widget.custom_minimum_size = Vector2(280, 245)
+	_guitar_widget.custom_minimum_size = Vector2(280, 230)
 	_guitar_widget.string_fret_tapped.connect(func(s_idx: int, fret: int, midi: int):
 		_guitar_info_lbl.text = "String %s Fret %d -> %s (%s)" % [
 			MusicTheory.GUITAR_STRING_NAMES[s_idx], fret,
@@ -144,8 +154,8 @@ func _build_guitar_pane() -> void:
 
 	var strum_btn := Button.new()
 	strum_btn.text = "STRUM GUITAR!"
-	strum_btn.custom_minimum_size = Vector2(180, 48)
-	UITheme.style_button(strum_btn, UITheme.ORANGE, UITheme.ORANGE_SHADOW, Color.WHITE, 17)
+	strum_btn.custom_minimum_size = Vector2(180, 46)
+	UITheme.style_button(strum_btn, UITheme.ORANGE, UITheme.ORANGE_SHADOW, Color.WHITE, 16)
 	strum_btn.pressed.connect(func(): _guitar_widget.strum_current())
 	act_row.add_child(strum_btn)
 
@@ -160,7 +170,7 @@ func _build_guitar_pane() -> void:
 	)
 	act_row.add_child(clear_btn)
 
-	cv.add_child(UITheme.make_label("Guitar Chord Diagrams (tap to load & strum):", 16, UITheme.TEXT_DARK))
+	cv.add_child(UITheme.make_label("Guitar Chord Diagrams (tap to load & strum):", 15, UITheme.TEXT_DARK))
 	var gflow := HFlowContainer.new()
 	gflow.add_theme_constant_override("h_separation", 8)
 	gflow.add_theme_constant_override("v_separation", 8)
@@ -170,8 +180,8 @@ func _build_guitar_pane() -> void:
 		var ch: Dictionary = MusicTheory.GUITAR_CHORDS[sym]
 		var gb := Button.new()
 		gb.text = "%s" % sym
-		gb.custom_minimum_size = Vector2(68, 44)
-		UITheme.style_button(gb, UITheme.ORANGE if ch["quality"] == "major" else UITheme.TEAL, UITheme.ORANGE_SHADOW if ch["quality"] == "major" else UITheme.TEAL_SHADOW, Color.WHITE, 16)
+		gb.custom_minimum_size = Vector2(64, 42)
+		UITheme.style_button(gb, UITheme.ORANGE if ch["quality"] == "major" else UITheme.TEAL, UITheme.ORANGE_SHADOW if ch["quality"] == "major" else UITheme.TEAL_SHADOW, Color.WHITE, 15)
 		var gsym: String = sym
 		gb.pressed.connect(func():
 			_guitar_widget.load_chord_diagram(gsym, false)
@@ -182,19 +192,119 @@ func _build_guitar_pane() -> void:
 		gflow.add_child(gb)
 
 
+func _build_bowed_pane() -> void:
+	_bowed_pane = VBoxContainer.new()
+	_bowed_pane.add_theme_constant_override("separation", 10)
+	add_child(_bowed_pane)
+
+	var card := PanelContainer.new()
+	card.add_theme_stylebox_override("panel", UITheme.make_panel_style())
+	_bowed_pane.add_child(card)
+	var cv := VBoxContainer.new()
+	cv.add_theme_constant_override("separation", 10)
+	card.add_child(cv)
+
+	_bowed_info_lbl = UITheme.make_label("Turn on Live Tuner Mic to check Violin/Cello intonation, or tap any finger tape to hear the reference pitch!", 14, UITheme.TEXT_MUTED)
+	cv.add_child(_bowed_info_lbl)
+
+	var ctrl_row := HBoxContainer.new()
+	ctrl_row.add_theme_constant_override("separation", 10)
+	cv.add_child(ctrl_row)
+
+	_bowed_mic_btn = Button.new()
+	_bowed_mic_btn.text = "Start Live Intonation Mic"
+	UITheme.style_button(_bowed_mic_btn, UITheme.RED, UITheme.RED_SHADOW, Color.WHITE, 15)
+	_bowed_mic_btn.pressed.connect(_toggle_bowed_mic)
+	ctrl_row.add_child(_bowed_mic_btn)
+
+	var free_tuner_btn := Button.new()
+	free_tuner_btn.text = "Chromatic Free Tuner"
+	UITheme.style_outline_button(free_tuner_btn, UITheme.BLUE, UITheme.BLUE_SHADOW, 14)
+	free_tuner_btn.pressed.connect(func():
+		_bowed_meter.set_target_midi(-1, _active_tab)
+		_bowed_info_lbl.text = "Chromatic Tuner — play any string or note to see exact cents sharp/flat!"
+	)
+	ctrl_row.add_child(free_tuner_btn)
+
+	_bowed_meter = PitchMeterWidget.new()
+	_bowed_meter.tolerance_cents = 20.0
+	cv.add_child(_bowed_meter)
+
+	var mid_row := HBoxContainer.new()
+	mid_row.add_theme_constant_override("separation", 12)
+	cv.add_child(mid_row)
+
+	_bowed_board = BowedStringWidget.new()
+	_bowed_board.custom_minimum_size = Vector2(240, 225)
+	_bowed_board.note_tapped.connect(func(midi: int):
+		_bowed_board.set_target_note(midi)
+		_bowed_meter.set_target_midi(midi, _active_tab)
+		var fp := MusicTheory.bowed_finger_position(_active_tab, midi)
+		_bowed_info_lbl.text = "Target: %s — %s" % [MusicTheory.midi_to_full_name(midi), str(fp["label"])]
+	)
+	mid_row.add_child(_bowed_board)
+
+	var right_v := VBoxContainer.new()
+	right_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	right_v.add_theme_constant_override("separation", 8)
+	mid_row.add_child(right_v)
+	right_v.add_child(UITheme.make_label("Open String & Scale Reference Notes:", 15, UITheme.TEXT_DARK))
+
+	_bowed_strings_flow = HFlowContainer.new()
+	_bowed_strings_flow.add_theme_constant_override("h_separation", 8)
+	_bowed_strings_flow.add_theme_constant_override("v_separation", 8)
+	right_v.add_child(_bowed_strings_flow)
+
+
+func _refresh_bowed_pane(inst_id: String) -> void:
+	_bowed_board.set_instrument(inst_id)
+	var tuning: Dictionary = MusicTheory.BOWED_TUNINGS[inst_id]
+	var opens: Array = tuning["open_midis"]
+	_bowed_board.set_target_note(int(opens[1]))
+	_bowed_meter.set_target_midi(int(opens[1]), inst_id)
+
+	for c in _bowed_strings_flow.get_children():
+		c.queue_free()
+
+	var col := UITheme.RED if inst_id == MusicTheory.INSTRUMENT_VIOLIN else UITheme.PURPLE
+	var col_sh := UITheme.RED_SHADOW if inst_id == MusicTheory.INSTRUMENT_VIOLIN else UITheme.PURPLE_SHADOW
+	for i in range(opens.size()):
+		var m := int(opens[i])
+		var b := Button.new()
+		b.text = "Open %s" % MusicTheory.midi_to_full_name(m)
+		UITheme.style_button(b, col, col_sh, Color.WHITE, 14)
+		b.pressed.connect(func():
+			AudioEngine.play_note(m, 1.3, inst_id, 0.85)
+			_bowed_board.set_target_note(m)
+			_bowed_meter.set_target_midi(m, inst_id)
+			_bowed_info_lbl.text = "Tuning target: Open %s (%.1f Hz)" % [MusicTheory.midi_to_full_name(m), MusicTheory.midi_to_freq(float(m))]
+		)
+		_bowed_strings_flow.add_child(b)
+
+	# Also add D Major (Violin) or C Major (Cello) scale reference button
+	var sc_btn := Button.new()
+	sc_btn.text = "Hear Major Scale"
+	UITheme.style_outline_button(sc_btn, UITheme.GREEN, UITheme.GREEN_SHADOW, 14)
+	sc_btn.pressed.connect(func():
+		var root := 62 if inst_id == MusicTheory.INSTRUMENT_VIOLIN else 48
+		AudioEngine.play_melody(MusicTheory.get_scale_midis(root, "major", false), 0.42, inst_id, 0.38)
+	)
+	_bowed_strings_flow.add_child(sc_btn)
+
+
 func _build_voice_pane() -> void:
 	_voice_pane = VBoxContainer.new()
-	_voice_pane.add_theme_constant_override("separation", 12)
+	_voice_pane.add_theme_constant_override("separation", 10)
 	add_child(_voice_pane)
 
 	var card := PanelContainer.new()
 	card.add_theme_stylebox_override("panel", UITheme.make_panel_style())
 	_voice_pane.add_child(card)
 	var cv := VBoxContainer.new()
-	cv.add_theme_constant_override("separation", 10)
+	cv.add_theme_constant_override("separation", 8)
 	card.add_child(cv)
 
-	_voice_target_lbl = UITheme.make_label("Turn on the mic, pick a Solfège target note, and try holding the pitch bubble inside the bar!", 15, UITheme.TEXT_MUTED)
+	_voice_target_lbl = UITheme.make_label("Turn on the mic, pick a Solfège target note, and watch both the Pitch Lane and Pitch Meter!", 14, UITheme.TEXT_MUTED)
 	cv.add_child(_voice_target_lbl)
 
 	var ctrl_row := HBoxContainer.new()
@@ -203,29 +313,34 @@ func _build_voice_pane() -> void:
 
 	_voice_mic_btn = Button.new()
 	_voice_mic_btn.text = "Start Live Singing Mic"
-	UITheme.style_button(_voice_mic_btn, UITheme.PURPLE, UITheme.PURPLE_SHADOW, Color.WHITE, 16)
+	UITheme.style_button(_voice_mic_btn, UITheme.PURPLE, UITheme.PURPLE_SHADOW, Color.WHITE, 15)
 	_voice_mic_btn.pressed.connect(_toggle_voice_mic)
 	ctrl_row.add_child(_voice_mic_btn)
 
 	var free_btn := Button.new()
 	free_btn.text = "Free Tuner Mode"
-	UITheme.style_outline_button(free_btn, UITheme.BLUE, UITheme.BLUE_SHADOW, 15)
+	UITheme.style_outline_button(free_btn, UITheme.BLUE, UITheme.BLUE_SHADOW, 14)
 	free_btn.pressed.connect(func():
 		var vr := MusicTheory.get_vocal_range(AppState.get_vocal_range_id())
 		_voice_lane.configure_targets([int(vr["min_midi"]), int(vr["max_midi"])], 0.6, true)
+		_voice_meter.set_target_midi(-1, MusicTheory.INSTRUMENT_VOICE)
 		_voice_target_lbl.text = "Free Vocal Tuner — sing any note or try a vocal siren glide up and down!"
 	)
 	ctrl_row.add_child(free_btn)
 
 	_voice_lane = VocalPitchLaneWidget.new()
-	_voice_lane.custom_minimum_size = Vector2(320, 230)
+	_voice_lane.custom_minimum_size = Vector2(320, 175)
 	_voice_lane.all_targets_completed.connect(func():
 		AudioEngine.play_sfx_correct()
 		_voice_target_lbl.text = "AWESOME! You held that note right in tune! Pick another note below!"
 	)
 	cv.add_child(_voice_lane)
 
-	cv.add_child(UITheme.make_label("Pick a Target Singing Note (plays voice reference tone):", 16, UITheme.TEXT_DARK))
+	_voice_meter = PitchMeterWidget.new()
+	_voice_meter.instrument_id = MusicTheory.INSTRUMENT_VOICE
+	_voice_meter.tolerance_cents = 28.0
+	cv.add_child(_voice_meter)
+
 	var solf_row := HFlowContainer.new()
 	solf_row.add_theme_constant_override("h_separation", 8)
 	solf_row.add_theme_constant_override("v_separation", 8)
@@ -236,16 +351,17 @@ func _build_voice_pane() -> void:
 	for i in range(scale_steps.size()):
 		var sb := Button.new()
 		sb.text = solf_labels[i]
-		sb.custom_minimum_size = Vector2(74, 44)
+		sb.custom_minimum_size = Vector2(72, 40)
 		var step_semi: int = scale_steps[i]
 		var col := MusicTheory.midi_to_color(60 + step_semi)
-		UITheme.style_button(sb, col, col.darkened(0.2), Color.WHITE, 16)
+		UITheme.style_button(sb, col, col.darkened(0.2), Color.WHITE, 15)
 		sb.pressed.connect(func():
 			var vr := MusicTheory.get_vocal_range(AppState.get_vocal_range_id())
 			var target_m := int(vr["home_midi"]) + step_semi
 			AudioEngine.play_note(target_m, 1.1, "voice", 0.85)
 			_voice_lane.configure_targets([target_m], 0.8, false)
-			_voice_target_lbl.text = "Target: %s (%s) — sing and hold the glowing bar!" % [
+			_voice_meter.set_target_midi(target_m, MusicTheory.INSTRUMENT_VOICE)
+			_voice_target_lbl.text = "Target: %s (%s) — sing and center the Pitch Meter!" % [
 				MusicTheory.midi_to_full_name(target_m), MusicTheory.midi_to_solfege(target_m)
 			]
 		)
@@ -253,12 +369,13 @@ func _build_voice_pane() -> void:
 
 
 func select_studio_tab(instrument_id: String) -> void:
+	stop_all_mics()
 	_active_tab = instrument_id
-	if instrument_id != MusicTheory.INSTRUMENT_VOICE:
-		stop_voice_mic()
 
+	var is_bowed := (instrument_id == MusicTheory.INSTRUMENT_VIOLIN or instrument_id == MusicTheory.INSTRUMENT_CELLO)
 	_piano_pane.visible = (instrument_id == MusicTheory.INSTRUMENT_PIANO)
 	_guitar_pane.visible = (instrument_id == MusicTheory.INSTRUMENT_GUITAR)
+	_bowed_pane.visible = is_bowed
 	_voice_pane.visible = (instrument_id == MusicTheory.INSTRUMENT_VOICE)
 
 	_piano_widget.color_keys = AppState.get_color_keys_enabled()
@@ -266,35 +383,56 @@ func select_studio_tab(instrument_id: String) -> void:
 	_piano_widget.queue_redraw()
 	_piano_staff.queue_redraw()
 
-	if instrument_id == MusicTheory.INSTRUMENT_VOICE:
+	if is_bowed:
+		_refresh_bowed_pane(instrument_id)
+	elif instrument_id == MusicTheory.INSTRUMENT_VOICE:
 		var vr := MusicTheory.get_vocal_range(AppState.get_vocal_range_id())
-		_voice_lane.configure_targets([int(vr["home_midi"])], 0.8, false)
+		var hm := int(vr["home_midi"])
+		_voice_lane.configure_targets([hm], 0.8, false)
+		_voice_meter.set_target_midi(hm, MusicTheory.INSTRUMENT_VOICE)
 
 	for iid in _tab_btns.keys():
 		var btn: Button = _tab_btns[iid]
 		var info: Dictionary = MusicTheory.INSTRUMENTS[iid]
 		if iid == instrument_id:
-			UITheme.style_button(btn, info["color"], info["accent"], Color.WHITE, 17)
+			UITheme.style_button(btn, info["color"], info["accent"], Color.WHITE, 16)
 		else:
-			UITheme.style_outline_button(btn, UITheme.BORDER_SOFT, UITheme.TEXT_DARK, 16)
+			UITheme.style_outline_button(btn, UITheme.BORDER_SOFT, UITheme.TEXT_DARK, 15)
 
 
-func stop_voice_mic() -> void:
-	if _voice_mic_on:
-		_voice_mic_on = false
+func stop_all_mics() -> void:
+	if _voice_mic_on or _bowed_mic_on:
 		MicPitchEngine.stop_listening()
+	_voice_mic_on = false
+	_bowed_mic_on = false
+	if _voice_mic_btn != null:
 		_voice_mic_btn.text = "Start Live Singing Mic"
+	if _bowed_mic_btn != null:
+		_bowed_mic_btn.text = "Start Live Intonation Mic"
 
 
 func _toggle_voice_mic() -> void:
 	if _voice_mic_on:
-		stop_voice_mic()
+		stop_all_mics()
 	else:
 		_voice_mic_on = true
 		_voice_mic_btn.text = "Stop Mic"
 		MicPitchEngine.start_listening()
 
 
+func _toggle_bowed_mic() -> void:
+	if _bowed_mic_on:
+		stop_all_mics()
+	else:
+		_bowed_mic_on = true
+		_bowed_mic_btn.text = "Stop Mic"
+		MicPitchEngine.start_listening()
+
+
 func _on_pitch_updated(info: Dictionary) -> void:
 	if _voice_mic_on and _voice_pane.visible:
 		_voice_lane.feed_pitch(info, 0.05)
+		_voice_meter.feed_pitch(info)
+	elif _bowed_mic_on and _bowed_pane.visible:
+		_bowed_meter.feed_pitch(info)
+		_bowed_board.feed_live_pitch(info)

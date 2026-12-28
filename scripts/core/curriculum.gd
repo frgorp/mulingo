@@ -1,30 +1,35 @@
 class_name Curriculum
 extends RefCounted
 
-# Defines the progressive Duolingo-style curriculum with both:
-# 1. Instrument-specific spotlight units (Piano Chords, Guitar Chords & Fretboard, Singing Lessons)
-# 2. Core progressive music theory units (Sound & Pitch -> Staff -> Rhythm -> Intervals -> Scales & Chords)
+# Progressive Duolingo-style curriculum across 5 selectable instruments:
+#   Piano, Guitar, Violin, Cello, and Singing (Voice)
+# Includes instrument-specific labs (Piano/Guitar Chord Combos, Violin/Cello Teacher Play-Along
+# with intonation & metronome, Singing pitch lanes) + shared Theory + Major/Minor Scales!
 
 static func get_units_for_instrument(instrument_id: String) -> Array[Dictionary]:
 	var units: Array[Dictionary] = []
 
-	# Always put the active instrument's dedicated hands-on unit right near the top
-	# (after Unit 1 basics, or right at the top for Singing/Guitar/Piano spotlight!)
 	units.append(_unit_sound_and_pitch(instrument_id))
 
-	if instrument_id == MusicTheory.INSTRUMENT_PIANO:
-		units.append(_unit_piano_spotlight())
-	elif instrument_id == MusicTheory.INSTRUMENT_GUITAR:
-		units.append(_unit_guitar_spotlight())
-	elif instrument_id == MusicTheory.INSTRUMENT_VOICE:
-		units.append(_unit_singing_spotlight())
+	match instrument_id:
+		MusicTheory.INSTRUMENT_PIANO:
+			units.append(_unit_piano_spotlight())
+		MusicTheory.INSTRUMENT_GUITAR:
+			units.append(_unit_guitar_spotlight())
+		MusicTheory.INSTRUMENT_VIOLIN:
+			units.append(_unit_violin_spotlight())
+		MusicTheory.INSTRUMENT_CELLO:
+			units.append(_unit_cello_spotlight())
+		MusicTheory.INSTRUMENT_VOICE:
+			units.append(_unit_singing_spotlight())
+		_:
+			units.append(_unit_piano_spotlight())
 
+	units.append(_unit_scales_and_chords(instrument_id))
 	units.append(_unit_staff_reading(instrument_id))
 	units.append(_unit_rhythm_lab())
 	units.append(_unit_intervals(instrument_id))
-	units.append(_unit_scales_and_chords(instrument_id))
 
-	# Also include a bonus Singing Warm-Up unit if the user is on Piano/Guitar so everyone can sing!
 	if instrument_id != MusicTheory.INSTRUMENT_VOICE:
 		units.append(_unit_singing_spotlight())
 
@@ -36,8 +41,7 @@ static func find_lesson(lesson_id: String, instrument_id: String) -> Dictionary:
 		for lesson in unit["lessons"]:
 			if lesson["id"] == lesson_id:
 				return lesson
-	# Search across all instruments as fallback
-	for inst in MusicTheory.INSTRUMENTS.keys():
+	for inst in MusicTheory.INSTRUMENT_ORDER:
 		for unit in get_units_for_instrument(inst):
 			for lesson in unit["lessons"]:
 				if lesson["id"] == lesson_id:
@@ -49,13 +53,17 @@ static func _unit_sound_and_pitch(instrument_id: String) -> Dictionary:
 	var note_lesson_title := "Meet the Notes (C–G)"
 	if instrument_id == MusicTheory.INSTRUMENT_GUITAR:
 		note_lesson_title = "Open Strings & Pitch"
+	elif instrument_id == MusicTheory.INSTRUMENT_VIOLIN:
+		note_lesson_title = "Violin Open Strings (G-D-A-E)"
+	elif instrument_id == MusicTheory.INSTRUMENT_CELLO:
+		note_lesson_title = "Cello Open Strings (C-G-D-A)"
 	elif instrument_id == MusicTheory.INSTRUMENT_VOICE:
 		note_lesson_title = "Find Your Singing Voice"
 
 	return {
 		"id": "unit_basics",
 		"title": "Unit 1: Sound & Pitch Explorer",
-		"subtitle": "Hear high vs. low, meet musical notes, and train your ear!",
+		"subtitle": "Hear high vs. low, tune your ear, and play your first notes!",
 		"color": Color("#58CC02"),
 		"lessons": [
 			{
@@ -70,7 +78,7 @@ static func _unit_sound_and_pitch(instrument_id: String) -> Dictionary:
 			{
 				"id": "basics_notes",
 				"title": note_lesson_title,
-				"subtitle": "Play or sing C, D, E, F, and G!",
+				"subtitle": "Find & hear your instrument's core notes!",
 				"xp": 30,
 				"gems": 12,
 				"icon": "C-G",
@@ -79,7 +87,7 @@ static func _unit_sound_and_pitch(instrument_id: String) -> Dictionary:
 			{
 				"id": "basics_pitch_match",
 				"title": "Pitch Match Magic",
-				"subtitle": "Match the note with your ear or mic!",
+				"subtitle": "Match the note with your ear or microphone!",
 				"xp": 35,
 				"gems": 15,
 				"icon": "MIC",
@@ -92,14 +100,14 @@ static func _unit_sound_and_pitch(instrument_id: String) -> Dictionary:
 static func _unit_piano_spotlight() -> Dictionary:
 	return {
 		"id": "unit_piano",
-		"title": "Piano Lab: Keys & Chords",
-		"subtitle": "Master the keyboard layout and play real piano chords!",
+		"title": "Piano Lab: Keys, Chords & Combos",
+		"subtitle": "Master keys, build triads, and switch smoothly through chord progressions!",
 		"color": Color("#1CB0F6"),
 		"lessons": [
 			{
 				"id": "piano_keys_1",
 				"title": "White Keys Safari",
-				"subtitle": "Find C, D, E, F, G, A, B across the piano.",
+				"subtitle": "Find C, D, E, F, G, A, B across the keyboard.",
 				"xp": 30,
 				"gems": 12,
 				"icon": "KEY",
@@ -123,6 +131,15 @@ static func _unit_piano_spotlight() -> Dictionary:
 				"icon": "Am",
 				"generator": "piano_chords_minor",
 			},
+			{
+				"id": "piano_chord_combos",
+				"title": "Piano Chord Combinations",
+				"subtitle": "Practice real song progressions (C–G–Am–F & G–D–Em–C)!",
+				"xp": 50,
+				"gems": 24,
+				"icon": "CMB",
+				"generator": "piano_chord_combos",
+			},
 		],
 	}
 
@@ -130,8 +147,8 @@ static func _unit_piano_spotlight() -> Dictionary:
 static func _unit_guitar_spotlight() -> Dictionary:
 	return {
 		"id": "unit_guitar",
-		"title": "Guitar Lab: Fretboard & Chords",
-		"subtitle": "Learn the 6 strings, read chord diagrams, and strum open chords!",
+		"title": "Guitar Lab: Fretboard & Chord Combos",
+		"subtitle": "Learn the 6 strings, strum open chords, and practice real chord switches!",
 		"color": Color("#FF9600"),
 		"lessons": [
 			{
@@ -154,12 +171,97 @@ static func _unit_guitar_spotlight() -> Dictionary:
 			},
 			{
 				"id": "guitar_chords_2",
-				"title": "Campfire Chord Jam",
+				"title": "Campfire Chord Shapes",
 				"subtitle": "Master D, Am, E, and A chords by sight and ear!",
 				"xp": 45,
 				"gems": 20,
 				"icon": "G-D",
 				"generator": "guitar_chords_2",
+			},
+			{
+				"id": "guitar_chord_combos",
+				"title": "Guitar Chord Combinations",
+				"subtitle": "Switch smoothly between Em–C–G–C, G–D–Em–C & C–G–Am–F!",
+				"xp": 55,
+				"gems": 25,
+				"icon": "CMB",
+				"generator": "guitar_chord_combos",
+			},
+		],
+	}
+
+
+static func _unit_violin_spotlight() -> Dictionary:
+	return {
+		"id": "unit_violin",
+		"title": "Violin Studio: Intonation & Teacher Play-Along",
+		"subtitle": "Live pitch meter, Suzuki finger tapes, teacher tips & optional metronome!",
+		"color": Color("#E85D75"),
+		"lessons": [
+			{
+				"id": "violin_open_strings",
+				"title": "Tune & Bow Open Strings",
+				"subtitle": "Check your G, D, A, and E strings with live intonation feedback!",
+				"xp": 35,
+				"gems": 15,
+				"icon": "GDA",
+				"generator": "violin_open_strings",
+			},
+			{
+				"id": "violin_first_pos",
+				"title": "1st Position Finger Tapes",
+				"subtitle": "Play D–E–F#–G–A with instant sharp/flat teacher feedback!",
+				"xp": 45,
+				"gems": 18,
+				"icon": "1ST",
+				"generator": "violin_first_pos",
+			},
+			{
+				"id": "violin_play_along",
+				"title": "Twinkle Play-Along (Metronome)",
+				"subtitle": "Play a real melody in tune — toggle Metronome mode anytime!",
+				"xp": 55,
+				"gems": 25,
+				"icon": "MET",
+				"generator": "violin_play_along",
+			},
+		],
+	}
+
+
+static func _unit_cello_spotlight() -> Dictionary:
+	return {
+		"id": "unit_cello",
+		"title": "Cello Studio: Intonation & Teacher Play-Along",
+		"subtitle": "Deep C–G–D–A strings, bass clef, finger tapes & optional metronome!",
+		"color": Color("#8B5CF6"),
+		"lessons": [
+			{
+				"id": "cello_open_strings",
+				"title": "Tune & Bow Open Strings",
+				"subtitle": "Play resonant C, G, D, and A open strings right in tune!",
+				"xp": 35,
+				"gems": 15,
+				"icon": "CGD",
+				"generator": "cello_open_strings",
+			},
+			{
+				"id": "cello_first_pos",
+				"title": "1st Position Finger Tapes",
+				"subtitle": "Play C–D–E–F–G with teacher sharp/flat intonation guidance!",
+				"xp": 45,
+				"gems": 18,
+				"icon": "1ST",
+				"generator": "cello_first_pos",
+			},
+			{
+				"id": "cello_play_along",
+				"title": "Ode to Joy Play-Along (Metronome)",
+				"subtitle": "Play along in Bass Clef with optional metronome & teacher report!",
+				"xp": 55,
+				"gems": 25,
+				"icon": "MET",
+				"generator": "cello_play_along",
 			},
 		],
 	}
@@ -168,14 +270,14 @@ static func _unit_guitar_spotlight() -> Dictionary:
 static func _unit_singing_spotlight() -> Dictionary:
 	return {
 		"id": "unit_singing",
-		"title": "Singing Studio: Voice & Pitch",
-		"subtitle": "Sing into your mic and ride the live pitch lane!",
+		"title": "Singing Studio: Voice, Pitch Meter & Melodies",
+		"subtitle": "Sing into your mic, ride the pitch lane, and check the precision pitch meter!",
 		"color": Color("#CE82FF"),
 		"lessons": [
 			{
 				"id": "sing_warmup",
 				"title": "Steady Note Warm-Up",
-				"subtitle": "Hold clear, steady pitches in your singing range.",
+				"subtitle": "Hold clear, steady pitches inside the green pitch-meter zone.",
 				"xp": 35,
 				"gems": 15,
 				"icon": "LA",
@@ -212,11 +314,67 @@ static func _unit_singing_spotlight() -> Dictionary:
 	}
 
 
-static func _unit_staff_reading(_instrument_id: String) -> Dictionary:
+static func _unit_scales_and_chords(instrument_id: String) -> Dictionary:
+	var scale_sub := "Play Major & Natural Minor scales step by step!"
+	if instrument_id == MusicTheory.INSTRUMENT_VIOLIN or instrument_id == MusicTheory.INSTRUMENT_CELLO:
+		scale_sub = "Play Major & Minor scales in tune with live teacher feedback & metronome!"
+	elif instrument_id == MusicTheory.INSTRUMENT_VOICE:
+		scale_sub = "Sing Major & Minor scales smoothly on the live vocal pitch lane!"
+
+	return {
+		"id": "unit_scales_chords",
+		"title": "Major & Minor Scales + Chords",
+		"subtitle": scale_sub,
+		"color": Color("#FFC800"),
+		"lessons": [
+			{
+				"id": "scales_major_play",
+				"title": "Major Scale Workout",
+				"subtitle": "Climb the bright Major Scale (W-W-H-W-W-W-H)!",
+				"xp": 40,
+				"gems": 18,
+				"icon": "MAJ",
+				"generator": "scales_major_play",
+			},
+			{
+				"id": "scales_minor_play",
+				"title": "Minor Scale Workout",
+				"subtitle": "Explore the expressive Natural Minor Scale (W-H-W-W-H-W-W)!",
+				"xp": 40,
+				"gems": 18,
+				"icon": "MIN",
+				"generator": "scales_minor_play",
+			},
+			{
+				"id": "scales_major_minor",
+				"title": "Major vs. Minor Ear Quiz",
+				"subtitle": "Hear bright happy Major vs. dreamy cozy Minor!",
+				"xp": 35,
+				"gems": 15,
+				"icon": "M/m",
+				"generator": "scales_major_minor",
+			},
+			{
+				"id": "scales_chord_boss",
+				"title": "Instrument Mastery Boss",
+				"subtitle": "Final chord, scale & melody challenge for your instrument!",
+				"xp": 55,
+				"gems": 25,
+				"icon": "BOS",
+				"generator": "scales_chord_boss",
+			},
+		],
+	}
+
+
+static func _unit_staff_reading(instrument_id: String) -> Dictionary:
+	var sub := "Decode notes on the Treble and Bass musical staves!"
+	if instrument_id == MusicTheory.INSTRUMENT_CELLO:
+		sub = "Master Bass Clef (essential for Cello!) plus Treble basics!"
 	return {
 		"id": "unit_staff",
 		"title": "Reading Sheet Music",
-		"subtitle": "Decode notes on the Treble and Bass musical staves!",
+		"subtitle": sub,
 		"color": Color("#2EC4B6"),
 		"lessons": [
 			{
@@ -312,43 +470,6 @@ static func _unit_intervals(_instrument_id: String) -> Dictionary:
 				"gems": 18,
 				"icon": "P5",
 				"generator": "intervals_fifths_octaves",
-			},
-		],
-	}
-
-
-static func _unit_scales_and_chords(instrument_id: String) -> Dictionary:
-	var chord_subtitle := "Build & identify Major and Minor chords!"
-	if instrument_id == MusicTheory.INSTRUMENT_GUITAR:
-		chord_subtitle = "Hear Major vs. Minor & strum chords on Guitar!"
-	elif instrument_id == MusicTheory.INSTRUMENT_PIANO:
-		chord_subtitle = "Hear Major vs. Minor & play triads on Piano!"
-	elif instrument_id == MusicTheory.INSTRUMENT_VOICE:
-		chord_subtitle = "Hear Major vs. Minor & sing chord arpeggios!"
-
-	return {
-		"id": "unit_scales_chords",
-		"title": "Scales & Chords Mastery",
-		"subtitle": chord_subtitle,
-		"color": Color("#FFC800"),
-		"lessons": [
-			{
-				"id": "scales_major_minor",
-				"title": "Major vs. Minor Moods",
-				"subtitle": "Bright happy Major or dreamy cozy Minor?",
-				"xp": 35,
-				"gems": 15,
-				"icon": "M/m",
-				"generator": "scales_major_minor",
-			},
-			{
-				"id": "scales_chord_boss",
-				"title": "Chord & Scale Boss",
-				"subtitle": "Final instrument challenge with chords & melodies!",
-				"xp": 55,
-				"gems": 25,
-				"icon": "BOS",
-				"generator": "scales_chord_boss",
 			},
 		],
 	}

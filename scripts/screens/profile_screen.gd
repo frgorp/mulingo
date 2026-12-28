@@ -129,7 +129,7 @@ func _ready() -> void:
 	inst_row.add_theme_constant_override("h_separation", 8)
 	inst_row.add_theme_constant_override("v_separation", 8)
 	cv.add_child(inst_row)
-	for iid in [MusicTheory.INSTRUMENT_PIANO, MusicTheory.INSTRUMENT_GUITAR, MusicTheory.INSTRUMENT_VOICE]:
+	for iid in MusicTheory.INSTRUMENT_ORDER:
 		var info: Dictionary = MusicTheory.INSTRUMENTS[iid]
 		var b := Button.new()
 		b.text = "%s — %s" % [info["name"], info["tagline"]]

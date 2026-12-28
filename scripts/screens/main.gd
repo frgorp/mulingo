@@ -18,6 +18,7 @@ var _mute_btn: Button
 var _content_margin: MarginContainer
 var _learn_screen: LearnPathScreen
 var _daily_screen: DailyPitchScreen
+var _karaoke_screen: KaraokeScreen
 var _studio_screen: PracticeStudioScreen
 var _badges_screen: BadgesScreen
 var _nav_btns: Dictionary = {}
@@ -123,6 +124,10 @@ func _build_shell() -> void:
 	_daily_screen.launch_daily_pitch.connect(_launch_daily_pitch)
 	screens_box.add_child(_daily_screen)
 
+	_karaoke_screen = KaraokeScreen.new()
+	_karaoke_screen.celebration_requested.connect(func(): _confetti.burst())
+	screens_box.add_child(_karaoke_screen)
+
 	_studio_screen = PracticeStudioScreen.new()
 	screens_box.add_child(_studio_screen)
 
@@ -142,7 +147,8 @@ func _build_shell() -> void:
 	var nav_items := [
 		{"id": "learn", "label": "Learn Path", "color": UITheme.GREEN, "shadow": UITheme.GREEN_SHADOW},
 		{"id": "daily", "label": "Daily Pitch", "color": UITheme.BLUE, "shadow": UITheme.BLUE_SHADOW},
-		{"id": "studio", "label": "Practice Studio", "color": UITheme.PURPLE, "shadow": UITheme.PURPLE_SHADOW},
+		{"id": "karaoke", "label": "Karaoke", "color": Color("#E040FB"), "shadow": Color("#B025CC")},
+		{"id": "studio", "label": "Studio", "color": UITheme.PURPLE, "shadow": UITheme.PURPLE_SHADOW},
 		{"id": "badges", "label": "Badges", "color": UITheme.ORANGE, "shadow": UITheme.ORANGE_SHADOW},
 	]
 	for item in nav_items:
@@ -189,11 +195,13 @@ func _update_responsive_width() -> void:
 
 func _select_nav(nav_id: String) -> void:
 	_daily_screen.stop_mic_test()
-	_studio_screen.stop_voice_mic()
+	_karaoke_screen.stop_karaoke()
+	_studio_screen.stop_all_mics()
 	_active_nav = nav_id
 
 	_learn_screen.visible = (nav_id == "learn")
 	_daily_screen.visible = (nav_id == "daily")
+	_karaoke_screen.visible = (nav_id == "karaoke")
 	_studio_screen.visible = (nav_id == "studio")
 	_badges_screen.visible = (nav_id == "badges")
 
@@ -234,7 +242,8 @@ func _refresh_hud_and_screens() -> void:
 
 func _open_profile_screen() -> void:
 	_daily_screen.stop_mic_test()
-	_studio_screen.stop_voice_mic()
+	_karaoke_screen.stop_karaoke()
+	_studio_screen.stop_all_mics()
 	_profile_overlay.refresh()
 	_profile_overlay.visible = true
 
@@ -246,7 +255,8 @@ func _toggle_mute() -> void:
 
 func _launch_lesson(lesson: Dictionary) -> void:
 	_daily_screen.stop_mic_test()
-	_studio_screen.stop_voice_mic()
+	_karaoke_screen.stop_karaoke()
+	_studio_screen.stop_all_mics()
 	var inst_id := AppState.get_active_instrument()
 	var exs := ExerciseGenerator.generate_for_lesson(lesson, inst_id, AppState.get_vocal_range_id())
 	_lesson_overlay.visible = true
@@ -263,7 +273,8 @@ func _launch_lesson(lesson: Dictionary) -> void:
 
 func _launch_daily_pitch(mode: String) -> void:
 	_daily_screen.stop_mic_test()
-	_studio_screen.stop_voice_mic()
+	_karaoke_screen.stop_karaoke()
+	_studio_screen.stop_all_mics()
 	var inst_id := AppState.get_active_instrument()
 	var exs := ExerciseGenerator.generate_daily_pitch(mode, inst_id, AppState.get_vocal_range_id())
 	var xp := 55 if mode == "mic" else (50 if mode == "mixed" else 45)

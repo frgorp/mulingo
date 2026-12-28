@@ -1,23 +1,33 @@
 # Mulingo
 
-**Gamified music theory, daily pitch training, and instrument lessons for kids** — built in **Godot 4** (4.3+) for **Windows, macOS, and Android**.
+> **Note: AI-Generated Project** — This project (code, procedural audio synthesis, custom UI widgets, curriculum, tests, and documentation) was designed and built with AI assistance.
+
+**Gamified music theory, daily pitch training, karaoke vocal coaching, and instrument lessons for kids** — built in **Godot 4** (4.3+) for **Windows, macOS, and Android**.
 
 ## Screenshots
 
-| Learn Path (Winding Duolingo-Style Map) | Daily Pitch Training Hub |
+| Learn Path (5 Instruments + Winding Map) | Violin & Cello Teacher Play-Along (Intonation + Metronome) |
 | :---: | :---: |
-| ![Learn Path](docs/screenshots/01_learn_path.png) | ![Daily Pitch Training](docs/screenshots/02_daily_pitch.png) |
+| ![Learn Path](docs/screenshots/01_learn_path.png) | ![Violin Teacher Play-Along](docs/screenshots/08_violin_teacher_play_along.png) |
 
-| Piano Chord Lesson (Staff + Rainbow Keys) | Guitar Open Chord Lesson (Fretboard + Strum) |
+| Singing Karaoke Mode (Live Pitch Lane + Precision Pitch Meter) | Guitar Chord Combinations (`C → G → Am → F`) |
+| :---: | :---: |
+| ![Karaoke Pitch Coach](docs/screenshots/09_karaoke_pitch_coach.png) | ![Guitar Chord Combos](docs/screenshots/10_chord_combos_guitar.png) |
+
+| Major & Minor Scale Workout (Staff + Rainbow Keys) | Daily Pitch Training Hub |
+| :---: | :---: |
+| ![Major Scale Piano](docs/screenshots/11_major_scale_piano.png) | ![Daily Pitch Training](docs/screenshots/02_daily_pitch.png) |
+
+<details>
+<summary>More Screenshots (Piano Chords, Guitar Chords, Singing Lesson, Practice Studio & Badges)</summary>
+
+| Piano Chord Lesson | Guitar Chord Lesson |
 | :---: | :---: |
 | ![Piano Chord Lesson](docs/screenshots/04_lesson_piano_chords.png) | ![Guitar Chord Lesson](docs/screenshots/05_lesson_guitar_chords.png) |
 
-| Singing Lesson (Live Vocal Pitch Lane) | Practice Studio & Trophy Badges |
+| Singing Lesson Pitch Lane | Badges & Trophy Shelf |
 | :---: | :---: |
 | ![Singing Pitch Lane](docs/screenshots/06_lesson_singing_pitch.png) | ![Badges](docs/screenshots/07_badges.png) |
-
-<details>
-<summary>Practice Studio (Piano + Live Staff + Chord Library)</summary>
 
 ![Piano Practice Studio](docs/screenshots/03_studio_piano.png)
 
@@ -25,21 +35,21 @@
 
 ## What's Included
 
-- **Instrument Selection & Instrument-Specific Components** (switchable anytime per kid profile):
-  - **Piano:** Custom interactive keyboard (`PianoWidget`) with optional rainbow Boomwhacker note colors, desktop keyboard shortcuts (`A–K`), musical staff display, and interactive **Piano Chord Building** (`C, F, G, Am, Dm, Em, D, A`).
-  - **Guitar:** Custom 6-string interactive fretboard & chord diagram (`GuitarFretboardWidget`), open-string plucking, Karplus-Strong plucked acoustic guitar synthesis, and interactive **Guitar Open Chord Building & Strumming** (`Em, C, G, D, Am, E, A, Dm, F`).
-  - **Singing (Voice):** Dedicated **Singing Lessons** track + live scrolling **Vocal Pitch Lane** (`VocalPitchLaneWidget`) with Pitch Buddy feedback, vocal range presets (*Kids/Soprano C4–C5*, *Mid/Alto G3–G4*, *Low/Tenor-Bass C3–C4*), warm-ups, solfège steps, vocal intervals, and mini song sing-alongs.
+- **5 Selectable Instruments with Dedicated Components** (switchable anytime per kid profile):
+  - **Piano:** Interactive keyboard (`PianoWidget`) with rainbow Boomwhacker note colors, desktop keyboard shortcuts (`A–K`), live musical staff, triad builders, **Chord Combinations** (`C–G–Am–F`, `G–D–Em–C`, `Am–Dm–Em–Am`), and **Major & Minor Scales**.
+  - **Guitar:** Interactive 6-string fretboard & chord diagrams (`GuitarFretboardWidget`), Karplus-Strong plucked & strummed acoustic guitar synthesis, open chords (`Em, C, G, D, Am, E, A, Dm, F`), **Chord Combinations** transition trainer with optional metronome, and scales.
+  - **Violin & Cello:** Custom ebony fingerboards (`BowedStringWidget`) with Suzuki-style colored 1st-position finger tapes (`F1–F4`), bowed string synthesis, Treble/Bass staff reading, **Precision Intonation Pitch Meter** (`PitchMeterWidget`) showing exact cents sharp/flat with teacher-style finger tips (*"slide slightly back toward scroll"* / *"roll forward toward bridge"*), and **Play-Along Mode** with an optional **Metronome toggle** (`48–120 BPM`) plus an end-of-piece Teacher Intonation Report.
+  - **Singing (Voice):** Dedicated **Singing Lessons**, live **Vocal Pitch Lane**, precision **Pitch Meter**, vocal range presets (*Kids/Soprano C4–C5*, *Mid/Alto G3–G4*, *Low/Tenor-Bass C3–C4*), and full **Karaoke Mode**.
+- **Singing Karaoke Mode, Pitch Meter & YouTube URL Importer:**
+  - Scrolling pitch bars + synchronized sing-along lyrics + real-time **Pitch Meter** (`-50c Flat` ← `0c IN TUNE` → `+50c Sharp`).
+  - **Automatic Trouble-Note Vocal Coach:** Tracks which lyrics/notes the singer went sharp, flat, or missed, and launches a slowed-down looping coaching drill with a louder guide tone to nail tricky notes.
+  - **YouTube URL & Lyrics Import:** Paste a YouTube URL on desktop (uses `yt-dlp` + optional `ffmpeg` + built-in YIN pitch scanner to extract timed lyrics and/or melody pitch contours offline to `user://karaoke_songs/`), paste LRC/WebVTT/plain lyrics directly on any platform (including Android), or use the companion CLI script [tools/import_youtube_song.py](tools/import_youtube_song.py).
 - **Daily Pitch Training:**
-  - Three modes: **Daily Mix (Ear + Mic)**, **Live Mic & Singing Challenge**, and **Quiet Ear Training** (no mic needed).
-  - Every microphone exercise includes a 1-tap **"Use Piano Tap Mode"** fallback for noisy rooms or devices without a mic.
-- **Real-Time Audio & Pitch Engine (Zero External Assets Required):**
-  - Procedural polyphonic synthesizer (`AudioStreamGenerator`) for Piano, Guitar (Karplus-Strong), Singing/Flute reference tones, Marimba, metronome clicks, and celebratory SFX.
-  - Built-in microphone pitch detector (`AudioStreamMicrophone` + `AudioEffectCapture` + YIN fundamental frequency estimator with parabolic interpolation & median smoothing).
-- **Progressive Duolingo-Style Curriculum:**
-  - Sound & Pitch Explorer → Instrument Spotlight Lab (Piano / Guitar / Singing) → Reading Sheet Music (Treble & Bass staves) → Rhythm & Beat Lab (interactive tap-the-beat drum pad) → Intervals & Super Ears → Scales & Chords Mastery.
-- **Kid-Friendly Gamification & Offline-First Multi-Profile Save:**
-  - Multiple kid profiles (name, avatar, starting instrument, vocal range) saved locally in `user://mulingo_save.json`.
-  - Daily streaks, XP & musician levels, gems, 1–3 star lesson ratings, combo multipliers, friendly hearts, mascot reactions ("Melo"), confetti bursts, and unlockable badges.
+  - Three modes: **Daily Mix (Ear + Mic)**, **Live Mic & Singing/Intonation Challenge**, and **Quiet Ear Training** (no mic needed).
+  - Every microphone exercise includes a 1-tap quiet-room tap fallback.
+- **Progressive Duolingo-Style Curriculum & Gamification:**
+  - Sound & Pitch Explorer → Instrument Spotlight Lab → **Major & Minor Scales + Chords** → Reading Sheet Music (Treble & Bass) → Rhythm & Beat Lab (interactive tap-the-beat drum pad) → Intervals & Super Ears.
+  - Offline-first multi-profile local save (`user://mulingo_save.json`) with daily streaks, XP & levels, gems, 1–3 star ratings, combos, friendly hearts, animated owl mascot ("Melo"), confetti bursts, and 15 unlockable badges.
 
 ## Running the Project
 
@@ -47,11 +57,11 @@
 2. Open Godot → **Import** → select `project.godot` in this repository.
 3. Press **F5** (Play) to run Mulingo!
 
-> **Microphone permissions:** When prompted by macOS, Windows, or Android, allow microphone access to use live pitch matching and singing lessons.
+> **Optional YouTube Karaoke Import on Desktop:** Install [`yt-dlp`](https://github.com/yt-dlp/yt-dlp) (for captions/lyrics) and `ffmpeg` (for melody pitch contour extraction) on your system `PATH`. On Android or offline, paste timestamped LRC/VTT or plain lyrics right inside the Karaoke tab, or convert a video on desktop with `python3 tools/import_youtube_song.py "<YOUTUBE_URL>"`.
 
 ## Running Automated Headless Tests
 
-Mulingo includes a headless Godot test suite covering music theory math, YIN pitch detection accuracy across voice/guitar frequencies, curriculum generation across all instruments, multi-profile streak/badge persistence, audio/mic autoloads, and UI/scene instantiation:
+Mulingo includes a 622-assertion headless Godot test suite covering music theory math, YIN pitch accuracy across Cello/Guitar/Voice/Violin frequencies, YouTube VTT/LRC/pitch merging, curriculum generation across all 5 instruments, multi-profile streak/badge persistence, audio/mic autoloads, and UI/lesson instantiation:
 
 ```bash
 godot --headless --path . res://tests/test_runner.tscn
@@ -70,37 +80,43 @@ Pre-configured export presets are included in `export_presets.cfg`:
 ```text
 mulingo/
 ├── project.godot
-├── default_bus_layout.tres          # Master + Record bus (AudioEffectCapture + silent pass)
-├── export_presets.cfg               # Windows, macOS, and Android export presets
+├── default_bus_layout.tres               # Master + Record bus (AudioEffectCapture + silent pass)
+├── export_presets.cfg                    # Windows, macOS, and Android export presets
 ├── scenes/
-│   └── main.tscn                    # Main entry scene
+│   └── main.tscn                         # Main entry scene
 ├── scripts/
 │   ├── autoload/
-│   │   ├── app_state.gd             # Multi-profile save, streaks, XP, gems, badges
-│   │   ├── audio_engine.gd          # Procedural Piano / Guitar / Voice / SFX synth
-│   │   └── mic_pitch_engine.gd      # Live mic capture + YIN pitch tracking
+│   │   ├── app_state.gd                  # Multi-profile save, streaks, XP, gems, badges
+│   │   ├── audio_engine.gd               # Procedural Piano/Guitar/Violin/Cello/Voice/SFX synth
+│   │   └── mic_pitch_engine.gd           # Live mic capture + YIN pitch tracking
 │   ├── core/
-│   │   ├── music_theory.gd          # Notes, intervals, scales, piano & guitar chords, vocal ranges
-│   │   ├── yin_detector.gd          # Stateless YIN fundamental frequency estimator
-│   │   ├── curriculum.gd            # Progressive & instrument-specific units/lessons
-│   │   ├── exercise_generator.gd    # Exercise & Daily Pitch workout builders
-│   │   └── ui_theme.gd              # Kid-friendly Duolingo-style theme helpers
+│   │   ├── music_theory.gd               # Notes, scales, chords, progressions, Violin/Cello fingerings, Karaoke songs
+│   │   ├── yin_detector.gd               # Stateless YIN fundamental frequency estimator
+│   │   ├── youtube_importer.gd           # YouTube URL (yt-dlp), VTT/LRC & WAV pitch contour importer
+│   │   ├── curriculum.gd                 # Progressive & instrument-specific units/lessons (5 instruments)
+│   │   ├── exercise_generator.gd         # Exercises for theory, combos, scales, play-along & daily pitch
+│   │   └── ui_theme.gd                   # Kid-friendly Duolingo-style theme helpers
 │   ├── widgets/
-│   │   ├── piano_widget.gd          # Interactive Piano keyboard
-│   │   ├── guitar_fretboard_widget.gd # Interactive 6-string Guitar fretboard & chord diagrams
-│   │   ├── vocal_pitch_lane_widget.gd # Real-time singing pitch ribbon & target lane
-│   │   ├── staff_widget.gd          # Treble/Bass musical staff & rhythm symbols
-│   │   ├── rhythm_pad_widget.gd     # Count-in & tap-the-beat drum pad
-│   │   ├── mascot_widget.gd         # Animated musical owl mascot ("Melo")
-│   │   └── celebration_particles.gd # Procedural confetti bursts
+│   │   ├── piano_widget.gd               # Interactive Piano keyboard
+│   │   ├── guitar_fretboard_widget.gd    # Interactive 6-string Guitar fretboard & chord diagrams
+│   │   ├── bowed_string_widget.gd        # Violin & Cello fingerboard with Suzuki tapes & live pitch dot
+│   │   ├── pitch_meter_widget.gd         # Precision cents pitch meter (-50c Flat ... 0c ... +50c Sharp)
+│   │   ├── vocal_pitch_lane_widget.gd    # Real-time singing pitch ribbon & target lane
+│   │   ├── staff_widget.gd               # Treble/Bass musical staff & rhythm symbols
+│   │   ├── rhythm_pad_widget.gd          # Count-in & tap-the-beat drum pad
+│   │   ├── mascot_widget.gd              # Animated musical owl mascot ("Melo")
+│   │   └── celebration_particles.gd      # Procedural confetti bursts
 │   └── screens/
-│       ├── main.gd                  # Responsive shell, HUD bar, navigation
-│       ├── learn_path_screen.gd     # Winding Duolingo-style lesson map
-│       ├── daily_pitch_screen.gd    # Daily Pitch Training hub & mic tester
-│       ├── practice_studio_screen.gd # Piano, Guitar & Singing free-play studio
-│       ├── lesson_session_screen.gd # Interactive exercise runner & summary
-│       ├── badges_screen.gd         # Level bar, stats & trophy shelf
-│       └── profile_screen.gd        # Kid profile picker & creator
+│       ├── main.gd                       # Responsive shell, HUD bar, 5-tab navigation
+│       ├── learn_path_screen.gd          # Winding Duolingo-style lesson map
+│       ├── daily_pitch_screen.gd         # Daily Pitch Training hub & mic tester
+│       ├── karaoke_screen.gd             # Singing Karaoke mode, trouble-note coach & YouTube import
+│       ├── practice_studio_screen.gd     # 5-instrument free-play & tuner studio
+│       ├── lesson_session_screen.gd      # Interactive exercise runner (11 exercise types)
+│       ├── badges_screen.gd              # Level bar, stats & trophy shelf
+│       └── profile_screen.gd             # Kid profile picker & creator
+├── tools/
+│   └── import_youtube_song.py            # Companion CLI helper for YouTube -> Karaoke JSON charts
 └── tests/
     ├── test_runner.tscn
     └── run_tests.gd

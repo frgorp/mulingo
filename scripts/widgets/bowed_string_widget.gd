@@ -1,0 +1,189 @@
+class_name BowedStringWidget
+extends Control
+
+# Custom-drawn Violin / Cello Fingerboard with Suzuki-style 1st-position finger tapes,
+# target finger placement dot, live intonation feedback dot (shows sharp/flat finger error!),
+# and interactive tap-to-hear bowed string notes.
+
+signal note_tapped(midi: int)
+
+const MAX_SEMITONES := 7 # 1st position range per string (0 = open .. 7 = 4th finger)
+
+@export var instrument_id: String = MusicTheory.INSTRUMENT_VIOLIN
+
+var target_midi: int = 62 # D4 default
+var live_midi_float: float = -1.0
+var live_detected: bool = false
+var show_finger_tapes: bool = true
+
+var _string_vib: Array[float] = [0.0, 0.0, 0.0, 0.0]
+var _pulse := 0.0
+
+
+func _ready() -> void:
+	custom_minimum_size = Vector2(260, 240)
+	mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+
+
+func set_instrument(inst_id: String) -> void:
+	if inst_id == MusicTheory.INSTRUMENT_CELLO:
+		instrument_id = MusicTheory.INSTRUMENT_CELLO
+	else:
+		instrument_id = MusicTheory.INSTRUMENT_VIOLIN
+	queue_redraw()
+
+
+func set_target_note(midi: int) -> void:
+	target_midi = midi
+	queue_redraw()
+
+
+func feed_live_pitch(info: Dictionary) -> void:
+	live_detected = bool(info.get("detected", false))
+	live_midi_float = float(info.get("midi_float", -1.0))
+	queue_redraw()
+
+
+func _process(delta: float) -> void:
+	_pulse += delta
+	var changed := false
+	for i in range(4):
+		if _string_vib[i] > 0.0:
+			_string_vib[i] = maxf(0.0, _string_vib[i] - delta)
+			changed = true
+	if changed or is_visible_in_tree():
+		queue_redraw()
+
+
+func _get_board_rect() -> Rect2:
+	var top_m := 42.0
+	var bot_m := 30.0
+	var w := clampf(size.x * 0.48, 128.0, 210.0)
+	var x := (size.x - w) * 0.5
+	var h := maxf(130.0, size.y - top_m - bot_m)
+	return Rect2(x, top_m, w, h)
+
+
+func _gui_input(event: InputEvent) -> void:
+	if not (event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT):
+		return
+	var board := _get_board_rect()
+	var tuning: Dictionary = MusicTheory.BOWED_TUNINGS.get(instrument_id, MusicTheory.BOWED_TUNINGS[MusicTheory.INSTRUMENT_VIOLIN])
+	var opens: Array = tuning["open_midis"]
+	var spacing := board.size.x / 3.0
+
+	var best_s := -1
+	var best_d := 9999.0
+	for s in range(4):
+		var sx := board.position.x + float(s) * spacing
+		var d := absf(event.position.x - sx)
+		if d < best_d and d <= spacing * 0.55:
+			best_d = d
+			best_s = s
+	if best_s == -1:
+		return
+
+	var semi := 0
+	if event.position.y >= board.position.y:
+		var frac := clampf((event.position.y - board.position.y) / board.size.y, 0.0, 1.0)
+		semi = clampi(int(round(frac * float(MAX_SEMITONES))), 0, MAX_SEMITONES)
+
+	var midi := int(opens[best_s]) + semi
+	_string_vib[best_s] = 0.55
+	AudioEngine.play_note(midi, 1.15, instrument_id, 0.85)
+	note_tapped.emit(midi)
+	queue_redraw()
+
+
+func _draw() -> void:
+	var font := ThemeDB.fallback_font
+	var board := _get_board_rect()
+	var tuning: Dictionary = MusicTheory.BOWED_TUNINGS.get(instrument_id, MusicTheory.BOWED_TUNINGS[MusicTheory.INSTRUMENT_VIOLIN])
+	var names: Array = tuning["string_names"]
+	var tapes: Array = tuning["tapes"]
+	var opens: Array = tuning["open_midis"]
+
+	# Card backdrop
+	draw_rect(Rect2(Vector2.ZERO, size), Color("#FFFDF9"), true)
+	draw_rect(Rect2(Vector2.ZERO, size), UITheme.BORDER_SOFT, false, 2.0)
+
+	# Target instruction header
+	var fpos := MusicTheory.bowed_finger_position(instrument_id, target_midi)
+	if font != null:
+		var title_txt := "%s  |  %s (%s)" % [
+			"Violin" if instrument_id == MusicTheory.INSTRUMENT_VIOLIN else "Cello",
+			MusicTheory.midi_to_full_name(target_midi),
+			str(fpos["label"]),
+		]
+		draw_string(font, Vector2(12.0, 20.0), title_txt, HORIZONTAL_ALIGNMENT_CENTER, size.x - 24.0, 14, UITheme.TEXT_DARK)
+
+	# Ebony tapered fingerboard polygon
+	var top_extra := 12.0
+	var bot_extra := 22.0
+	var fb_pts := PackedVector2Array([
+		Vector2(board.position.x - top_extra, board.position.y),
+		Vector2(board.end.x + top_extra, board.position.y),
+		Vector2(board.end.x + bot_extra, board.end.y),
+		Vector2(board.position.x - bot_extra, board.end.y),
+	])
+	draw_colored_polygon(fb_pts, Color("#242228"))
+
+	# Nut bar at top
+	draw_rect(Rect2(board.position.x - top_extra, board.position.y - 5.0, board.size.x + top_extra * 2.0, 7.0), Color("#E8DCC8"), true)
+
+	# Suzuki colored finger tapes across ebony fingerboard
+	if show_finger_tapes:
+		var tape_colors := [Color("#FF4B4B"), Color("#FFC800"), Color("#58CC02"), Color("#1CB0F6")]
+		for i in range(tapes.size()):
+			var semi := int(tapes[i])
+			var ty := board.position.y + (float(semi) / float(MAX_SEMITONES)) * board.size.y
+			var extra := lerpf(top_extra, bot_extra, float(semi) / float(MAX_SEMITONES))
+			draw_line(
+				Vector2(board.position.x - extra + 2.0, ty),
+				Vector2(board.end.x + extra - 2.0, ty),
+				Color(tape_colors[i].r, tape_colors[i].g, tape_colors[i].b, 0.55),
+				3.0
+			)
+			if font != null:
+				draw_string(font, Vector2(board.position.x - extra - 24.0, ty + 4.0), "F%d" % (i + 1), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, UITheme.TEXT_MUTED)
+
+	# 4 Strings
+	var spacing := board.size.x / 3.0
+	for s in range(4):
+		var sx := board.position.x + float(s) * spacing
+		var thick := lerpf(4.0, 1.8, float(s) / 3.0)
+		var vib := _string_vib[s]
+		var wobble := sin(_pulse * 60.0) * vib * 3.5
+		var scol := Color("#D8DFEA")
+		if int(fpos["string_idx"]) == s:
+			scol = Color("#FFE37A")
+		draw_line(Vector2(sx + wobble, board.position.y), Vector2(sx - wobble * 0.5, board.end.y), scol, thick)
+
+		if font != null:
+			draw_string(font, Vector2(sx - 5.0, board.end.y + 20.0), str(names[s]), HORIZONTAL_ALIGNMENT_LEFT, -1, 14, UITheme.TEXT_DARK)
+
+	# Target finger placement marker (on string_idx at semitone_offset)
+	var ts := int(fpos["string_idx"])
+	var toff := int(fpos["semitone_offset"])
+	var tx := board.position.x + float(ts) * spacing
+	var ty_target := board.position.y - 13.0 if toff == 0 else board.position.y + (float(toff) / float(MAX_SEMITONES)) * board.size.y
+	var pulse := 0.5 + 0.5 * sin(_pulse * 5.0)
+	var accent := UITheme.RED if instrument_id == MusicTheory.INSTRUMENT_VIOLIN else UITheme.PURPLE
+
+	draw_circle(Vector2(tx, ty_target), 14.0 + pulse * 3.0, Color(accent.r, accent.g, accent.b, 0.30))
+	draw_circle(Vector2(tx, ty_target), 11.5, accent)
+	draw_arc(Vector2(tx, ty_target), 11.5, 0.0, TAU, 24, Color.WHITE, 2.0)
+	if font != null:
+		var flbl := "O" if toff == 0 else str(int(fpos["finger"]))
+		draw_string(font, Vector2(tx - 4.0, ty_target + 5.0), flbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color.WHITE)
+
+	# Live intonation ghost dot on the target string (shows visually if player's finger is sharp/flat!)
+	if live_detected and live_midi_float > 0.0:
+		var open_m := float(opens[ts])
+		var live_offset := live_midi_float - open_m
+		if live_offset >= -0.8 and live_offset <= float(MAX_SEMITONES) + 0.8:
+			var ly := board.position.y + clampf(live_offset / float(MAX_SEMITONES), -0.05, 1.04) * board.size.y
+			var cents_err := MusicTheory.signed_cents_error(live_midi_float, target_midi)
+			var lcol := UITheme.GREEN if absf(cents_err) <= 22.0 else (UITheme.ORANGE if cents_err > 0.0 else UITheme.BLUE)
+			draw_circle(Vector2(tx + 22.0, ly), 7.5, lcol)
+			draw_line(Vector2(tx + 12.0, ly), Vector2(tx + 22.0, ly), lcol, 2.5)

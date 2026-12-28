@@ -2,8 +2,12 @@ class_name LessonSessionScreen
 extends Control
 
 # Full interactive Duolingo-style Lesson & Daily Pitch Training player!
-# Supports: multiple_choice, piano_find, piano_chord_build, guitar_string_find,
-# guitar_chord_build, rhythm_tap, mic_pitch_match, and mic_melody_sing (with 1-tap piano fallback!).
+# Supports all 11 exercise types:
+#   multiple_choice, piano_find, piano_chord_build, guitar_string_find, guitar_chord_build,
+#   rhythm_tap, mic_pitch_match, mic_melody_sing,
+#   bowed_play_along (Violin/Cello teacher intonation + optional metronome!),
+#   chord_progression (Piano & Guitar chord combinations trainer!),
+#   scale_play (Major & Natural Minor scales step-by-step!).
 
 signal session_closed(completed: bool)
 signal celebration_requested
@@ -27,6 +31,38 @@ var _answered_current: bool = false
 var _using_piano_fallback: bool = false
 var _fallback_melody_step: int = 0
 
+# Bowed Play-Along (Violin/Cello) teacher state
+var _bowed_active: bool = false
+var _bowed_instrument: String = MusicTheory.INSTRUMENT_VIOLIN
+var _bowed_notes: Array[int] = []
+var _bowed_step: int = 0
+var _bowed_hold: float = 0.0
+var _bowed_metronome_on: bool = false
+var _bowed_bpm: float = 72.0
+var _bowed_metro_running: bool = false
+var _bowed_metro_beat: float = -4.0 # 4-beat count-in
+var _bowed_last_tick: int = -99
+var _bowed_note_stats: Array[Dictionary] = [] # {hits, samples, sum_cents}
+var _bowed_staff: StaffWidget
+var _bowed_board: BowedStringWidget
+var _bowed_meter: PitchMeterWidget
+var _bowed_pills: Array[PanelContainer] = []
+var _bowed_metro_lbl: Label
+var _bowed_metro_start_btn: Button
+
+# Chord Progression / Scale state
+var _combo_chords: Array = []
+var _combo_step: int = 0
+var _combo_pills: Array[PanelContainer] = []
+var _combo_metro_on: bool = false
+var _combo_metro_accum: float = 0.0
+var _combo_metro_bpm: float = 72.0
+var _combo_metro_beat_idx: int = 0
+
+var _scale_notes: Array[int] = []
+var _scale_step: int = 0
+var _scale_pills: Array[PanelContainer] = []
+
 var _progress_bar: ProgressBar
 var _hearts_lbl: Label
 var _combo_pill: PanelContainer
@@ -46,6 +82,7 @@ var _summary_overlay: PanelContainer
 var _active_piano: PianoWidget
 var _active_guitar: GuitarFretboardWidget
 var _active_vocal_lane: VocalPitchLaneWidget
+var _active_pitch_meter: PitchMeterWidget
 
 
 func _ready() -> void:
@@ -91,7 +128,7 @@ func _build_ui() -> void:
 	root_v.add_theme_constant_override("separation", 0)
 	add_child(root_v)
 
-	# Top Bar (Close, Progress Bar, Combo, Hearts)
+	# Top Bar
 	var top_panel := PanelContainer.new()
 	top_panel.add_theme_stylebox_override("panel", UITheme.make_panel_style(Color.WHITE, UITheme.BORDER_SOFT, 0, 0, 2))
 	root_v.add_child(top_panel)
@@ -131,7 +168,7 @@ func _build_ui() -> void:
 	_hearts_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
 	top_hb.add_child(_hearts_lbl)
 
-	# Scrollable centered main exercise area
+	# Scrollable centered body
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -144,13 +181,13 @@ func _build_ui() -> void:
 	var margin := MarginContainer.new()
 	margin.add_theme_constant_override("margin_left", 16)
 	margin.add_theme_constant_override("margin_right", 16)
-	margin.add_theme_constant_override("margin_top", 16)
+	margin.add_theme_constant_override("margin_top", 14)
 	margin.add_theme_constant_override("margin_bottom", 20)
-	margin.custom_minimum_size = Vector2(740, 0)
+	margin.custom_minimum_size = Vector2(760, 0)
 	center.add_child(margin)
 
 	var body := VBoxContainer.new()
-	body.add_theme_constant_override("separation", 14)
+	body.add_theme_constant_override("separation", 12)
 	margin.add_child(body)
 
 	# Mascot + Speech Prompt Card
@@ -163,7 +200,7 @@ func _build_ui() -> void:
 	prompt_card.add_child(phb)
 
 	_mascot = MascotWidget.new()
-	_mascot.custom_minimum_size = Vector2(84, 84)
+	_mascot.custom_minimum_size = Vector2(80, 80)
 	phb.add_child(_mascot)
 
 	var pv := VBoxContainer.new()
@@ -171,7 +208,7 @@ func _build_ui() -> void:
 	pv.add_theme_constant_override("separation", 8)
 	phb.add_child(pv)
 
-	_prompt_lbl = UITheme.make_label("", 20, UITheme.TEXT_DARK)
+	_prompt_lbl = UITheme.make_label("", 19, UITheme.TEXT_DARK)
 	pv.add_child(_prompt_lbl)
 
 	var audio_row := HBoxContainer.new()
@@ -185,7 +222,7 @@ func _build_ui() -> void:
 	audio_row.add_child(_listen_btn)
 
 	_hint_btn = Button.new()
-	_hint_btn.text = "Hint"
+	_hint_btn.text = "Teacher Tip"
 	UITheme.style_outline_button(_hint_btn, UITheme.YELLOW, UITheme.ORANGE_SHADOW, 15)
 	_hint_btn.pressed.connect(func(): _hint_lbl.visible = not _hint_lbl.visible)
 	audio_row.add_child(_hint_btn)
@@ -196,7 +233,7 @@ func _build_ui() -> void:
 
 	# Dynamic Exercise Stage Container
 	_stage_box = VBoxContainer.new()
-	_stage_box.add_theme_constant_override("separation", 12)
+	_stage_box.add_theme_constant_override("separation", 10)
 	body.add_child(_stage_box)
 
 	# Bottom Feedback Banner
@@ -213,9 +250,9 @@ func _build_ui() -> void:
 	fv.add_theme_constant_override("separation", 4)
 	fhb.add_child(fv)
 
-	_feedback_title = UITheme.make_label("Awesome!", 21, UITheme.GREEN_SHADOW)
+	_feedback_title = UITheme.make_label("Awesome!", 20, UITheme.GREEN_SHADOW)
 	fv.add_child(_feedback_title)
-	_feedback_detail = UITheme.make_label("", 15, UITheme.TEXT_DARK)
+	_feedback_detail = UITheme.make_label("", 14, UITheme.TEXT_DARK)
 	fv.add_child(_feedback_detail)
 
 	_continue_btn = Button.new()
@@ -234,6 +271,9 @@ func _build_ui() -> void:
 
 
 func _exit_session() -> void:
+	_bowed_active = false
+	_bowed_metro_running = false
+	_combo_metro_on = false
 	MicPitchEngine.stop_listening()
 	AudioEngine.stop_all()
 	session_closed.emit(false)
@@ -253,6 +293,16 @@ func _load_current_exercise() -> void:
 	_active_piano = null
 	_active_guitar = null
 	_active_vocal_lane = null
+	_active_pitch_meter = null
+	_bowed_active = false
+	_bowed_metro_running = false
+	_bowed_staff = null
+	_bowed_board = null
+	_bowed_meter = null
+	_bowed_pills.clear()
+	_combo_metro_on = false
+	_combo_pills.clear()
+	_scale_pills.clear()
 	_answered_current = false
 	_using_piano_fallback = false
 	_fallback_melody_step = 0
@@ -271,11 +321,14 @@ func _load_current_exercise() -> void:
 	var ex_type: String = str(ex.get("type", "multiple_choice"))
 
 	_prompt_lbl.text = str(ex.get("prompt", ""))
-	_hint_lbl.text = "Tip: " + str(ex.get("hint", "Listen carefully and have fun!"))
+	_hint_lbl.text = "Teacher Tip: " + str(ex.get("hint", "Listen carefully and have fun!"))
 	_hint_lbl.visible = false
-	_mascot.set_mood("singing" if ex_type.begins_with("mic_") else "thinking")
+	_mascot.set_mood("singing" if (ex_type.begins_with("mic_") or ex_type == "bowed_play_along") else "thinking")
 
-	var has_audio := ex.has("audio_note") or ex.has("audio_melody") or ex.has("audio_chord") or ex.has("audio_guitar_chord") or ex_type in ["piano_find", "piano_chord_build", "guitar_chord_build", "mic_pitch_match", "mic_melody_sing"]
+	var has_audio := ex.has("audio_note") or ex.has("audio_melody") or ex.has("audio_chord") or ex.has("audio_guitar_chord") or ex_type in [
+		"piano_find", "piano_chord_build", "guitar_chord_build", "mic_pitch_match",
+		"mic_melody_sing", "bowed_play_along", "chord_progression", "scale_play"
+	]
 	_listen_btn.visible = has_audio
 
 	match ex_type:
@@ -289,6 +342,12 @@ func _load_current_exercise() -> void:
 			_mount_guitar_string_find(ex)
 		"guitar_chord_build":
 			_mount_guitar_chord_build(ex)
+		"chord_progression":
+			_mount_chord_progression(ex)
+		"scale_play":
+			_mount_scale_play(ex)
+		"bowed_play_along":
+			_mount_bowed_play_along(ex)
 		"rhythm_tap":
 			_mount_rhythm_tap(ex)
 		"mic_pitch_match":
@@ -296,8 +355,7 @@ func _load_current_exercise() -> void:
 		"mic_melody_sing":
 			_mount_mic_pitch(ex, true)
 
-	# Auto-play prompt audio on entry (brief delay feels natural & avoids click overlap)
-	if has_audio:
+	if has_audio and ex_type != "bowed_play_along":
 		get_tree().create_timer(0.22).timeout.connect(func():
 			if is_inside_tree() and not _answered_current and not _summary_overlay.visible:
 				_play_current_prompt_audio()
@@ -325,6 +383,17 @@ func _play_current_prompt_audio() -> void:
 		AudioEngine.play_chord(ex["target_midis"], 1.4, "piano", 0.03)
 	elif ex_type == "guitar_chord_build":
 		AudioEngine.play_guitar_chord(str(ex["chord_symbol"]), 1.8)
+	elif ex_type == "chord_progression":
+		if _combo_step < _combo_chords.size():
+			var sym := str(_combo_chords[_combo_step])
+			if timbre == "guitar":
+				AudioEngine.play_guitar_chord(sym, 1.5)
+			else:
+				AudioEngine.play_chord(MusicTheory.PIANO_CHORDS[sym]["midis"], 1.4, "piano", 0.03)
+	elif ex_type == "scale_play":
+		AudioEngine.play_melody(ex["target_midis"], 0.34, timbre, 0.32)
+	elif ex_type == "bowed_play_along":
+		AudioEngine.play_melody(ex["target_midis"], 0.55, timbre, 0.5)
 	elif ex_type == "mic_pitch_match":
 		AudioEngine.play_note(int(ex["target_midi"]), 1.15, "voice")
 	elif ex_type == "mic_melody_sing":
@@ -419,7 +488,7 @@ func _mount_piano_chord_build(ex: Dictionary) -> void:
 	_stage_box.add_child(staff)
 
 	var piano := PianoWidget.new()
-	piano.custom_minimum_size = Vector2(320, 185)
+	piano.custom_minimum_size = Vector2(320, 180)
 	piano.color_keys = AppState.get_color_keys_enabled()
 	piano.chord_select_mode = true
 	piano.keyboard_input_enabled = true
@@ -449,26 +518,15 @@ func _mount_piano_chord_build(ex: Dictionary) -> void:
 	check_btn.pressed.connect(func():
 		if _answered_current:
 			return
-		var target_pcs: Array[int] = []
-		for tm in target_midis:
-			target_pcs.append(posmod(int(tm), 12))
-		target_pcs.sort()
-
-		var user_pcs: Array[int] = []
-		for um in piano.selected_midis:
-			var pc := posmod(int(um), 12)
-			if not user_pcs.has(pc):
-				user_pcs.append(pc)
-		user_pcs.sort()
-
-		AudioEngine.play_chord(target_midis, 1.4, "piano", 0.03)
-		if user_pcs == target_pcs:
+		if _piano_matches_chord(piano.selected_midis, target_midis):
+			AudioEngine.play_chord(target_midis, 1.4, "piano", 0.03)
 			piano.highlight_correct.clear()
 			for tm in target_midis:
 				piano.highlight_correct.append(int(tm))
 			piano.queue_redraw()
 			_handle_answer(true, "Beautiful %s chord! %s" % [chord_sym, str(ex.get("hint", ""))])
 		else:
+			AudioEngine.play_chord(target_midis, 1.4, "piano", 0.03)
 			piano.highlight_correct.clear()
 			for tm in target_midis:
 				piano.highlight_correct.append(int(tm))
@@ -478,11 +536,28 @@ func _mount_piano_chord_build(ex: Dictionary) -> void:
 	btn_row.add_child(check_btn)
 
 
+func _piano_matches_chord(selected: Array, target: Array) -> bool:
+	var target_pcs: Array[int] = []
+	for tm in target:
+		var pc := posmod(int(tm), 12)
+		if not target_pcs.has(pc):
+			target_pcs.append(pc)
+	target_pcs.sort()
+
+	var user_pcs: Array[int] = []
+	for um in selected:
+		var pc := posmod(int(um), 12)
+		if not user_pcs.has(pc):
+			user_pcs.append(pc)
+	user_pcs.sort()
+	return user_pcs == target_pcs
+
+
 func _mount_guitar_string_find(ex: Dictionary) -> void:
 	var target_s: int = int(ex["target_string"])
 	var gf := GuitarFretboardWidget.new()
 	gf.mode = "string_find"
-	gf.custom_minimum_size = Vector2(290, 250)
+	gf.custom_minimum_size = Vector2(290, 245)
 	gf.chord_title = "Tap above the nut to pluck an open string!"
 	_active_guitar = gf
 	_stage_box.add_child(gf)
@@ -509,7 +584,7 @@ func _mount_guitar_chord_build(ex: Dictionary) -> void:
 
 	var gf := GuitarFretboardWidget.new()
 	gf.mode = "chord_build"
-	gf.custom_minimum_size = Vector2(290, 260)
+	gf.custom_minimum_size = Vector2(290, 255)
 	gf.load_chord_diagram(chord_sym, true)
 	if not show_guide:
 		gf.guide_frets.clear()
@@ -545,6 +620,441 @@ func _mount_guitar_chord_build(ex: Dictionary) -> void:
 	btn_row.add_child(check_btn)
 
 
+# --- NEW: Chord Combinations / Progression Practice (Piano & Guitar) ---
+
+func _mount_chord_progression(ex: Dictionary) -> void:
+	var inst_id: String = str(ex.get("instrument_id", MusicTheory.INSTRUMENT_PIANO))
+	_combo_chords = ex.get("chords", ["C", "G", "Am", "F"])
+	_combo_step = 0
+	_combo_metro_bpm = float(ex.get("bpm", 72))
+	_combo_metro_on = false
+	_combo_metro_accum = 0.0
+	_combo_metro_beat_idx = 0
+
+	# Progression Stepper Bar: [ C ] -> [ G ] -> [ Am ] -> [ F ] + Optional Metronome toggle
+	var top_bar := HBoxContainer.new()
+	top_bar.alignment = BoxContainer.ALIGNMENT_CENTER
+	top_bar.add_theme_constant_override("separation", 8)
+	_stage_box.add_child(top_bar)
+
+	_combo_pills.clear()
+	for i in range(_combo_chords.size()):
+		var sym := str(_combo_chords[i])
+		var pill := UITheme.make_pill(sym, UITheme.BLUE if i == 0 else Color("#CBD5E4"), Color.WHITE if i == 0 else UITheme.TEXT_DARK, 16)
+		pill.custom_minimum_size = Vector2(64, 38)
+		_combo_pills.append(pill)
+		top_bar.add_child(pill)
+		if i < _combo_chords.size() - 1:
+			var arr := UITheme.make_label("->", 16, UITheme.TEXT_MUTED)
+			arr.autowrap_mode = TextServer.AUTOWRAP_OFF
+			top_bar.add_child(arr)
+
+	var metro_btn := Button.new()
+	metro_btn.text = "Metronome: OFF"
+	UITheme.style_outline_button(metro_btn, UITheme.ORANGE, UITheme.ORANGE_SHADOW, 14)
+	metro_btn.pressed.connect(func():
+		_combo_metro_on = not _combo_metro_on
+		_combo_metro_accum = 0.0
+		metro_btn.text = "Metronome: ON (%d BPM)" % int(_combo_metro_bpm) if _combo_metro_on else "Metronome: OFF"
+	)
+	top_bar.add_child(metro_btn)
+
+	if inst_id == MusicTheory.INSTRUMENT_GUITAR:
+		var gf := GuitarFretboardWidget.new()
+		gf.mode = "chord_build"
+		gf.custom_minimum_size = Vector2(290, 240)
+		gf.load_chord_diagram(str(_combo_chords[0]), true)
+		_active_guitar = gf
+		_stage_box.add_child(gf)
+
+		var row := HBoxContainer.new()
+		row.alignment = BoxContainer.ALIGNMENT_CENTER
+		row.add_theme_constant_override("separation", 12)
+		_stage_box.add_child(row)
+
+		var strum_b := Button.new()
+		strum_b.text = "STRUM!"
+		UITheme.style_button(strum_b, UITheme.ORANGE, UITheme.ORANGE_SHADOW, Color.WHITE, 16)
+		strum_b.pressed.connect(func(): gf.strum_current())
+		row.add_child(strum_b)
+
+		var next_b := Button.new()
+		next_b.text = "PLAY CHORD & SWITCH"
+		next_b.custom_minimum_size = Vector2(220, 48)
+		UITheme.style_button(next_b, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, 16)
+		next_b.pressed.connect(func():
+			if _answered_current:
+				return
+			var sym := str(_combo_chords[_combo_step])
+			if gf.matches_chord(sym):
+				gf.strum_current()
+				_advance_chord_combo(inst_id)
+			else:
+				AudioEngine.play_sfx_wrong()
+				_mascot.set_mood("oops")
+				_hint_lbl.text = "Check the orange guide circles for %s! %s" % [sym, str(MusicTheory.GUITAR_CHORDS[sym]["hint"])]
+				_hint_lbl.visible = true
+		)
+		row.add_child(next_b)
+	else:
+		var piano := PianoWidget.new()
+		piano.custom_minimum_size = Vector2(320, 175)
+		piano.color_keys = AppState.get_color_keys_enabled()
+		piano.chord_select_mode = true
+		piano.keyboard_input_enabled = true
+		piano.set_guides(MusicTheory.PIANO_CHORDS[str(_combo_chords[0])]["midis"])
+		_active_piano = piano
+		_stage_box.add_child(piano)
+
+		var row := HBoxContainer.new()
+		row.alignment = BoxContainer.ALIGNMENT_CENTER
+		row.add_theme_constant_override("separation", 12)
+		_stage_box.add_child(row)
+
+		var check_b := Button.new()
+		check_b.text = "PLAY CHORD & NEXT"
+		check_b.custom_minimum_size = Vector2(220, 48)
+		UITheme.style_button(check_b, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, 16)
+		check_b.pressed.connect(func():
+			if _answered_current:
+				return
+			var sym := str(_combo_chords[_combo_step])
+			var target: Array = MusicTheory.PIANO_CHORDS[sym]["midis"]
+			if _piano_matches_chord(piano.selected_midis, target):
+				AudioEngine.play_chord(target, 1.3, "piano", 0.03)
+				_advance_chord_combo(inst_id)
+			else:
+				AudioEngine.play_sfx_wrong()
+				_mascot.set_mood("oops")
+				_hint_lbl.text = "Try %s: %s" % [sym, str(MusicTheory.PIANO_CHORDS[sym]["hint"])]
+				_hint_lbl.visible = true
+		)
+		row.add_child(check_b)
+
+
+func _advance_chord_combo(inst_id: String) -> void:
+	# Color completed pill green
+	if _combo_step < _combo_pills.size():
+		var sb := _combo_pills[_combo_step].get_theme_stylebox("panel") as StyleBoxFlat
+		if sb != null:
+			sb.bg_color = UITheme.GREEN
+	_combo_step += 1
+	AudioEngine.play_sfx_tap()
+	_mascot.set_mood("happy")
+
+	if _combo_step >= _combo_chords.size():
+		_combo_metro_on = false
+		_handle_answer(true, "Smooth chord combination! You nailed %s!" % " -> ".join(_combo_chords))
+		return
+
+	var next_sym := str(_combo_chords[_combo_step])
+	var sb2 := _combo_pills[_combo_step].get_theme_stylebox("panel") as StyleBoxFlat
+	if sb2 != null:
+		sb2.bg_color = UITheme.BLUE
+	(_combo_pills[_combo_step].get_child(0) as Label).add_theme_color_override("font_color", Color.WHITE)
+
+	if inst_id == MusicTheory.INSTRUMENT_GUITAR and _active_guitar != null:
+		_active_guitar.load_chord_diagram(next_sym, true)
+	elif _active_piano != null:
+		_active_piano.reset_state()
+		_active_piano.set_guides(MusicTheory.PIANO_CHORDS[next_sym]["midis"])
+
+
+# --- NEW: Major & Minor Scale Play Exercise (Piano & Guitar) ---
+
+func _mount_scale_play(ex: Dictionary) -> void:
+	var inst_id: String = str(ex.get("instrument_id", MusicTheory.INSTRUMENT_PIANO))
+	_scale_notes.clear()
+	for m in ex.get("target_midis", []):
+		_scale_notes.append(int(m))
+	_scale_step = 0
+
+	var staff := StaffWidget.new()
+	staff.custom_minimum_size = Vector2(280, 108)
+	staff.color_notes = AppState.get_color_keys_enabled()
+	staff.show_notes(_scale_notes.slice(0, mini(8, _scale_notes.size())), "treble")
+	_stage_box.add_child(staff)
+
+	var pills_row := HFlowContainer.new()
+	pills_row.alignment = FlowContainer.ALIGNMENT_CENTER
+	pills_row.add_theme_constant_override("h_separation", 6)
+	pills_row.add_theme_constant_override("v_separation", 6)
+	_stage_box.add_child(pills_row)
+
+	_scale_pills.clear()
+	for i in range(_scale_notes.size()):
+		var lbl := MusicTheory.midi_to_note_name(_scale_notes[i])
+		var pill := UITheme.make_pill(lbl, UITheme.BLUE if i == 0 else Color("#DCE4F0"), Color.WHITE if i == 0 else UITheme.TEXT_DARK, 14)
+		_scale_pills.append(pill)
+		pills_row.add_child(pill)
+
+	if inst_id == MusicTheory.INSTRUMENT_GUITAR:
+		var gf := GuitarFretboardWidget.new()
+		gf.mode = "free_play"
+		gf.custom_minimum_size = Vector2(290, 235)
+		gf.chord_title = "Tap fret for: %s" % MusicTheory.midi_to_full_name(_scale_notes[0])
+		_active_guitar = gf
+		_stage_box.add_child(gf)
+		gf.string_fret_tapped.connect(func(_s: int, _f: int, midi: int):
+			if _answered_current:
+				return
+			var expected := _scale_notes[_scale_step]
+			if posmod(midi, 12) == posmod(expected, 12):
+				_advance_scale_step(inst_id)
+		)
+	else:
+		var piano := PianoWidget.new()
+		piano.custom_minimum_size = Vector2(320, 170)
+		piano.color_keys = AppState.get_color_keys_enabled()
+		piano.keyboard_input_enabled = true
+		piano.set_guides([_scale_notes[0]])
+		_active_piano = piano
+		_stage_box.add_child(piano)
+		piano.note_pressed.connect(func(midi: int):
+			if _answered_current:
+				return
+			var expected := _scale_notes[_scale_step]
+			if midi == expected or posmod(midi, 12) == posmod(expected, 12):
+				_advance_scale_step(inst_id)
+			else:
+				piano.highlight_wrong = [midi]
+				piano.queue_redraw()
+				AudioEngine.play_sfx_wrong()
+		)
+
+
+func _advance_scale_step(inst_id: String) -> void:
+	if _scale_step < _scale_pills.size():
+		var sb := _scale_pills[_scale_step].get_theme_stylebox("panel") as StyleBoxFlat
+		if sb != null:
+			sb.bg_color = UITheme.GREEN
+	_scale_step += 1
+	if _scale_step >= _scale_notes.size():
+		_handle_answer(true, "Fantastic scale! Every note played cleanly in order!")
+		return
+
+	var next_m := _scale_notes[_scale_step]
+	var sb2 := _scale_pills[_scale_step].get_theme_stylebox("panel") as StyleBoxFlat
+	if sb2 != null:
+		sb2.bg_color = UITheme.BLUE
+	(_scale_pills[_scale_step].get_child(0) as Label).add_theme_color_override("font_color", Color.WHITE)
+	if inst_id == MusicTheory.INSTRUMENT_GUITAR and _active_guitar != null:
+		_active_guitar.chord_title = "Tap fret for: %s" % MusicTheory.midi_to_full_name(next_m)
+		_active_guitar.queue_redraw()
+	elif _active_piano != null:
+		_active_piano.highlight_wrong.clear()
+		_active_piano.set_guides([next_m])
+
+
+# --- NEW: Violin & Cello Intonation + Optional Metronome Teacher Play-Along! ---
+
+func _mount_bowed_play_along(ex: Dictionary) -> void:
+	_bowed_active = true
+	_bowed_instrument = str(ex.get("instrument_id", MusicTheory.INSTRUMENT_VIOLIN))
+	_bowed_notes.clear()
+	_bowed_note_stats.clear()
+	for m in ex.get("target_midis", []):
+		_bowed_notes.append(int(m))
+		_bowed_note_stats.append({"hits": 0, "samples": 0, "sum_cents": 0.0})
+	_bowed_step = 0
+	_bowed_hold = 0.0
+	_bowed_metronome_on = bool(ex.get("metronome_default", false))
+	_bowed_bpm = float(ex.get("bpm", 72))
+	_bowed_metro_running = false
+	_bowed_metro_beat = -4.0
+	_bowed_last_tick = -99
+
+	# Note Sequence Strip + Metronome Controls
+	var ctrl_row := HFlowContainer.new()
+	ctrl_row.alignment = FlowContainer.ALIGNMENT_CENTER
+	ctrl_row.add_theme_constant_override("h_separation", 8)
+	ctrl_row.add_theme_constant_override("v_separation", 8)
+	_stage_box.add_child(ctrl_row)
+
+	var mode_btn := Button.new()
+	mode_btn.text = "Metronome Play-Along: ON (%d BPM)" % int(_bowed_bpm) if _bowed_metronome_on else "Mode: Wait For In-Tune Pitch"
+	UITheme.style_button(mode_btn, UITheme.ORANGE if _bowed_metronome_on else UITheme.BLUE, UITheme.ORANGE_SHADOW if _bowed_metronome_on else UITheme.BLUE_SHADOW, Color.WHITE, 14)
+	ctrl_row.add_child(mode_btn)
+
+	_bowed_metro_start_btn = Button.new()
+	_bowed_metro_start_btn.text = "START METRONOME"
+	_bowed_metro_start_btn.visible = _bowed_metronome_on
+	UITheme.style_button(_bowed_metro_start_btn, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, 14)
+	_bowed_metro_start_btn.pressed.connect(_start_bowed_metronome)
+	ctrl_row.add_child(_bowed_metro_start_btn)
+
+	var slow_btn := Button.new()
+	slow_btn.text = "-10 BPM"
+	UITheme.style_outline_button(slow_btn, UITheme.BORDER_SOFT, UITheme.TEXT_DARK, 13)
+	slow_btn.pressed.connect(func():
+		_bowed_bpm = maxf(48.0, _bowed_bpm - 10.0)
+		if _bowed_metronome_on:
+			mode_btn.text = "Metronome Play-Along: ON (%d BPM)" % int(_bowed_bpm)
+	)
+	ctrl_row.add_child(slow_btn)
+
+	var fast_btn := Button.new()
+	fast_btn.text = "+10 BPM"
+	UITheme.style_outline_button(fast_btn, UITheme.BORDER_SOFT, UITheme.TEXT_DARK, 13)
+	fast_btn.pressed.connect(func():
+		_bowed_bpm = minf(120.0, _bowed_bpm + 10.0)
+		if _bowed_metronome_on:
+			mode_btn.text = "Metronome Play-Along: ON (%d BPM)" % int(_bowed_bpm)
+	)
+	ctrl_row.add_child(fast_btn)
+
+	mode_btn.pressed.connect(func():
+		_bowed_metronome_on = not _bowed_metronome_on
+		_bowed_metro_running = false
+		_bowed_metro_start_btn.visible = _bowed_metronome_on
+		if _bowed_metronome_on:
+			mode_btn.text = "Metronome Play-Along: ON (%d BPM)" % int(_bowed_bpm)
+			UITheme.style_button(mode_btn, UITheme.ORANGE, UITheme.ORANGE_SHADOW, Color.WHITE, 14)
+			_bowed_metro_lbl.text = "Press START METRONOME for a 4-beat count-in, then play each note in time!"
+		else:
+			mode_btn.text = "Mode: Wait For In-Tune Pitch"
+			UITheme.style_button(mode_btn, UITheme.BLUE, UITheme.BLUE_SHADOW, Color.WHITE, 14)
+			_bowed_metro_lbl.text = "Practice Mode: Play each note cleanly in tune at your own pace!"
+	)
+
+	_bowed_metro_lbl = UITheme.make_label(
+		"Press START METRONOME for a 4-beat count-in, or play at your own pace!" if _bowed_metronome_on else "Practice Mode: Play each note cleanly in tune (green zone) — or tap the fingerboard in Quiet Mode!",
+		14, UITheme.TEXT_MUTED, HORIZONTAL_ALIGNMENT_CENTER
+	)
+	_stage_box.add_child(_bowed_metro_lbl)
+
+	# Note pills
+	var np_row := HFlowContainer.new()
+	np_row.alignment = FlowContainer.ALIGNMENT_CENTER
+	np_row.add_theme_constant_override("h_separation", 6)
+	np_row.add_theme_constant_override("v_separation", 6)
+	_stage_box.add_child(np_row)
+	_bowed_pills.clear()
+	for i in range(_bowed_notes.size()):
+		var pill := UITheme.make_pill(MusicTheory.midi_to_full_name(_bowed_notes[i]), UITheme.RED if i == 0 else Color("#DCE4F0"), Color.WHITE if i == 0 else UITheme.TEXT_DARK, 13)
+		_bowed_pills.append(pill)
+		np_row.add_child(pill)
+
+	# Side-by-side Staff + Bowed String Fingerboard
+	var split := HBoxContainer.new()
+	split.add_theme_constant_override("separation", 12)
+	_stage_box.add_child(split)
+
+	var left_v := VBoxContainer.new()
+	left_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	left_v.add_theme_constant_override("separation", 8)
+	split.add_child(left_v)
+
+	_bowed_staff = StaffWidget.new()
+	_bowed_staff.custom_minimum_size = Vector2(220, 120)
+	_bowed_staff.color_notes = AppState.get_color_keys_enabled()
+	_bowed_staff.show_notes([_bowed_notes[0]], str(ex.get("clef", "treble")))
+	left_v.add_child(_bowed_staff)
+
+	_bowed_meter = PitchMeterWidget.new()
+	_bowed_meter.instrument_id = _bowed_instrument
+	_bowed_meter.tolerance_cents = 22.0
+	_bowed_meter.set_target_midi(_bowed_notes[0], _bowed_instrument)
+	left_v.add_child(_bowed_meter)
+
+	_bowed_board = BowedStringWidget.new()
+	_bowed_board.set_instrument(_bowed_instrument)
+	_bowed_board.set_target_note(_bowed_notes[0])
+	_bowed_board.custom_minimum_size = Vector2(245, 250)
+	_bowed_board.note_tapped.connect(func(midi: int):
+		# Quiet-room tap fallback on the fingerboard itself!
+		if _answered_current or not _bowed_active:
+			return
+		if _bowed_step < _bowed_notes.size() and midi == _bowed_notes[_bowed_step]:
+			_bowed_note_stats[_bowed_step]["hits"] = 5
+			_bowed_note_stats[_bowed_step]["samples"] = 5
+			_advance_bowed_note()
+	)
+	split.add_child(_bowed_board)
+
+	MicPitchEngine.start_listening()
+
+
+func _start_bowed_metronome() -> void:
+	_bowed_step = 0
+	_bowed_hold = 0.0
+	_bowed_metro_beat = -4.0
+	_bowed_last_tick = -99
+	for st in _bowed_note_stats:
+		st["hits"] = 0
+		st["samples"] = 0
+		st["sum_cents"] = 0.0
+	_bowed_metro_running = true
+	_sync_bowed_visuals()
+
+
+func _sync_bowed_visuals() -> void:
+	if _bowed_step >= _bowed_notes.size():
+		return
+	var target := _bowed_notes[_bowed_step]
+	for i in range(_bowed_pills.size()):
+		var sb := _bowed_pills[i].get_theme_stylebox("panel") as StyleBoxFlat
+		var lbl := _bowed_pills[i].get_child(0) as Label
+		if sb != null:
+			if i < _bowed_step:
+				sb.bg_color = UITheme.GREEN
+				lbl.add_theme_color_override("font_color", Color.WHITE)
+			elif i == _bowed_step:
+				sb.bg_color = UITheme.RED if _bowed_instrument == MusicTheory.INSTRUMENT_VIOLIN else UITheme.PURPLE
+				lbl.add_theme_color_override("font_color", Color.WHITE)
+			else:
+				sb.bg_color = Color("#DCE4F0")
+				lbl.add_theme_color_override("font_color", UITheme.TEXT_DARK)
+	if _bowed_staff != null:
+		_bowed_staff.show_notes([target], "bass" if _bowed_instrument == MusicTheory.INSTRUMENT_CELLO else "treble")
+	if _bowed_board != null:
+		_bowed_board.set_target_note(target)
+	if _bowed_meter != null:
+		_bowed_meter.set_target_midi(target, _bowed_instrument)
+
+
+func _advance_bowed_note() -> void:
+	_bowed_step += 1
+	_bowed_hold = 0.0
+	AudioEngine.play_sfx_tap()
+	if _bowed_step >= _bowed_notes.size():
+		_finish_bowed_play_along()
+	else:
+		_sync_bowed_visuals()
+
+
+func _finish_bowed_play_along() -> void:
+	_bowed_active = false
+	_bowed_metro_running = false
+	MicPitchEngine.stop_listening()
+
+	# Build a genuine teacher-like intonation report!
+	var good_notes := 0
+	var tips: Array[String] = []
+	for i in range(_bowed_notes.size()):
+		var st: Dictionary = _bowed_note_stats[i]
+		var samples := int(st["samples"])
+		var hits := int(st["hits"])
+		var ratio := float(hits) / maxf(1.0, float(samples))
+		if samples == 0:
+			tips.append("%s (missed)" % MusicTheory.midi_to_full_name(_bowed_notes[i]))
+		elif ratio >= 0.45:
+			good_notes += 1
+		else:
+			var avg_c := float(st["sum_cents"]) / float(samples)
+			var dir := "sharp (+%dc — slide finger slightly back)" % int(round(avg_c)) if avg_c > 0.0 else "flat (%dc — roll finger slightly forward)" % int(round(avg_c))
+			if tips.size() < 2:
+				tips.append("%s tended %s" % [MusicTheory.midi_to_full_name(_bowed_notes[i]), dir])
+
+	var passed := good_notes >= maxi(1, int(ceil(float(_bowed_notes.size()) * 0.6)))
+	var report := "Teacher Report: %d/%d notes cleanly in tune!" % [good_notes, _bowed_notes.size()]
+	if tips.is_empty():
+		report += " Beautiful steady intonation and tone!"
+	else:
+		report += " Practice focus: " + "; ".join(tips)
+	_handle_answer(passed, report)
+
+
 func _mount_rhythm_tap(ex: Dictionary) -> void:
 	var pad := RhythmPadWidget.new()
 	_stage_box.add_child(pad)
@@ -564,8 +1074,12 @@ func _mount_mic_pitch(ex: Dictionary, is_melody: bool) -> void:
 	var hold_sec: float = float(ex.get("hold_per_note", 0.55) if is_melody else ex.get("hold_seconds", 0.72))
 
 	var lane := VocalPitchLaneWidget.new()
-	lane.custom_minimum_size = Vector2(320, 225)
+	lane.custom_minimum_size = Vector2(320, 195)
 	lane.configure_targets(targets, hold_sec, false)
+	lane.target_note_locked.connect(func(step_idx: int):
+		if _active_pitch_meter != null and step_idx + 1 < targets.size():
+			_active_pitch_meter.set_target_midi(int(targets[step_idx + 1]), MusicTheory.INSTRUMENT_VOICE)
+	)
 	lane.all_targets_completed.connect(func():
 		if _answered_current:
 			return
@@ -575,7 +1089,14 @@ func _mount_mic_pitch(ex: Dictionary, is_melody: bool) -> void:
 	_active_vocal_lane = lane
 	_stage_box.add_child(lane)
 
-	# Start listening automatically (after brief moment so prompt playback finishes or overlaps gently)
+	# Precision Pitch Meter right under the Vocal Pitch Lane!
+	var meter := PitchMeterWidget.new()
+	meter.instrument_id = _instrument_id
+	meter.tolerance_cents = 30.0
+	meter.set_target_midi(int(targets[0]), _instrument_id)
+	_active_pitch_meter = meter
+	_stage_box.add_child(meter)
+
 	MicPitchEngine.start_listening()
 
 	# Kid/Quiet-Room 1-tap Piano Fallback toggle!
@@ -590,7 +1111,7 @@ func _mount_mic_pitch(ex: Dictionary, is_melody: bool) -> void:
 
 	var fallback_piano := PianoWidget.new()
 	fallback_piano.visible = false
-	fallback_piano.custom_minimum_size = Vector2(320, 155)
+	fallback_piano.custom_minimum_size = Vector2(320, 145)
 	fallback_piano.color_keys = AppState.get_color_keys_enabled()
 	fallback_piano.keyboard_input_enabled = true
 	var lo := int(targets[0])
@@ -629,14 +1150,85 @@ func _mount_mic_pitch(ex: Dictionary, is_melody: bool) -> void:
 	)
 
 
+func _process(delta: float) -> void:
+	# Optional metronome click for Chord Combinations
+	if _combo_metro_on and not _answered_current and is_visible_in_tree():
+		_combo_metro_accum += delta
+		var beat_sec := 60.0 / maxf(40.0, _combo_metro_bpm)
+		if _combo_metro_accum >= beat_sec:
+			_combo_metro_accum -= beat_sec
+			AudioEngine.play_click(_combo_metro_beat_idx % 4 == 0)
+			_combo_metro_beat_idx += 1
+
+	# Optional Metronome Play-Along loop for Violin & Cello
+	if _bowed_active and _bowed_metro_running and not _answered_current:
+		var beats_per_sec := _bowed_bpm / 60.0
+		_bowed_metro_beat += delta * beats_per_sec
+		var tick := int(floor(_bowed_metro_beat))
+		if tick > _bowed_last_tick:
+			_bowed_last_tick = tick
+			AudioEngine.play_click(posmod(tick, 4) == 0)
+			if tick < 0:
+				_bowed_metro_lbl.text = "Metronome Count-In: %d..." % (tick + 5)
+			else:
+				# 2 beats per note so kids have plenty of bow time to settle into tune!
+				var note_idx := int(tick / 2)
+				if note_idx >= _bowed_notes.size():
+					_finish_bowed_play_along()
+				else:
+					if note_idx != _bowed_step:
+						_bowed_step = note_idx
+						_sync_bowed_visuals()
+					_bowed_metro_lbl.text = "Play %s (Beat %d) — keep the needle in the green!" % [
+						MusicTheory.midi_to_full_name(_bowed_notes[_bowed_step]),
+						(tick % 2) + 1
+					]
+
+
 func _on_mic_pitch(info: Dictionary) -> void:
-	if _active_vocal_lane != null and not _answered_current and not _using_piano_fallback:
+	if _answered_current:
+		return
+
+	if _bowed_active and _bowed_step < _bowed_notes.size():
+		if _bowed_meter != null:
+			_bowed_meter.feed_pitch(info)
+		if _bowed_board != null:
+			_bowed_board.feed_live_pitch(info)
+		var detected := bool(info.get("detected", false))
+		if detected:
+			var target := _bowed_notes[_bowed_step]
+			var midi_f := float(info.get("midi_float", -1.0))
+			var cents := MusicTheory.signed_cents_error(midi_f, target)
+			var in_tune := absf(cents) <= 28.0
+			if not _bowed_metronome_on or (_bowed_metro_running and _bowed_metro_beat >= 0.0):
+				var st: Dictionary = _bowed_note_stats[_bowed_step]
+				st["samples"] = int(st["samples"]) + 1
+				st["sum_cents"] = float(st["sum_cents"]) + cents
+				if in_tune:
+					st["hits"] = int(st["hits"]) + 1
+
+			# In Wait-For-Pitch mode, holding in tune advances to next note!
+			if not _bowed_metronome_on:
+				if in_tune:
+					_bowed_hold += 0.05
+					if _bowed_hold >= 0.55:
+						_advance_bowed_note()
+				else:
+					_bowed_hold = maxf(0.0, _bowed_hold - 0.02)
+		return
+
+	if _active_pitch_meter != null and not _using_piano_fallback:
+		_active_pitch_meter.feed_pitch(info)
+	if _active_vocal_lane != null and not _using_piano_fallback:
 		_active_vocal_lane.feed_pitch(info, 0.05)
 
 
 func _handle_answer(is_correct: bool, detail_msg: String) -> void:
 	_answered_current = true
 	_attempts_count += 1
+	_bowed_active = false
+	_bowed_metro_running = false
+	_combo_metro_on = false
 	MicPitchEngine.stop_listening()
 
 	if is_correct:
@@ -655,7 +1247,7 @@ func _handle_answer(is_correct: bool, detail_msg: String) -> void:
 		AudioEngine.play_sfx_wrong()
 		_mascot.set_mood("oops")
 		_feedback_panel.add_theme_stylebox_override("panel", UITheme.make_panel_style(Color("#FFE8E8"), UITheme.RED, 0, 2, 0))
-		_feedback_title.text = "Nice Try! Let's Learn!"
+		_feedback_title.text = "Nice Try! Teacher Feedback:"
 		_feedback_title.add_theme_color_override("font_color", UITheme.RED_SHADOW)
 		UITheme.style_button(_continue_btn, UITheme.ORANGE, UITheme.ORANGE_SHADOW, Color.WHITE, 17)
 
@@ -663,7 +1255,6 @@ func _handle_answer(is_correct: bool, detail_msg: String) -> void:
 	_feedback_panel.visible = true
 	_update_top_bar()
 
-	# Kid-friendly heart refill: never brutally kicks kids out; refills with encouragement!
 	if _hearts == 0:
 		_hearts = 2
 		_feedback_detail.text = detail_msg + "  (Melo shared 2 bonus hearts so you can finish strong!)"

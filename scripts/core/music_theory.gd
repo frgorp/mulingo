@@ -3,32 +3,63 @@ extends RefCounted
 
 const INSTRUMENT_PIANO := "piano"
 const INSTRUMENT_GUITAR := "guitar"
+const INSTRUMENT_VIOLIN := "violin"
+const INSTRUMENT_CELLO := "cello"
 const INSTRUMENT_VOICE := "voice"
+
+const INSTRUMENT_ORDER := [
+	INSTRUMENT_PIANO,
+	INSTRUMENT_GUITAR,
+	INSTRUMENT_VIOLIN,
+	INSTRUMENT_CELLO,
+	INSTRUMENT_VOICE,
+]
 
 const INSTRUMENTS := {
 	INSTRUMENT_PIANO: {
 		"id": INSTRUMENT_PIANO,
 		"name": "Piano",
-		"tagline": "Keys, chords & sight reading",
+		"tagline": "Keys, chord combos, scales & sight reading",
 		"color": Color("#1CB0F6"),
 		"accent": Color("#0D8ECF"),
 		"timbre": "piano",
+		"category": "chord",
 	},
 	INSTRUMENT_GUITAR: {
 		"id": INSTRUMENT_GUITAR,
 		"name": "Guitar",
-		"tagline": "Fretboard, open chords & strumming",
+		"tagline": "Fretboard, chord combos, strumming & scales",
 		"color": Color("#FF9600"),
 		"accent": Color("#D97700"),
 		"timbre": "guitar",
+		"category": "chord",
+	},
+	INSTRUMENT_VIOLIN: {
+		"id": INSTRUMENT_VIOLIN,
+		"name": "Violin",
+		"tagline": "Intonation tuner, finger tapes & metronome play-along",
+		"color": Color("#E85D75"),
+		"accent": Color("#C23B54"),
+		"timbre": "violin",
+		"category": "bowed",
+	},
+	INSTRUMENT_CELLO: {
+		"id": INSTRUMENT_CELLO,
+		"name": "Cello",
+		"tagline": "Deep strings, intonation coach & bass clef play-along",
+		"color": Color("#8B5CF6"),
+		"accent": Color("#6D3BD4"),
+		"timbre": "cello",
+		"category": "bowed",
 	},
 	INSTRUMENT_VOICE: {
 		"id": INSTRUMENT_VOICE,
 		"name": "Singing",
-		"tagline": "Mic pitch lanes, warm-ups & melodies",
+		"tagline": "Karaoke pitch coach, warm-ups & YouTube sing-along",
 		"color": Color("#CE82FF"),
 		"accent": Color("#A55EEA"),
 		"timbre": "voice",
+		"category": "voice",
 	},
 }
 
@@ -51,7 +82,6 @@ const NOTE_COLORS := [
 	Color("#E040FB"), # B - Magenta
 ]
 
-# Diatonic step index (0..6 for C..B) and whether pitch class is sharp
 const PITCH_CLASS_TO_DIATONIC := [0, 0, 1, 1, 2, 3, 3, 4, 4, 5, 5, 6]
 const PITCH_CLASS_IS_SHARP := [false, true, false, true, false, false, true, false, true, false, true, false]
 
@@ -68,12 +98,26 @@ const INTERVALS := {
 }
 
 const SCALES := {
-	"major": {"name": "Major Scale", "semitones": [0, 2, 4, 5, 7, 9, 11, 12], "mood": "Bright & Happy"},
-	"minor": {"name": "Natural Minor Scale", "semitones": [0, 2, 3, 5, 7, 8, 10, 12], "mood": "Dreamy & Moody"},
-	"pentatonic": {"name": "Major Pentatonic", "semitones": [0, 2, 4, 7, 9, 12], "mood": "Playful 5-Note Scale"},
+	"major": {
+		"name": "Major Scale",
+		"semitones": [0, 2, 4, 5, 7, 9, 11, 12],
+		"formula": "W – W – H – W – W – W – H",
+		"mood": "Bright & Happy",
+	},
+	"minor": {
+		"name": "Natural Minor Scale",
+		"semitones": [0, 2, 3, 5, 7, 8, 10, 12],
+		"formula": "W – H – W – W – H – W – W",
+		"mood": "Dreamy & Moody",
+	},
+	"pentatonic": {
+		"name": "Major Pentatonic",
+		"semitones": [0, 2, 4, 7, 9, 12],
+		"formula": "5 joyful notes",
+		"mood": "Playful 5-Note Scale",
+	},
 }
 
-# Piano chords centered around middle C (C4 = 60)
 const PIANO_CHORDS := {
 	"C": {"name": "C Major", "symbol": "C", "quality": "major", "midis": [60, 64, 67], "hint": "C - E - G (all white keys!)"},
 	"Dm": {"name": "D Minor", "symbol": "Dm", "quality": "minor", "midis": [62, 65, 69], "hint": "D - F - A (cozy minor triad)"},
@@ -82,6 +126,7 @@ const PIANO_CHORDS := {
 	"G": {"name": "G Major", "symbol": "G", "quality": "major", "midis": [67, 71, 74], "hint": "G - B - D (wants to go home to C)"},
 	"Am": {"name": "A Minor", "symbol": "Am", "quality": "minor", "midis": [69, 72, 76], "hint": "A - C - E (relative minor of C)"},
 	"D": {"name": "D Major", "symbol": "D", "quality": "major", "midis": [62, 66, 69], "hint": "D - F# - A (one black key in the middle!)"},
+	"E": {"name": "E Major", "symbol": "E", "quality": "major", "midis": [64, 68, 71], "hint": "E - G# - B (one black key in the middle!)"},
 	"A": {"name": "A Major", "symbol": "A", "quality": "major", "midis": [69, 73, 76], "hint": "A - C# - E (bright pop chord)"},
 }
 
@@ -89,79 +134,111 @@ const PIANO_CHORDS := {
 const GUITAR_OPEN_MIDI := [40, 45, 50, 55, 59, 64]
 const GUITAR_STRING_NAMES := ["E", "A", "D", "G", "B", "e"]
 
-# Guitar open chords: frets array from Low E (index 0) to High e (index 5); -1 = muted, 0 = open
 const GUITAR_CHORDS := {
 	"Em": {
-		"name": "E Minor",
-		"symbol": "Em",
-		"quality": "minor",
-		"frets": [0, 2, 2, 0, 0, 0],
-		"fingers": [0, 2, 3, 0, 0, 0],
+		"name": "E Minor", "symbol": "Em", "quality": "minor",
+		"frets": [0, 2, 2, 0, 0, 0], "fingers": [0, 2, 3, 0, 0, 0],
 		"hint": "Just 2 fingers on fret 2 — easiest beginner guitar chord!",
 	},
 	"C": {
-		"name": "C Major",
-		"symbol": "C",
-		"quality": "major",
-		"frets": [-1, 3, 2, 0, 1, 0],
-		"fingers": [0, 3, 2, 0, 1, 0],
+		"name": "C Major", "symbol": "C", "quality": "major",
+		"frets": [-1, 3, 2, 0, 1, 0], "fingers": [0, 3, 2, 0, 1, 0],
 		"hint": "Diagonal staircase across frets 1, 2, and 3 (skip low E).",
 	},
 	"G": {
-		"name": "G Major",
-		"symbol": "G",
-		"quality": "major",
-		"frets": [3, 2, 0, 0, 0, 3],
-		"fingers": [2, 1, 0, 0, 0, 3],
+		"name": "G Major", "symbol": "G", "quality": "major",
+		"frets": [3, 2, 0, 0, 0, 3], "fingers": [2, 1, 0, 0, 0, 3],
 		"hint": "Big ringing 6-string chord with frets 3, 2, and high 3.",
 	},
 	"D": {
-		"name": "D Major",
-		"symbol": "D",
-		"quality": "major",
-		"frets": [-1, -1, 0, 2, 3, 2],
-		"fingers": [0, 0, 0, 1, 3, 2],
+		"name": "D Major", "symbol": "D", "quality": "major",
+		"frets": [-1, -1, 0, 2, 3, 2], "fingers": [0, 0, 0, 1, 3, 2],
 		"hint": "Little triangle on the top 3 strings (strum top 4 strings).",
 	},
 	"Am": {
-		"name": "A Minor",
-		"symbol": "Am",
-		"quality": "minor",
-		"frets": [-1, 0, 2, 2, 1, 0],
-		"fingers": [0, 0, 2, 3, 1, 0],
+		"name": "A Minor", "symbol": "Am", "quality": "minor",
+		"frets": [-1, 0, 2, 2, 1, 0], "fingers": [0, 0, 2, 3, 1, 0],
 		"hint": "Warm minor shape on strings 2, 3, and 4 (skip low E).",
 	},
 	"E": {
-		"name": "E Major",
-		"symbol": "E",
-		"quality": "major",
-		"frets": [0, 2, 2, 1, 0, 0],
-		"fingers": [0, 2, 3, 1, 0, 0],
+		"name": "E Major", "symbol": "E", "quality": "major",
+		"frets": [0, 2, 2, 1, 0, 0], "fingers": [0, 2, 3, 1, 0, 0],
 		"hint": "Same as Em, just add your index finger on G string fret 1!",
 	},
 	"A": {
-		"name": "A Major",
-		"symbol": "A",
-		"quality": "major",
-		"frets": [-1, 0, 2, 2, 2, 0],
-		"fingers": [0, 0, 1, 2, 3, 0],
+		"name": "A Major", "symbol": "A", "quality": "major",
+		"frets": [-1, 0, 2, 2, 2, 0], "fingers": [0, 0, 1, 2, 3, 0],
 		"hint": "Three fingers lined up together on fret 2.",
 	},
 	"Dm": {
-		"name": "D Minor",
-		"symbol": "Dm",
-		"quality": "minor",
-		"frets": [-1, -1, 0, 2, 3, 1],
-		"fingers": [0, 0, 0, 2, 3, 1],
+		"name": "D Minor", "symbol": "Dm", "quality": "minor",
+		"frets": [-1, -1, 0, 2, 3, 1], "fingers": [0, 0, 0, 2, 3, 1],
 		"hint": "Strum the top 4 strings for a gentle minor sound.",
 	},
 	"F": {
-		"name": "F Major (Easy)",
-		"symbol": "F",
-		"quality": "major",
-		"frets": [-1, -1, 3, 2, 1, 1],
-		"fingers": [0, 0, 3, 2, 1, 1],
+		"name": "F Major (Easy)", "symbol": "F", "quality": "major",
+		"frets": [-1, -1, 3, 2, 1, 1], "fingers": [0, 0, 3, 2, 1, 1],
 		"hint": "Kid-friendly 4-string F shape — no full barre needed yet!",
+	},
+}
+
+# Chord combinations / progressions for Piano & Guitar practice!
+const CHORD_PROGRESSIONS := {
+	"pop_classic": {
+		"id": "pop_classic",
+		"name": "Pop 4-Chord Classic (I – V – vi – IV)",
+		"chords": ["C", "G", "Am", "F"],
+		"tip_piano": "Watch how C and Am share C & E! Smooth small hand moves!",
+		"tip_guitar": "Keep your index finger hovering near B-string fret 1 for C, Am, and F!",
+	},
+	"campfire": {
+		"id": "campfire",
+		"name": "Campfire Folk Groove (G – D – Em – C)",
+		"chords": ["G", "D", "Em", "C"],
+		"tip_piano": "G and Em share G & B — move just one finger between them!",
+		"tip_guitar": "Move cleanly from G -> D -> Em -> C; try keeping a steady strum!",
+	},
+	"two_chord_jam": {
+		"id": "two_chord_jam",
+		"name": "Easy Switch Jam (Em – C – G – C)",
+		"chords": ["Em", "C", "G", "C"],
+		"tip_piano": "All white keys! Great for building chord memory fast.",
+		"tip_guitar": "Anchor finger 2 on D-string fret 2 when switching Em -> C!",
+	},
+	"minor_story": {
+		"id": "minor_story",
+		"name": "Cozy Minor Story (Am – Dm – Em – Am)",
+		"chords": ["Am", "Dm", "Em", "Am"],
+		"tip_piano": "Every chord here is a natural minor white-key triad!",
+		"tip_guitar": "Notice how Am and Dm move your triangle one string thinner!",
+	},
+	"rock_power": {
+		"id": "rock_power",
+		"name": "Sunny Rock Combo (A – D – E – A)",
+		"chords": ["A", "D", "E", "A"],
+		"tip_piano": "All three chords have one black key right in the middle!",
+		"tip_guitar": "Classic three-chord rock & blues combo — keep your wrist relaxed!",
+	},
+}
+
+# Bowed string standard tunings
+const BOWED_TUNINGS := {
+	INSTRUMENT_VIOLIN: {
+		"open_midis": [55, 62, 69, 76], # G3, D4, A4, E5
+		"string_names": ["G", "D", "A", "E"],
+		"clef": "treble",
+		"label": "Violin (G3 – D4 – A4 – E5)",
+		# Standard Suzuki first-position finger tapes in semitones above open string:
+		# Finger 1 = +2, High 2 = +4 (Low 2 = +3), Finger 3 = +5, Finger 4 = +7
+		"tapes": [2, 4, 5, 7],
+	},
+	INSTRUMENT_CELLO: {
+		"open_midis": [36, 43, 50, 57], # C2, G2, D3, A3
+		"string_names": ["C", "G", "D", "A"],
+		"clef": "bass",
+		"label": "Cello (C2 – G2 – D3 – A3)",
+		# First-position cello tapes: Finger 1 = +2, Finger 2 = +3, Finger 3 = +4, Finger 4 = +5
+		"tapes": [2, 3, 4, 5],
 	},
 }
 
@@ -191,6 +268,93 @@ const VOCAL_RANGES := {
 		"home_midi": 48,
 	},
 }
+
+# Built-in kid-friendly Karaoke songs (offsets relative to vocal range home_midi so every voice sings comfortably!)
+const KARAOKE_SONGS := [
+	{
+		"id": "twinkle",
+		"title": "Twinkle, Twinkle, Little Star",
+		"artist": "Traditional",
+		"bpm": 96,
+		"notes": [
+			{"semi": 0, "beats": 1.0, "lyric": "Twin-"},
+			{"semi": 0, "beats": 1.0, "lyric": "kle"},
+			{"semi": 7, "beats": 1.0, "lyric": "twin-"},
+			{"semi": 7, "beats": 1.0, "lyric": "kle"},
+			{"semi": 9, "beats": 1.0, "lyric": "lit-"},
+			{"semi": 9, "beats": 1.0, "lyric": "tle"},
+			{"semi": 7, "beats": 2.0, "lyric": "star,"},
+			{"semi": 5, "beats": 1.0, "lyric": "how"},
+			{"semi": 5, "beats": 1.0, "lyric": "I"},
+			{"semi": 4, "beats": 1.0, "lyric": "won-"},
+			{"semi": 4, "beats": 1.0, "lyric": "der"},
+			{"semi": 2, "beats": 1.0, "lyric": "what"},
+			{"semi": 2, "beats": 1.0, "lyric": "you"},
+			{"semi": 0, "beats": 2.0, "lyric": "are!"},
+		],
+	},
+	{
+		"id": "ode_to_joy",
+		"title": "Ode to Joy (Sing-Along)",
+		"artist": "Beethoven",
+		"bpm": 100,
+		"notes": [
+			{"semi": 4, "beats": 1.0, "lyric": "Joy-"},
+			{"semi": 4, "beats": 1.0, "lyric": "ful,"},
+			{"semi": 5, "beats": 1.0, "lyric": "joy-"},
+			{"semi": 7, "beats": 1.0, "lyric": "ful"},
+			{"semi": 7, "beats": 1.0, "lyric": "we"},
+			{"semi": 5, "beats": 1.0, "lyric": "sing"},
+			{"semi": 4, "beats": 1.0, "lyric": "to-"},
+			{"semi": 2, "beats": 1.0, "lyric": "day,"},
+			{"semi": 0, "beats": 1.0, "lyric": "mu-"},
+			{"semi": 0, "beats": 1.0, "lyric": "sic"},
+			{"semi": 2, "beats": 1.0, "lyric": "lights"},
+			{"semi": 4, "beats": 1.0, "lyric": "our"},
+			{"semi": 4, "beats": 1.5, "lyric": "hap-"},
+			{"semi": 2, "beats": 0.5, "lyric": "py"},
+			{"semi": 2, "beats": 2.0, "lyric": "way!"},
+		],
+	},
+	{
+		"id": "row_boat",
+		"title": "Row, Row, Row Your Boat",
+		"artist": "Traditional",
+		"bpm": 92,
+		"notes": [
+			{"semi": 0, "beats": 1.5, "lyric": "Row,"},
+			{"semi": 0, "beats": 1.5, "lyric": "row,"},
+			{"semi": 0, "beats": 1.0, "lyric": "row"},
+			{"semi": 2, "beats": 0.5, "lyric": "your"},
+			{"semi": 4, "beats": 1.5, "lyric": "boat,"},
+			{"semi": 4, "beats": 1.0, "lyric": "gent-"},
+			{"semi": 2, "beats": 0.5, "lyric": "ly"},
+			{"semi": 4, "beats": 1.0, "lyric": "down"},
+			{"semi": 5, "beats": 0.5, "lyric": "the"},
+			{"semi": 7, "beats": 2.0, "lyric": "stream!"},
+		],
+	},
+	{
+		"id": "happy_birthday",
+		"title": "Happy Birthday Warm-Up",
+		"artist": "Traditional",
+		"bpm": 90,
+		"notes": [
+			{"semi": 0, "beats": 0.75, "lyric": "Hap-"},
+			{"semi": 0, "beats": 0.75, "lyric": "py"},
+			{"semi": 2, "beats": 1.5, "lyric": "birth-"},
+			{"semi": 0, "beats": 1.5, "lyric": "day"},
+			{"semi": 5, "beats": 1.5, "lyric": "to"},
+			{"semi": 4, "beats": 2.5, "lyric": "you!"},
+			{"semi": 0, "beats": 0.75, "lyric": "Hap-"},
+			{"semi": 0, "beats": 0.75, "lyric": "py"},
+			{"semi": 2, "beats": 1.5, "lyric": "birth-"},
+			{"semi": 0, "beats": 1.5, "lyric": "day"},
+			{"semi": 7, "beats": 1.5, "lyric": "to"},
+			{"semi": 5, "beats": 2.5, "lyric": "you!"},
+		],
+	},
+]
 
 
 static func midi_to_freq(midi: float) -> float:
@@ -253,9 +417,6 @@ static func freq_to_note_info(freq: float) -> Dictionary:
 	}
 
 
-# Returns diatonic steps relative to bottom line of staff:
-# Treble clef bottom line = E4 (step 0). Middle C (C4) = -2.
-# Bass clef bottom line = G2 (step 0). Middle C (C4) = +10.
 static func midi_to_staff_step(midi: int, clef: String = "treble") -> Dictionary:
 	var pc := posmod(midi, 12)
 	var octave := int(floor(float(midi) / 12.0)) - 1
@@ -272,7 +433,7 @@ static func midi_to_staff_step(midi: int, clef: String = "treble") -> Dictionary
 static func guitar_midi_at(string_idx: int, fret: int) -> int:
 	if string_idx < 0 or string_idx >= GUITAR_OPEN_MIDI.size() or fret < 0:
 		return -1
-	return GUITAR_OPEN_MIDI[string_idx] + fret
+	return int(GUITAR_OPEN_MIDI[string_idx]) + fret
 
 
 static func guitar_chord_midis(chord_symbol: String) -> Array[int]:
@@ -281,17 +442,64 @@ static func guitar_chord_midis(chord_symbol: String) -> Array[int]:
 		return result
 	var frets: Array = GUITAR_CHORDS[chord_symbol]["frets"]
 	for i in range(frets.size()):
-		var f: int = frets[i]
+		var f: int = int(frets[i])
 		if f >= 0:
-			result.append(GUITAR_OPEN_MIDI[i] + f)
+			result.append(int(GUITAR_OPEN_MIDI[i]) + f)
 	return result
 
 
-static func get_scale_midis(root_midi: int, scale_id: String = "major") -> Array[int]:
+# Maps a MIDI note onto first-position Violin or Cello string + finger instruction
+static func bowed_finger_position(instrument_id: String, midi: int) -> Dictionary:
+	var tuning: Dictionary = BOWED_TUNINGS.get(instrument_id, BOWED_TUNINGS[INSTRUMENT_VIOLIN])
+	var opens: Array = tuning["open_midis"]
+	var names: Array = tuning["string_names"]
+
+	var chosen_s := 0
+	for s in range(opens.size()):
+		if midi >= int(opens[s]):
+			chosen_s = s
+	var offset: int = clampi(midi - int(opens[chosen_s]), 0, 7)
+
+	var finger := 0
+	var label := "Open %s string" % names[chosen_s]
+	if instrument_id == INSTRUMENT_CELLO:
+		match offset:
+			0: finger = 0; label = "Open %s" % names[chosen_s]
+			1: finger = 1; label = "Low 1st finger (%s)" % names[chosen_s]
+			2: finger = 1; label = "1st finger (%s)" % names[chosen_s]
+			3: finger = 2; label = "2nd finger (%s)" % names[chosen_s]
+			4: finger = 3; label = "3rd finger (%s)" % names[chosen_s]
+			5: finger = 4; label = "4th finger (%s)" % names[chosen_s]
+			_: finger = 4; label = "Extended 4th (%s)" % names[chosen_s]
+	else:
+		match offset:
+			0: finger = 0; label = "Open %s" % names[chosen_s]
+			1: finger = 1; label = "Low 1st finger (%s)" % names[chosen_s]
+			2: finger = 1; label = "1st finger (%s)" % names[chosen_s]
+			3: finger = 2; label = "Low 2nd finger (%s)" % names[chosen_s]
+			4: finger = 2; label = "High 2nd finger (%s)" % names[chosen_s]
+			5: finger = 3; label = "3rd finger (%s)" % names[chosen_s]
+			6: finger = 3; label = "High 3rd finger (%s)" % names[chosen_s]
+			_: finger = 4; label = "4th finger (%s)" % names[chosen_s]
+
+	return {
+		"string_idx": chosen_s,
+		"string_name": str(names[chosen_s]),
+		"semitone_offset": offset,
+		"finger": finger,
+		"label": label,
+	}
+
+
+static func get_scale_midis(root_midi: int, scale_id: String = "major", include_descending: bool = false) -> Array[int]:
 	var result: Array[int] = []
 	var sc: Dictionary = SCALES.get(scale_id, SCALES["major"])
-	for semi in sc["semitones"]:
+	var semis: Array = sc["semitones"]
+	for semi in semis:
 		result.append(root_midi + int(semi))
+	if include_descending:
+		for i in range(semis.size() - 2, -1, -1):
+			result.append(root_midi + int(semis[i]))
 	return result
 
 
@@ -317,3 +525,77 @@ static func pitch_matches_target(detected_midi_float: float, target_midi: int, t
 		if pc_diff * 100.0 <= tolerance_cents:
 			return true
 	return false
+
+
+static func signed_cents_error(detected_midi_float: float, target_midi: int) -> float:
+	if detected_midi_float < 0.0:
+		return 0.0
+	return (detected_midi_float - float(target_midi)) * 100.0
+
+
+# Teacher-style intonation advice tailored to Violin, Cello, or Singing!
+static func get_intonation_tip(instrument_id: String, cents_err: float, tolerance: float = 20.0) -> Dictionary:
+	if absf(cents_err) <= tolerance:
+		return {
+			"status": "in_tune",
+			"color": UITheme.GREEN,
+			"headline": "IN TUNE! (%+dc)" % int(round(cents_err)),
+			"tip": "Lovely clear pitch! Hold it steady!",
+		}
+	var is_sharp := cents_err > 0.0
+	if instrument_id == INSTRUMENT_VIOLIN or instrument_id == INSTRUMENT_CELLO:
+		if is_sharp:
+			return {
+				"status": "sharp",
+				"color": UITheme.ORANGE if cents_err < 45.0 else UITheme.RED,
+				"headline": "A bit SHARP (%+dc)" % int(round(cents_err)),
+				"tip": "Teacher tip: Slide your finger slightly back toward the scroll/nut.",
+			}
+		return {
+			"status": "flat",
+			"color": UITheme.BLUE if cents_err > -45.0 else UITheme.RED,
+			"headline": "A bit FLAT (%+dc)" % int(round(cents_err)),
+			"tip": "Teacher tip: Roll your finger slightly forward toward the bridge.",
+		}
+	# Singing / general advice
+	if is_sharp:
+		return {
+			"status": "sharp",
+			"color": UITheme.ORANGE if cents_err < 45.0 else UITheme.RED,
+			"headline": "Slightly HIGH / Sharp (%+dc)" % int(round(cents_err)),
+			"tip": "Relax your throat and aim slightly lower into the green zone.",
+		}
+	return {
+		"status": "flat",
+		"color": UITheme.BLUE if cents_err > -45.0 else UITheme.RED,
+		"headline": "Slightly LOW / Flat (%+dc)" % int(round(cents_err)),
+		"tip": "Take a nice breath, lift your eyebrows, and aim a touch higher!",
+	}
+
+
+# Builds a timed karaoke chart (seconds + absolute MIDI) from one of KARAOKE_SONGS
+static func build_karaoke_chart(song_dict: Dictionary, vocal_range_id: String = "kids") -> Dictionary:
+	var vr := get_vocal_range(vocal_range_id)
+	var home: int = int(vr["home_midi"])
+	var bpm: float = float(song_dict.get("bpm", 96.0))
+	var sec_per_beat := 60.0 / maxf(40.0, bpm)
+	var events: Array[Dictionary] = []
+	var t := 1.0 # 1 second lead-in
+	for item in song_dict.get("notes", []):
+		var dur := float(item.get("beats", 1.0)) * sec_per_beat
+		var midi := home + int(item.get("semi", 0))
+		events.append({
+			"start": t,
+			"duration": dur,
+			"midi": midi,
+			"lyric": str(item.get("lyric", "La")),
+		})
+		t += dur
+	return {
+		"id": str(song_dict.get("id", "custom")),
+		"title": str(song_dict.get("title", "Song")),
+		"artist": str(song_dict.get("artist", "")),
+		"bpm": bpm,
+		"total_duration": t + 0.8,
+		"events": events,
+	}

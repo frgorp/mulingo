@@ -247,6 +247,26 @@ func _sample_voice(v: Dictionary, age: float, dur: float, dt: float) -> float:
 		v["phase"] = fmod(phase + TAU * freq * dt, TAU * 12.0)
 		return s * env
 
+	if timbre == "violin" or timbre == "cello":
+		# Bowed string synthesis: smooth bow onset, rich sawtooth-like harmonics, gentle vibrato
+		var atk_time := 0.09 if timbre == "violin" else 0.12
+		var attack := minf(1.0, age / atk_time)
+		var release := 1.0
+		if age > dur - 0.14:
+			release = maxf(0.0, (dur - age) / 0.14)
+		env = attack * release
+		var vib := 1.0
+		if age > 0.22:
+			var vib_rate := 5.6 if timbre == "violin" else 4.8
+			vib += 0.0045 * sin(TAU * vib_rate * (age - 0.22))
+		var s := sin(phase) * 0.52
+		s += sin(phase * 2.0) * (0.28 if timbre == "cello" else 0.26)
+		s += sin(phase * 3.0) * (0.14 if timbre == "cello" else 0.18)
+		s += sin(phase * 4.0) * 0.09
+		s += sin(phase * 5.0) * (0.04 if timbre == "cello" else 0.06)
+		v["phase"] = fmod(phase + TAU * freq * vib * dt, TAU * 12.0)
+		return s * env * 0.88
+
 	if timbre == "voice":
 		# Warm sustained singing/flute tone with gentle vibrato for easy pitch matching
 		var attack := minf(1.0, age / 0.06)

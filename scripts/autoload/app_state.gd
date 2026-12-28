@@ -53,11 +53,41 @@ const BADGE_CATALOG := {
 		"color": Color("#FF9600"),
 		"icon": "GTR",
 	},
+	"violin_virtuoso": {
+		"title": "Violin Virtuoso",
+		"desc": "Complete a Violin intonation or play-along lesson.",
+		"color": Color("#E85D75"),
+		"icon": "VLN",
+	},
+	"cello_champ": {
+		"title": "Cello Champion",
+		"desc": "Complete a Cello intonation or play-along lesson.",
+		"color": Color("#8B5CF6"),
+		"icon": "CLO",
+	},
 	"songbird": {
 		"title": "Super Songbird",
 		"desc": "Complete a Singing lesson with pitch tracking.",
 		"color": Color("#CE82FF"),
 		"icon": "VOX",
+	},
+	"karaoke_star": {
+		"title": "Karaoke Star",
+		"desc": "Finish a song in Singing Karaoke Mode!",
+		"color": Color("#E040FB"),
+		"icon": "KAR",
+	},
+	"chord_combo_pro": {
+		"title": "Chord Combo Pro",
+		"desc": "Master a Chord Combinations transition drill.",
+		"color": Color("#00B4D8"),
+		"icon": "CMB",
+	},
+	"scale_master": {
+		"title": "Scale Climber",
+		"desc": "Complete a Major or Minor Scale exercise.",
+		"color": Color("#58CC02"),
+		"icon": "SCL",
 	},
 	"pitch_perfect": {
 		"title": "Pitch Perfect",
@@ -430,8 +460,18 @@ func _check_and_award_badges(p: Dictionary, session_id: String, is_daily_pitch: 
 		candidates.append("piano_pro")
 	if session_id.begins_with("guitar_"):
 		candidates.append("guitar_hero")
+	if session_id.begins_with("violin_"):
+		candidates.append("violin_virtuoso")
+	if session_id.begins_with("cello_"):
+		candidates.append("cello_champ")
 	if session_id.begins_with("sing_"):
 		candidates.append("songbird")
+	if session_id.begins_with("karaoke_"):
+		candidates.append("karaoke_star")
+	if session_id.contains("combo") or session_id.contains("progression"):
+		candidates.append("chord_combo_pro")
+	if session_id.contains("scale"):
+		candidates.append("scale_master")
 	if (p.get("instruments_played", []) as Array).size() >= 2:
 		candidates.append("multi_instrument")
 

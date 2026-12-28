@@ -27,19 +27,26 @@ func _ready() -> void:
 	iv.add_child(UITheme.make_label("Choose Your Instrument Track", 17, UITheme.TEXT_MUTED))
 
 	var inst_row := HBoxContainer.new()
-	inst_row.add_theme_constant_override("separation", 10)
+	inst_row.add_theme_constant_override("separation", 8)
 	iv.add_child(inst_row)
 
-	for iid in [MusicTheory.INSTRUMENT_PIANO, MusicTheory.INSTRUMENT_GUITAR, MusicTheory.INSTRUMENT_VOICE]:
+	for iid in MusicTheory.INSTRUMENT_ORDER:
 		var info: Dictionary = MusicTheory.INSTRUMENTS[iid]
 		var b := Button.new()
 		b.text = info["name"]
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		b.custom_minimum_size = Vector2(0, 48)
+		b.custom_minimum_size = Vector2(0, 46)
 		var inst_id: String = iid
 		b.pressed.connect(func():
 			AppState.set_active_instrument(inst_id)
-			AudioEngine.play_note(60 if inst_id != MusicTheory.INSTRUMENT_GUITAR else 52, 0.45, info["timbre"])
+			var sample_midi := 60
+			if inst_id == MusicTheory.INSTRUMENT_GUITAR:
+				sample_midi = 52
+			elif inst_id == MusicTheory.INSTRUMENT_VIOLIN:
+				sample_midi = 69
+			elif inst_id == MusicTheory.INSTRUMENT_CELLO:
+				sample_midi = 48
+			AudioEngine.play_note(sample_midi, 0.5, info["timbre"])
 			refresh()
 		)
 		_inst_btns[iid] = b
