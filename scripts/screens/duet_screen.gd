@@ -1,0 +1,993 @@
+class_name DuetScreen
+extends VBoxContainer
+
+# Standalone 2-Player Split-Screen Duet Mode (separate from the lesson plans!):
+# - Two instruments play at once side-by-side (left = Player 1, right = Player 2)
+# - Each player independently chooses their Instrument (Piano, Guitar, Ukulele, Violin, Cello, Singing),
+#   their Difficulty (Easy / Medium / Hard), AND whether to Hide Keyboard / Visual Cues
+#   to read real sheet music on a Staff!
+# - Full mouse/touch support for tablets, dual-player PC keyboard shortcuts, and live microphone pitch tracking.
+
+signal celebration_requested
+
+const CHORD_PALETTE := ["C", "G", "Am", "F", "Dm", "Em", "D"]
+const P1_KEY_MAP := {
+	KEY_Z: 60, KEY_X: 62, KEY_C: 64, KEY_V: 65,
+	KEY_B: 67, KEY_N: 69, KEY_M: 71, KEY_COMMA: 72,
+}
+const P2_KEY_MAP := {
+	KEY_Q: 60, KEY_W: 62, KEY_E: 64, KEY_R: 65,
+	KEY_T: 67, KEY_Y: 69, KEY_U: 71, KEY_I: 72,
+}
+
+var _song_id: String = "koriko_waltz"
+var _bpm: float = 96.0
+var _metronome_on: bool = true
+var _guide_audio_on: bool = true
+
+var _is_playing: bool = false
+var _current_beat: float = -4.0
+var _last_tick_beat: int = -99
+var _p1_last_hit_beat: float = -99.0
+var _p2_last_hit_beat: float = -99.0
+
+# Per-player state dicts: {inst, diff, hide_cues, events, hits, total, active_chord, widgets...}
+var _p1: Dictionary = {}
+var _p2: Dictionary = {}
+
+var _song_btns: Dictionary = {}
+var _play_btn: Button
+var _bpm_lbl: Label
+var _metro_btn: Button
+var _guide_btn: Button
+var _timeline: DuetTimelineWidget
+var _split_box: BoxContainer
+var _result_card: PanelContainer
+var _result_inner: VBoxContainer
+var _shared_mic_lbl: Label
+
+
+func _ready() -> void:
+	size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	add_theme_constant_override("separation", 8)
+
+	var default_hide := AppState.get_hide_visual_cues()
+	_p1 = {
+		"num": 1,
+		"name": "Player 1",
+		"role": "Lead Melody",
+		"color": UITheme.RED,
+		"shadow": UITheme.RED_SHADOW,
+		"mascot_char": "pip",
+		"inst": MusicTheory.INSTRUMENT_PIANO,
+		"diff": "hard",
+		"hide_cues": default_hide,
+		"events": [] as Array[Dictionary],
+		"hits": 0,
+		"total": 0,
+		"active_chord": "C",
+		"mic_cooldown": 0.0,
+	}
+	_p2 = {
+		"num": 2,
+		"name": "Player 2",
+		"role": "Harmony & Chords",
+		"color": UITheme.BLUE,
+		"shadow": UITheme.BLUE_SHADOW,
+		"mascot_char": "bramble",
+		"inst": MusicTheory.INSTRUMENT_UKULELE,
+		"diff": "easy",
+		"hide_cues": false,
+		"events": [] as Array[Dictionary],
+		"hits": 0,
+		"total": 0,
+		"active_chord": "C",
+		"mic_cooldown": 0.0,
+	}
+
+	_build_ui()
+	_select_song(_song_id)
+	MicPitchEngine.pitch_updated.connect(_on_mic_pitch)
+	resized.connect(_update_responsive_split)
+
+
+func _build_ui() -> void:
+	# --- TOP DUET SETUP & TRANSPORT CARD ---
+	var top_card := PanelContainer.new()
+	var top_sb := UITheme.make_panel_style(UITheme.BG_CARD, UITheme.BORDER_SOFT, 16, 2, 3)
+	top_sb.content_margin_top = 8
+	top_sb.content_margin_bottom = 8
+	top_card.add_theme_stylebox_override("panel", top_sb)
+	add_child(top_card)
+
+	var tv := VBoxContainer.new()
+	tv.add_theme_constant_override("separation", 6)
+	top_card.add_child(tv)
+
+	var hdr_row := HBoxContainer.new()
+	hdr_row.add_theme_constant_override("separation", 8)
+	tv.add_child(hdr_row)
+
+	var title_lbl := UITheme.make_label("Duet Stage — Two Instruments Together!", 19, UITheme.TEXT_DARK)
+	title_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
+	title_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	hdr_row.add_child(title_lbl)
+
+	var slower := Button.new()
+	slower.text = "-8"
+	slower.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	UITheme.style_outline_button(slower, UITheme.BORDER_SOFT, UITheme.TEXT_DARK, 12)
+	slower.pressed.connect(func(): _adjust_bpm(-8.0))
+	hdr_row.add_child(slower)
+
+	var bpm_pill := UITheme.make_pill("96 BPM", Color("#EDE4D2"), UITheme.TEXT_DARK, 12)
+	bpm_pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_bpm_lbl = bpm_pill.get_child(0) as Label
+	hdr_row.add_child(bpm_pill)
+
+	var faster := Button.new()
+	faster.text = "+8"
+	faster.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	UITheme.style_outline_button(faster, UITheme.BORDER_SOFT, UITheme.TEXT_DARK, 12)
+	faster.pressed.connect(func(): _adjust_bpm(8.0))
+	hdr_row.add_child(faster)
+
+	_metro_btn = Button.new()
+	_metro_btn.text = "Metro: ON"
+	_metro_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	UITheme.style_outline_button(_metro_btn, UITheme.ORANGE, UITheme.ORANGE_SHADOW, 12)
+	_metro_btn.pressed.connect(func():
+		_metronome_on = not _metronome_on
+		_metro_btn.text = "Metro: ON" if _metronome_on else "Metro: OFF"
+	)
+	hdr_row.add_child(_metro_btn)
+
+	_guide_btn = Button.new()
+	_guide_btn.text = "Guide: ON"
+	_guide_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	UITheme.style_outline_button(_guide_btn, UITheme.TEAL, UITheme.TEAL_SHADOW, 12)
+	_guide_btn.pressed.connect(func():
+		_guide_audio_on = not _guide_audio_on
+		_guide_btn.text = "Guide: ON" if _guide_audio_on else "Guide: OFF"
+	)
+	hdr_row.add_child(_guide_btn)
+
+	_play_btn = Button.new()
+	_play_btn.text = "▶ START DUET"
+	_play_btn.custom_minimum_size = Vector2(148, 38)
+	_play_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	UITheme.style_button(_play_btn, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, 14)
+	_play_btn.pressed.connect(_toggle_play)
+	hdr_row.add_child(_play_btn)
+
+	# Song Picker Row (single sleek row!)
+	var bar_row := HFlowContainer.new()
+	bar_row.add_theme_constant_override("h_separation", 6)
+	bar_row.add_theme_constant_override("v_separation", 6)
+	tv.add_child(bar_row)
+
+	for s in DuetCatalog.SONGS:
+		var sid: String = str(s["id"])
+		var b := Button.new()
+		b.text = str(s["title"])
+		b.pressed.connect(func(): _select_song(sid))
+		_song_btns[sid] = b
+		bar_row.add_child(b)
+
+	# --- SHARED 2-LANE TIMELINE ---
+	_timeline = DuetTimelineWidget.new()
+	add_child(_timeline)
+
+	# Shared mic hint banner (visible only if both players use live mic instruments)
+	_shared_mic_lbl = UITheme.make_label(
+		"Tip: Both players selected a mic instrument — Player 1 uses live mic pitch, while Player 2 can tap the fingerboard/guide buttons or take turns!",
+		13, UITheme.ORANGE_SHADOW, HORIZONTAL_ALIGNMENT_CENTER
+	)
+	_shared_mic_lbl.visible = false
+	add_child(_shared_mic_lbl)
+
+	# --- END-OF-DUET CELEBRATION BANNER (hidden until song completes) ---
+	_result_card = PanelContainer.new()
+	_result_card.visible = false
+	_result_card.add_theme_stylebox_override("panel", UITheme.make_panel_style(Color("#FFF9EA"), UITheme.YELLOW, 20, 3, 5))
+	add_child(_result_card)
+
+	_result_inner = VBoxContainer.new()
+	_result_inner.add_theme_constant_override("separation", 10)
+	_result_card.add_child(_result_inner)
+
+	# --- SPLIT-SCREEN DUAL PLAYER PANES (Side-by-side on tablets!) ---
+	_split_box = BoxContainer.new()
+	_split_box.vertical = false
+	_split_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_split_box.add_theme_constant_override("separation", 14)
+	add_child(_split_box)
+
+	_build_player_pane(_p1)
+	_build_player_pane(_p2)
+
+
+func _update_responsive_split() -> void:
+	if _split_box == null:
+		return
+	_split_box.vertical = (size.x < 720.0)
+
+
+func _build_player_pane(p: Dictionary) -> void:
+	var pnum: int = int(p["num"])
+	var pcol: Color = p["color"]
+
+	var card := PanelContainer.new()
+	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var card_sb := UITheme.make_panel_style(UITheme.BG_CARD, pcol, 16, 2, 3)
+	card_sb.content_margin_top = 8
+	card_sb.content_margin_bottom = 8
+	card.add_theme_stylebox_override("panel", card_sb)
+	_split_box.add_child(card)
+	p["card"] = card
+
+	var pv := VBoxContainer.new()
+	pv.add_theme_constant_override("separation", 6)
+	card.add_child(pv)
+
+	# Player Header Row: Mascot + Name + Next Target Pill + Sight-Reading Hide Cues Toggle
+	var hdr := HBoxContainer.new()
+	hdr.add_theme_constant_override("separation", 8)
+	pv.add_child(hdr)
+
+	var mascot := MascotWidget.new()
+	mascot.custom_minimum_size = Vector2(44, 44)
+	mascot.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	mascot.set_character(str(p["mascot_char"]))
+	hdr.add_child(mascot)
+	p["mascot"] = mascot
+
+	var nv := VBoxContainer.new()
+	nv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	nv.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	nv.add_theme_constant_override("separation", 1)
+	hdr.add_child(nv)
+
+	var name_lbl := UITheme.make_label("%s — %s" % [str(p["name"]), str(p["role"])], 15, pcol)
+	name_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
+	nv.add_child(name_lbl)
+
+	var status_lbl := UITheme.make_label("Ready to play!", 11, UITheme.TEXT_MUTED)
+	status_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
+	nv.add_child(status_lbl)
+	p["status_lbl"] = status_lbl
+
+	var target_pill := UITheme.make_pill("Next: --", pcol, Color.WHITE, 12)
+	target_pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	hdr.add_child(target_pill)
+	p["target_lbl"] = target_pill.get_child(0) as Label
+
+	# Sight-Reading / Hide Visual Cues Toggle (per player!)
+	var cue_btn := Button.new()
+	cue_btn.custom_minimum_size = Vector2(0, 32)
+	cue_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	cue_btn.pressed.connect(func():
+		p["hide_cues"] = not bool(p["hide_cues"])
+		_refresh_player_controls(p)
+		_rebuild_player_instrument(p)
+		_refresh_timeline_meta()
+	)
+	hdr.add_child(cue_btn)
+	p["cue_btn"] = cue_btn
+
+	# Instrument Picker Row (compact pills for all 6 instruments!)
+	var inst_row := HFlowContainer.new()
+	inst_row.add_theme_constant_override("h_separation", 5)
+	inst_row.add_theme_constant_override("v_separation", 5)
+	pv.add_child(inst_row)
+
+	var inst_btns: Dictionary = {}
+	for iid in MusicTheory.INSTRUMENT_ORDER:
+		var inst_key: String = str(iid)
+		var info: Dictionary = MusicTheory.INSTRUMENTS[inst_key]
+		var ib := Button.new()
+		ib.text = str(info["name"])
+		ib.custom_minimum_size = Vector2(0, 32)
+		ib.pressed.connect(func():
+			p["inst"] = inst_key
+			_on_player_config_changed(pnum)
+		)
+		inst_btns[inst_key] = ib
+		inst_row.add_child(ib)
+	p["inst_btns"] = inst_btns
+
+	# Independent Difficulty Picker Row (Easy / Medium / Hard)
+	var diff_row := HBoxContainer.new()
+	diff_row.add_theme_constant_override("separation", 6)
+	pv.add_child(diff_row)
+
+	var dlbl := UITheme.make_label("Difficulty:", 13, UITheme.TEXT_MUTED)
+	dlbl.autowrap_mode = TextServer.AUTOWRAP_OFF
+	dlbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	diff_row.add_child(dlbl)
+
+	var diff_btns: Dictionary = {}
+	for did in DuetCatalog.DIFFICULTY_ORDER:
+		var dkey: String = str(did)
+		var dinfo: Dictionary = DuetCatalog.DIFFICULTIES[dkey]
+		var db := Button.new()
+		db.text = str(dinfo["label"])
+		db.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		db.custom_minimum_size = Vector2(0, 34)
+		db.pressed.connect(func():
+			p["diff"] = dkey
+			_on_player_config_changed(pnum)
+		)
+		diff_btns[dkey] = db
+		diff_row.add_child(db)
+	p["diff_btns"] = diff_btns
+
+	# Dynamic Instrument Stage Container
+	var stage := VBoxContainer.new()
+	stage.add_theme_constant_override("separation", 8)
+	pv.add_child(stage)
+	p["stage"] = stage
+
+	_refresh_player_controls(p)
+	_rebuild_player_instrument(p)
+
+
+func _refresh_player_controls(p: Dictionary) -> void:
+	var inst_id: String = str(p["inst"])
+	var diff_id: String = str(p["diff"])
+	var hide_cues: bool = bool(p["hide_cues"])
+
+	var inst_btns: Dictionary = p["inst_btns"]
+	for iid in inst_btns.keys():
+		var b: Button = inst_btns[iid]
+		var info: Dictionary = MusicTheory.INSTRUMENTS[iid]
+		if iid == inst_id:
+			UITheme.style_button(b, info["color"], info["accent"], Color.WHITE, 12, 10)
+		else:
+			UITheme.style_outline_button(b, UITheme.BORDER_SOFT, UITheme.TEXT_DARK, 12)
+
+	var diff_btns: Dictionary = p["diff_btns"]
+	for did in diff_btns.keys():
+		var b: Button = diff_btns[did]
+		var dinfo: Dictionary = DuetCatalog.DIFFICULTIES[did]
+		if did == diff_id:
+			UITheme.style_button(b, dinfo["color"], dinfo["shadow"], Color.WHITE, 13, 10)
+		else:
+			UITheme.style_outline_button(b, UITheme.BORDER_SOFT, UITheme.TEXT_DARK, 13)
+
+	var cue_btn: Button = p["cue_btn"]
+	if hide_cues:
+		cue_btn.text = "Staff Only"
+		UITheme.style_button(cue_btn, UITheme.PURPLE, UITheme.PURPLE_SHADOW, Color.WHITE, 12, 10)
+	else:
+		cue_btn.text = "Hide Keys"
+		UITheme.style_outline_button(cue_btn, UITheme.BORDER_SOFT, UITheme.TEXT_MUTED, 12)
+
+
+func _rebuild_player_instrument(p: Dictionary) -> void:
+	var stage: VBoxContainer = p["stage"]
+	for c in stage.get_children():
+		c.queue_free()
+
+	p["piano"] = null
+	p["guitar"] = null
+	p["ukulele"] = null
+	p["bowed"] = null
+	p["meter"] = null
+	p["staff"] = null
+	p["strum_btn"] = null
+	p["chord_btns"] = {}
+
+	var pnum: int = int(p["num"])
+	var inst_id: String = str(p["inst"])
+	var hide_cues: bool = bool(p["hide_cues"])
+	var clef := "bass" if inst_id == MusicTheory.INSTRUMENT_CELLO else "treble"
+
+	# SIGHT-READING MODE: Hide on-screen keyboard / visual cue and show real Musical Staff!
+	if hide_cues:
+		var staff := StaffWidget.new()
+		staff.custom_minimum_size = Vector2(260, 118)
+		staff.color_notes = false # Pure black sheet music ink for genuine note reading!
+		staff.show_notes([60 if clef == "treble" else 48], clef)
+		stage.add_child(staff)
+		p["staff"] = staff
+
+		var meter := PitchMeterWidget.new()
+		meter.custom_minimum_size = Vector2(260, 96)
+		meter.instrument_id = inst_id
+		meter.tolerance_cents = 28.0
+		stage.add_child(meter)
+		p["meter"] = meter
+
+		var key_hint := "Z X C V B N M ," if pnum == 1 else "Q W E R T Y U I"
+		var tip := UITheme.make_label(
+			"Keyboard hidden! Read the staff & play via Mic or PC keys [%s]." % key_hint,
+			11, UITheme.PURPLE_SHADOW, HORIZONTAL_ALIGNMENT_CENTER
+		)
+		stage.add_child(tip)
+		_sync_player_guides(p)
+		_check_shared_mic_hint()
+		return
+
+	# STANDARD INTERACTIVE VISUAL INSTRUMENT MODE:
+	match inst_id:
+		MusicTheory.INSTRUMENT_PIANO:
+			var piano := PianoWidget.new()
+			piano.start_midi = 60
+			piano.end_midi = 74
+			piano.custom_minimum_size = Vector2(280, 170)
+			piano.color_keys = AppState.get_color_keys_enabled()
+			piano.show_labels = (str(p["diff"]) != "hard")
+			piano.keyboard_input_enabled = false # Handled per-player by DuetScreen dual keyboard map
+			piano.note_pressed.connect(func(midi: int): _on_player_note_input(pnum, midi, ""))
+			stage.add_child(piano)
+			p["piano"] = piano
+
+			var kh := "PC Keys: Z X C V B N M ," if pnum == 1 else "PC Keys: Q W E R T Y U I"
+			stage.add_child(UITheme.make_label("Tap keys or use %s" % kh, 12, UITheme.TEXT_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
+
+		MusicTheory.INSTRUMENT_GUITAR:
+			var hb := HBoxContainer.new()
+			hb.add_theme_constant_override("separation", 8)
+			stage.add_child(hb)
+
+			var gf := GuitarFretboardWidget.new()
+			gf.mode = "diagram_view"
+			gf.custom_minimum_size = Vector2(210, 198)
+			gf.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			gf.load_chord_diagram(str(p["active_chord"]), false)
+			hb.add_child(gf)
+			p["guitar"] = gf
+
+			var side_v := VBoxContainer.new()
+			side_v.custom_minimum_size = Vector2(150, 0)
+			side_v.add_theme_constant_override("separation", 6)
+			hb.add_child(side_v)
+
+			var strum := Button.new()
+			strum.text = "STRUM %s" % str(p["active_chord"])
+			strum.custom_minimum_size = Vector2(0, 48)
+			UITheme.style_button(strum, UITheme.ORANGE, UITheme.ORANGE_SHADOW, Color.WHITE, 15)
+			strum.pressed.connect(func():
+				gf.strum_current()
+				_on_player_note_input(pnum, -1, str(p["active_chord"]))
+			)
+			side_v.add_child(strum)
+			p["strum_btn"] = strum
+
+			var cgrid := GridContainer.new()
+			cgrid.columns = 2
+			cgrid.add_theme_constant_override("h_separation", 5)
+			cgrid.add_theme_constant_override("v_separation", 5)
+			side_v.add_child(cgrid)
+			var cbtns: Dictionary = {}
+			for ch in CHORD_PALETTE:
+				var csym: String = str(ch)
+				var cb := Button.new()
+				cb.text = csym
+				cb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				cb.custom_minimum_size = Vector2(0, 32)
+				UITheme.style_outline_button(cb, UITheme.BORDER_SOFT, UITheme.TEXT_DARK, 13)
+				cb.pressed.connect(func():
+					p["active_chord"] = csym
+					gf.load_chord_diagram(csym, false)
+					gf.strum_current()
+					strum.text = "STRUM %s" % csym
+					_on_player_note_input(pnum, -1, csym)
+				)
+				cbtns[csym] = cb
+				cgrid.add_child(cb)
+			p["chord_btns"] = cbtns
+
+		MusicTheory.INSTRUMENT_UKULELE:
+			var hb := HBoxContainer.new()
+			hb.add_theme_constant_override("separation", 8)
+			stage.add_child(hb)
+
+			var uf := UkuleleFretboardWidget.new()
+			uf.mode = "diagram_view"
+			uf.custom_minimum_size = Vector2(205, 198)
+			uf.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			uf.load_chord_diagram(str(p["active_chord"]), false)
+			hb.add_child(uf)
+			p["ukulele"] = uf
+
+			var side_v := VBoxContainer.new()
+			side_v.custom_minimum_size = Vector2(150, 0)
+			side_v.add_theme_constant_override("separation", 6)
+			hb.add_child(side_v)
+
+			var strum := Button.new()
+			strum.text = "STRUM %s" % str(p["active_chord"])
+			strum.custom_minimum_size = Vector2(0, 48)
+			UITheme.style_button(strum, UITheme.TEAL, UITheme.TEAL_SHADOW, Color.WHITE, 15)
+			strum.pressed.connect(func():
+				uf.strum_current()
+				_on_player_note_input(pnum, -1, str(p["active_chord"]))
+			)
+			side_v.add_child(strum)
+			p["strum_btn"] = strum
+
+			var cgrid := GridContainer.new()
+			cgrid.columns = 2
+			cgrid.add_theme_constant_override("h_separation", 5)
+			cgrid.add_theme_constant_override("v_separation", 5)
+			side_v.add_child(cgrid)
+			var cbtns: Dictionary = {}
+			for ch in CHORD_PALETTE:
+				var csym: String = str(ch)
+				var cb := Button.new()
+				cb.text = csym
+				cb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				cb.custom_minimum_size = Vector2(0, 32)
+				UITheme.style_outline_button(cb, UITheme.BORDER_SOFT, UITheme.TEXT_DARK, 13)
+				cb.pressed.connect(func():
+					p["active_chord"] = csym
+					uf.load_chord_diagram(csym, false)
+					uf.strum_current()
+					strum.text = "STRUM %s" % csym
+					_on_player_note_input(pnum, -1, csym)
+				)
+				cbtns[csym] = cb
+				cgrid.add_child(cb)
+			p["chord_btns"] = cbtns
+
+		MusicTheory.INSTRUMENT_VIOLIN, MusicTheory.INSTRUMENT_CELLO:
+			var bw := BowedStringWidget.new()
+			bw.set_instrument(inst_id)
+			bw.show_finger_tapes = (str(p["diff"]) != "hard")
+			bw.custom_minimum_size = Vector2(240, 205)
+			bw.note_tapped.connect(func(midi: int): _on_player_note_input(pnum, midi, ""))
+			stage.add_child(bw)
+			p["bowed"] = bw
+
+			var meter := PitchMeterWidget.new()
+			meter.custom_minimum_size = Vector2(240, 100)
+			meter.instrument_id = inst_id
+			meter.tolerance_cents = 28.0
+			stage.add_child(meter)
+			p["meter"] = meter
+
+		MusicTheory.INSTRUMENT_VOICE:
+			var meter := PitchMeterWidget.new()
+			meter.custom_minimum_size = Vector2(240, 118)
+			meter.instrument_id = MusicTheory.INSTRUMENT_VOICE
+			meter.tolerance_cents = 35.0
+			stage.add_child(meter)
+			p["meter"] = meter
+
+			var note_row := HFlowContainer.new()
+			note_row.alignment = FlowContainer.ALIGNMENT_CENTER
+			note_row.add_theme_constant_override("h_separation", 6)
+			note_row.add_theme_constant_override("v_separation", 6)
+			stage.add_child(note_row)
+
+			for m in [60, 62, 64, 65, 67, 69, 71, 72]:
+				var mv: int = int(m)
+				var nb := Button.new()
+				nb.text = "%s (%s)" % [MusicTheory.midi_to_note_name(mv), MusicTheory.midi_to_solfege(mv)]
+				UITheme.style_outline_button(nb, UITheme.ROSE, UITheme.ROSE_SHADOW, 13)
+				nb.pressed.connect(func():
+					AudioEngine.play_note(mv, 0.75, "voice", 0.85)
+					_on_player_note_input(pnum, mv, "")
+				)
+				note_row.add_child(nb)
+
+	_sync_player_guides(p)
+	_check_shared_mic_hint()
+
+
+func _uses_mic(p: Dictionary) -> bool:
+	var inst := str(p["inst"])
+	return bool(p["hide_cues"]) or inst in [MusicTheory.INSTRUMENT_VIOLIN, MusicTheory.INSTRUMENT_CELLO, MusicTheory.INSTRUMENT_VOICE]
+
+
+func _check_shared_mic_hint() -> void:
+	if _shared_mic_lbl == null:
+		return
+	_shared_mic_lbl.visible = _uses_mic(_p1) and _uses_mic(_p2)
+
+
+func _select_song(song_id: String) -> void:
+	stop_duet()
+	_song_id = song_id
+	var song := DuetCatalog.get_song(song_id)
+	_bpm = float(song.get("bpm", 96))
+	_bpm_lbl.text = "%d BPM" % int(_bpm)
+	_result_card.visible = false
+
+	for sid in _song_btns.keys():
+		var b: Button = _song_btns[sid]
+		if sid == song_id:
+			UITheme.style_button(b, UITheme.PURPLE, UITheme.PURPLE_SHADOW, Color.WHITE, 13, 12)
+		else:
+			UITheme.style_outline_button(b, UITheme.BORDER_SOFT, UITheme.TEXT_DARK, 13)
+
+	_rebuild_charts()
+
+
+func _adjust_bpm(delta_bpm: float) -> void:
+	_bpm = clampf(_bpm + delta_bpm, 56.0, 132.0)
+	_bpm_lbl.text = "%d BPM" % int(_bpm)
+
+
+func _on_player_config_changed(pnum: int) -> void:
+	var p := _p1 if pnum == 1 else _p2
+	_refresh_player_controls(p)
+	_rebuild_player_instrument(p)
+	_rebuild_charts()
+
+
+func _rebuild_charts() -> void:
+	var song := DuetCatalog.get_song(_song_id)
+	_p1["events"] = DuetCatalog.build_part_events(_song_id, 1, str(_p1["diff"]), str(_p1["inst"]))
+	_p2["events"] = DuetCatalog.build_part_events(_song_id, 2, str(_p2["diff"]), str(_p2["inst"]))
+	_p1["hits"] = 0
+	_p1["total"] = (_p1["events"] as Array).size()
+	_p2["hits"] = 0
+	_p2["total"] = (_p2["events"] as Array).size()
+
+	_timeline.is_free_jam = bool(song.get("is_free_jam", false))
+	_timeline.free_jam_chords = song.get("chords_preview", ["C", "G", "Am", "F"])
+	_timeline.beats_per_bar = int(song.get("beats_per_bar", 4))
+	_timeline.total_beats = float(song.get("total_beats", 16.0))
+	_timeline.p1_events = _p1["events"]
+	_timeline.p2_events = _p2["events"]
+	_timeline.current_beat = 0.0
+	_refresh_timeline_meta()
+	_sync_player_guides(_p1)
+	_sync_player_guides(_p2)
+
+
+func _refresh_timeline_meta() -> void:
+	var i1 := str(MusicTheory.INSTRUMENTS[str(_p1["inst"])]["name"])
+	var d1 := str(DuetCatalog.get_difficulty_info(str(_p1["diff"]))["label"])
+	var i2 := str(MusicTheory.INSTRUMENTS[str(_p2["inst"])]["name"])
+	var d2 := str(DuetCatalog.get_difficulty_info(str(_p2["diff"]))["label"])
+
+	_timeline.p1_title = "P1: %s (%s)" % [i1, d1]
+	_timeline.p2_title = "P2: %s (%s)" % [i2, d2]
+	_timeline.p1_score_text = "%d/%d" % [int(_p1["hits"]), int(_p1["total"])]
+	_timeline.p2_score_text = "%d/%d" % [int(_p2["hits"]), int(_p2["total"])]
+	_timeline.p1_hide_labels = bool(_p1["hide_cues"])
+	_timeline.p2_hide_labels = bool(_p2["hide_cues"])
+	_timeline.queue_redraw()
+
+
+func _toggle_play() -> void:
+	if _is_playing:
+		stop_duet()
+	else:
+		start_duet()
+
+
+func start_duet() -> void:
+	_result_card.visible = false
+	_rebuild_charts()
+	var song := DuetCatalog.get_song(_song_id)
+	var is_jam := bool(song.get("is_free_jam", false))
+	_current_beat = 0.0 if is_jam else -float(int(song.get("beats_per_bar", 4)))
+	_last_tick_beat = -99
+	_p1_last_hit_beat = -99.0
+	_p2_last_hit_beat = -99.0
+	_is_playing = true
+	_timeline.is_running = true
+	_timeline.current_beat = _current_beat
+	_play_btn.text = "■ STOP DUET"
+	UITheme.style_button(_play_btn, UITheme.RED, UITheme.RED_SHADOW, Color.WHITE, 16)
+
+	(_p1["mascot"] as MascotWidget).set_mood("singing")
+	(_p2["mascot"] as MascotWidget).set_mood("singing")
+	if _uses_mic(_p1) or _uses_mic(_p2):
+		MicPitchEngine.start_listening()
+
+
+func stop_duet() -> void:
+	_is_playing = false
+	if _timeline != null:
+		_timeline.is_running = false
+		_timeline.queue_redraw()
+	if _play_btn != null:
+		_play_btn.text = "▶ START DUET"
+		UITheme.style_button(_play_btn, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, 16)
+	MicPitchEngine.stop_listening()
+	AudioEngine.stop_all()
+
+
+func _unhandled_key_input(event: InputEvent) -> void:
+	if not is_visible_in_tree():
+		return
+	if event is InputEventKey and event.pressed and not event.echo:
+		var code: int = event.keycode
+		if P1_KEY_MAP.has(code):
+			var m1: int = int(P1_KEY_MAP[code])
+			var tim1: String = str(MusicTheory.INSTRUMENTS[str(_p1["inst"])]["timbre"])
+			AudioEngine.play_note(m1, 0.75, tim1, 0.85)
+			if _p1.get("piano") != null:
+				(_p1["piano"] as PianoWidget).flash_note(m1)
+			_on_player_note_input(1, m1, "")
+			get_viewport().set_input_as_handled()
+		elif P2_KEY_MAP.has(code):
+			var m2: int = int(P2_KEY_MAP[code])
+			var tim2: String = str(MusicTheory.INSTRUMENTS[str(_p2["inst"])]["timbre"])
+			AudioEngine.play_note(m2, 0.75, tim2, 0.85)
+			if _p2.get("piano") != null:
+				(_p2["piano"] as PianoWidget).flash_note(m2)
+			_on_player_note_input(2, m2, "")
+			get_viewport().set_input_as_handled()
+
+
+func _process(delta: float) -> void:
+	if not _is_playing:
+		return
+
+	_p1["mic_cooldown"] = maxf(0.0, float(_p1["mic_cooldown"]) - delta)
+	_p2["mic_cooldown"] = maxf(0.0, float(_p2["mic_cooldown"]) - delta)
+
+	var beats_per_sec := _bpm / 60.0
+	_current_beat += delta * beats_per_sec
+	_timeline.current_beat = _current_beat
+
+	var song := DuetCatalog.get_song(_song_id)
+	var bpb: int = int(song.get("beats_per_bar", 4))
+	var tick := int(floor(_current_beat))
+	if tick > _last_tick_beat:
+		_last_tick_beat = tick
+		if _metronome_on or _current_beat < 0.0:
+			AudioEngine.play_click(posmod(tick, maxi(1, bpb)) == 0)
+
+	if bool(song.get("is_free_jam", false)):
+		return
+
+	# Trigger optional soft guide audio + mark missed events
+	_update_player_events(_p1)
+	_update_player_events(_p2)
+	_sync_player_guides(_p1)
+	_sync_player_guides(_p2)
+
+	var total_b: float = float(song.get("total_beats", 16.0))
+	if _current_beat >= total_b + 1.0:
+		_finish_duet()
+
+
+func _update_player_events(p: Dictionary) -> void:
+	var events: Array = p["events"]
+	var win: float = float(DuetCatalog.get_difficulty_info(str(p["diff"]))["window_beats"])
+	var inst_id: String = str(p["inst"])
+	var timbre: String = str(MusicTheory.INSTRUMENTS[inst_id]["timbre"])
+
+	for ev in events:
+		var eb: float = float(ev["beat"])
+		if _guide_audio_on and not bool(ev["guide_played"]) and _current_beat >= eb:
+			ev["guide_played"] = true
+			if not bool(ev["hit"]):
+				if DuetCatalog.is_chord_instrument(inst_id):
+					var sym := str(ev["chord"])
+					var mids := MusicTheory.ukulele_chord_midis(sym) if inst_id == MusicTheory.INSTRUMENT_UKULELE else MusicTheory.guitar_chord_midis(sym)
+					AudioEngine.play_chord(mids, 0.55, timbre, 0.016)
+				else:
+					AudioEngine.play_note(int(ev["midi"]), 0.45, timbre, 0.40)
+		if not bool(ev["hit"]) and not bool(ev["missed"]) and _current_beat > eb + win:
+			ev["missed"] = true
+			(p["status_lbl"] as Label).text = "Keep going! Next note coming up!"
+
+
+func _get_next_pending_events(p: Dictionary, count: int = 4) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	for ev in p["events"]:
+		if not bool(ev["hit"]) and not bool(ev["missed"]):
+			out.append(ev)
+			if out.size() >= count:
+				break
+	return out
+
+
+func _sync_player_guides(p: Dictionary) -> void:
+	var upcoming := _get_next_pending_events(p, 4)
+	var target_lbl: Label = p["target_lbl"]
+	var hide_cues: bool = bool(p["hide_cues"])
+	var inst_id: String = str(p["inst"])
+
+	if upcoming.is_empty():
+		target_lbl.text = "Free Jam!" if _timeline.is_free_jam else "Done!"
+		return
+
+	var cur := upcoming[0]
+	var target_midi: int = int(cur["midi"])
+	var target_chord: String = str(cur["chord"])
+	target_lbl.text = "Read Staff!" if hide_cues else ("Next: %s" % str(cur["label"]))
+
+	if p.get("staff") != null:
+		var staff: StaffWidget = p["staff"]
+		var clef := "bass" if inst_id == MusicTheory.INSTRUMENT_CELLO else "treble"
+		var staff_midis: Array[int] = []
+		for u in upcoming:
+			staff_midis.append(int(u["midi"]))
+		staff.show_notes(staff_midis, clef)
+
+	if p.get("meter") != null:
+		var meter: PitchMeterWidget = p["meter"]
+		meter.set_target_midi(target_midi, inst_id)
+
+	if p.get("piano") != null:
+		var piano: PianoWidget = p["piano"]
+		if str(p["diff"]) == "hard":
+			piano.set_guides([])
+		else:
+			piano.set_guides([target_midi])
+
+	if p.get("bowed") != null:
+		var bw: BowedStringWidget = p["bowed"]
+		bw.set_target_note(target_midi)
+
+	# For Easy/Medium Guitar/Ukulele, highlight the next chord button & auto-preview the diagram!
+	if DuetCatalog.is_chord_instrument(inst_id):
+		if str(p["diff"]) == "easy":
+			p["active_chord"] = target_chord
+			if p.get("guitar") != null:
+				(p["guitar"] as GuitarFretboardWidget).load_chord_diagram(target_chord, false)
+			if p.get("ukulele") != null:
+				(p["ukulele"] as UkuleleFretboardWidget).load_chord_diagram(target_chord, false)
+			if p.get("strum_btn") != null:
+				(p["strum_btn"] as Button).text = "STRUM %s" % target_chord
+		var cbtns: Dictionary = p.get("chord_btns", {})
+		for csym in cbtns.keys():
+			var cb: Button = cbtns[csym]
+			if csym == target_chord and str(p["diff"]) != "hard":
+				UITheme.style_button(cb, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, 13, 10)
+			elif csym == str(p["active_chord"]):
+				UITheme.style_button(cb, p["color"], p["shadow"], Color.WHITE, 13, 10)
+			else:
+				UITheme.style_outline_button(cb, UITheme.BORDER_SOFT, UITheme.TEXT_DARK, 13)
+
+
+func _on_player_note_input(pnum: int, midi: int, chord_sym: String) -> void:
+	var p := _p1 if pnum == 1 else _p2
+	if not _is_playing or _timeline.is_free_jam:
+		(p["status_lbl"] as Label).text = "Jamming %s!" % (chord_sym if not chord_sym.is_empty() else MusicTheory.midi_to_full_name(midi))
+		(p["mascot"] as MascotWidget).set_mood("happy")
+		return
+
+	var win: float = float(DuetCatalog.get_difficulty_info(str(p["diff"]))["window_beats"])
+	var inst_id: String = str(p["inst"])
+	var best_ev: Dictionary = {}
+	var best_diff := 999.0
+
+	for ev in p["events"]:
+		if bool(ev["hit"]) or bool(ev["missed"]):
+			continue
+		var dt := absf(_current_beat - float(ev["beat"]))
+		if dt <= win + 0.18 and dt < best_diff:
+			best_diff = dt
+			best_ev = ev
+
+	if best_ev.is_empty():
+		return
+
+	var matched := false
+	if not chord_sym.is_empty() and DuetCatalog.is_chord_instrument(inst_id):
+		matched = (chord_sym == str(best_ev["chord"]))
+	elif midi >= 0:
+		matched = (midi == int(best_ev["midi"])) or (posmod(midi, 12) == posmod(int(best_ev["midi"]), 12))
+
+	if matched:
+		best_ev["hit"] = true
+		p["hits"] = int(p["hits"]) + 1
+		(p["status_lbl"] as Label).text = "Nice hit! (%s)" % str(best_ev["label"])
+		(p["mascot"] as MascotWidget).set_mood("excited")
+
+		var in_sync := false
+		if pnum == 1:
+			_p1_last_hit_beat = _current_beat
+			in_sync = absf(_p1_last_hit_beat - _p2_last_hit_beat) <= 0.75
+		else:
+			_p2_last_hit_beat = _current_beat
+			in_sync = absf(_p1_last_hit_beat - _p2_last_hit_beat) <= 0.75
+
+		_timeline.trigger_hit(pnum, in_sync)
+		_refresh_timeline_meta()
+		_sync_player_guides(p)
+
+
+func _on_mic_pitch(info: Dictionary) -> void:
+	if not is_visible_in_tree() or not _is_playing:
+		return
+
+	# Route live mic to P1 if P1 uses mic, else P2 if P2 uses mic
+	var mic_p: Dictionary = {}
+	if _uses_mic(_p1):
+		mic_p = _p1
+	elif _uses_mic(_p2):
+		mic_p = _p2
+	else:
+		return
+
+	if mic_p.get("meter") != null:
+		(mic_p["meter"] as PitchMeterWidget).feed_pitch(info)
+	if mic_p.get("bowed") != null:
+		(mic_p["bowed"] as BowedStringWidget).feed_live_pitch(info)
+
+	if not bool(info.get("detected", false)) or float(mic_p["mic_cooldown"]) > 0.0:
+		return
+
+	var upcoming := _get_next_pending_events(mic_p, 1)
+	if upcoming.is_empty():
+		return
+	var target_midi: int = int(upcoming[0]["midi"])
+	var midi_f: float = float(info.get("midi_float", -1.0))
+	if MusicTheory.pitch_matches_target(midi_f, target_midi, 42.0, true):
+		mic_p["mic_cooldown"] = 0.25
+		_on_player_note_input(int(mic_p["num"]), target_midi, "")
+
+
+func _finish_duet() -> void:
+	stop_duet()
+	AudioEngine.play_sfx_fanfare()
+	celebration_requested.emit()
+
+	var p1_acc := float(int(_p1["hits"])) / maxf(1.0, float(int(_p1["total"])))
+	var p2_acc := float(int(_p2["hits"])) / maxf(1.0, float(int(_p2["total"])))
+	var combined_acc := (p1_acc + p2_acc) * 0.5
+
+	var outcome := AppState.record_session_complete(
+		"duet_" + _song_id,
+		false,
+		combined_acc,
+		50,
+		20,
+		str(_p1["inst"])
+	)
+
+	(_p1["mascot"] as MascotWidget).set_mood("excited")
+	(_p2["mascot"] as MascotWidget).set_mood("excited")
+
+	for c in _result_inner.get_children():
+		c.queue_free()
+
+	var row := HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 18)
+	_result_inner.add_child(row)
+
+	var m1 := MascotWidget.new()
+	m1.custom_minimum_size = Vector2(76, 76)
+	m1.set_character("pip")
+	m1.set_mood("excited")
+	row.add_child(m1)
+
+	var mid_v := VBoxContainer.new()
+	mid_v.alignment = BoxContainer.ALIGNMENT_CENTER
+	mid_v.add_theme_constant_override("separation", 4)
+	row.add_child(mid_v)
+
+	var stars: int = int(outcome.get("stars", 1))
+	var star_str := ""
+	for i in range(3):
+		star_str += "★ " if i < stars else "☆ "
+	mid_v.add_child(UITheme.make_label("Duet Complete!  %s" % star_str.strip_edges(), 22, UITheme.GREEN_SHADOW, HORIZONTAL_ALIGNMENT_CENTER))
+	mid_v.add_child(UITheme.make_label(
+		"P1 %s (%s): %d%%   |   P2 %s (%s): %d%%   |   +50 XP" % [
+			str(MusicTheory.INSTRUMENTS[str(_p1["inst"])]["name"]),
+			str(DuetCatalog.get_difficulty_info(str(_p1["diff"]))["label"]),
+			int(round(p1_acc * 100.0)),
+			str(MusicTheory.INSTRUMENTS[str(_p2["inst"])]["name"]),
+			str(DuetCatalog.get_difficulty_info(str(_p2["diff"]))["label"]),
+			int(round(p2_acc * 100.0)),
+		],
+		14, UITheme.TEXT_DARK, HORIZONTAL_ALIGNMENT_CENTER
+	))
+
+	var m2 := MascotWidget.new()
+	m2.custom_minimum_size = Vector2(76, 76)
+	m2.set_character("bramble")
+	m2.set_mood("excited")
+	row.add_child(m2)
+
+	var again_btn := Button.new()
+	again_btn.text = "PLAY DUET AGAIN"
+	UITheme.style_button(again_btn, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, 14)
+	again_btn.pressed.connect(start_duet)
+	row.add_child(again_btn)
+
+	_result_card.visible = true

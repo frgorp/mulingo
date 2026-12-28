@@ -119,6 +119,12 @@ const BADGE_CATALOG := {
 		"color": Color("#4A9894"),
 		"icon": "BND",
 	},
+	"duet_partner": {
+		"title": "Duet Harmony",
+		"desc": "Perform a 2-instrument song together in Duet Mode!",
+		"color": Color("#C84B4B"),
+		"icon": "DUE",
+	},
 }
 
 var save_path := "user://mulingo_save.json"
@@ -179,6 +185,8 @@ func _migrate_profiles() -> void:
 			p["vocal_range"] = "kids"
 		if not p.has("color_keys"):
 			p["color_keys"] = true
+		if not p.has("hide_visual_cues"):
+			p["hide_visual_cues"] = false
 		if not p.has("xp"):
 			p["xp"] = 0
 		if not p.has("gems"):
@@ -228,6 +236,7 @@ func create_profile(
 		"instrument": instrument_id,
 		"vocal_range": vocal_range_id,
 		"color_keys": true,
+		"hide_visual_cues": false,
 		"xp": 0,
 		"gems": 25,
 		"streak": 0,
@@ -317,6 +326,20 @@ func set_color_keys_enabled(enabled: bool) -> void:
 	if p.is_empty():
 		return
 	p["color_keys"] = enabled
+	save_state()
+	state_changed.emit()
+
+
+func get_hide_visual_cues() -> bool:
+	var p := get_active_profile()
+	return bool(p.get("hide_visual_cues", false))
+
+
+func set_hide_visual_cues(enabled: bool) -> void:
+	var p := get_active_profile()
+	if p.is_empty():
+		return
+	p["hide_visual_cues"] = enabled
 	save_state()
 	state_changed.emit()
 
@@ -488,6 +511,8 @@ func _check_and_award_badges(p: Dictionary, session_id: String, is_daily_pitch: 
 		candidates.append("scale_master")
 	if session_id.begins_with("compose_"):
 		candidates.append("young_composer")
+	if session_id.begins_with("duet_"):
+		candidates.append("duet_partner")
 	if (p.get("instruments_played", []) as Array).size() >= 2:
 		candidates.append("multi_instrument")
 

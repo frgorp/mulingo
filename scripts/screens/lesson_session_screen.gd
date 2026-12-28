@@ -73,6 +73,10 @@ var _prompt_lbl: Label
 var _hint_lbl: Label
 var _listen_btn: Button
 var _hint_btn: Button
+var _sight_read_btn: Button
+var _sight_read_mic_target: int = -1
+var _sight_read_mic_hold: float = 0.0
+var _sight_read_mode_kind: String = "" # "", "piano_find", "scale_play"
 var _stage_box: VBoxContainer
 var _feedback_panel: PanelContainer
 var _feedback_title: Label
@@ -238,6 +242,12 @@ func _build_ui() -> void:
 	_hint_btn.pressed.connect(func(): _hint_lbl.visible = not _hint_lbl.visible)
 	audio_row.add_child(_hint_btn)
 
+	_sight_read_btn = Button.new()
+	_sight_read_btn.text = "Hide Keys & Cues"
+	_sight_read_btn.pressed.connect(_toggle_sight_reading_cues)
+	audio_row.add_child(_sight_read_btn)
+	_refresh_sight_read_btn()
+
 	_hint_lbl = UITheme.make_label("", 14, UITheme.TEXT_MUTED)
 	_hint_lbl.visible = false
 	pv.add_child(_hint_lbl)
@@ -306,6 +316,9 @@ func _load_current_exercise() -> void:
 	_active_ukulele = null
 	_active_vocal_lane = null
 	_active_pitch_meter = null
+	_sight_read_mic_target = -1
+	_sight_read_mic_hold = 0.0
+	_sight_read_mode_kind = ""
 	_bowed_active = false
 	_bowed_metro_running = false
 	_bowed_staff = null
@@ -331,6 +344,11 @@ func _load_current_exercise() -> void:
 
 	var ex: Dictionary = _exercises[_ex_index]
 	var ex_type: String = str(ex.get("type", "multiple_choice"))
+	_refresh_sight_read_btn()
+	_sight_read_btn.visible = ex_type in [
+		"piano_find", "piano_chord_build", "guitar_chord_build", "ukulele_chord_build",
+		"chord_progression", "scale_play", "bowed_play_along"
+	]
 
 	_prompt_lbl.text = str(ex.get("prompt", ""))
 	_hint_lbl.text = "Teacher Tip: " + str(ex.get("hint", "Listen carefully and have fun!"))
@@ -481,13 +499,38 @@ func _mount_multiple_choice(ex: Dictionary) -> void:
 func _mount_piano_find(ex: Dictionary) -> void:
 	var target_midi: int = int(ex["target_midi"])
 	var ear_only: bool = bool(ex.get("ear_only", false))
+	var hide_cues: bool = AppState.get_hide_visual_cues()
+
+	if hide_cues and not ear_only:
+		var staff := StaffWidget.new()
+		staff.custom_minimum_size = Vector2(280, 140)
+		staff.color_notes = false
+		staff.show_notes([target_midi], "treble")
+		_stage_box.add_child(staff)
+
+		var meter := PitchMeterWidget.new()
+		meter.instrument_id = _instrument_id
+		meter.tolerance_cents = 32.0
+		meter.set_target_midi(target_midi, _instrument_id)
+		_active_pitch_meter = meter
+		_stage_box.add_child(meter)
+
+		_stage_box.add_child(UITheme.make_label(
+			"Sight-Reading Mode: On-screen keyboard hidden! Read the note on the staff and play your real instrument (Mic) or PC keyboard (A-L), or tap 'Show Keys & Cues' above.",
+			13, UITheme.PURPLE_SHADOW, HORIZONTAL_ALIGNMENT_CENTER
+		))
+		_sight_read_mic_target = target_midi
+		_sight_read_mic_hold = 0.0
+		_sight_read_mode_kind = "piano_find"
+		MicPitchEngine.start_listening()
 
 	var piano := PianoWidget.new()
 	piano.custom_minimum_size = Vector2(320, 195)
-	piano.color_keys = AppState.get_color_keys_enabled()
-	piano.show_labels = not ear_only
+	piano.color_keys = AppState.get_color_keys_enabled() and not hide_cues
+	piano.show_labels = (not ear_only) and (not hide_cues)
 	piano.keyboard_input_enabled = true
-	if not ear_only:
+	piano.visible = not (hide_cues and not ear_only)
+	if not ear_only and not hide_cues:
 		piano.set_guides([target_midi])
 	_active_piano = piano
 	_stage_box.add_child(piano)
@@ -510,18 +553,20 @@ func _mount_piano_find(ex: Dictionary) -> void:
 
 func _mount_piano_chord_build(ex: Dictionary) -> void:
 	var target_midis: Array = ex["target_midis"]
-	var show_guide: bool = bool(ex.get("show_guide", true))
+	var hide_cues: bool = AppState.get_hide_visual_cues()
+	var show_guide: bool = bool(ex.get("show_guide", true)) and not hide_cues
 	var chord_sym: String = str(ex["chord_symbol"])
 
 	var staff := StaffWidget.new()
 	staff.custom_minimum_size = Vector2(260, 115)
-	staff.color_notes = AppState.get_color_keys_enabled()
+	staff.color_notes = AppState.get_color_keys_enabled() and not hide_cues
 	staff.show_notes(target_midis, "treble")
 	_stage_box.add_child(staff)
 
 	var piano := PianoWidget.new()
 	piano.custom_minimum_size = Vector2(320, 180)
-	piano.color_keys = AppState.get_color_keys_enabled()
+	piano.color_keys = AppState.get_color_keys_enabled() and not hide_cues
+	piano.show_labels = not hide_cues
 	piano.chord_select_mode = true
 	piano.keyboard_input_enabled = true
 	if show_guide:
@@ -612,7 +657,7 @@ func _mount_guitar_string_find(ex: Dictionary) -> void:
 
 func _mount_guitar_chord_build(ex: Dictionary) -> void:
 	var chord_sym: String = str(ex["chord_symbol"])
-	var show_guide: bool = bool(ex.get("show_guide", true))
+	var show_guide: bool = bool(ex.get("show_guide", true)) and not AppState.get_hide_visual_cues()
 
 	var gf := GuitarFretboardWidget.new()
 	gf.mode = "chord_build"
@@ -679,7 +724,7 @@ func _mount_ukulele_string_find(ex: Dictionary) -> void:
 
 func _mount_ukulele_chord_build(ex: Dictionary) -> void:
 	var chord_sym: String = str(ex["chord_symbol"])
-	var show_guide: bool = bool(ex.get("show_guide", true))
+	var show_guide: bool = bool(ex.get("show_guide", true)) and not AppState.get_hide_visual_cues()
 
 	var uf := UkuleleFretboardWidget.new()
 	uf.mode = "chord_build"
@@ -763,6 +808,8 @@ func _mount_chord_progression(ex: Dictionary) -> void:
 		gf.mode = "chord_build"
 		gf.custom_minimum_size = Vector2(290, 240)
 		gf.load_chord_diagram(str(_combo_chords[0]), true)
+		if AppState.get_hide_visual_cues():
+			gf.guide_frets.clear()
 		_active_guitar = gf
 		_stage_box.add_child(gf)
 
@@ -800,6 +847,8 @@ func _mount_chord_progression(ex: Dictionary) -> void:
 		uf.mode = "chord_build"
 		uf.custom_minimum_size = Vector2(250, 240)
 		uf.load_chord_diagram(str(_combo_chords[0]), true)
+		if AppState.get_hide_visual_cues():
+			uf.guide_frets.clear()
 		_active_ukulele = uf
 		_stage_box.add_child(uf)
 
@@ -833,12 +882,15 @@ func _mount_chord_progression(ex: Dictionary) -> void:
 		)
 		urow.add_child(unext_b)
 	else:
+		var hide_c := AppState.get_hide_visual_cues()
 		var piano := PianoWidget.new()
 		piano.custom_minimum_size = Vector2(320, 175)
-		piano.color_keys = AppState.get_color_keys_enabled()
+		piano.color_keys = AppState.get_color_keys_enabled() and not hide_c
+		piano.show_labels = not hide_c
 		piano.chord_select_mode = true
 		piano.keyboard_input_enabled = true
-		piano.set_guides(MusicTheory.PIANO_CHORDS[str(_combo_chords[0])]["midis"])
+		if not hide_c:
+			piano.set_guides(MusicTheory.PIANO_CHORDS[str(_combo_chords[0])]["midis"])
 		_active_piano = piano
 		_stage_box.add_child(piano)
 
@@ -891,25 +943,31 @@ func _advance_chord_combo(inst_id: String) -> void:
 
 	if inst_id == MusicTheory.INSTRUMENT_GUITAR and _active_guitar != null:
 		_active_guitar.load_chord_diagram(next_sym, true)
+		if AppState.get_hide_visual_cues():
+			_active_guitar.guide_frets.clear()
 	elif inst_id == MusicTheory.INSTRUMENT_UKULELE and _active_ukulele != null:
 		_active_ukulele.load_chord_diagram(next_sym, true)
+		if AppState.get_hide_visual_cues():
+			_active_ukulele.guide_frets.clear()
 	elif _active_piano != null:
 		_active_piano.reset_state()
-		_active_piano.set_guides(MusicTheory.PIANO_CHORDS[next_sym]["midis"])
+		if not AppState.get_hide_visual_cues():
+			_active_piano.set_guides(MusicTheory.PIANO_CHORDS[next_sym]["midis"])
 
 
 # --- NEW: Major & Minor Scale Play Exercise (Piano & Guitar) ---
 
 func _mount_scale_play(ex: Dictionary) -> void:
 	var inst_id: String = str(ex.get("instrument_id", MusicTheory.INSTRUMENT_PIANO))
+	var hide_cues: bool = AppState.get_hide_visual_cues()
 	_scale_notes.clear()
 	for m in ex.get("target_midis", []):
 		_scale_notes.append(int(m))
 	_scale_step = 0
 
 	var staff := StaffWidget.new()
-	staff.custom_minimum_size = Vector2(280, 108)
-	staff.color_notes = AppState.get_color_keys_enabled()
+	staff.custom_minimum_size = Vector2(280, 122 if hide_cues else 108)
+	staff.color_notes = AppState.get_color_keys_enabled() and not hide_cues
 	staff.show_notes(_scale_notes.slice(0, mini(8, _scale_notes.size())), "treble")
 	_stage_box.add_child(staff)
 
@@ -921,14 +979,31 @@ func _mount_scale_play(ex: Dictionary) -> void:
 
 	_scale_pills.clear()
 	for i in range(_scale_notes.size()):
-		var lbl := MusicTheory.midi_to_note_name(_scale_notes[i])
+		var lbl := str(i + 1) if hide_cues else MusicTheory.midi_to_note_name(_scale_notes[i])
 		var pill := UITheme.make_pill(lbl, UITheme.BLUE if i == 0 else Color("#DCE4F0"), Color.WHITE if i == 0 else UITheme.TEXT_DARK, 14)
 		_scale_pills.append(pill)
 		pills_row.add_child(pill)
 
+	if hide_cues:
+		var meter := PitchMeterWidget.new()
+		meter.instrument_id = inst_id
+		meter.tolerance_cents = 32.0
+		meter.set_target_midi(_scale_notes[0], inst_id)
+		_active_pitch_meter = meter
+		_stage_box.add_child(meter)
+		_stage_box.add_child(UITheme.make_label(
+			"Sight-Reading Mode: Visual instrument hidden! Read the scale on the staff & play your real instrument (Mic) or PC keys!",
+			13, UITheme.PURPLE_SHADOW, HORIZONTAL_ALIGNMENT_CENTER
+		))
+		_sight_read_mic_target = _scale_notes[0]
+		_sight_read_mic_hold = 0.0
+		_sight_read_mode_kind = "scale_play"
+		MicPitchEngine.start_listening()
+
 	if inst_id == MusicTheory.INSTRUMENT_GUITAR:
 		var gf := GuitarFretboardWidget.new()
 		gf.mode = "free_play"
+		gf.visible = not hide_cues
 		gf.custom_minimum_size = Vector2(290, 235)
 		gf.chord_title = "Tap fret for: %s" % MusicTheory.midi_to_full_name(_scale_notes[0])
 		_active_guitar = gf
@@ -943,6 +1018,7 @@ func _mount_scale_play(ex: Dictionary) -> void:
 	elif inst_id == MusicTheory.INSTRUMENT_UKULELE:
 		var uf := UkuleleFretboardWidget.new()
 		uf.mode = "free_play"
+		uf.visible = not hide_cues
 		uf.custom_minimum_size = Vector2(250, 235)
 		uf.chord_title = "Tap Ukulele fret for: %s" % MusicTheory.midi_to_full_name(_scale_notes[0])
 		_active_ukulele = uf
@@ -956,10 +1032,13 @@ func _mount_scale_play(ex: Dictionary) -> void:
 		)
 	else:
 		var piano := PianoWidget.new()
+		piano.visible = not hide_cues
 		piano.custom_minimum_size = Vector2(320, 170)
-		piano.color_keys = AppState.get_color_keys_enabled()
+		piano.color_keys = AppState.get_color_keys_enabled() and not hide_cues
+		piano.show_labels = not hide_cues
 		piano.keyboard_input_enabled = true
-		piano.set_guides([_scale_notes[0]])
+		if not hide_cues:
+			piano.set_guides([_scale_notes[0]])
 		_active_piano = piano
 		_stage_box.add_child(piano)
 		piano.note_pressed.connect(func(midi: int):
@@ -986,6 +1065,10 @@ func _advance_scale_step(inst_id: String) -> void:
 		return
 
 	var next_m := _scale_notes[_scale_step]
+	_sight_read_mic_target = next_m
+	_sight_read_mic_hold = 0.0
+	if _active_pitch_meter != null:
+		_active_pitch_meter.set_target_midi(next_m, inst_id)
 	var sb2 := _scale_pills[_scale_step].get_theme_stylebox("panel") as StyleBoxFlat
 	if sb2 != null:
 		sb2.bg_color = UITheme.BLUE
@@ -998,7 +1081,8 @@ func _advance_scale_step(inst_id: String) -> void:
 		_active_ukulele.queue_redraw()
 	elif _active_piano != null:
 		_active_piano.highlight_wrong.clear()
-		_active_piano.set_guides([next_m])
+		if not AppState.get_hide_visual_cues():
+			_active_piano.set_guides([next_m])
 
 
 # --- NEW: Violin & Cello Intonation + Optional Metronome Teacher Play-Along! ---
@@ -1079,6 +1163,7 @@ func _mount_bowed_play_along(ex: Dictionary) -> void:
 	_stage_box.add_child(_bowed_metro_lbl)
 
 	# Note pills
+	var hide_bowed_cues := AppState.get_hide_visual_cues()
 	var np_row := HFlowContainer.new()
 	np_row.alignment = FlowContainer.ALIGNMENT_CENTER
 	np_row.add_theme_constant_override("h_separation", 6)
@@ -1086,11 +1171,12 @@ func _mount_bowed_play_along(ex: Dictionary) -> void:
 	_stage_box.add_child(np_row)
 	_bowed_pills.clear()
 	for i in range(_bowed_notes.size()):
-		var pill := UITheme.make_pill(MusicTheory.midi_to_full_name(_bowed_notes[i]), UITheme.RED if i == 0 else Color("#DCE4F0"), Color.WHITE if i == 0 else UITheme.TEXT_DARK, 13)
+		var ntxt := ("#%d" % (i + 1)) if hide_bowed_cues else MusicTheory.midi_to_full_name(_bowed_notes[i])
+		var pill := UITheme.make_pill(ntxt, UITheme.RED if i == 0 else Color("#DCE4F0"), Color.WHITE if i == 0 else UITheme.TEXT_DARK, 13)
 		_bowed_pills.append(pill)
 		np_row.add_child(pill)
 
-	# Side-by-side Staff + Bowed String Fingerboard
+	# Side-by-side Staff + Bowed String Fingerboard (Fingerboard hides in Sight-Reading Mode!)
 	var split := HBoxContainer.new()
 	split.add_theme_constant_override("separation", 12)
 	_stage_box.add_child(split)
@@ -1101,8 +1187,8 @@ func _mount_bowed_play_along(ex: Dictionary) -> void:
 	split.add_child(left_v)
 
 	_bowed_staff = StaffWidget.new()
-	_bowed_staff.custom_minimum_size = Vector2(220, 120)
-	_bowed_staff.color_notes = AppState.get_color_keys_enabled()
+	_bowed_staff.custom_minimum_size = Vector2(220, 140 if hide_bowed_cues else 120)
+	_bowed_staff.color_notes = AppState.get_color_keys_enabled() and not hide_bowed_cues
 	_bowed_staff.show_notes([_bowed_notes[0]], str(ex.get("clef", "treble")))
 	left_v.add_child(_bowed_staff)
 
@@ -1115,6 +1201,7 @@ func _mount_bowed_play_along(ex: Dictionary) -> void:
 	_bowed_board = BowedStringWidget.new()
 	_bowed_board.set_instrument(_bowed_instrument)
 	_bowed_board.set_target_note(_bowed_notes[0])
+	_bowed_board.visible = not hide_bowed_cues
 	_bowed_board.custom_minimum_size = Vector2(245, 250)
 	_bowed_board.note_tapped.connect(func(midi: int):
 		# Quiet-room tap fallback on the fingerboard itself!
@@ -1394,6 +1481,42 @@ func _on_mic_pitch(info: Dictionary) -> void:
 		_active_pitch_meter.feed_pitch(info)
 	if _active_vocal_lane != null and not _using_piano_fallback:
 		_active_vocal_lane.feed_pitch(info, 0.05)
+
+	# Sight-Reading Mode mic input when on-screen keyboard/fretboard is hidden!
+	if _sight_read_mic_target >= 0 and not _sight_read_mode_kind.is_empty():
+		if bool(info.get("detected", false)):
+			var midi_f: float = float(info.get("midi_float", -1.0))
+			if MusicTheory.pitch_matches_target(midi_f, _sight_read_mic_target, 38.0, true):
+				_sight_read_mic_hold += 0.05
+				if _sight_read_mic_hold >= 0.35:
+					_sight_read_mic_hold = 0.0
+					if _sight_read_mode_kind == "piano_find":
+						var tm := _sight_read_mic_target
+						_sight_read_mic_target = -1
+						_handle_answer(true, "Sight-reading mastery! You played %s right from the staff!" % MusicTheory.midi_to_full_name(tm))
+					elif _sight_read_mode_kind == "scale_play":
+						_advance_scale_step(_instrument_id)
+			else:
+				_sight_read_mic_hold = maxf(0.0, _sight_read_mic_hold - 0.02)
+
+
+func _toggle_sight_reading_cues() -> void:
+	AppState.set_hide_visual_cues(not AppState.get_hide_visual_cues())
+	_refresh_sight_read_btn()
+	if not _answered_current and _ex_index < _exercises.size():
+		_load_current_exercise()
+
+
+func _refresh_sight_read_btn() -> void:
+	if _sight_read_btn == null:
+		return
+	var hidden := AppState.get_hide_visual_cues()
+	if hidden:
+		_sight_read_btn.text = "Show Keys & Cues"
+		UITheme.style_button(_sight_read_btn, UITheme.PURPLE, UITheme.PURPLE_SHADOW, Color.WHITE, 14)
+	else:
+		_sight_read_btn.text = "Hide Keys & Cues (Read Staff)"
+		UITheme.style_outline_button(_sight_read_btn, UITheme.PURPLE, UITheme.PURPLE_SHADOW, 14)
 
 
 func _handle_answer(is_correct: bool, detail_msg: String) -> void:

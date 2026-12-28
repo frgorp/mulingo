@@ -6,6 +6,10 @@
 
 ## Screenshots
 
+| Split-Screen Duet Mode (2 Instruments, Per-Player Difficulty) | Sight-Reading Mode (Hide Keyboard / Read Staff!) |
+| :---: | :---: |
+| ![Duet Mode](docs/screenshots/16_duet_mode.png) | ![Duet Sight Reading](docs/screenshots/17_duet_sight_reading.png) |
+
 | Learn Path (6 Instruments + Winding Map) | Violin & Cello Teacher Play-Along (Intonation + Metronome) |
 | :---: | :---: |
 | ![Learn Path](docs/screenshots/01_learn_path.png) | ![Violin Teacher Play-Along](docs/screenshots/08_violin_teacher_play_along.png) |
@@ -21,23 +25,25 @@
 <details>
 <summary>More Screenshots (Theory -> Songwriter Path, Daily Pitch, Ukulele, Piano/Guitar Chords, Singing & Badges)</summary>
 
-| Theory -> Songwriter Path | Daily Pitch Training Hub |
+| Theory -> Songwriter Path | Family Cloud Sync & Sight-Reading Settings |
 | :---: | :---: |
-| ![Theory Path](docs/screenshots/15_theory_songwriter_path.png) | ![Daily Pitch Training](docs/screenshots/02_daily_pitch.png) |
+| ![Theory Path](docs/screenshots/15_theory_songwriter_path.png) | ![Profile & Cloud Sync](docs/screenshots/18_profile_cloud_sync.png) |
 
-| Piano Chord Lesson | Guitar Chord Lesson |
+| Daily Pitch Training Hub | Piano Chord Lesson |
 | :---: | :---: |
-| ![Piano Chord Lesson](docs/screenshots/04_lesson_piano_chords.png) | ![Guitar Chord Lesson](docs/screenshots/05_lesson_guitar_chords.png) |
+| ![Daily Pitch Training](docs/screenshots/02_daily_pitch.png) | ![Piano Chord Lesson](docs/screenshots/04_lesson_piano_chords.png) |
 
-| Ukulele Chord Lesson | Compact Instrument Switcher |
+| Guitar Chord Lesson | Ukulele Chord Lesson |
 | :---: | :---: |
-| ![Ukulele Chord Lesson](docs/screenshots/13_lesson_ukulele_chords.png) | ![Instrument Switcher](docs/screenshots/12_instrument_picker.png) |
+| ![Guitar Chord Lesson](docs/screenshots/05_lesson_guitar_chords.png) | ![Ukulele Chord Lesson](docs/screenshots/13_lesson_ukulele_chords.png) |
 
-| Singing Lesson Pitch Lane | Tablet Practice Studio (2-Column Ukulele) |
+| Compact Instrument Switcher | Singing Lesson Pitch Lane |
 | :---: | :---: |
-| ![Singing Pitch Lane](docs/screenshots/06_lesson_singing_pitch.png) | ![Practice Studio](docs/screenshots/03_studio_piano.png) |
+| ![Instrument Switcher](docs/screenshots/12_instrument_picker.png) | ![Singing Pitch Lane](docs/screenshots/06_lesson_singing_pitch.png) |
 
-![Badges & Trophy Shelf](docs/screenshots/07_badges.png)
+| Tablet Practice Studio (2-Column Ukulele) | Badges & Trophy Shelf |
+| :---: | :---: |
+| ![Practice Studio](docs/screenshots/03_studio_piano.png) | ![Badges & Trophy Shelf](docs/screenshots/07_badges.png) |
 
 </details>
 
@@ -59,12 +65,22 @@
 - **Original Ghibli-Inspired Companions & Warm Storybook Theme:**
   - Warm hand-painted **Koriko seaside-bakery storybook color palette** (parchment cream `#F7F1E3`, Kiki-bow crimson `#C84B4B`, Koriko sky `#4E89AE`, meadow sage `#5A9367`, honey gold `#E3A845`, twilight plum `#6D5B8F`).
   - Ships with two original illustrated storybook companions — **Pip** the Little Black Music Cat (`assets/mascot/pip_*.png`) and **Bramble** the Woodland Melody Spirit (`assets/mascot/bramble_*.png`) — tap the mascot anytime to swap companions with a hop and chime! Also supports drop-in custom PNGs in `user://custom_mascot/`.
+- **Standalone 2-Player Duet Mode (`Duet` tab):**
+  - Separate from the lesson plans: **two instruments play simultaneously side-by-side** (e.g., Piano + Ukulele, Violin + Cello, Piano + Guitar) with synchronized 2-lane scrolling notes (`DuetTimelineWidget`) and a live **Harmony!** sync indicator.
+  - **Independent Per-Player Instrument & Difficulty (`Easy` / `Medium` / `Hard`):** A beginner can play Easy chord accompaniment while a more advanced partner plays Hard ornamented melody on any of the 6 instruments!
+  - Includes 4 arranged duet pieces (*Koriko Seaside Waltz*, *Twinkle Twinkle Harmony*, *Ode to Joy Duet*, *Sunny Canon in C*) plus **Free Jam Duet**, adjustable BPM, optional metronome & guide audio, tablet split-screen touch, dual PC keyboard mappings (`Z–,` for P1 and `Q–I` for P2), live mic support, and an unlockable **Duet Harmony** badge.
+- **Sight-Reading Mode (Hide Keyboard & Visual Cues):**
+  - Learners can graduate from visual guides to reading real notes! Toggle **"Hide Keys & Cues (Read Staff)"** directly inside lessons, per-player in **Duet Mode** (`Hide Keys` → `Staff Only`), or globally per kid profile in **Kid Profiles & Settings**.
+  - Hides the on-screen keyboard, fretboard guides, note-name labels, and Suzuki finger tapes, replacing them with crisp black-ink sheet music (`StaffWidget`) + live microphone pitch listening (or blind PC key input) so learners read straight from the staff!
+- **Offline-First Family Cloud Sync (Google Sign-In + Firebase Firestore):**
+  - Always works 100% offline with local `user://mulingo_save.json`.
+  - Optionally sign in with a Google account (via Firebase Auth + Firestore REST in `scripts/autoload/cloud_sync.gd` — zero native C++ plugins required) to merge kid profiles, XP, gems, streaks, badges, and settings across tablets and desktops without losing offline progress. See [docs/FIREBASE_SETUP.md](docs/FIREBASE_SETUP.md) and [firebase_config.example.json](firebase_config.example.json).
 - **Daily Pitch Training:**
   - Three modes: **Daily Mix (Ear + Mic)**, **Live Mic & Singing/Intonation Challenge**, and **Quiet Ear Training** (no mic needed).
   - Every microphone exercise includes a 1-tap quiet-room tap fallback.
 - **Progressive Duolingo-Style Curriculum & Gamification:**
   - Sound & Pitch Explorer → Instrument Spotlight Lab → **Major & Minor Scales + Chords** → Reading Sheet Music (Treble & Bass) → Rhythm & Beat Lab (interactive tap-the-beat drum pad) → Intervals & Super Ears.
-  - Offline-first multi-profile local save (`user://mulingo_save.json`) with daily streaks, XP & levels, gems, 1–3 star ratings, combos, friendly hearts, original Ghibli-inspired companions (**Pip** & **Bramble**), watercolor confetti bursts, and 17 unlockable badges.
+  - Offline-first multi-profile local save (`user://mulingo_save.json`) with optional Google / Firebase cloud sync, daily streaks, XP & levels, gems, 1–3 star ratings, combos, friendly hearts, original Ghibli-inspired companions (**Pip** & **Bramble**), watercolor confetti bursts, and 18 unlockable badges.
 
 ## Running the Project
 
@@ -76,7 +92,7 @@
 
 ## Running Automated Headless Tests
 
-Mulingo includes a 756-assertion headless Godot test suite covering music theory math, YIN pitch accuracy across Cello/Guitar/Voice/Violin frequencies, YouTube VTT/LRC/pitch merging, melody composition mood evaluation, curriculum generation across all 6 instruments, multi-profile streak/badge persistence, audio/mic autoloads, and UI/lesson instantiation:
+Mulingo includes an 847-assertion headless Godot test suite covering music theory math, YIN pitch accuracy across Cello/Guitar/Voice/Violin frequencies, YouTube VTT/LRC/pitch merging, melody composition mood evaluation, offline-first CloudSync conflict-free merges, Duet Mode song/difficulty/instrument generation, Sight-Reading hide-cues mode, curriculum generation across all 6 instruments, multi-profile streak/badge persistence, audio/mic autoloads, and UI/lesson instantiation:
 
 ```bash
 godot --headless --path . res://tests/test_runner.tscn
@@ -107,17 +123,19 @@ mulingo/
 │   └── main.tscn                         # Main entry scene
 ├── scripts/
 │   ├── autoload/
-│   │   ├── app_state.gd                  # Multi-profile save, streaks, XP, gems, badges
-│   │   ├── audio_engine.gd               # Procedural Piano/Guitar/Violin/Cello/Voice/SFX synth
+│   │   ├── app_state.gd                  # Multi-profile save, streaks, XP, gems, badges, sight-reading pref
+│   │   ├── audio_engine.gd               # Procedural Piano/Guitar/Ukulele/Violin/Cello/Voice/SFX synth
+│   │   ├── cloud_sync.gd                 # Offline-first Google Sign-In + Firebase Firestore REST sync
 │   │   └── mic_pitch_engine.gd           # Live mic capture + YIN pitch tracking
 │   ├── core/
 │   │   ├── music_theory.gd               # Notes, scales, chords, progressions, Violin/Cello fingerings, Karaoke songs
 │   │   ├── yin_detector.gd               # Stateless YIN fundamental frequency estimator
 │   │   ├── youtube_importer.gd           # YouTube URL (yt-dlp), VTT/LRC & WAV pitch contour importer
 │   │   ├── composition_evaluator.gd      # Happy/Sad/Festive/Spooky melody evaluator & local song save
-│   │   ├── curriculum.gd                 # Progressive & instrument-specific units/lessons (5 instruments)
+│   │   ├── duet_catalog.gd               # 2-player duet songs & Easy/Medium/Hard per-instrument parts
+│   │   ├── curriculum.gd                 # Progressive & instrument-specific units/lessons (6 instruments)
 │   │   ├── exercise_generator.gd         # Exercises for theory, combos, scales, play-along & daily pitch
-│   │   └── ui_theme.gd                   # Kid-friendly Duolingo-style theme helpers
+│   │   └── ui_theme.gd                   # Warm Studio Ghibli storybook theme helpers
 │   ├── widgets/
 │   │   ├── piano_widget.gd               # Interactive Piano keyboard
 │   │   ├── guitar_fretboard_widget.gd    # Interactive 6-string Guitar fretboard & chord diagrams
@@ -125,6 +143,7 @@ mulingo/
 │   │   ├── bowed_string_widget.gd        # Violin & Cello fingerboard with Suzuki tapes & live pitch dot
 │   │   ├── pitch_meter_widget.gd         # Precision cents pitch meter (-50c Flat ... 0c ... +50c Sharp)
 │   │   ├── vocal_pitch_lane_widget.gd    # Real-time singing pitch ribbon & target lane
+│   │   ├── duet_timeline_widget.gd       # Synchronized 2-lane Duet Mode scrolling note/harmony canvas
 │   │   ├── staff_widget.gd               # Treble/Bass musical staff & rhythm symbols
 │   │   ├── rhythm_pad_widget.gd          # Count-in & tap-the-beat drum pad
 │   │   ├── mascot_widget.gd              # Original Ghibli-inspired companions (Pip & Bramble)
@@ -132,15 +151,18 @@ mulingo/
 │   │   ├── instrument_icon_widget.gd     # Compact Duolingo-style miniature instrument flag icons
 │   │   └── celebration_particles.gd      # Procedural confetti bursts
 │   └── screens/
-│       ├── main.gd                       # Responsive shell, HUD bar, 5-tab navigation
+│       ├── main.gd                       # Responsive shell, HUD bar, 7-tab navigation
 │       ├── learn_path_screen.gd          # Winding Duolingo-style lesson map
 │       ├── daily_pitch_screen.gd         # Daily Pitch Training hub & mic tester
 │       ├── theory_screen.gd              # Dedicated Music Theory -> Songwriter & Melody Composer hub
+│       ├── duet_screen.gd                # Standalone 2-player split-screen Duet Mode
 │       ├── karaoke_screen.gd             # Singing Karaoke mode, trouble-note coach & YouTube import
-│       ├── practice_studio_screen.gd     # 5-instrument free-play & tuner studio
-│       ├── lesson_session_screen.gd      # Interactive exercise runner (11 exercise types)
+│       ├── practice_studio_screen.gd     # 6-instrument free-play & tuner studio
+│       ├── lesson_session_screen.gd      # Interactive exercise runner (12 exercise types + Sight-Reading toggle)
 │       ├── badges_screen.gd              # Level bar, stats & trophy shelf
-│       └── profile_screen.gd             # Kid profile picker & creator
+│       └── profile_screen.gd             # Kid profile picker, Sight-Reading pref & Family Cloud Sync
+├── docs/FIREBASE_SETUP.md                # Step-by-step guide to optional Google / Firebase sync
+├── firebase_config.example.json          # Template config for Firebase Auth & Firestore
 ├── tools/
 │   └── import_youtube_song.py            # Companion CLI helper for YouTube -> Karaoke JSON charts
 └── tests/

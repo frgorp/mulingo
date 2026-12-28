@@ -18,6 +18,8 @@ func _run_all() -> void:
 	_test_yin_detector()
 	_test_youtube_importer()
 	_test_composition_evaluator()
+	_test_cloud_sync_merge()
+	_test_duet_catalog()
 	_test_curriculum_and_exercises()
 	_test_app_state_and_streaks()
 	_test_audio_and_mic_engines()
@@ -161,6 +163,112 @@ func _test_composition_evaluator() -> void:
 	_assert(bool(spooky_ok["passed"]), "Chromatic half-step minor melody passes Spooky challenge")
 
 
+func _test_cloud_sync_merge() -> void:
+	print("-- Testing CloudSync offline-first conflict-free merge --")
+	var local_d := {
+		"version": 1,
+		"active_profile_id": "p1",
+		"profiles": [
+			{
+				"id": "p1",
+				"name": "Maya",
+				"xp": 180,
+				"gems": 40,
+				"streak": 3,
+				"best_streak": 4,
+				"last_active_date": "2026-12-27",
+				"badges": ["first_lesson", "piano_pro"],
+				"daily_pitch_dates": ["2026-12-26"],
+				"instruments_played": ["piano"],
+				"completed_lessons": {
+					"piano_1": {"stars": 2, "best_accuracy": 0.8, "completions": 1},
+				},
+			},
+			{
+				"id": "p_local_only",
+				"name": "Leo",
+				"xp": 50,
+				"gems": 25,
+				"streak": 1,
+				"best_streak": 1,
+				"last_active_date": "2026-12-27",
+				"badges": [],
+				"daily_pitch_dates": [],
+				"instruments_played": ["ukulele"],
+				"completed_lessons": {},
+			},
+		],
+	}
+	var remote_d := {
+		"version": 1,
+		"active_profile_id": "p1",
+		"profiles": [
+			{
+				"id": "p1",
+				"name": "Maya",
+				"xp": 260,
+				"gems": 35,
+				"streak": 5,
+				"best_streak": 5,
+				"last_active_date": "2026-12-28",
+				"badges": ["first_lesson", "duet_partner"],
+				"daily_pitch_dates": ["2026-12-28"],
+				"instruments_played": ["ukulele"],
+				"completed_lessons": {
+					"piano_1": {"stars": 3, "best_accuracy": 1.0, "completions": 2},
+					"duet_koriko_waltz": {"stars": 3, "best_accuracy": 0.95, "completions": 1},
+				},
+			},
+			{
+				"id": "p_remote_only",
+				"name": "Sam",
+				"xp": 90,
+				"gems": 30,
+				"streak": 2,
+				"best_streak": 2,
+				"last_active_date": "2026-12-28",
+				"badges": ["first_lesson"],
+				"daily_pitch_dates": [],
+				"instruments_played": ["violin"],
+				"completed_lessons": {},
+			},
+		],
+	}
+	var merged := CloudSync.merge_save_data(local_d, remote_d)
+	var profs: Array = merged.get("profiles", [])
+	_assert(profs.size() == 3, "CloudSync merge preserves all 3 distinct kid profiles")
+	var mp1: Dictionary = {}
+	for pr in profs:
+		if str(pr["id"]) == "p1":
+			mp1 = pr
+	_assert(int(mp1["xp"]) == 260 and int(mp1["gems"]) == 40, "Merge takes max XP and max Gems")
+	_assert((mp1["badges"] as Array).size() == 3 and (mp1["badges"] as Array).has("duet_partner"), "Merge unions badges")
+	_assert((mp1["daily_pitch_dates"] as Array).size() == 2, "Merge unions daily pitch dates")
+	_assert(int(mp1["completed_lessons"]["piano_1"]["stars"]) == 3, "Merge takes best lesson stars")
+	_assert(mp1["completed_lessons"].has("duet_koriko_waltz"), "Merge retains remote-only lessons")
+
+
+func _test_duet_catalog() -> void:
+	print("-- Testing DuetCatalog (All Songs x Easy/Medium/Hard x All 6 Instruments) --")
+	_assert(DuetCatalog.SONGS.size() >= 5, "DuetCatalog provides >= 5 duet pieces (including Free Jam)")
+	for s in DuetCatalog.SONGS:
+		var sid: String = str(s["id"])
+		if bool(s.get("is_free_jam", false)):
+			continue
+		for diff in DuetCatalog.DIFFICULTY_ORDER:
+			for inst in MusicTheory.INSTRUMENT_ORDER:
+				var e1 := DuetCatalog.build_part_events(sid, 1, diff, inst)
+				var e2 := DuetCatalog.build_part_events(sid, 2, diff, inst)
+				_assert(e1.size() >= 5 and e2.size() >= 5, "Duet %s (%s, %s) generates both player parts" % [sid, diff, inst])
+		# Verify hard has >= easy event density
+		var p1_e := DuetCatalog.build_part_events(sid, 1, "easy", MusicTheory.INSTRUMENT_PIANO)
+		var p1_h := DuetCatalog.build_part_events(sid, 1, "hard", MusicTheory.INSTRUMENT_PIANO)
+		_assert(p1_h.size() >= p1_e.size(), "Hard difficulty has >= events than Easy for %s" % sid)
+	# Cello adaptation stays in bass range
+	var cello_m := DuetCatalog.adapt_midi_for_instrument(72, MusicTheory.INSTRUMENT_CELLO)
+	_assert(cello_m >= 38 and cello_m <= 60, "Cello duet note adapted into playable cello range")
+
+
 func _test_curriculum_and_exercises() -> void:
 	print("-- Testing Curriculum & ExerciseGenerator across ALL 5 instruments --")
 	for inst in MusicTheory.INSTRUMENT_ORDER:
@@ -213,6 +321,14 @@ func _test_app_state_and_streaks() -> void:
 	var r5: Dictionary = st.record_session_complete("scales_major_play", false, 0.9, 40, 15, MusicTheory.INSTRUMENT_PIANO)
 	_assert((r5["new_badges"] as Array).has("scale_master"), "Scale lesson unlocks scale_master badge")
 
+	var r6: Dictionary = st.record_session_complete("duet_koriko_waltz", false, 0.92, 50, 20, MusicTheory.INSTRUMENT_PIANO)
+	_assert((r6["new_badges"] as Array).has("duet_partner"), "Duet session unlocks duet_partner badge")
+
+	_assert(not st.get_hide_visual_cues(), "Sight-Reading hide visual cues defaults to false")
+	st.set_hide_visual_cues(true)
+	_assert(st.get_hide_visual_cues(), "Sight-Reading hide visual cues toggles and persists")
+	st.set_hide_visual_cues(false)
+
 	_assert(st.delete_profile(p2), "Cleanup profile works")
 	if FileAccess.file_exists(st.save_path):
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(st.save_path))
@@ -260,6 +376,18 @@ func _test_widgets_karaoke_and_main_scene() -> void:
 		main_node._select_nav("theory")
 		main_node._theory_screen.select_subtab("track")
 		main_node._theory_screen.select_subtab("compose")
+		main_node._select_nav("duet")
+		main_node._duet_screen._p1["inst"] = MusicTheory.INSTRUMENT_VIOLIN
+		main_node._duet_screen._p1["diff"] = "hard"
+		main_node._duet_screen._p1["hide_cues"] = true
+		main_node._duet_screen._on_player_config_changed(1)
+		_assert(main_node._duet_screen._p1.get("staff") != null and main_node._duet_screen._p1.get("bowed") == null, "Duet P1 Hide Keys switches to Staff-Only sight reading")
+		main_node._duet_screen._p2["inst"] = MusicTheory.INSTRUMENT_CELLO
+		main_node._duet_screen._p2["diff"] = "easy"
+		main_node._duet_screen._on_player_config_changed(2)
+		main_node._duet_screen.start_duet()
+		_assert(main_node._duet_screen._is_playing, "Duet mode starts playback cleanly")
+		main_node._duet_screen.stop_duet()
 		main_node._select_nav("studio")
 		for iid in MusicTheory.INSTRUMENT_ORDER:
 			main_node._studio_screen.select_studio_tab(iid)
@@ -290,6 +418,15 @@ func _test_widgets_karaoke_and_main_scene() -> void:
 			main_node._launch_lesson(lesson)
 			_assert(main_node._lesson_overlay.visible, "Lesson %s (%s) opens cleanly" % [lid, iid])
 			main_node._lesson_overlay._exit_session()
+
+		# Verify Sight-Reading Mode (Hide Keyboard & Visual Cues) inside LessonSessionScreen!
+		AppState.set_hide_visual_cues(true)
+		var sr_lesson := Curriculum.find_lesson("scales_major_play", MusicTheory.INSTRUMENT_PIANO)
+		main_node._launch_lesson(sr_lesson)
+		_assert(main_node._lesson_overlay.visible, "Lesson launches cleanly with Hide Visual Cues enabled")
+		_assert(main_node._lesson_overlay._active_piano == null or not main_node._lesson_overlay._active_piano.visible, "On-screen piano is hidden in Sight-Reading Mode")
+		main_node._lesson_overlay._exit_session()
+		AppState.set_hide_visual_cues(false)
 
 		remove_child(main_node)
 		main_node.free()

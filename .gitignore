@@ -3,6 +3,7 @@
 *.translation
 export.cfg
 export_credentials.cfg
+firebase_config.json
 docs/screenshots/*.import
 
 # Builds & exports

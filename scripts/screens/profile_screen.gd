@@ -14,6 +14,11 @@ var _avatar_btns: Dictionary = {}
 var _inst_btns: Dictionary = {}
 var _range_btns: Dictionary = {}
 var _color_keys_check: CheckButton
+var _hide_cues_check: CheckButton
+var _cloud_status_lbl: Label
+var _cloud_signin_btn: Button
+var _cloud_sync_btn: Button
+var _cloud_signout_btn: Button
 
 
 func _ready() -> void:
@@ -87,10 +92,57 @@ func _ready() -> void:
 
 	_color_keys_check = CheckButton.new()
 	_color_keys_check.text = "Rainbow Note Colors on Piano & Staff (Great for young kids!)"
-	_color_keys_check.add_theme_color_override("font_color", UITheme.TEXT_DARK)
+	for ck in ["font_color", "font_pressed_color", "font_hover_color", "font_hover_pressed_color", "font_focus_color"]:
+		_color_keys_check.add_theme_color_override(ck, UITheme.TEXT_DARK)
 	_color_keys_check.add_theme_font_size_override("font_size", 16)
 	_color_keys_check.toggled.connect(func(on: bool): AppState.set_color_keys_enabled(on))
 	set_v.add_child(_color_keys_check)
+
+	_hide_cues_check = CheckButton.new()
+	_hide_cues_check.text = "Sight-Reading Mode: Hide Keyboard & Visual Cues (Read Notes on Staff!)"
+	for ck in ["font_color", "font_pressed_color", "font_hover_color", "font_hover_pressed_color", "font_focus_color"]:
+		_hide_cues_check.add_theme_color_override(ck, UITheme.TEXT_DARK)
+	_hide_cues_check.add_theme_font_size_override("font_size", 16)
+	_hide_cues_check.toggled.connect(func(on: bool): AppState.set_hide_visual_cues(on))
+	set_v.add_child(_hide_cues_check)
+
+	# Offline-First Family Cloud Sync Card (Google + Firebase)
+	var cloud_card := PanelContainer.new()
+	cloud_card.add_theme_stylebox_override("panel", UITheme.make_panel_style(Color("#EEF4F6"), UITheme.BLUE, 18, 2, 3))
+	col.add_child(cloud_card)
+
+	var clv := VBoxContainer.new()
+	clv.add_theme_constant_override("separation", 8)
+	cloud_card.add_child(clv)
+	clv.add_child(UITheme.make_label("Family Cloud Sync (Offline-First + Google / Firebase)", 18, UITheme.TEXT_DARK))
+	_cloud_status_lbl = UITheme.make_label("Offline Only — all kid profiles save locally on this device.", 14, UITheme.TEXT_MUTED)
+	clv.add_child(_cloud_status_lbl)
+
+	var cl_row := HFlowContainer.new()
+	cl_row.add_theme_constant_override("h_separation", 8)
+	cl_row.add_theme_constant_override("v_separation", 8)
+	clv.add_child(cl_row)
+
+	_cloud_signin_btn = Button.new()
+	_cloud_signin_btn.text = "Sign in with Google"
+	UITheme.style_button(_cloud_signin_btn, UITheme.BLUE, UITheme.BLUE_SHADOW, Color.WHITE, 14)
+	_cloud_signin_btn.pressed.connect(func(): CloudSync.start_google_sign_in())
+	cl_row.add_child(_cloud_signin_btn)
+
+	_cloud_sync_btn = Button.new()
+	_cloud_sync_btn.text = "Sync Now"
+	UITheme.style_button(_cloud_sync_btn, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, 14)
+	_cloud_sync_btn.pressed.connect(func(): CloudSync.sync_now())
+	cl_row.add_child(_cloud_sync_btn)
+
+	_cloud_signout_btn = Button.new()
+	_cloud_signout_btn.text = "Sign Out"
+	UITheme.style_outline_button(_cloud_signout_btn, UITheme.RED, UITheme.RED, 14)
+	_cloud_signout_btn.pressed.connect(func(): CloudSync.sign_out())
+	cl_row.add_child(_cloud_signout_btn)
+
+	CloudSync.auth_changed.connect(func(_st): _refresh_cloud_ui())
+	CloudSync.sync_finished.connect(func(_ok, _msg): _refresh_cloud_ui())
 
 	# Create New Profile Card
 	var create_card := PanelContainer.new()
@@ -106,6 +158,10 @@ func _ready() -> void:
 	_name_input.placeholder_text = "Enter kid's name (e.g., Leo, Maya)..."
 	_name_input.custom_minimum_size = Vector2(0, 44)
 	_name_input.add_theme_font_size_override("font_size", 17)
+	_name_input.add_theme_color_override("font_color", UITheme.TEXT_DARK)
+	_name_input.add_theme_color_override("font_placeholder_color", UITheme.TEXT_MUTED)
+	_name_input.add_theme_stylebox_override("normal", UITheme.make_panel_style(Color("#FBF6EB"), UITheme.BORDER_SOFT, 12, 2, 0))
+	_name_input.add_theme_stylebox_override("focus", UITheme.make_panel_style(Color.WHITE, UITheme.BLUE, 12, 2, 0))
 	cv.add_child(_name_input)
 
 	cv.add_child(UITheme.make_label("Pick an Avatar:", 15, UITheme.TEXT_MUTED))
@@ -173,6 +229,8 @@ func refresh() -> void:
 	var active := AppState.get_active_profile()
 	var active_id := str(active.get("id", ""))
 	_color_keys_check.button_pressed = AppState.get_color_keys_enabled()
+	if _hide_cues_check != null:
+		_hide_cues_check.button_pressed = AppState.get_hide_visual_cues()
 
 	var profiles := AppState.get_profiles()
 	for p in profiles:
@@ -224,6 +282,18 @@ func refresh() -> void:
 			hb.add_child(del_btn)
 
 	_refresh_picker_styles()
+	_refresh_cloud_ui()
+
+
+func _refresh_cloud_ui() -> void:
+	if _cloud_status_lbl == null:
+		return
+	var st := CloudSync.get_status()
+	_cloud_status_lbl.text = str(st["message"])
+	var signed := bool(st["signed_in"])
+	_cloud_signin_btn.visible = not signed
+	_cloud_sync_btn.visible = signed
+	_cloud_signout_btn.visible = signed
 
 
 func _refresh_picker_styles() -> void:
