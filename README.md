@@ -56,8 +56,8 @@
 - **Dedicated Music Theory & Composition Section (`Theory & Compose` tab):**
   - **Theory -> Songwriter Curriculum:** Guided lessons progressing from *Whole Steps, Half Steps & `#`/`b`* → *Major vs. Minor Moods* → *Tension & Coming Home (`Do–Sol–Do`)* → *Chords & Progressions (`I–IV–V–vi`)* → hands-on composition lessons.
   - **Interactive Melody Composer Lab (`MelodyComposerWidget` & `CompositionEvaluator`):** Rainbow 8-beat piano-roll grid + live Musical Staff + optional backing chords + instrument sound switcher. Includes guided composition challenges (**"Create a Happy Melody!"**, **"Create a Sad Melody!"**, **"Create a Festive Melody!"**, **"Create a Spooky Melody!"**, and **Free Songwriter**), music-theory evaluation feedback, and local song saving (`user://compositions/`).
-- **Custom Drop-In Mascot Art Support:**
-  - Ships with illustrated cartoon dog-hoodie robot sprites (`assets/mascot/*.png`) animated with squash-and-stretch hops and wiggles, and also supports dropping your own custom PNG sprites into `user://custom_mascot/` (`idle.png`, `happy.png`, `excited.png`, `singing.png`, `thinking.png`, `oops.png`).
+- **Dual-Mode Mascot (Dog-Suit + Shiny Robot-Suit) & Drop-In Custom Art:**
+  - Ships with matching illustrated sprites for both the **Green Dog-Hoodie** (`assets/mascot/*.png`) and **Shiny Silver Robot-Suit** (`assets/mascot/robot_*.png`) forms — kids can tap the mascot anytime to toggle between suits with a bounce and squeak! Also supports dropping your own custom PNG sprites into `user://custom_mascot/`.
 - **Daily Pitch Training:**
   - Three modes: **Daily Mix (Ear + Mic)**, **Live Mic & Singing/Intonation Challenge**, and **Quiet Ear Training** (no mic needed).
   - Every microphone exercise includes a 1-tap quiet-room tap fallback.

@@ -22,6 +22,7 @@ var _coaching_mode: bool = false
 var _coach_trouble_list: Array[Dictionary] = []
 
 var _song_flow: HFlowContainer
+var _mascot: MascotWidget
 var _canvas: Control
 var _lyric_curr_lbl: Label
 var _lyric_next_lbl: Label
@@ -53,11 +54,19 @@ func _ready() -> void:
 func _build_ui() -> void:
 	# Header row
 	var hdr := HBoxContainer.new()
-	hdr.add_theme_constant_override("separation", 10)
+	hdr.add_theme_constant_override("separation", 12)
 	add_child(hdr)
+
+	_mascot = MascotWidget.new()
+	_mascot.custom_minimum_size = Vector2(68, 68)
+	_mascot.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_mascot.set_robot_mode(true)
+	_mascot.set_mood("singing")
+	hdr.add_child(_mascot)
 
 	var tv := VBoxContainer.new()
 	tv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tv.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	hdr.add_child(tv)
 	tv.add_child(UITheme.make_label("Singing Karaoke & Vocal Coach", 24, UITheme.TEXT_DARK))
 	tv.add_child(UITheme.make_label("Sing along with live pitch tracking, a precision pitch meter, and automatic trouble-note coaching!", 14, UITheme.TEXT_MUTED))

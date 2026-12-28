@@ -11,6 +11,7 @@ signal start_theory_lesson(lesson: Dictionary)
 signal celebration_requested
 
 var _subtab_btns: Dictionary = {}
+var _mascot: MascotWidget
 var _composer_pane: VBoxContainer
 var _path_pane: VBoxContainer
 
@@ -32,8 +33,16 @@ func _ready() -> void:
 	hdr.add_theme_constant_override("separation", 14)
 	add_child(hdr)
 
+	_mascot = MascotWidget.new()
+	_mascot.custom_minimum_size = Vector2(68, 68)
+	_mascot.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_mascot.set_robot_mode(true)
+	_mascot.set_mood("thinking")
+	hdr.add_child(_mascot)
+
 	var tv := VBoxContainer.new()
 	tv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tv.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	hdr.add_child(tv)
 	tv.add_child(UITheme.make_label("Music Theory & Song Composition", 22, UITheme.TEXT_DARK))
 	tv.add_child(UITheme.make_label("Learn how music works — then compose Happy, Sad, Festive, or Spooky melodies!", 13, UITheme.TEXT_MUTED))
@@ -178,6 +187,8 @@ func _on_evaluated(res: Dictionary) -> void:
 	if passed:
 		AudioEngine.play_sfx_correct()
 		celebration_requested.emit()
+		if _mascot != null:
+			_mascot.set_mood("excited")
 		AppState.record_session_complete("compose_" + _composer.challenge_id, false, 1.0, 40, 15, AppState.get_active_instrument())
 		_eval_card.add_theme_stylebox_override("panel", UITheme.make_panel_style(Color("#E5FAD4"), UITheme.GREEN, 14, 2, 2))
 		_eval_title.text = str(res["headline"]) + " (+40 XP!)"
