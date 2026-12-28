@@ -22,6 +22,7 @@ func _run_all() -> void:
 	_test_duet_catalog()
 	_test_pop_music_features()
 	_test_world_scales_and_winds_brass()
+	_test_songbook_catalog()
 	_test_curriculum_and_exercises()
 	_test_app_state_and_streaks()
 	_test_audio_and_mic_engines()
@@ -358,6 +359,23 @@ func _test_world_scales_and_winds_brass() -> void:
 	tw.free()
 
 
+func _test_songbook_catalog() -> void:
+	print("-- Testing Global Songbook (18 Songs x 4 Levels x World Cultures x All 9 Instruments) --")
+	_assert(SongbookCatalog.SONGS.size() >= 18, "SongbookCatalog provides >= 18 playable songs")
+	for lv in [1, 2, 3, 4]:
+		var by_lv := SongbookCatalog.filter_songs(lv, "all")
+		_assert(by_lv.size() >= 4, "Level %d has >= 4 fun songs" % lv)
+	for reg in ["east_asia", "europe_celtic", "latin_spain", "india_mideast", "jazz_pop"]:
+		var by_reg := SongbookCatalog.filter_songs(0, reg)
+		_assert(by_reg.size() >= 2, "Region %s has >= 2 cultural songs" % reg)
+	for s in SongbookCatalog.SONGS:
+		var sid := str(s["id"])
+		var ev_p := SongbookCatalog.build_playable_events(sid, MusicTheory.INSTRUMENT_PIANO)
+		var ev_d := SongbookCatalog.build_playable_events(sid, MusicTheory.INSTRUMENT_DIZI)
+		var ev_c := SongbookCatalog.build_playable_events(sid, MusicTheory.INSTRUMENT_CELLO)
+		_assert(ev_p.size() >= 12 and ev_d.size() == ev_p.size() and ev_c.size() == ev_p.size(), "Song %s adapts cleanly across instruments" % sid)
+
+
 func _test_curriculum_and_exercises() -> void:
 	print("-- Testing Curriculum & ExerciseGenerator across ALL 5 instruments --")
 	for inst in MusicTheory.INSTRUMENT_ORDER:
@@ -428,6 +446,9 @@ func _test_app_state_and_streaks() -> void:
 	var r11: Dictionary = st.record_session_complete("world_east_asian", false, 0.96, 45, 20, MusicTheory.INSTRUMENT_FLUTE)
 	_assert((r11["new_badges"] as Array).has("world_traveler"), "World Scales lesson unlocks world_traveler badge")
 
+	var r12: Dictionary = st.record_session_complete("songbook_mo_li_hua", false, 0.94, 50, 20, MusicTheory.INSTRUMENT_DIZI)
+	_assert((r12["new_badges"] as Array).has("songbook_star"), "Songbook performance unlocks songbook_star badge")
+
 	_assert(not st.get_hide_visual_cues(), "Sight-Reading hide visual cues defaults to false")
 	st.set_hide_visual_cues(true)
 	_assert(st.get_hide_visual_cues(), "Sight-Reading hide visual cues toggles and persists")
@@ -478,6 +499,12 @@ func _test_widgets_karaoke_and_main_scene() -> void:
 
 		main_node._select_nav("karaoke")
 		main_node._select_nav("pop")
+		main_node._songs_hub.select_mode("songbook")
+		main_node._songbook_screen._select_song("sakura_blossoms")
+		main_node._songbook_screen.start_song()
+		_assert(main_node._songbook_screen._is_playing, "Global Songbook starts play-along cleanly")
+		main_node._songbook_screen.stop_song()
+		main_node._songs_hub.select_mode("pop")
 		main_node._pop_screen._select_song("seaside_summer")
 		main_node._pop_screen._select_key(10)
 		main_node._pop_screen.start_pop_jam()

@@ -108,16 +108,21 @@ func _draw() -> void:
 	draw_circle(Vector2(needle_x, meter_y + meter_h * 0.5), 6.0, needle_col)
 
 	if font != null:
-		# Top header row: Target | Headline | Heard
+		var compact := size.x < 430.0
+		# Top header row: Target | Headline | Heard (adapts cleanly for compact side-by-side meters!)
 		var target_str := "TARGET: %s" % MusicTheory.midi_to_full_name(target_midi) if target_midi >= 0 else "CHROMATIC TUNER"
-		draw_string(font, Vector2(pad_x, 22.0), target_str, HORIZONTAL_ALIGNMENT_LEFT, 160.0, 14, Color("#B9C7E4"))
-		draw_string(font, Vector2(pad_x, 24.0), _headline, HORIZONTAL_ALIGNMENT_CENTER, meter_w, 16, _status_color if _detected else Color.WHITE)
-		draw_string(font, Vector2(size.x - pad_x - 120.0, 22.0), "HEARD: %s" % _heard_name, HORIZONTAL_ALIGNMENT_RIGHT, 120.0, 14, Color("#B9C7E4"))
+		if compact:
+			draw_string(font, Vector2(pad_x, 23.0), _headline, HORIZONTAL_ALIGNMENT_LEFT, meter_w - 86.0, 13, _status_color if _detected else Color.WHITE)
+			draw_string(font, Vector2(size.x - pad_x - 84.0, 23.0), "HEARD: %s" % _heard_name, HORIZONTAL_ALIGNMENT_RIGHT, 84.0, 12, Color("#B9C7E4"))
+		else:
+			draw_string(font, Vector2(pad_x, 22.0), target_str, HORIZONTAL_ALIGNMENT_LEFT, 160.0, 14, Color("#B9C7E4"))
+			draw_string(font, Vector2(pad_x, 24.0), _headline, HORIZONTAL_ALIGNMENT_CENTER, meter_w, 16, _status_color if _detected else Color.WHITE)
+			draw_string(font, Vector2(size.x - pad_x - 120.0, 22.0), "HEARD: %s" % _heard_name, HORIZONTAL_ALIGNMENT_RIGHT, 120.0, 14, Color("#B9C7E4"))
 
 		# Flat / In Tune / Sharp labels under track
-		draw_string(font, Vector2(pad_x, meter_y + meter_h + 16.0), "◀ FLAT (-50c)", HORIZONTAL_ALIGNMENT_LEFT, 120.0, 12, Color("#8CC8FF"))
-		draw_string(font, Vector2(pad_x, meter_y + meter_h + 16.0), "IN TUNE (0c)", HORIZONTAL_ALIGNMENT_CENTER, meter_w, 12, Color("#A6F572"))
-		draw_string(font, Vector2(size.x - pad_x - 120.0, meter_y + meter_h + 16.0), "SHARP (+50c) ▶", HORIZONTAL_ALIGNMENT_RIGHT, 120.0, 12, Color("#FFB36B"))
+		draw_string(font, Vector2(pad_x, meter_y + meter_h + 16.0), "◀ FLAT" if compact else "◀ FLAT (-50c)", HORIZONTAL_ALIGNMENT_LEFT, 100.0, 11 if compact else 12, Color("#8CC8FF"))
+		draw_string(font, Vector2(pad_x, meter_y + meter_h + 16.0), "IN TUNE" if compact else "IN TUNE (0c)", HORIZONTAL_ALIGNMENT_CENTER, meter_w, 11 if compact else 12, Color("#A6F572"))
+		draw_string(font, Vector2(size.x - pad_x - 100.0, meter_y + meter_h + 16.0), "SHARP ▶" if compact else "SHARP (+50c) ▶", HORIZONTAL_ALIGNMENT_RIGHT, 100.0, 11 if compact else 12, Color("#FFB36B"))
 
 		# Teacher tip at bottom
-		draw_string(font, Vector2(pad_x, size.y - 10.0), _tip, HORIZONTAL_ALIGNMENT_CENTER, meter_w, 13, Color("#DDE6F7"))
+		draw_string(font, Vector2(pad_x, size.y - 10.0), _tip, HORIZONTAL_ALIGNMENT_CENTER, meter_w, 11 if compact else 13, Color("#DDE6F7"))

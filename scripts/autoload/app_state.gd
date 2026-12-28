@@ -155,6 +155,12 @@ const BADGE_CATALOG := {
 		"color": Color("#B85D7A"),
 		"icon": "WLD",
 	},
+	"songbook_star": {
+		"title": "Global Songbook Star",
+		"desc": "Perform a full song in the Global Songbook!",
+		"color": Color("#E3A845"),
+		"icon": "SNG",
+	},
 }
 
 var save_path := "user://mulingo_save.json"
@@ -553,6 +559,8 @@ func _check_and_award_badges(p: Dictionary, session_id: String, is_daily_pitch: 
 		candidates.append("brass_hero")
 	if session_id.begins_with("world_"):
 		candidates.append("world_traveler")
+	if session_id.begins_with("songbook_"):
+		candidates.append("songbook_star")
 	if (p.get("instruments_played", []) as Array).size() >= 2:
 		candidates.append("multi_instrument")
 

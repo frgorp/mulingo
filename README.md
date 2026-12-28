@@ -6,6 +6,10 @@
 
 ## Screenshots
 
+| Global Songbook (China — *Jasmine Flower* on Bamboo Dizi) | Global Songbook (Japan — *Sakura* on 2-Octave Piano) |
+| :---: | :---: |
+| ![Songbook Jasmine Dizi](docs/screenshots/26_songbook_jasmine_dizi.png) | ![Songbook Sakura Piano](docs/screenshots/27_songbook_sakura_piano.png) |
+
 | World Cultural Scales & Chinese Bamboo Dizi (`五声音阶`) | Trumpet Brass Studio (3 Interactive Piston Valves + Pitch Meter) |
 | :---: | :---: |
 | ![World Scales Dizi](docs/screenshots/23_world_scales_dizi.png) | ![Trumpet Valves Lesson](docs/screenshots/24_trumpet_valves_lesson.png) |
@@ -83,7 +87,16 @@
 - **Original Ghibli-Inspired Companions & Warm Storybook Theme:**
   - Warm hand-painted **Koriko seaside-bakery storybook color palette** (parchment cream `#F7F1E3`, Kiki-bow crimson `#C84B4B`, Koriko sky `#4E89AE`, meadow sage `#5A9367`, honey gold `#E3A845`, twilight plum `#6D5B8F`).
   - Ships with two original illustrated storybook companions — **Pip** the Little Black Music Cat (`assets/mascot/pip_*.png`) and **Bramble** the Woodland Melody Spirit (`assets/mascot/bramble_*.png`) — tap the mascot anytime to swap companions with a hop and chime! Also supports drop-in custom PNGs in `user://custom_mascot/`.
-- **Pop Song Workshop, Backing Band & Pop Music Bootcamp (`Pop Songs` tab + `Pop Bootcamp` unit):**
+- **Global Songbook — 18 Fun Songs Across 4 Levels & 8+ World Cultures (`Songs` tab):**
+  - Breaks up scale practice with real, recognizable songs across every level (`Lv 1: First Songs` → `Lv 2: Folk & Fun` → `Lv 3: World & Pop` → `Lv 4: Showpieces`) and culture:
+    - **East Asia:** *Sakura, Sakura* (Japan), *Mo Li Hua / Jasmine Flower* (China), *Arirang* (Korea)
+    - **Europe & Celtic:** *Hot Cross Groove*, *Twinkle Starlight*, *Frère Jacques*, *Ode to Joy*, *Scarborough Fair*, *Greensleeves*, *Swallowtail Meadow Celtic Jig*
+    - **Spain & Latin:** *La Cucaracha Fiesta* (Mexico), *Andalusian Sunset Flamenco* (Spain)
+    - **India & Middle East:** *Midnight Oasis Maqam Hijaz* (Middle East), *Sunrise Over Jaipur Raga Bhairav* (India)
+    - **Jazz, Blues & Pop:** *When the Saints Go Marching In* (New Orleans), *Koriko Bakery Waltz*, *French Quarter Blues Shuffle*, *Pop Canon Crossover (2 Octaves)*
+  - **Wait-For-Me Mode** (waits calmly for each note while you learn) OR **Play Along with Backing Band** (`65% / 85% / 100%` speed + drums & bass!), **Sight-Reading `Hide Cues`**, works on **all 9 instruments**, tracks per-song 1–3 star ratings, and unlocks the **`songbook_star`** badge!
+  - Plus **2 new cultural Duets** (*Sakura Blossom Duet* & *Jasmine Flower Duet*) added to **Duet Mode**!
+- **Pop Song Workshop, Backing Band & Pop Music Bootcamp (`Songs -> Pop Band & Capo Jam` + `Pop Bootcamp` unit):**
   - Designed specifically to take beginners to playing real pop songs across all 6 instruments:
     - **5 Multi-Section Pop Song Charts** (*Starlight Anthem* `I–V–vi–IV`, *Seaside Summer* Island Strum, *Sunset Boulevard* `vi–IV–I–V` Ballad, *Neon Dancefloor* `I–vi–IV–V`, *Midnight Rain* Indie Pop) with **Verse → Pre-Chorus → Chorus**, **Nashville Roman Numerals**, and **Section Looping** (`Full Song` / `Loop Verse` / `Loop Chorus`).
     - **Procedural Pop Backing Band (`AudioEngine`):** Live synthesized **Kick, Snare, Hi-Hat, and Warm Pop Bassline** plus an animated 8-slot eighth-note groove coach (`↓ DOWN / ↑ UP` Island Strum for Guitar/Ukulele, `BASS / CHORD` comping for Piano).
@@ -110,7 +123,7 @@
   - Every microphone exercise includes a 1-tap quiet-room tap fallback.
 - **Progressive Duolingo-Style Curriculum & Gamification:**
   - Sound & Pitch Explorer → Instrument Spotlight Lab → **Major & Minor Scales + Chords** → Reading Sheet Music (Treble & Bass) → Rhythm & Beat Lab (interactive tap-the-beat drum pad) → Intervals & Super Ears.
-  - Offline-first multi-profile local save (`user://mulingo_save.json`) with optional Google / Firebase cloud sync, daily streaks, XP & levels, gems, 1–3 star ratings, combos, friendly hearts, original Ghibli-inspired companions (**Pip** & **Bramble**), watercolor confetti bursts, and 23 unlockable badges.
+  - Offline-first multi-profile local save (`user://mulingo_save.json`) with optional Google / Firebase cloud sync, daily streaks, XP & levels, gems, 1–3 star ratings, combos, friendly hearts, original Ghibli-inspired companions (**Pip** & **Bramble**), watercolor confetti bursts, and 24 unlockable badges.
 
 ## Running the Project
 
@@ -122,7 +135,7 @@
 
 ## Running Automated Headless Tests
 
-Mulingo includes a 1,913-assertion headless Godot test suite covering music theory math (including 2-octave scales, 9 cultural world scales, compound intervals, pop chords/inversions, key transposition, Capo calculation, Flute/Dizi/Trumpet fingerings, and 3rd/4th string positions), YIN pitch accuracy across Cello/Guitar/Voice/Violin frequencies, YouTube VTT/LRC/pitch merging, melody composition mood evaluation, offline-first CloudSync conflict-free merges, Pop Song Workshop & backing band, Duet Mode song/difficulty/instrument generation, Sight-Reading hide-cues mode, multi-octave, World Scales & Pop Bootcamp curriculum generation across all 9 instruments, multi-profile streak/badge persistence, audio/mic autoloads, and UI/lesson instantiation:
+Mulingo includes a 1,999-assertion headless Godot test suite covering music theory math (including 2-octave scales, 9 cultural world scales, compound intervals, pop chords/inversions, key transposition, Capo calculation, Flute/Dizi/Trumpet fingerings, and 3rd/4th string positions), YIN pitch accuracy across Cello/Guitar/Voice/Violin frequencies, YouTube VTT/LRC/pitch merging, melody composition mood evaluation, offline-first CloudSync conflict-free merges, the 18-song Global Songbook, Pop Song Workshop & backing band, Duet Mode song/difficulty/instrument generation, Sight-Reading hide-cues mode, multi-octave, World Scales & Pop Bootcamp curriculum generation across all 9 instruments, multi-profile streak/badge persistence, audio/mic autoloads, and UI/lesson instantiation:
 
 ```bash
 godot --headless --path . res://tests/test_runner.tscn
@@ -164,7 +177,8 @@ mulingo/
 │   │   ├── composition_evaluator.gd      # Happy/Sad/Festive/Spooky melody evaluator & local song save
 │   │   ├── duet_catalog.gd               # 2-player duet songs & Easy/Medium/Hard per-instrument parts
 │   │   ├── pop_song_catalog.gd           # Multi-section pop song charts (Verse/Pre-Chorus/Chorus) & melodies
-│   │   ├── curriculum.gd                 # Progressive & instrument-specific units/lessons (6 instruments)
+│   │   ├── songbook_catalog.gd           # 18 fun songs across 4 skill levels & 8+ world cultures
+│   │   ├── curriculum.gd                 # Progressive & instrument-specific units/lessons (9 instruments)
 │   │   ├── exercise_generator.gd         # Exercises for theory, combos, scales, play-along & daily pitch
 │   │   └── ui_theme.gd                   # Warm Studio Ghibli storybook theme helpers
 │   ├── widgets/
@@ -178,6 +192,7 @@ mulingo/
 │   │   ├── vocal_pitch_lane_widget.gd    # Real-time singing pitch ribbon & target lane
 │   │   ├── duet_timeline_widget.gd       # Synchronized 2-lane Duet Mode scrolling note/harmony canvas
 │   │   ├── pop_band_stage_widget.gd      # Live Pop chord chart, Nashville numbers & 8-slot groove strip
+│   │   ├── song_play_along_widget.gd     # Scrolling Songbook note/chord ribbon (Wait Mode & Band Mode)
 │   │   ├── staff_widget.gd               # Treble/Bass/Grand musical staff & rhythm symbols
 │   │   ├── rhythm_pad_widget.gd          # Count-in & tap-the-beat drum pad
 │   │   ├── mascot_widget.gd              # Original Ghibli-inspired companions (Pip & Bramble)
@@ -187,6 +202,8 @@ mulingo/
 │   └── screens/
 │       ├── main.gd                       # Responsive shell, HUD bar, 8-tab navigation
 │       ├── learn_path_screen.gd          # Winding Duolingo-style lesson map
+│       ├── songs_hub_screen.gd           # Unified Songs Hub (Global Songbook + Pop Band & Capo Jam)
+│       ├── songbook_screen.gd            # 18-song interactive Global Songbook (Lv 1–4 & World Cultures)
 │       ├── pop_stage_screen.gd           # Pop Song Workshop, Backing Band, Key/Capo Transposer & Looper
 │       ├── daily_pitch_screen.gd         # Daily Pitch Training hub & mic tester
 │       ├── theory_screen.gd              # Dedicated Music Theory -> Songwriter & Melody Composer hub

@@ -21,7 +21,9 @@ var _mute_btn: Button
 
 var _content_margin: MarginContainer
 var _learn_screen: LearnPathScreen
+var _songs_hub: SongsHubScreen
 var _pop_screen: PopStageScreen
+var _songbook_screen: SongbookScreen
 var _daily_screen: DailyPitchScreen
 var _theory_screen: TheoryScreen
 var _duet_screen: DuetScreen
@@ -148,9 +150,11 @@ func _build_shell() -> void:
 	_learn_screen.start_daily_pitch.connect(func(): _launch_daily_pitch("mixed"))
 	screens_box.add_child(_learn_screen)
 
-	_pop_screen = PopStageScreen.new()
-	_pop_screen.celebration_requested.connect(func(): _confetti.burst())
-	screens_box.add_child(_pop_screen)
+	_songs_hub = SongsHubScreen.new()
+	_songs_hub.celebration_requested.connect(func(): _confetti.burst())
+	screens_box.add_child(_songs_hub)
+	_pop_screen = _songs_hub.pop_screen
+	_songbook_screen = _songs_hub.songbook_screen
 
 	_daily_screen = DailyPitchScreen.new()
 	_daily_screen.launch_daily_pitch.connect(_launch_daily_pitch)
@@ -187,7 +191,7 @@ func _build_shell() -> void:
 
 	var nav_items := [
 		{"id": "learn", "label": "Learn", "color": UITheme.GREEN, "shadow": UITheme.GREEN_SHADOW},
-		{"id": "pop", "label": "Pop Songs", "color": UITheme.YELLOW, "shadow": UITheme.YELLOW_SHADOW},
+		{"id": "pop", "label": "Songs", "color": UITheme.YELLOW, "shadow": UITheme.YELLOW_SHADOW},
 		{"id": "daily", "label": "Daily", "color": UITheme.BLUE, "shadow": UITheme.BLUE_SHADOW},
 		{"id": "theory", "label": "Theory", "color": UITheme.TEAL, "shadow": UITheme.TEAL_SHADOW},
 		{"id": "duet", "label": "Duet", "color": UITheme.RED, "shadow": UITheme.RED_SHADOW},
@@ -365,7 +369,7 @@ func _rebuild_instrument_popover() -> void:
 
 func _select_nav(nav_id: String) -> void:
 	_inst_popover.visible = false
-	_pop_screen.stop_pop_jam()
+	_songs_hub.stop_all()
 	_daily_screen.stop_mic_test()
 	_theory_screen.stop_all()
 	_duet_screen.stop_duet()
@@ -374,7 +378,7 @@ func _select_nav(nav_id: String) -> void:
 	_active_nav = nav_id
 
 	_learn_screen.visible = (nav_id == "learn")
-	_pop_screen.visible = (nav_id == "pop")
+	_songs_hub.visible = (nav_id == "pop")
 	_daily_screen.visible = (nav_id == "daily")
 	_theory_screen.visible = (nav_id == "theory")
 	_duet_screen.visible = (nav_id == "duet")
@@ -385,7 +389,7 @@ func _select_nav(nav_id: String) -> void:
 	if nav_id == "studio":
 		_studio_screen.select_studio_tab(AppState.get_active_instrument())
 	elif nav_id == "pop":
-		_pop_screen.refresh()
+		_songs_hub.refresh()
 
 	for nid in _nav_btns.keys():
 		var entry: Dictionary = _nav_btns[nid]
@@ -415,14 +419,14 @@ func _refresh_hud_and_screens() -> void:
 	_gems_lbl.text = "%d Gems" % int(p.get("gems", 0))
 
 	_learn_screen.refresh()
-	_pop_screen.refresh()
+	_songs_hub.refresh()
 	_daily_screen.refresh()
 	_theory_screen.refresh_theory_path()
 	_badges_screen.refresh()
 
 
 func _open_profile_screen() -> void:
-	_pop_screen.stop_pop_jam()
+	_songs_hub.stop_all()
 	_daily_screen.stop_mic_test()
 	_theory_screen.stop_all()
 	_duet_screen.stop_duet()
@@ -438,7 +442,7 @@ func _toggle_mute() -> void:
 
 
 func _launch_lesson(lesson: Dictionary) -> void:
-	_pop_screen.stop_pop_jam()
+	_songs_hub.stop_all()
 	_daily_screen.stop_mic_test()
 	_theory_screen.stop_all()
 	_duet_screen.stop_duet()
@@ -459,7 +463,7 @@ func _launch_lesson(lesson: Dictionary) -> void:
 
 
 func _launch_daily_pitch(mode: String) -> void:
-	_pop_screen.stop_pop_jam()
+	_songs_hub.stop_all()
 	_daily_screen.stop_mic_test()
 	_theory_screen.stop_all()
 	_duet_screen.stop_duet()
