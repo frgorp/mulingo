@@ -98,6 +98,21 @@ func play_click(accent: bool = false) -> void:
 	_spawn_voice(freq, 0.055, "click", 0.75 if accent else 0.5)
 
 
+# Procedural Pop Backing Band drums ("kick", "snare", "hihat")
+func play_drum(kind: String, velocity: float = 0.8) -> void:
+	if _muted:
+		return
+	match kind:
+		"kick":
+			_spawn_voice(120.0, 0.16, "kick", velocity)
+		"snare":
+			_spawn_voice(210.0, 0.14, "snare", velocity)
+		"hihat":
+			_spawn_voice(7000.0, 0.05, "hihat", velocity * 0.55)
+		_:
+			play_click(false)
+
+
 func play_sfx_tap() -> void:
 	if _muted:
 		return
@@ -295,6 +310,37 @@ func _sample_voice(v: Dictionary, age: float, dur: float, dt: float) -> float:
 		var s := sin(phase) * 0.8 + sin(phase * 4.0) * 0.22 * exp(-age * 18.0)
 		v["phase"] = fmod(phase + TAU * freq * dt, TAU * 12.0)
 		return s * env
+
+	if timbre == "bass":
+		# Warm round electric/synth pop bass
+		var attack := minf(1.0, age / 0.012)
+		var decay := 0.35 + 0.65 * exp(-age * 2.2)
+		var release := 1.0
+		if age > dur - 0.06:
+			release = maxf(0.0, (dur - age) / 0.06)
+		env = attack * decay * release
+		var s := sin(phase) * 0.78 + sin(phase * 2.0) * 0.22 * exp(-age * 3.0)
+		v["phase"] = fmod(phase + TAU * freq * dt, TAU * 12.0)
+		return s * env * 0.95
+
+	if timbre == "kick":
+		var pitch_drop := 48.0 + 95.0 * exp(-age * 28.0)
+		var k_env := exp(-age * 18.0)
+		v["phase"] = fmod(phase + TAU * pitch_drop * dt, TAU * 12.0)
+		return sin(phase) * k_env * 1.15
+
+	if timbre == "snare":
+		var body_env := exp(-age * 26.0)
+		var noise_env := exp(-age * 20.0)
+		v["phase"] = fmod(phase + TAU * freq * dt, TAU * 12.0)
+		var noise := _rng.randf_range(-1.0, 1.0)
+		return (sin(phase) * 0.45 * body_env + noise * 0.65 * noise_env)
+
+	if timbre == "hihat":
+		var hh_env := exp(-age * 68.0)
+		var noise := _rng.randf_range(-1.0, 1.0)
+		v["phase"] = fmod(phase + TAU * 6200.0 * dt, TAU * 12.0)
+		return (noise * 0.72 + sin(phase) * 0.28) * hh_env * 0.65
 
 	# click / woodblock
 	var click_env := exp(-age * 55.0)

@@ -20,6 +20,7 @@ func _run_all() -> void:
 	_test_composition_evaluator()
 	_test_cloud_sync_merge()
 	_test_duet_catalog()
+	_test_pop_music_features()
 	_test_curriculum_and_exercises()
 	_test_app_state_and_streaks()
 	_test_audio_and_mic_engines()
@@ -278,6 +279,42 @@ func _test_duet_catalog() -> void:
 	_assert(cello_m >= 38 and cello_m <= 60, "Cello duet note adapted into playable cello range")
 
 
+func _test_pop_music_features() -> void:
+	print("-- Testing Pop Music Features (Chords, Transposer, Capo, Backing Band & PopSongCatalog) --")
+	# Pop color chords & inversions exist on Piano, Guitar, Ukulele
+	for sym in ["Fmaj7", "Am7", "Em7", "G7", "Cadd9", "Dsus4"]:
+		_assert(MusicTheory.PIANO_CHORDS.has(sym), "Piano supports pop chord %s" % sym)
+		_assert(MusicTheory.GUITAR_CHORDS.has(sym), "Guitar supports pop chord %s" % sym)
+	_assert(MusicTheory.PIANO_CHORDS.has("G_inv") and MusicTheory.PIANO_CHORDS.has("F_inv"), "Smooth piano inversions defined")
+	_assert(MusicTheory.UKULELE_CHORDS.has("Am7") and MusicTheory.UKULELE_CHORDS.has("Cadd9"), "Ukulele supports pop chords")
+
+	# Transposition & Capo helper
+	_assert(MusicTheory.transpose_chord_symbol("C", 7) == "G", "Transpose C +7 -> G")
+	_assert(MusicTheory.transpose_chord_symbol("Am7", 2) == "Bm7", "Transpose Am7 +2 -> Bm7")
+	_assert(MusicTheory.transpose_chord_symbol("Fmaj7", 7) == "Cmaj7", "Transpose Fmaj7 +7 -> Cmaj7")
+	var cap_bb := MusicTheory.capo_suggestion(10, MusicTheory.INSTRUMENT_GUITAR) # Bb Major
+	_assert(int(cap_bb["capo"]) == 3 and str(cap_bb["shape_key"]) == "G", "Bb Major on Guitar recommends Capo 3 with G shapes")
+	var cap_d := MusicTheory.capo_suggestion(2, MusicTheory.INSTRUMENT_UKULELE)
+	_assert(int(cap_d["capo"]) == 2 and str(cap_d["shape_key"]) == "C", "D Major on Ukulele recommends Capo 2 with C shapes")
+
+	# Backing band drums & bass synthesis
+	AudioEngine.play_drum("kick", 0.8)
+	AudioEngine.play_drum("snare", 0.7)
+	AudioEngine.play_drum("hihat", 0.5)
+	AudioEngine.play_note(36, 0.3, "bass", 0.8)
+	_assert(AudioEngine.is_playing_audio(), "Backing band drums & bass synth activate cleanly")
+	AudioEngine.stop_all()
+
+	# PopSongCatalog charts across songs, keys & section loops
+	_assert(PopSongCatalog.SONGS.size() >= 5, "PopSongCatalog provides >= 5 multi-section pop songs")
+	for s in PopSongCatalog.SONGS:
+		var sid := str(s["id"])
+		var full_c := PopSongCatalog.build_chart(sid, 0, "all")
+		var chorus_c := PopSongCatalog.build_chart(sid, 7, "chorus")
+		_assert(full_c.size() >= 8, "Pop song %s has >= 8 bars across sections" % sid)
+		_assert(chorus_c.size() >= 4, "Pop song %s chorus loop builds >= 4 transposed bars" % sid)
+
+
 func _test_curriculum_and_exercises() -> void:
 	print("-- Testing Curriculum & ExerciseGenerator across ALL 5 instruments --")
 	for inst in MusicTheory.INSTRUMENT_ORDER:
@@ -336,6 +373,9 @@ func _test_app_state_and_streaks() -> void:
 	var r7: Dictionary = st.record_session_complete("multi_oct_2oct_scales", false, 0.96, 55, 24, MusicTheory.INSTRUMENT_PIANO)
 	_assert((r7["new_badges"] as Array).has("multi_octave_pro"), "Multi-octave lesson unlocks multi_octave_pro badge")
 
+	var r8: Dictionary = st.record_session_complete("pop_starlight_anthem", false, 0.95, 55, 24, MusicTheory.INSTRUMENT_GUITAR)
+	_assert((r8["new_badges"] as Array).has("pop_star"), "Pop Song Workshop unlocks pop_star badge")
+
 	_assert(not st.get_hide_visual_cues(), "Sight-Reading hide visual cues defaults to false")
 	st.set_hide_visual_cues(true)
 	_assert(st.get_hide_visual_cues(), "Sight-Reading hide visual cues toggles and persists")
@@ -385,6 +425,12 @@ func _test_widgets_karaoke_and_main_scene() -> void:
 		add_child(main_node)
 
 		main_node._select_nav("karaoke")
+		main_node._select_nav("pop")
+		main_node._pop_screen._select_song("seaside_summer")
+		main_node._pop_screen._select_key(10)
+		main_node._pop_screen.start_pop_jam()
+		_assert(main_node._pop_screen._is_playing, "Pop Song Workshop starts backing band cleanly")
+		main_node._pop_screen.stop_pop_jam()
 		main_node._select_nav("theory")
 		main_node._theory_screen.select_subtab("track")
 		main_node._theory_screen.select_subtab("compose")
@@ -427,6 +473,12 @@ func _test_widgets_karaoke_and_main_scene() -> void:
 			["multi_oct_2oct_scales", MusicTheory.INSTRUMENT_UKULELE],
 			["multi_oct_ledger_grand", MusicTheory.INSTRUMENT_PIANO],
 			["multi_oct_wide_intervals", MusicTheory.INSTRUMENT_PIANO],
+			["pop_four_chord_formula", MusicTheory.INSTRUMENT_PIANO],
+			["pop_grooves_strumming", MusicTheory.INSTRUMENT_GUITAR],
+			["pop_color_chords", MusicTheory.INSTRUMENT_GUITAR],
+			["pop_color_chords", MusicTheory.INSTRUMENT_PIANO],
+			["pop_color_chords", MusicTheory.INSTRUMENT_UKULELE],
+			["pop_keys_and_capo", MusicTheory.INSTRUMENT_GUITAR],
 			["theory_moods_major_minor", MusicTheory.INSTRUMENT_PIANO],
 			["compose_happy_sad", MusicTheory.INSTRUMENT_PIANO],
 			["compose_festive_spooky", MusicTheory.INSTRUMENT_PIANO],

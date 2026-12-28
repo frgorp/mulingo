@@ -131,6 +131,12 @@ const BADGE_CATALOG := {
 		"color": Color("#6D5B8F"),
 		"icon": "2X8",
 	},
+	"pop_star": {
+		"title": "Pop Band Star",
+		"desc": "Perform a Pop Song Workshop track or Pop Bootcamp lesson!",
+		"color": Color("#E3A845"),
+		"icon": "POP",
+	},
 }
 
 var save_path := "user://mulingo_save.json"
@@ -521,6 +527,8 @@ func _check_and_award_badges(p: Dictionary, session_id: String, is_daily_pitch: 
 		candidates.append("duet_partner")
 	if session_id.begins_with("multi_oct_") or session_id == "staff_ledger_lines":
 		candidates.append("multi_octave_pro")
+	if session_id.begins_with("pop_"):
+		candidates.append("pop_star")
 	if (p.get("instruments_played", []) as Array).size() >= 2:
 		candidates.append("multi_instrument")
 

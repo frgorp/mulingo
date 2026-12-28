@@ -147,6 +147,14 @@ const PIANO_CHORDS := {
 	"D": {"name": "D Major", "symbol": "D", "quality": "major", "midis": [62, 66, 69], "hint": "D - F# - A (one black key in the middle!)"},
 	"E": {"name": "E Major", "symbol": "E", "quality": "major", "midis": [64, 68, 71], "hint": "E - G# - B (one black key in the middle!)"},
 	"A": {"name": "A Major", "symbol": "A", "quality": "major", "midis": [69, 73, 76], "hint": "A - C# - E (bright pop chord)"},
+	"G7": {"name": "G7 (Pop Dominant)", "symbol": "G7", "quality": "major", "midis": [67, 71, 74, 77], "hint": "G - B - D - F (classic pop pull back to C!)"},
+	"Fmaj7": {"name": "F Major 7", "symbol": "Fmaj7", "quality": "major", "midis": [65, 69, 72, 76], "hint": "F - A - C - E (dreamy modern pop ballad chord!)"},
+	"Am7": {"name": "A Minor 7", "symbol": "Am7", "quality": "minor", "midis": [69, 72, 76, 79], "hint": "A - C - E - G (all white keys — warm pop sound!)"},
+	"Em7": {"name": "E Minor 7", "symbol": "Em7", "quality": "minor", "midis": [64, 67, 71, 74], "hint": "E - G - B - D (smooth modern pop minor 7th!)"},
+	"Cadd9": {"name": "C add 9", "symbol": "Cadd9", "quality": "major", "midis": [60, 64, 67, 74], "hint": "C - E - G - D (sparkly acoustic pop color!)"},
+	"Dsus4": {"name": "D sus 4", "symbol": "Dsus4", "quality": "major", "midis": [62, 67, 69], "hint": "D - G - A (floating suspense that resolves to D!)"},
+	"G_inv": {"name": "G/B (Smooth Inversion)", "symbol": "G/B", "quality": "major", "midis": [59, 62, 67], "hint": "B - D - G! Just 1-finger move from C Major (C-E-G)!"},
+	"F_inv": {"name": "F/C (Smooth Inversion)", "symbol": "F/C", "quality": "major", "midis": [60, 65, 69], "hint": "C - F - A! Keep your thumb on C for silky pop transitions!"},
 }
 
 # Standard guitar tuning: Low E2, A2, D3, G3, B3, High E4
@@ -198,6 +206,36 @@ const GUITAR_CHORDS := {
 		"name": "F Major (Easy)", "symbol": "F", "quality": "major",
 		"frets": [-1, -1, 3, 2, 1, 1], "fingers": [0, 0, 3, 2, 1, 1],
 		"hint": "Kid-friendly 4-string F shape — no full barre needed yet!",
+	},
+	"Fmaj7": {
+		"name": "F Major 7 (Pop)", "symbol": "Fmaj7", "quality": "major",
+		"frets": [-1, -1, 3, 2, 1, 0], "fingers": [0, 0, 3, 2, 1, 0],
+		"hint": "Easier than F Major — leave the high e string open for a dreamy pop ring!",
+	},
+	"Cadd9": {
+		"name": "C add 9 (Pop)", "symbol": "Cadd9", "quality": "major",
+		"frets": [-1, 3, 2, 0, 3, 3], "fingers": [0, 2, 1, 0, 3, 4],
+		"hint": "Move just your top 2 fingers down from G Major — the #1 acoustic pop trick!",
+	},
+	"Em7": {
+		"name": "E Minor 7 (Pop)", "symbol": "Em7", "quality": "minor",
+		"frets": [0, 2, 2, 0, 3, 3], "fingers": [0, 1, 2, 0, 3, 4],
+		"hint": "Keep fingers 3 & 4 anchored on fret 3 — switches effortlessly with G & Cadd9!",
+	},
+	"Am7": {
+		"name": "A Minor 7", "symbol": "Am7", "quality": "minor",
+		"frets": [-1, 0, 2, 0, 1, 0], "fingers": [0, 0, 2, 0, 1, 0],
+		"hint": "Just 2 fingers! Lift finger 3 off Am for a warm pop ballad vibe!",
+	},
+	"G7": {
+		"name": "G7 (Pop Dominant)", "symbol": "G7", "quality": "major",
+		"frets": [3, 2, 0, 0, 0, 1], "fingers": [3, 2, 0, 0, 0, 1],
+		"hint": "Wide stretch from low G (3) to high F (1) — loves resolving to C!",
+	},
+	"Dsus4": {
+		"name": "D sus 4 (Pop)", "symbol": "Dsus4", "quality": "major",
+		"frets": [-1, -1, 0, 2, 3, 3], "fingers": [0, 0, 0, 1, 3, 4],
+		"hint": "Add your pinky on high e fret 3 to D Major for instant pop sparkle!",
 	},
 }
 
@@ -251,6 +289,31 @@ const UKULELE_CHORDS := {
 		"frets": [2, 2, 2, 0], "fingers": [1, 2, 3, 0],
 		"hint": "Three fingers lined up together on fret 2 (leave A string open)!",
 	},
+	"Am7": {
+		"name": "A Minor 7 (All Open!)", "symbol": "Am7", "quality": "minor",
+		"frets": [0, 0, 0, 0], "fingers": [0, 0, 0, 0],
+		"hint": "Zero fingers! Strum all 4 open ukulele strings for an instant pop Am7!",
+	},
+	"Em7": {
+		"name": "E Minor 7 (Easy Pop)", "symbol": "Em7", "quality": "minor",
+		"frets": [0, 2, 0, 2], "fingers": [0, 1, 0, 2],
+		"hint": "Just 2 fingers on fret 2 (C & A strings) — way easier than Em!",
+	},
+	"Fmaj7": {
+		"name": "F Major 7 (Dreamy)", "symbol": "Fmaj7", "quality": "major",
+		"frets": [2, 4, 1, 3], "fingers": [2, 4, 1, 3],
+		"hint": "Lush, dreamy pop ballad chord!",
+	},
+	"Cadd9": {
+		"name": "C add 9 (Sparkle)", "symbol": "Cadd9", "quality": "major",
+		"frets": [0, 2, 0, 3], "fingers": [0, 1, 0, 3],
+		"hint": "Start on C (A fret 3) and add finger 1 on C-string fret 2!",
+	},
+	"Dsus4": {
+		"name": "D sus 4", "symbol": "Dsus4", "quality": "major",
+		"frets": [2, 2, 3, 0], "fingers": [1, 2, 3, 0],
+		"hint": "Bright floating acoustic pop suspense!",
+	},
 }
 
 # Chord combinations / progressions for Piano & Guitar practice!
@@ -296,6 +359,127 @@ const CHORD_PROGRESSIONS := {
 		"tip_ukulele": "Cheerful island rhythm — keep all 4 strings ringing bright!",
 	},
 }
+
+# Iconic Pop Strumming & Piano Comping Grooves (8 eighth-note slots: 1, &, 2, &, 3, &, 4, &)
+const POP_GROOVES := {
+	"island_strum": {
+		"id": "island_strum",
+		"name": "Island Pop Strum (D – D U – U D U)",
+		"slots": ["D", "", "D", "U", "", "U", "D", "U"],
+		"piano_slots": ["B", "", "C", "C", "", "C", "B", "C"],
+		"beat_hits": [0.0, 1.0, 1.5, 2.5, 3.0, 3.5],
+		"tip": "The #1 acoustic pop strum! Keep your wrist swinging down-up steadily and skip beat 3!",
+	},
+	"pop_four": {
+		"id": "pop_four",
+		"name": "Modern Pop Pulse (1 – 2 – 3 – 4 &)",
+		"slots": ["D", "", "D", "", "D", "", "D", "U"],
+		"piano_slots": ["B", "", "C", "", "B", "", "C", "C"],
+		"beat_hits": [0.0, 1.0, 2.0, 3.0, 3.5],
+		"tip": "Strong quarter-note pop pulse with an upbeat lift right on '4-and'!",
+	},
+	"ballad_pulse": {
+		"id": "ballad_pulse",
+		"name": "Pop Ballad Groove (1 – 2 – 3 – 4)",
+		"slots": ["D", "", "D", "", "D", "", "D", ""],
+		"piano_slots": ["B", "", "C", "", "C", "", "C", ""],
+		"beat_hits": [0.0, 1.0, 2.0, 3.0],
+		"tip": "Warm, steady pop ballad chords — let each chord ring smoothly!",
+	},
+	"upbeat_bounce": {
+		"id": "upbeat_bounce",
+		"name": "Upbeat Pop Bounce (1 – 2 & 3 – 4 &)",
+		"slots": ["D", "", "D", "U", "D", "", "D", "U"],
+		"piano_slots": ["B", "", "C", "C", "B", "", "C", "C"],
+		"beat_hits": [0.0, 1.0, 1.5, 2.0, 3.0, 3.5],
+		"tip": "Energetic synth-pop & rock groove — emphasize beats 2 and 4!",
+	},
+}
+
+const POP_KEYS := [
+	{"name": "C", "semis": 0, "label": "Key of C (Original Easy)"},
+	{"name": "D", "semis": 2, "label": "Key of D (+2 / Capo 2)"},
+	{"name": "Eb", "semis": 3, "label": "Key of Eb (+3 / Capo 3)"},
+	{"name": "F", "semis": 5, "label": "Key of F (+5 / Capo 5)"},
+	{"name": "G", "semis": 7, "label": "Key of G (Guitar Favorite)"},
+	{"name": "A", "semis": 9, "label": "Key of A (+2 from G)"},
+	{"name": "Bb", "semis": 10, "label": "Key of Bb (Capo 3 w/ G)"},
+]
+
+
+static func transpose_chord_symbol(symbol: String, semitones: int) -> String:
+	if symbol.is_empty():
+		return ""
+	var flat_names := ["C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"]
+	var root_len := 1
+	if symbol.length() >= 2 and (symbol[1] == "#" or symbol[1] == "b"):
+		root_len = 2
+	var root_str := symbol.substr(0, root_len)
+	var suffix := symbol.substr(root_len)
+	var pc := -1
+	var map := {"C": 0, "C#": 1, "Db": 1, "D": 2, "D#": 3, "Eb": 3, "E": 4, "F": 5, "F#": 6, "Gb": 6, "G": 7, "G#": 8, "Ab": 8, "A": 9, "A#": 10, "Bb": 10, "B": 11}
+	if map.has(root_str):
+		pc = int(map[root_str])
+	if pc < 0:
+		return symbol
+	var new_pc := posmod(pc + semitones, 12)
+	return str(flat_names[new_pc]) + suffix
+
+
+# Suggests the easiest Capo fret for Guitar/Ukulele to play a target key using C or G shapes!
+static func capo_suggestion(target_semitones_from_c: int, instrument_id: String = INSTRUMENT_GUITAR) -> Dictionary:
+	var t := posmod(target_semitones_from_c, 12)
+	if t == 0:
+		return {"capo": 0, "shape_key": "C", "shape_offset": 0, "text": "No Capo needed — play easy Key of C shapes!"}
+	if instrument_id == INSTRUMENT_GUITAR:
+		# Prefer G shapes (root = 7) if capo is 0..5, else C shapes
+		var capo_from_g := posmod(t - 7, 12)
+		if capo_from_g <= 5:
+			if capo_from_g == 0:
+				return {"capo": 0, "shape_key": "G", "shape_offset": 7, "text": "No Capo needed — play Guitar-friendly Key of G shapes!"}
+			return {
+				"capo": capo_from_g,
+				"shape_key": "G",
+				"shape_offset": 7,
+				"text": "Capo Fret %d -> play easy Key of G shapes (G, D, Em, C)!" % capo_from_g,
+			}
+	return {
+		"capo": t,
+		"shape_key": "C",
+		"shape_offset": 0,
+		"text": "Capo Fret %d -> play easy Key of C shapes (C, G, Am, F)!" % t,
+	}
+
+
+# Builds playable MIDI notes for ANY transposed chord symbol (for backing band / piano)
+static func chord_symbol_to_midis(symbol: String, base_octave: int = 4) -> Array[int]:
+	if PIANO_CHORDS.has(symbol):
+		var out: Array[int] = []
+		for m in PIANO_CHORDS[symbol]["midis"]:
+			out.append(int(m))
+		return out
+	var root_len := 1
+	if symbol.length() >= 2 and (symbol[1] == "#" or symbol[1] == "b"):
+		root_len = 2
+	var root_str := symbol.substr(0, root_len)
+	var suffix := symbol.substr(root_len)
+	var map := {"C": 0, "C#": 1, "Db": 1, "D": 2, "D#": 3, "Eb": 3, "E": 4, "F": 5, "F#": 6, "Gb": 6, "G": 7, "G#": 8, "Ab": 8, "A": 9, "A#": 10, "Bb": 10, "B": 11}
+	var pc := int(map.get(root_str, 0))
+	var root := (base_octave + 1) * 12 + pc
+	if suffix.begins_with("m7"):
+		return [root, root + 3, root + 7, root + 10]
+	if suffix.begins_with("maj7"):
+		return [root, root + 4, root + 7, root + 11]
+	if suffix.begins_with("m"):
+		return [root, root + 3, root + 7]
+	if suffix.begins_with("7"):
+		return [root, root + 4, root + 7, root + 10]
+	if suffix.begins_with("sus4"):
+		return [root, root + 5, root + 7]
+	if suffix.begins_with("add9"):
+		return [root, root + 4, root + 7, root + 14]
+	return [root, root + 4, root + 7]
+
 
 # Bowed string standard tunings
 const BOWED_TUNINGS := {

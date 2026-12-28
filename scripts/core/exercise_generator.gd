@@ -92,6 +92,14 @@ static func generate_for_lesson(
 			return _gen_staff_ledger_and_grand(timbre, true)
 		"multi_oct_wide_intervals":
 			return _gen_wide_intervals(timbre)
+		"pop_four_chord_formula":
+			return _gen_pop_four_chord_formula(instrument_id, timbre, home)
+		"pop_grooves_strumming":
+			return _gen_pop_grooves_strumming()
+		"pop_color_chords":
+			return _gen_pop_color_chords(instrument_id, timbre, home)
+		"pop_keys_and_capo":
+			return _gen_pop_keys_and_capo(timbre)
 		"rhythm_values":
 			return _gen_rhythm_values()
 		"rhythm_tap_steady":
@@ -1086,6 +1094,166 @@ static func _gen_wide_intervals(timbre: String) -> Array[Dictionary]:
 			"correct_index": rotated.find(correct_name),
 		})
 	return exs
+
+
+# --- Pop Music Bootcamp Generators (4-Chord Formula, Grooves, 7th/Sus/Inversions, Capo & Transposition) ---
+
+static func _gen_pop_four_chord_formula(instrument_id: String, timbre: String, home: int) -> Array[Dictionary]:
+	var exs: Array[Dictionary] = [
+		{
+			"type": "multiple_choice",
+			"prompt": "In Pop Music's Nashville Number System, why is 'vi' written in lowercase while 'I', 'IV', and 'V' are UPPERCASE?",
+			"hint": "Look at C, F, G (bright Major) vs. Am (cozy Minor)!",
+			"audio_chord": [69, 72, 76],
+			"timbre": timbre,
+			"choices": ["Lowercase = Minor chord, UPPERCASE = Major chord!", "Lowercase means play quieter", "Lowercase means skip that bar"],
+			"correct_index": 0,
+		},
+		{
+			"type": "multiple_choice",
+			"prompt": "In the key of C Major, which 4 chords are the famous Pop Chorus progression I – V – vi – IV?",
+			"hint": "Count up C(1), D(2), E(3), F(4), G(5), A(6)!",
+			"audio_chord": [60, 64, 67],
+			"timbre": timbre,
+			"choices": ["C – G – Am – F", "C – D – E – F", "Am – Bm – Cm – Dm"],
+			"correct_index": 0,
+		},
+	]
+	if instrument_id in [MusicTheory.INSTRUMENT_PIANO, MusicTheory.INSTRUMENT_GUITAR, MusicTheory.INSTRUMENT_UKULELE]:
+		exs.append(_make_chord_progression_ex(instrument_id, "pop_classic"))
+		exs.append(_make_chord_progression_ex(instrument_id, "campfire"))
+	elif instrument_id == MusicTheory.INSTRUMENT_VIOLIN:
+		exs.append(_make_bowed_ex(MusicTheory.INSTRUMENT_VIOLIN, [72, 71, 69, 65, 67, 72], "Pop Chorus Hook on Violin (over I – V – vi – IV)!", true, 92))
+	elif instrument_id == MusicTheory.INSTRUMENT_CELLO:
+		exs.append(_make_bowed_ex(MusicTheory.INSTRUMENT_CELLO, [48, 43, 45, 41, 48], "Pop Bassline on Cello (C – G – A – F -> C)!", true, 84))
+	else:
+		exs.append(_make_mic_melody_ex([home + 7, home + 7, home + 9, home + 7, home + 4], "Sing this catchy Pop Chorus hook!", "voice"))
+	return exs
+
+
+static func _gen_pop_grooves_strumming() -> Array[Dictionary]:
+	return [
+		{
+			"type": "rhythm_tap",
+			"prompt": "Pop Backbeat Pulse: Lock into beats 1, 2, 3, 4 & (the modern pop lift)!",
+			"hint": "Four steady hits plus a quick upbeat bounce right before the next bar!",
+			"bpm": 92,
+			"beats": [0.0, 1.0, 2.0, 3.0, 3.5],
+			"total_beats": 4.0,
+		},
+		{
+			"type": "rhythm_tap",
+			"prompt": "THE ISLAND STRUM (D – D U – U D U): Tap the #1 acoustic pop rhythm!",
+			"hint": "Notice the sneaky rest on Beat 3 — tap 1, 2-and, (rest 3), and-4-and!",
+			"bpm": 86,
+			"beats": [0.0, 1.0, 1.5, 2.5, 3.0, 3.5],
+			"total_beats": 4.0,
+		},
+		{
+			"type": "rhythm_tap",
+			"prompt": "Upbeat Synth-Pop Bounce (1, 2-and, 3, 4-and)!",
+			"hint": "Feel that bouncy pop chorus energy!",
+			"bpm": 96,
+			"beats": [0.0, 1.0, 1.5, 2.0, 3.0, 3.5],
+			"total_beats": 4.0,
+		},
+		{
+			"type": "multiple_choice",
+			"prompt": "Why does the Island Strum (D – D U – U D U) sound so groovy in pop songs?",
+			"hint": "Watch what happens on Beat 3!",
+			"choices": ["Skipping Beat 3 creates a catchy syncopated bounce!", "It has no tempo", "You only play one note"],
+			"correct_index": 0,
+		},
+	]
+
+
+static func _gen_pop_color_chords(instrument_id: String, timbre: String, home: int) -> Array[Dictionary]:
+	if instrument_id == MusicTheory.INSTRUMENT_GUITAR:
+		return [
+			_make_guitar_chord_ex("Fmaj7", true),
+			_make_guitar_chord_ex("Cadd9", true),
+			_make_guitar_chord_ex("Em7", true),
+			_make_guitar_chord_ex("Dsus4", true),
+		]
+	if instrument_id == MusicTheory.INSTRUMENT_UKULELE:
+		return [
+			_make_ukulele_chord_ex("Am7", true),
+			_make_ukulele_chord_ex("Em7", true),
+			_make_ukulele_chord_ex("Cadd9", true),
+			_make_ukulele_chord_ex("G7", true),
+		]
+	if instrument_id == MusicTheory.INSTRUMENT_PIANO:
+		var exs: Array[Dictionary] = []
+		for sym in ["Fmaj7", "Am7", "G_inv", "F_inv"]:
+			var ch: Dictionary = MusicTheory.PIANO_CHORDS[sym]
+			exs.append({
+				"type": "piano_chord_build",
+				"prompt": "Pop Piano Voicing: Build %s (%s)!" % [ch["name"], ch["symbol"]],
+				"hint": ch["hint"],
+				"chord_symbol": sym,
+				"target_midis": ch["midis"],
+				"show_guide": true,
+				"timbre": "piano",
+			})
+		return exs
+	if instrument_id == MusicTheory.INSTRUMENT_VIOLIN:
+		return [
+			_make_bowed_ex(MusicTheory.INSTRUMENT_VIOLIN, [65, 69, 72, 76], "Pop Fmaj7 Arpeggio on Violin (F – A – C – E)!", false, 76),
+			_make_bowed_ex(MusicTheory.INSTRUMENT_VIOLIN, [69, 72, 76, 79], "Pop Am7 Arpeggio on Violin (A – C – E – G)!", false, 76),
+			_make_bowed_ex(MusicTheory.INSTRUMENT_VIOLIN, [67, 71, 74, 77], "Pop G7 Tension Arpeggio (G – B – D – F)!", true, 78),
+		]
+	if instrument_id == MusicTheory.INSTRUMENT_CELLO:
+		return [
+			_make_bowed_ex(MusicTheory.INSTRUMENT_CELLO, [41, 45, 48, 52], "Pop Fmaj7 Arpeggio on Cello (F – A – C – E)!", false, 72),
+			_make_bowed_ex(MusicTheory.INSTRUMENT_CELLO, [45, 48, 52, 55], "Pop Am7 Arpeggio on Cello (A – C – E – G)!", false, 72),
+			_make_bowed_ex(MusicTheory.INSTRUMENT_CELLO, [43, 47, 50, 53], "Pop G7 Arpeggio on Cello (G – B – D – F)!", true, 74),
+		]
+	return [
+		_make_mic_melody_ex([home, home + 4, home + 7, home + 11], "Sing a dreamy Pop Major 7th Arpeggio!", "voice"),
+		_make_mic_melody_ex([home, home + 3, home + 7, home + 10], "Sing a smooth Pop Minor 7th Arpeggio!", "voice"),
+		_make_major_minor_ex(65, "major", timbre),
+	]
+
+
+static func _gen_pop_keys_and_capo(timbre: String) -> Array[Dictionary]:
+	return [
+		{
+			"type": "multiple_choice",
+			"prompt": "A hit pop song is in Key of D Major (2 semitones higher than C). Where do you put a Capo to play easy Key of C shapes?",
+			"hint": "Every fret on a guitar/ukulele raises the pitch by 1 semitone! C -> C# (1) -> D (2)!",
+			"audio_melody": [60, 62],
+			"timbre": timbre,
+			"choices": ["Capo Fret 2", "Capo Fret 5", "Capo Fret 7"],
+			"correct_index": 0,
+		},
+		{
+			"type": "multiple_choice",
+			"prompt": "You're playing I – V – vi – IV in Key of G Major instead of C Major. What are the 4 chords now?",
+			"hint": "Count up the G Major scale: G(1), A(2), B(3), C(4), D(5), E(6)!",
+			"audio_chord": [67, 71, 74],
+			"timbre": timbre,
+			"choices": ["G – D – Em – C", "G – A – B – C", "D – A – Bm – G"],
+			"correct_index": 0,
+		},
+		{
+			"type": "multiple_choice",
+			"prompt": "A singer says a pop song is too high for their voice! What should you do?",
+			"hint": "You can move the entire chord progression to a lower key while keeping the same Roman numerals!",
+			"audio_melody": [67, 60],
+			"timbre": timbre,
+			"choices": ["Transpose the song DOWN to a comfortable key", "Play twice as fast", "Only play drum beats"],
+			"correct_index": 0,
+		},
+		{
+			"type": "multiple_choice",
+			"prompt": "A song is in Bb Major (3 semitones above G). If you put a Guitar Capo on Fret 3, which easy chord shapes do you play?",
+			"hint": "G + 3 frets = G# (1) -> A (2) -> Bb (3)!",
+			"audio_chord": [70, 74, 77],
+			"timbre": timbre,
+			"choices": ["Easy Key of G shapes (G – D – Em – C)!", "All barre chords", "Only open strings"],
+			"correct_index": 0,
+		},
+	]
 
 
 static func _make_mic_note_ex(target_midi: int, prompt: String, timbre: String) -> Dictionary:

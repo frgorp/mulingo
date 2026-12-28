@@ -28,6 +28,7 @@ static func get_units_for_instrument(instrument_id: String) -> Array[Dictionary]
 			units.append(_unit_piano_spotlight())
 
 	units.append(_unit_scales_and_chords(instrument_id))
+	units.append(_unit_pop_music_bootcamp(instrument_id))
 	units.append(_unit_staff_reading(instrument_id))
 	units.append(_unit_rhythm_lab())
 	units.append(_unit_intervals(instrument_id))
@@ -683,6 +684,63 @@ static func _unit_multi_octave_mastery(instrument_id: String) -> Dictionary:
 				"gems": 25,
 				"icon": "M10",
 				"generator": "multi_oct_wide_intervals",
+			},
+		],
+	}
+
+
+static func _unit_pop_music_bootcamp(instrument_id: String) -> Dictionary:
+	var chord_sub := "Master Fmaj7, Am7, Cadd9, G7 & smooth 1-finger Piano inversions!"
+	if instrument_id == MusicTheory.INSTRUMENT_GUITAR:
+		chord_sub = "Play effortless pop shapes: Cadd9, Em7, Fmaj7, Am7 & Dsus4!"
+	elif instrument_id == MusicTheory.INSTRUMENT_UKULELE:
+		chord_sub = "Play dreamy pop ukulele chords: Am7 (0 fingers!), Em7, Cadd9 & G7!"
+	elif instrument_id == MusicTheory.INSTRUMENT_VIOLIN or instrument_id == MusicTheory.INSTRUMENT_CELLO:
+		chord_sub = "Play pop hooks, chorus melodies & arpeggios over modern chord changes!"
+	elif instrument_id == MusicTheory.INSTRUMENT_VOICE:
+		chord_sub = "Sing catchy pop chorus hooks & riffs over modern progressions!"
+
+	return {
+		"id": "unit_pop_bootcamp",
+		"title": "Pop Music Bootcamp: Play Real Pop Songs!",
+		"subtitle": "Learn the 4-chord pop formula, Island Strum, 7th/Sus color chords & Capo transposition!",
+		"color": Color("#C84B4B"),
+		"lessons": [
+			{
+				"id": "pop_four_chord_formula",
+				"title": "The 4-Chord Pop Formula (I – V – vi – IV)",
+				"subtitle": "Decode Nashville numbers & play the #1 progression in pop music!",
+				"xp": 45,
+				"gems": 20,
+				"icon": "I-V",
+				"generator": "pop_four_chord_formula",
+			},
+			{
+				"id": "pop_grooves_strumming",
+				"title": "Pop Grooves: Island Strum & Backbeats",
+				"subtitle": "Master the iconic D – D U – U D U Island Strum & pop groove rhythms!",
+				"xp": 45,
+				"gems": 20,
+				"icon": "STR",
+				"generator": "pop_grooves_strumming",
+			},
+			{
+				"id": "pop_color_chords",
+				"title": "Pop Color Chords (7ths, Sus & Inversions)",
+				"subtitle": chord_sub,
+				"xp": 50,
+				"gems": 22,
+				"icon": "M7",
+				"generator": "pop_color_chords",
+			},
+			{
+				"id": "pop_keys_and_capo",
+				"title": "Play Any Song: Keys, Transposing & Capo",
+				"subtitle": "Transpose tricky radio keys into easy chord shapes + use a Capo!",
+				"xp": 55,
+				"gems": 25,
+				"icon": "CAP",
+				"generator": "pop_keys_and_capo",
 			},
 		],
 	}

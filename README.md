@@ -6,6 +6,10 @@
 
 ## Screenshots
 
+| Pop Song Workshop (Guitar + Capo Transposer + Island Strum) | Pop Backing Band (2-Octave Piano + Bass/Chord Comping) |
+| :---: | :---: |
+| ![Pop Songs Guitar Capo](docs/screenshots/21_pop_songs_guitar_capo.png) | ![Pop Songs Piano Band](docs/screenshots/22_pop_songs_piano_band.png) |
+
 | Split-Screen Duet Mode (2 Instruments, Per-Player Difficulty) | Sight-Reading Mode (Hide Keyboard / Read Staff!) |
 | :---: | :---: |
 | ![Duet Mode](docs/screenshots/16_duet_mode.png) | ![Duet Sight Reading](docs/screenshots/17_duet_sight_reading.png) |
@@ -69,6 +73,12 @@
 - **Original Ghibli-Inspired Companions & Warm Storybook Theme:**
   - Warm hand-painted **Koriko seaside-bakery storybook color palette** (parchment cream `#F7F1E3`, Kiki-bow crimson `#C84B4B`, Koriko sky `#4E89AE`, meadow sage `#5A9367`, honey gold `#E3A845`, twilight plum `#6D5B8F`).
   - Ships with two original illustrated storybook companions — **Pip** the Little Black Music Cat (`assets/mascot/pip_*.png`) and **Bramble** the Woodland Melody Spirit (`assets/mascot/bramble_*.png`) — tap the mascot anytime to swap companions with a hop and chime! Also supports drop-in custom PNGs in `user://custom_mascot/`.
+- **Pop Song Workshop, Backing Band & Pop Music Bootcamp (`Pop Songs` tab + `Pop Bootcamp` unit):**
+  - Designed specifically to take beginners to playing real pop songs across all 6 instruments:
+    - **5 Multi-Section Pop Song Charts** (*Starlight Anthem* `I–V–vi–IV`, *Seaside Summer* Island Strum, *Sunset Boulevard* `vi–IV–I–V` Ballad, *Neon Dancefloor* `I–vi–IV–V`, *Midnight Rain* Indie Pop) with **Verse → Pre-Chorus → Chorus**, **Nashville Roman Numerals**, and **Section Looping** (`Full Song` / `Loop Verse` / `Loop Chorus`).
+    - **Procedural Pop Backing Band (`AudioEngine`):** Live synthesized **Kick, Snare, Hi-Hat, and Warm Pop Bassline** plus an animated 8-slot eighth-note groove coach (`↓ DOWN / ↑ UP` Island Strum for Guitar/Ukulele, `BASS / CHORD` comping for Piano).
+    - **Key Transposer & Automatic Capo Calculator:** Transpose any song to `C, D, Eb, F, G, A, Bb` and instantly see the easiest Guitar/Ukulele Capo fret & open chord shapes (e.g., *Key of Bb → Capo Fret 3 + play easy G, D, Em, C shapes*).
+    - **Pop Color Chords & Smooth Inversions:** Learn modern pop staples (`Fmaj7`, `Am7`, `Em7`, `Cadd9`, `G7`, `Dsus4`) plus 1-finger-move Piano inversions (`G/B`, `F/C`) inside the dedicated **Pop Music Bootcamp** unit!
 - **Standalone 2-Player Duet Mode (`Duet` tab):**
   - Separate from the lesson plans: **two instruments play simultaneously side-by-side** (e.g., Piano + Ukulele, Violin + Cello, Piano + Guitar) with synchronized 2-lane scrolling notes (`DuetTimelineWidget`) and a live **Harmony!** sync indicator.
   - **Independent Per-Player Instrument & Difficulty (`Easy` / `Medium` / `Hard`):** A beginner can play Easy chord accompaniment while a more advanced partner plays Hard ornamented melody on any of the 6 instruments!
@@ -90,7 +100,7 @@
   - Every microphone exercise includes a 1-tap quiet-room tap fallback.
 - **Progressive Duolingo-Style Curriculum & Gamification:**
   - Sound & Pitch Explorer → Instrument Spotlight Lab → **Major & Minor Scales + Chords** → Reading Sheet Music (Treble & Bass) → Rhythm & Beat Lab (interactive tap-the-beat drum pad) → Intervals & Super Ears.
-  - Offline-first multi-profile local save (`user://mulingo_save.json`) with optional Google / Firebase cloud sync, daily streaks, XP & levels, gems, 1–3 star ratings, combos, friendly hearts, original Ghibli-inspired companions (**Pip** & **Bramble**), watercolor confetti bursts, and 19 unlockable badges.
+  - Offline-first multi-profile local save (`user://mulingo_save.json`) with optional Google / Firebase cloud sync, daily streaks, XP & levels, gems, 1–3 star ratings, combos, friendly hearts, original Ghibli-inspired companions (**Pip** & **Bramble**), watercolor confetti bursts, and 20 unlockable badges.
 
 ## Running the Project
 
@@ -102,7 +112,7 @@
 
 ## Running Automated Headless Tests
 
-Mulingo includes a 1,021-assertion headless Godot test suite covering music theory math (including 2-octave scales, compound intervals, and 3rd/4th string positions), YIN pitch accuracy across Cello/Guitar/Voice/Violin frequencies, YouTube VTT/LRC/pitch merging, melody composition mood evaluation, offline-first CloudSync conflict-free merges, Duet Mode song/difficulty/instrument generation, Sight-Reading hide-cues mode, multi-octave curriculum generation across all 6 instruments, multi-profile streak/badge persistence, audio/mic autoloads, and UI/lesson instantiation:
+Mulingo includes a 1,174-assertion headless Godot test suite covering music theory math (including 2-octave scales, compound intervals, pop chords/inversions, key transposition, Capo calculation, and 3rd/4th string positions), YIN pitch accuracy across Cello/Guitar/Voice/Violin frequencies, YouTube VTT/LRC/pitch merging, melody composition mood evaluation, offline-first CloudSync conflict-free merges, Pop Song Workshop & backing band, Duet Mode song/difficulty/instrument generation, Sight-Reading hide-cues mode, multi-octave & Pop Bootcamp curriculum generation across all 6 instruments, multi-profile streak/badge persistence, audio/mic autoloads, and UI/lesson instantiation:
 
 ```bash
 godot --headless --path . res://tests/test_runner.tscn
@@ -143,6 +153,7 @@ mulingo/
 │   │   ├── youtube_importer.gd           # YouTube URL (yt-dlp), VTT/LRC & WAV pitch contour importer
 │   │   ├── composition_evaluator.gd      # Happy/Sad/Festive/Spooky melody evaluator & local song save
 │   │   ├── duet_catalog.gd               # 2-player duet songs & Easy/Medium/Hard per-instrument parts
+│   │   ├── pop_song_catalog.gd           # Multi-section pop song charts (Verse/Pre-Chorus/Chorus) & melodies
 │   │   ├── curriculum.gd                 # Progressive & instrument-specific units/lessons (6 instruments)
 │   │   ├── exercise_generator.gd         # Exercises for theory, combos, scales, play-along & daily pitch
 │   │   └── ui_theme.gd                   # Warm Studio Ghibli storybook theme helpers
@@ -154,15 +165,17 @@ mulingo/
 │   │   ├── pitch_meter_widget.gd         # Precision cents pitch meter (-50c Flat ... 0c ... +50c Sharp)
 │   │   ├── vocal_pitch_lane_widget.gd    # Real-time singing pitch ribbon & target lane
 │   │   ├── duet_timeline_widget.gd       # Synchronized 2-lane Duet Mode scrolling note/harmony canvas
-│   │   ├── staff_widget.gd               # Treble/Bass musical staff & rhythm symbols
+│   │   ├── pop_band_stage_widget.gd      # Live Pop chord chart, Nashville numbers & 8-slot groove strip
+│   │   ├── staff_widget.gd               # Treble/Bass/Grand musical staff & rhythm symbols
 │   │   ├── rhythm_pad_widget.gd          # Count-in & tap-the-beat drum pad
 │   │   ├── mascot_widget.gd              # Original Ghibli-inspired companions (Pip & Bramble)
 │   │   ├── melody_composer_widget.gd     # Interactive rainbow piano-roll + live staff melody composer
 │   │   ├── instrument_icon_widget.gd     # Compact Duolingo-style miniature instrument flag icons
 │   │   └── celebration_particles.gd      # Procedural confetti bursts
 │   └── screens/
-│       ├── main.gd                       # Responsive shell, HUD bar, 7-tab navigation
+│       ├── main.gd                       # Responsive shell, HUD bar, 8-tab navigation
 │       ├── learn_path_screen.gd          # Winding Duolingo-style lesson map
+│       ├── pop_stage_screen.gd           # Pop Song Workshop, Backing Band, Key/Capo Transposer & Looper
 │       ├── daily_pitch_screen.gd         # Daily Pitch Training hub & mic tester
 │       ├── theory_screen.gd              # Dedicated Music Theory -> Songwriter & Melody Composer hub
 │       ├── duet_screen.gd                # Standalone 2-player split-screen Duet Mode
