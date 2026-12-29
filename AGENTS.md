@@ -68,10 +68,10 @@ Mulingo's visual identity is inspired by **Studio Ghibli / *Kiki's Delivery Serv
 - **Targets:** Linux/X11 (`make linux`), **Native Windows x86_64 (`make win64` → `builds/windows/Mulingo.exe`)**, macOS, and Android (`make apk` → `builds/android/Mulingo.apk`) via `export_presets.cfg`.
 - **Responsive 5-Destination Navigation Shell (`main.gd`):**
   - Consolidates all modes into 5 clear primary destinations (**Learn · Songs · Practice · Create · Progress**):
-    - **Learn:** Guided path with "Up Next" Continue hero card, Daily XP Goal bar, 7-day dots, unit progress bars, sequential unlocking + 1-tap `Free Explore` toggle, and post-lesson `NEXT LESSON →` flow.
+    - **Learn:** Instrument-first guided path with "Up Next" Continue hero card, Daily XP Goal bar, 7-day dots, unit progress bars, sequential unlocking + 1-tap `Free Explore` toggle, and post-lesson `NEXT LESSON →` flow. Separated from abstract music theory quizzes: Unit 1 on every instrument builds hands-on fundamentals (`basics_notes` → `basics_first_octave` → `basics_simple_melodies`), followed by Instrument Technique, First-Octave Scales & Songs, Pop Bootcamp, World Melodies, and Multi-Octave Mastery.
     - **Songs (`SongsHubScreen`):** Unified 4-mode segmented hub (**Songbook · Pop Band · Karaoke · Duet (2P)**).
     - **Practice (`PracticeHubScreen`):** Unified 3-mode segmented hub (**Daily Pitch · Sight-Read · Free Studio**), including the 60-Second Sight-Reading Sprint & Weak-Notes Trainer (`SightReadingSprintScreen`).
-    - **Create (`TheoryScreen`):** **Melody Composer · World Scales · Theory Path**.
+    - **Create (`TheoryScreen`):** **Melody Composer · World Scales · Theory Path** (5 dedicated Music Theory Labs: Ear Training & Intervals, Reading Sheet Music & Notation, Rhythm/Rests/Grooves, Harmony & World Ears, and Compose Your Own Music).
     - **Progress (`BadgesScreen`):** Musician level, 7-day practice rhythm calendar, per-instrument mastery cards, and responsive trophy grid.
   - **Tablet Landscape & Desktop (`width >= 880`):** Displays a sleek **Left Navigation Rail** (`172px` tablet / `196px` desktop) with `NavIconWidget` icons and bottom Profile shortcut (`AvatarBadgeWidget`), hiding the bottom nav bar to reclaim vertical space on `1280×800` tablets. Supports Desktop `1–5` keyboard tab shortcuts.
   - **Mobile Portrait (`width < 880`):** Automatically hides the Left Rail and shows a compact **5-tab Bottom Navigation Bar** + slim single-row Top HUD with zero horizontal overflow down to `360px` width.

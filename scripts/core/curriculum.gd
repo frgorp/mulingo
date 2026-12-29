@@ -1,18 +1,19 @@
 class_name Curriculum
 extends RefCounted
 
-# Progressive Duolingo-style curriculum across 5 selectable instruments:
-#   Piano, Guitar, Violin, Cello, and Singing (Voice)
-# Includes instrument-specific labs (Piano/Guitar Chord Combos, Violin/Cello Teacher Play-Along
-# with intonation & metronome, Singing pitch lanes) + shared Theory + Major/Minor Scales!
+# Progressive Duolingo-style curriculum across all selectable instruments:
+# - Instrument Learn Path: hands-on fundamentals -> First Octave -> Simple Melodies ->
+#   Instrument Technique -> First-Octave Scales & Songs -> Pop Bootcamp -> World Melodies -> Multi-Octave!
+# - Dedicated Music Theory Path (Create -> Theory Path): Ear Training, Intervals, Staff Reading drills,
+#   Rhythm Theory, Harmony, and Songwriting / Composition!
 
 static func get_units_for_instrument(instrument_id: String) -> Array[Dictionary]:
 	var units: Array[Dictionary] = []
 
-	# 1. Sound & Pitch Explorer
-	units.append(_unit_sound_and_pitch(instrument_id))
+	# 1. Instrument Fundamentals, First Octave & Simple Melodies (+ Milestone Song)
+	units.append(_unit_instrument_fundamentals(instrument_id))
 
-	# 2. Instrument Spotlight (+ Milestone Song)
+	# 2. Instrument Technique & Lab (+ Milestone Song)
 	var mod: InstrumentModule = InstrumentRegistry.get_module(instrument_id)
 	var spotlight: Dictionary = mod.get_spotlight_unit().duplicate(true)
 	if not spotlight.has("song_milestone"):
@@ -23,26 +24,14 @@ static func get_units_for_instrument(instrument_id: String) -> Array[Dictionary]
 		}
 	units.append(spotlight)
 
-	# 3. Reading Sheet Music (Literacy-First — early in the journey!)
-	units.append(_unit_staff_reading(instrument_id))
-	# 4. Rhythm, Rests & Real Grooves
-	units.append(_unit_rhythm_lab())
-	# 5. Major & Minor Scales + Chords
+	# 3. First-Octave Scales, Simple Songs & Mastery
 	units.append(_unit_scales_and_chords(instrument_id))
-	# 6. Pop Music Bootcamp
+	# 4. Pop Music Bootcamp
 	units.append(_unit_pop_music_bootcamp(instrument_id))
-	# 7. World Scales & Cultural Music Explorer
+	# 5. World Melodies & Cultural Scales
 	units.append(_unit_world_scales(instrument_id))
-	# 8. Intervals & Super Ears
-	units.append(_unit_intervals(instrument_id))
-	# 9. Multi-Octave Mastery & Extended Range
+	# 6. Multi-Octave Mastery & Extended Range
 	units.append(_unit_multi_octave_mastery(instrument_id))
-
-	# 10. Singing Studio (if non-voice)
-	if instrument_id != MusicTheory.INSTRUMENT_VOICE:
-		var voice_mod: InstrumentModule = InstrumentRegistry.get_module_or_null(MusicTheory.INSTRUMENT_VOICE)
-		if voice_mod != null:
-			units.append(voice_mod.get_spotlight_unit().duplicate(true))
 
 	return units
 
@@ -67,10 +56,117 @@ static func find_lesson(lesson_id: String, instrument_id: String) -> Dictionary:
 static func get_theory_and_composition_units() -> Array[Dictionary]:
 	return [
 		{
-			"id": "unit_theory_core",
-			"title": "Theory Lab 1: How Music Works",
-			"subtitle": "Master steps, moods, home notes, and harmony — the building blocks of songwriting!",
+			"id": "unit_theory_ear_intervals",
+			"title": "Theory Lab 1: Ear Training & Intervals",
+			"subtitle": "Train your musical ear on high vs. low, Major vs. Minor moods, steps, skips, and hero leaps!",
+			"color": Color("#5973A3"),
+			"lessons": [
+				{
+					"id": "basics_high_low",
+					"title": "High vs. Low",
+					"subtitle": "Tell which musical note climbs higher!",
+					"xp": 25,
+					"gems": 10,
+					"icon": "HL",
+					"generator": "basics_high_low",
+				},
+				{
+					"id": "basics_pitch_match",
+					"title": "Pitch Match Magic",
+					"subtitle": "Match the note with your ear or microphone!",
+					"xp": 35,
+					"gems": 15,
+					"icon": "MIC",
+					"generator": "basics_pitch_match",
+				},
+				{
+					"id": "scales_major_minor",
+					"title": "Major vs. Minor Ear Quiz",
+					"subtitle": "Hear bright happy Major vs. dreamy cozy Minor!",
+					"xp": 35,
+					"gems": 15,
+					"icon": "M/m",
+					"generator": "scales_major_minor",
+				},
+				{
+					"id": "intervals_steps_skips",
+					"title": "Steps vs. Skips",
+					"subtitle": "Hear the difference between neighbors and jumps.",
+					"xp": 35,
+					"gems": 15,
+					"icon": "2-3",
+					"generator": "intervals_steps_skips",
+				},
+				{
+					"id": "intervals_fifths_octaves",
+					"title": "Hero Leaps (4th, 5th, 8ve)",
+					"subtitle": "Master the boldest intervals in music!",
+					"xp": 40,
+					"gems": 18,
+					"icon": "P5",
+					"generator": "intervals_fifths_octaves",
+				},
+			],
+		},
+		{
+			"id": "unit_staff",
+			"title": "Theory Lab 2: Reading Sheet Music & Notation",
+			"subtitle": "Decode Treble & Bass clefs, key signatures, sharps, flats, and ledger lines!",
 			"color": Color("#4A9894"),
+			"lessons": [
+				{
+					"id": "staff_treble_spaces",
+					"title": "Treble Spaces (F-A-C-E)",
+					"subtitle": "The spaces spell FACE — spot them fast!",
+					"xp": 30,
+					"gems": 14,
+					"icon": "FCE",
+					"generator": "staff_treble_spaces",
+				},
+				{
+					"id": "staff_treble_lines",
+					"title": "Treble Lines (E-G-B-D-F)",
+					"subtitle": "Every Good Boy Does Fine on the lines!",
+					"xp": 35,
+					"gems": 15,
+					"icon": "EGB",
+					"generator": "staff_treble_lines",
+				},
+				{
+					"id": "staff_bass_basics",
+					"title": "Bass Clef Explorer",
+					"subtitle": "Read low notes on the Bass staff!",
+					"xp": 40,
+					"gems": 16,
+					"icon": "BAS",
+					"generator": "staff_bass_basics",
+				},
+				{
+					"id": "staff_keys_accidentals",
+					"title": "Key Signatures, Flats (♭) & Sharps (♯)",
+					"subtitle": "Decode G Major (1♯), F Major (1♭), flats & naturals in real sheet music!",
+					"xp": 45,
+					"gems": 18,
+					"icon": "KEY",
+					"generator": "staff_keys_accidentals",
+				},
+				{
+					"id": "staff_ledger_lines",
+					"title": "Ledger Lines & Grand Staff",
+					"subtitle": "Read notes above & below the staff across 2+ octaves!",
+					"xp": 45,
+					"gems": 20,
+					"icon": "LDG",
+					"generator": "staff_ledger_lines",
+				},
+			],
+		},
+		_unit_rhythm_lab(),
+		{
+			"id": "unit_theory_core",
+			"title": "Theory Lab 4: How Music Works (Harmony & World Ears)",
+			"subtitle": "Master steps, moods, home notes, harmony, and global scale traditions!",
+			"color": Color("#4E89AE"),
 			"lessons": [
 				{
 					"id": "theory_steps_accidentals",
@@ -108,11 +204,20 @@ static func get_theory_and_composition_units() -> Array[Dictionary]:
 					"icon": "I-V",
 					"generator": "theory_chords_harmony",
 				},
+				{
+					"id": "world_ear_explorer",
+					"title": "Global Scales Listening & Culture Quiz",
+					"subtitle": "Hear a melody from around the world and name its scale tradition!",
+					"xp": 55,
+					"gems": 25,
+					"icon": "WLD",
+					"generator": "world_ear_explorer",
+				},
 			],
 		},
 		{
 			"id": "unit_theory_compose",
-			"title": "Theory Lab 2: Compose Your Own Music!",
+			"title": "Theory Lab 5: Compose Your Own Music!",
 			"subtitle": "Put your theory superpowers to work and write real melodies with mood!",
 			"color": Color("#6D5B8F"),
 			"lessons": [
@@ -139,41 +244,65 @@ static func get_theory_and_composition_units() -> Array[Dictionary]:
 	]
 
 
-static func _unit_sound_and_pitch(instrument_id: String) -> Dictionary:
-	var note_lesson_title: String = InstrumentRegistry.get_module(instrument_id).get_basics_lesson_title()
+static func _unit_instrument_fundamentals(instrument_id: String) -> Dictionary:
+	var mod: InstrumentModule = InstrumentRegistry.get_module(instrument_id)
+	var dname: String = mod.get_display_name()
+	var note_lesson_title: String = mod.get_basics_lesson_title()
+
+	var oct_label := "C4 – C5"
+	match instrument_id:
+		MusicTheory.INSTRUMENT_GUITAR:
+			oct_label = "C3 – C4 (Open Position)"
+		MusicTheory.INSTRUMENT_VIOLIN:
+			oct_label = "D4 – D5 (1st Position)"
+		MusicTheory.INSTRUMENT_CELLO:
+			oct_label = "C3 – C4 (1st Position)"
+		MusicTheory.INSTRUMENT_FLUTE:
+			oct_label = "G4 – G5 (First Octave)"
+		MusicTheory.INSTRUMENT_DIZI:
+			oct_label = "D5 – D6 (Home Octave)"
+		MusicTheory.INSTRUMENT_TRUMPET:
+			oct_label = "Bb3 – Bb4 (Written C–C)"
+		MusicTheory.INSTRUMENT_VOICE:
+			oct_label = "Your Home Octave"
 
 	return {
 		"id": "unit_basics",
-		"title": "Unit 1: Sound & Pitch Explorer",
-		"subtitle": "Hear high vs. low, tune your ear, and play your first notes!",
+		"title": "Unit 1: %s Fundamentals & First Octave" % dname,
+		"subtitle": "Build core %s technique, master your first octave (%s), and play your first real melodies!" % [dname, oct_label],
 		"color": Color("#5A9367"),
+		"song_milestone": {
+			"mode": "songbook",
+			"song_id": "hot_cross_groove",
+			"title": "Milestone Song: Hot Cross Groove",
+		},
 		"lessons": [
-			{
-				"id": "basics_high_low",
-				"title": "High vs. Low",
-				"subtitle": "Tell which musical note climbs higher!",
-				"xp": 25,
-				"gems": 10,
-				"icon": "HL",
-				"generator": "basics_high_low",
-			},
 			{
 				"id": "basics_notes",
 				"title": note_lesson_title,
-				"subtitle": "Find & hear your instrument's core notes!",
+				"subtitle": "Get comfortable with your %s's essential starter notes!" % dname,
 				"xp": 30,
 				"gems": 12,
-				"icon": "C-G",
+				"icon": "1ST",
 				"generator": "basics_notes",
 			},
 			{
-				"id": "basics_pitch_match",
-				"title": "Pitch Match Magic",
-				"subtitle": "Match the note with your ear or microphone!",
+				"id": "basics_first_octave",
+				"title": "Master the First Octave (%s)" % oct_label,
+				"subtitle": "Build up all 8 notes of your first octave smoothly — up and back home!",
 				"xp": 35,
 				"gems": 15,
-				"icon": "MIC",
-				"generator": "basics_pitch_match",
+				"icon": "1-8",
+				"generator": "basics_first_octave",
+			},
+			{
+				"id": "basics_simple_melodies",
+				"title": "Play Simple Melodies",
+				"subtitle": "Play Hot Cross Buns, Mary Had a Little Lamb, Twinkle & Ode to Joy in your first octave!",
+				"xp": 40,
+				"gems": 18,
+				"icon": "MLD",
+				"generator": "basics_simple_melodies",
 			},
 		],
 	}
@@ -223,36 +352,32 @@ static func _unit_world_scales(instrument_id: String) -> Dictionary:
 				"icon": "BLU",
 				"generator": "world_blues_celtic",
 			},
-			{
-				"id": "world_ear_explorer",
-				"title": "Global Scales Listening & Culture Quiz",
-				"subtitle": "Hear a melody from around the world and name its scale tradition!",
-				"xp": 55,
-				"gems": 25,
-				"icon": "WLD",
-				"generator": "world_ear_explorer",
-			},
 		],
 	}
 
 
 static func _unit_scales_and_chords(instrument_id: String) -> Dictionary:
-	var scale_sub := "Play Major & Natural Minor scales step by step!"
+	var scale_sub := "Play Major & Natural Minor scales, read first-octave melodies, and conquer your Mastery Boss!"
 	if instrument_id == MusicTheory.INSTRUMENT_VIOLIN or instrument_id == MusicTheory.INSTRUMENT_CELLO:
-		scale_sub = "Play Major & Minor scales in tune with live teacher feedback & metronome!"
+		scale_sub = "Play Major & Minor scales and melodies in tune with live teacher feedback & metronome!"
 	elif instrument_id == MusicTheory.INSTRUMENT_VOICE:
-		scale_sub = "Sing Major & Minor scales smoothly on the live vocal pitch lane!"
+		scale_sub = "Sing Major & Minor scales and melodies smoothly on the live vocal pitch lane!"
 
 	return {
 		"id": "unit_scales_chords",
-		"title": "Major & Minor Scales + Chords",
+		"title": "First-Octave Scales & Simple Songs",
 		"subtitle": scale_sub,
 		"color": Color("#E3A845"),
+		"song_milestone": {
+			"mode": "songbook",
+			"song_id": "ode_to_joy_song",
+			"title": "Milestone Song: Ode to Joy",
+		},
 		"lessons": [
 			{
 				"id": "scales_major_play",
 				"title": "Major Scale Workout",
-				"subtitle": "Climb the bright Major Scale (W-W-H-W-W-W-H)!",
+				"subtitle": "Climb the bright Major Scale cleanly across the first octave!",
 				"xp": 40,
 				"gems": 18,
 				"icon": "MAJ",
@@ -261,20 +386,20 @@ static func _unit_scales_and_chords(instrument_id: String) -> Dictionary:
 			{
 				"id": "scales_minor_play",
 				"title": "Minor Scale Workout",
-				"subtitle": "Explore the expressive Natural Minor Scale (W-H-W-W-H-W-W)!",
+				"subtitle": "Explore the expressive Natural Minor Scale across the first octave!",
 				"xp": 40,
 				"gems": 18,
 				"icon": "MIN",
 				"generator": "scales_minor_play",
 			},
 			{
-				"id": "scales_major_minor",
-				"title": "Major vs. Minor Ear Quiz",
-				"subtitle": "Hear bright happy Major vs. dreamy cozy Minor!",
-				"xp": 35,
-				"gems": 15,
-				"icon": "M/m",
-				"generator": "scales_major_minor",
+				"id": "staff_play_first_notes",
+				"title": "Play Simple Melodies From the Staff",
+				"subtitle": "Read black-ink notes on the staff and play short first-octave phrases!",
+				"xp": 40,
+				"gems": 16,
+				"icon": "PLY",
+				"generator": "staff_play_first_notes",
 			},
 			{
 				"id": "scales_chord_boss",
@@ -367,7 +492,7 @@ static func _unit_staff_reading(instrument_id: String) -> Dictionary:
 static func _unit_rhythm_lab() -> Dictionary:
 	return {
 		"id": "unit_rhythm",
-		"title": "Rhythm, Rests & Real Grooves",
+		"title": "Theory Lab 3: Rhythm, Rests & Grooves",
 		"subtitle": "Feel the groove, read rests & dotted notes, and tap real pop rhythms!",
 		"color": Color("#C84B4B"),
 		"lessons": [

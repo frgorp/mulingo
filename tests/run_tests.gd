@@ -806,20 +806,20 @@ func _test_progression_and_onboarding() -> void:
 	_assert(st.get_daily_xp_goal() == 500, "Daily goal clamps high bound to 500")
 	st.set_daily_xp_goal(50)
 
-	# Daily XP accumulation & 7-day history
+	# Daily XP accumulation & 7-day history (using Unit 1 hands-on lessons: basics_notes, basics_first_octave, basics_simple_melodies)
 	st.today_override = "2026-12-25"
-	var out1: Dictionary = st.record_session_complete("basics_high_low", false, 1.0, 30, 10, MusicTheory.INSTRUMENT_PIANO)
+	var out1: Dictionary = st.record_session_complete("basics_notes", false, 1.0, 30, 10, MusicTheory.INSTRUMENT_PIANO)
 	_assert(st.get_today_xp() == 30 and not st.is_daily_goal_complete(), "30/50 XP recorded today")
 	_assert(not bool(out1["daily_goal_reached"]) and not bool(out1["daily_goal_just_completed"]), "Daily goal not reached at 30 XP")
 	_assert_near(st.get_daily_goal_ratio(), 0.6, 0.01, "Daily goal ratio is 0.6")
 
-	var out2: Dictionary = st.record_session_complete("basics_notes", false, 0.96, 35, 15, MusicTheory.INSTRUMENT_PIANO)
+	var out2: Dictionary = st.record_session_complete("basics_first_octave", false, 0.96, 35, 15, MusicTheory.INSTRUMENT_PIANO)
 	_assert(st.get_today_xp() == 65 and st.is_daily_goal_complete(), "65/50 XP completes daily goal")
 	_assert(bool(out2["daily_goal_reached"]) and bool(out2["daily_goal_just_completed"]), "daily_goal_just_completed fires on crossing threshold")
 	_assert_near(st.get_daily_goal_ratio(), 1.0, 0.001, "Daily goal ratio clamps at 1.0")
 
 	st.today_override = "2026-12-27"
-	var out3: Dictionary = st.record_session_complete("basics_pitch_match", false, 0.9, 45, 15, MusicTheory.INSTRUMENT_PIANO)
+	var out3: Dictionary = st.record_session_complete("basics_simple_melodies", false, 0.9, 45, 15, MusicTheory.INSTRUMENT_PIANO)
 	_assert(bool(out3["leveled_up"]) and int(out3["level_after"]) == 2, "Crossing 100 XP triggers level up")
 	var days7: Array = st.get_recent_7_days()
 	_assert(days7.size() == 7, "get_recent_7_days returns exactly 7 days")
@@ -836,7 +836,7 @@ func _test_progression_and_onboarding() -> void:
 	var next_rec: Dictionary = st.get_next_recommended_lesson(MusicTheory.INSTRUMENT_PIANO)
 	var next_id := str(next_rec.get("id", ""))
 	_assert(not next_id.is_empty(), "get_next_recommended_lesson returns next uncompleted lesson")
-	_assert(st.get_lesson_progression_state("basics_high_low", MusicTheory.INSTRUMENT_PIANO) == "completed", "Completed lesson state is 'completed'")
+	_assert(st.get_lesson_progression_state("basics_notes", MusicTheory.INSTRUMENT_PIANO) == "completed", "Completed lesson state is 'completed'")
 	_assert(st.get_lesson_progression_state(next_id, MusicTheory.INSTRUMENT_PIANO) == "current", "First uncompleted lesson state is 'current'")
 
 	var far_unit: Dictionary = piano_units[piano_units.size() - 1]
@@ -848,8 +848,8 @@ func _test_progression_and_onboarding() -> void:
 	st.set_free_explore_mode(false)
 
 	# get_following_lesson across lessons, unit boundaries & daily_pitch
-	var fol1: Dictionary = st.get_following_lesson("basics_high_low", MusicTheory.INSTRUMENT_PIANO)
-	_assert(str(fol1.get("id", "")) == "basics_notes", "get_following_lesson advances to next lesson in unit")
+	var fol1: Dictionary = st.get_following_lesson("basics_notes", MusicTheory.INSTRUMENT_PIANO)
+	_assert(str(fol1.get("id", "")) == "basics_first_octave", "get_following_lesson advances from basics_notes to basics_first_octave")
 	var u0_last_id := str((u0["lessons"] as Array)[(u0["lessons"] as Array).size() - 1]["id"])
 	var u1_first_id := str((piano_units[1]["lessons"] as Array)[0]["id"])
 	var fol_boundary: Dictionary = st.get_following_lesson(u0_last_id, MusicTheory.INSTRUMENT_PIANO)
@@ -859,18 +859,18 @@ func _test_progression_and_onboarding() -> void:
 	# Instrument mastery rank ladder & STRICT per-instrument progress isolation
 	var g_mastery: Dictionary = st.get_instrument_mastery(MusicTheory.INSTRUMENT_GUITAR)
 	_assert(int(g_mastery["completed"]) == 0 and int(g_mastery["stars"]) == 0 and str(g_mastery["rank_title"]) == "Starter", "Piano progress does NOT bleed into Guitar mastery")
-	_assert(st.get_lesson_stars("basics_high_low", MusicTheory.INSTRUMENT_PIANO) == 3, "Piano retains 3 stars on basics_high_low")
-	_assert(st.get_lesson_stars("basics_high_low", MusicTheory.INSTRUMENT_GUITAR) == 0, "Guitar has 0 stars on basics_high_low until played on Guitar")
-	_assert(st.get_lesson_progression_state("basics_high_low", MusicTheory.INSTRUMENT_GUITAR) == "current", "Guitar starts fresh at basics_high_low as 'current'")
-	_assert(str(st.get_next_recommended_lesson(MusicTheory.INSTRUMENT_GUITAR).get("id", "")) == "basics_high_low", "Guitar next recommended lesson starts at Unit 1 Lesson 1")
+	_assert(st.get_lesson_stars("basics_notes", MusicTheory.INSTRUMENT_PIANO) == 3, "Piano retains 3 stars on basics_notes")
+	_assert(st.get_lesson_stars("basics_notes", MusicTheory.INSTRUMENT_GUITAR) == 0, "Guitar has 0 stars on basics_notes until played on Guitar")
+	_assert(st.get_lesson_progression_state("basics_notes", MusicTheory.INSTRUMENT_GUITAR) == "current", "Guitar starts fresh at basics_notes as 'current'")
+	_assert(str(st.get_next_recommended_lesson(MusicTheory.INSTRUMENT_GUITAR).get("id", "")) == "basics_notes", "Guitar next recommended lesson starts at Unit 1 Lesson 1")
 	var guitar_units: Array[Dictionary] = Curriculum.get_units_for_instrument(MusicTheory.INSTRUMENT_GUITAR)
 	var gu0_prog: Dictionary = st.get_unit_progress(guitar_units[0], MusicTheory.INSTRUMENT_GUITAR)
 	_assert(int(gu0_prog["completed"]) == 0 and int(gu0_prog["stars"]) == 0, "Guitar Unit 0 progress is isolated from Piano")
 	st.set_active_instrument(MusicTheory.INSTRUMENT_GUITAR)
-	_assert(st.get_lesson_stars("basics_high_low") == 0, "Active-instrument default get_lesson_stars reflects Guitar (0 stars)")
-	st.record_session_complete("basics_high_low", false, 0.8, 25, 10, MusicTheory.INSTRUMENT_GUITAR)
-	_assert(st.get_lesson_stars("basics_high_low", MusicTheory.INSTRUMENT_GUITAR) == 2, "Guitar records its own 2-star completion independently")
-	_assert(st.get_lesson_stars("basics_high_low", MusicTheory.INSTRUMENT_PIANO) == 3, "Guitar completion does not overwrite Piano's 3-star record")
+	_assert(st.get_lesson_stars("basics_notes") == 0, "Active-instrument default get_lesson_stars reflects Guitar (0 stars)")
+	st.record_session_complete("basics_notes", false, 0.8, 25, 10, MusicTheory.INSTRUMENT_GUITAR)
+	_assert(st.get_lesson_stars("basics_notes", MusicTheory.INSTRUMENT_GUITAR) == 2, "Guitar records its own 2-star completion independently")
+	_assert(st.get_lesson_stars("basics_notes", MusicTheory.INSTRUMENT_PIANO) == 3, "Guitar completion does not overwrite Piano's 3-star record")
 	st.set_active_instrument(MusicTheory.INSTRUMENT_PIANO)
 	var p_mastery_before: Dictionary = st.get_instrument_mastery(MusicTheory.INSTRUMENT_PIANO)
 	_assert(int(p_mastery_before["completed"]) == 3 and int(p_mastery_before["total"]) >= 18, "Piano mastery tracks completed/total counts")
@@ -1434,13 +1434,37 @@ func _test_notation_and_literacy() -> void:
 	_assert(m_nm.has("64") and m_nm.has("67"), "CloudSync unions note_mastery MIDI keys")
 	_assert(int(m_prof["cue_stage"]) == 2 and bool(m_prof["hide_visual_cues"]), "CloudSync merges newer cue_stage & syncs hide_visual_cues")
 
-	# 4. Literacy-first Curriculum order, Teach-First cards, force_black_ink & staff_play_phrase
+	# 4. Instrument-first Learn Path (Fundamentals -> First Octave -> Simple Melodies) separated from Music Theory Path!
 	var p_units: Array[Dictionary] = Curriculum.get_units_for_instrument(MusicTheory.INSTRUMENT_PIANO)
-	_assert(str(p_units[2]["id"]) == "unit_staff", "Literacy-first Curriculum puts unit_staff at index 2 (Unit 3)")
-	_assert(str(p_units[3]["id"]) == "unit_rhythm", "Literacy-first Curriculum puts unit_rhythm at index 3 (Unit 4)")
+	_assert(str(p_units[0]["id"]) == "unit_basics", "Instrument path starts with Unit 1 Fundamentals & First Octave")
+	var u0_lids: Array[String] = []
+	for raw_l in (p_units[0]["lessons"] as Array):
+		u0_lids.append(str((raw_l as Dictionary)["id"]))
+	_assert(u0_lids == ["basics_notes", "basics_first_octave", "basics_simple_melodies"], "Unit 1 focuses purely on starter notes, first octave & simple melodies (no theory quizzes)")
+	_assert(str(p_units[2]["id"]) == "unit_scales_chords", "Unit 3 builds first-octave scales & playable staff melodies")
+	_assert(p_units[0].has("song_milestone") and str(p_units[0]["song_milestone"]["mode"]) == "songbook", "Unit 1 exposes Hot Cross Groove milestone")
 	_assert(p_units[1].has("song_milestone") and str(p_units[1]["song_milestone"]["mode"]) == "songbook", "Unit 2 (Spotlight) exposes Songbook milestone")
-	_assert(p_units[2].has("song_milestone") and str(p_units[2]["song_milestone"]["song_id"]) == "ode_to_joy_song", "Unit 3 (Staff) exposes Ode to Joy milestone")
-	_assert(p_units[5].has("song_milestone") and str(p_units[5]["song_milestone"]["mode"]) == "pop", "Unit 6 (Pop Bootcamp) exposes Pop Stage milestone")
+	_assert(p_units[2].has("song_milestone") and str(p_units[2]["song_milestone"]["song_id"]) == "ode_to_joy_song", "Unit 3 (Scales & Songs) exposes Ode to Joy milestone")
+	_assert(p_units[3].has("song_milestone") and str(p_units[3]["song_milestone"]["mode"]) == "pop", "Unit 4 (Pop Bootcamp) exposes Pop Stage milestone")
+
+	# Verify pure theory units are separated out of the instrument path into get_theory_and_composition_units()
+	var p_unit_ids: Array[String] = []
+	for pu in p_units:
+		p_unit_ids.append(str(pu["id"]))
+	_assert(not p_unit_ids.has("unit_staff") and not p_unit_ids.has("unit_rhythm") and not p_unit_ids.has("unit_intervals"), "Instrument Learn path separates out abstract Staff/Rhythm/Intervals theory labs")
+	var th_units: Array[Dictionary] = Curriculum.get_theory_and_composition_units()
+	var th_unit_ids: Array[String] = []
+	for tu in th_units:
+		th_unit_ids.append(str(tu["id"]))
+	_assert(th_unit_ids.has("unit_theory_ear_intervals") and th_unit_ids.has("unit_staff") and th_unit_ids.has("unit_rhythm") and th_unit_ids.has("unit_theory_core") and th_unit_ids.has("unit_theory_compose"), "Theory & Composition path hosts all 5 dedicated music theory labs")
+
+	# Verify First Octave & Simple Melodies lessons generate hands-on playable exercises for all 9 instruments
+	for inst_id in MusicTheory.INSTRUMENT_ORDER:
+		var iid: String = str(inst_id)
+		var oct_exs: Array[Dictionary] = ExerciseGenerator.generate_for_lesson(Curriculum.find_lesson("basics_first_octave", iid), iid, "soprano")
+		var mel_exs: Array[Dictionary] = ExerciseGenerator.generate_for_lesson(Curriculum.find_lesson("basics_simple_melodies", iid), iid, "soprano")
+		_assert(oct_exs.size() == 4 and str(oct_exs[0]["type"]) != "multiple_choice", "First Octave lesson generates 4 hands-on exercises for %s" % iid)
+		_assert(mel_exs.size() == 4 and str(mel_exs[0]["type"]) != "multiple_choice", "Simple Melodies lesson generates 4 playable melodies for %s" % iid)
 
 	for tc_lid in ["staff_treble_spaces", "staff_play_first_notes", "staff_keys_accidentals", "rhythm_values", "rhythm_rests_ties"]:
 		var lid_s: String = str(tc_lid)
@@ -2159,7 +2183,10 @@ func _test_modular_instrument_plugins_and_firebase_v2() -> void:
 	_assert(str(ac_res.get("issue", "")) == "good", "AcousticCoach evaluates dynamic module cleanly")
 
 	var sax_units := Curriculum.get_units_for_instrument("saxophone")
-	_assert(sax_units.size() >= 8 and str(sax_units[1]["id"]) == "unit_saxophone", "Curriculum builds Spotlight Unit automatically for dynamic module")
+	_assert(sax_units.size() >= 6 and str(sax_units[1]["id"]) == "unit_saxophone", "Curriculum builds Spotlight Unit automatically for dynamic module")
+	var sax_oct := ExerciseGenerator.generate_for_lesson(Curriculum.find_lesson("basics_first_octave", "saxophone"), "saxophone", "soprano")
+	var sax_mel := ExerciseGenerator.generate_for_lesson(Curriculum.find_lesson("basics_simple_melodies", "saxophone"), "saxophone", "soprano")
+	_assert(sax_oct.size() == 4 and sax_mel.size() == 4, "First Octave & Simple Melodies work automatically for dynamic 10th module")
 	var sax_sprint := ExerciseGenerator.generate_sight_reading_sprint("saxophone", [], 8)
 	_assert(sax_sprint.size() == 8 and int(sax_sprint[0]["target_midi"]) >= 58, "Sight-Reading Sprint generates cards in dynamic module range")
 	var sax_song := SongbookCatalog.build_playable_events("hot_cross_groove", "saxophone")

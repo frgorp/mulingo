@@ -33,6 +33,10 @@ static func generate_for_lesson(
 			return _gen_high_low(timbre)
 		"basics_notes":
 			return _gen_basics_notes(instrument_id, timbre, home)
+		"basics_first_octave":
+			return _gen_basics_first_octave(instrument_id, timbre, home)
+		"basics_simple_melodies":
+			return _gen_basics_simple_melodies(instrument_id, timbre, home)
 		"basics_pitch_match":
 			return _gen_pitch_match_mix(instrument_id, timbre, home)
 		"world_east_asian":
@@ -345,9 +349,9 @@ static func _gen_basics_notes(instrument_id: String, timbre: String, home: int) 
 		return [
 			_make_guitar_string_ex(0, "Tap the thickest string: Low E!"),
 			_make_guitar_string_ex(1, "Now pluck the A string (2nd from left)!"),
+			_make_guitar_string_ex(2, "Pluck the warm open D string!"),
 			_make_guitar_string_ex(3, "Pluck the open G string!"),
 			_make_guitar_string_ex(5, "Tap the thinnest, highest string: High e!"),
-			_make_ear_note_ex(64, [60, 62, 64, 67], timbre),
 		]
 	var mod: InstrumentModule = InstrumentRegistry.get_module(instrument_id)
 	var direct_gen_map: Dictionary = {
@@ -398,6 +402,137 @@ static func _gen_basics_notes(instrument_id: String, timbre: String, home: int) 
 		_make_mic_note_ex(pool[1], "%s Basics: Play %s (%s) cleanly!" % [dname, MusicTheory.midi_to_full_name(pool[1]), MusicTheory.midi_to_solfege(pool[1])], timbre),
 		_make_mic_note_ex(pool[2], "%s Basics: Match %s (%s)!" % [dname, MusicTheory.midi_to_full_name(pool[2]), MusicTheory.midi_to_solfege(pool[2])], timbre),
 		_make_ear_note_ex(pool[mini(3, pool.size() - 1)], pool.slice(0, mini(4, pool.size())), timbre, clef),
+	]
+
+
+static func _get_first_octave_root(instrument_id: String, home: int) -> int:
+	match instrument_id:
+		MusicTheory.INSTRUMENT_PIANO:
+			return 60 # C4 - C5
+		MusicTheory.INSTRUMENT_GUITAR:
+			return 48 # C3 - C4 (open position frets 0-3)
+		MusicTheory.INSTRUMENT_UKULELE:
+			return 60 # C4 - C5 (open position frets 0-3)
+		MusicTheory.INSTRUMENT_VIOLIN:
+			return 62 # D4 - D5 (D & A strings 1st position)
+		MusicTheory.INSTRUMENT_CELLO:
+			return 48 # C3 - C4 (1st position)
+		MusicTheory.INSTRUMENT_FLUTE:
+			return 67 # G4 - G5 (comfortable starter register)
+		MusicTheory.INSTRUMENT_DIZI:
+			return 74 # D5 - D6 (D-key Dizi home octave)
+		MusicTheory.INSTRUMENT_TRUMPET:
+			return 58 # Concert Bb3 - Bb4 (written C4 - C5)
+		MusicTheory.INSTRUMENT_VOICE:
+			return home
+		_:
+			var mod: InstrumentModule = InstrumentRegistry.get_module(instrument_id)
+			return mod.get_scale_root_midi("major", false)
+
+
+static func _make_instrument_phrase_ex(
+	instrument_id: String,
+	notes: Array,
+	prompt: String,
+	timbre: String,
+	bpm: int = 72
+) -> Dictionary:
+	if instrument_id == MusicTheory.INSTRUMENT_VIOLIN or instrument_id == MusicTheory.INSTRUMENT_CELLO:
+		return _make_bowed_ex(instrument_id, notes, prompt, false, bpm)
+	if instrument_id == MusicTheory.INSTRUMENT_FLUTE or instrument_id == MusicTheory.INSTRUMENT_DIZI or instrument_id == MusicTheory.INSTRUMENT_TRUMPET:
+		return _make_wind_brass_ex(instrument_id, notes, prompt)
+	if instrument_id == MusicTheory.INSTRUMENT_VOICE:
+		return _make_mic_melody_ex(notes, prompt, "voice")
+	var mod: InstrumentModule = InstrumentRegistry.get_module(instrument_id)
+	if mod.get_notation_mode() == MusicTheory.NOTATION_PITCH_BAR_ONLY:
+		return _make_mic_melody_ex(notes, prompt, timbre)
+	return _make_scale_play_ex(instrument_id, notes, prompt, "major")
+
+
+# Unit 1 Lesson 2: Hands-on First Octave Mastery (step-by-step lower 5 -> upper 4 -> full octave up & down!)
+static func _gen_basics_first_octave(instrument_id: String, timbre: String, home: int) -> Array[Dictionary]:
+	var mod: InstrumentModule = InstrumentRegistry.get_module(instrument_id)
+	var dname: String = mod.get_display_name()
+	var root: int = _get_first_octave_root(instrument_id, home)
+	var asc: Array[int] = MusicTheory.get_scale_midis(root, "major", false)
+	var up_down: Array[int] = MusicTheory.get_scale_midis(root, "major", true)
+	var lower_five: Array[int] = asc.slice(0, 5)
+	var upper_four: Array[int] = asc.slice(4, 8)
+	var r_lo: String = MusicTheory.midi_to_full_name(asc[0])
+	var r_mid: String = MusicTheory.midi_to_full_name(asc[4])
+	var r_hi: String = MusicTheory.midi_to_full_name(asc[7])
+	return [
+		_make_instrument_phrase_ex(
+			instrument_id,
+			lower_five,
+			"%s First Octave (Part 1): Climb the first 5 notes (%s -> %s)!" % [dname, r_lo, r_mid],
+			timbre,
+			68
+		),
+		_make_instrument_phrase_ex(
+			instrument_id,
+			upper_four,
+			"%s First Octave (Part 2): Climb from %s up to high %s!" % [dname, r_mid, r_hi],
+			timbre,
+			68
+		),
+		_make_instrument_phrase_ex(
+			instrument_id,
+			asc,
+			"%s Full First Octave: Play all 8 notes from %s to %s!" % [dname, r_lo, r_hi],
+			timbre,
+			72
+		),
+		_make_instrument_phrase_ex(
+			instrument_id,
+			up_down,
+			"%s First Octave Mastery: Climb Up to %s and Walk Back Home to %s!" % [dname, r_hi, r_lo],
+			timbre,
+			74
+		),
+	]
+
+
+# Unit 1 Lesson 3: Play Simple Beginner Melodies right inside the instrument's first octave!
+static func _gen_basics_simple_melodies(instrument_id: String, timbre: String, home: int) -> Array[Dictionary]:
+	var mod: InstrumentModule = InstrumentRegistry.get_module(instrument_id)
+	var dname: String = mod.get_display_name()
+	var root: int = _get_first_octave_root(instrument_id, home)
+	var sc: Array[int] = MusicTheory.get_scale_midis(root, "major", false)
+	# Scale degrees: 0=Do, 1=Re, 2=Mi, 3=Fa, 4=Sol, 5=La, 6=Ti, 7=High Do
+	var hot_cross: Array[int] = [sc[2], sc[1], sc[0], sc[2], sc[1], sc[0]]
+	var mary_lamb: Array[int] = [sc[2], sc[1], sc[0], sc[1], sc[2], sc[2], sc[2]]
+	var twinkle: Array[int] = [sc[0], sc[0], sc[4], sc[4], sc[5], sc[5], sc[4]]
+	var ode_joy: Array[int] = [sc[2], sc[2], sc[3], sc[4], sc[4], sc[3], sc[2], sc[1], sc[0]]
+	return [
+		_make_instrument_phrase_ex(
+			instrument_id,
+			hot_cross,
+			"%s Simple Melody 1: Hot Cross Buns (Mi – Re – Do)!" % dname,
+			timbre,
+			72
+		),
+		_make_instrument_phrase_ex(
+			instrument_id,
+			mary_lamb,
+			"%s Simple Melody 2: Mary Had a Little Lamb!" % dname,
+			timbre,
+			74
+		),
+		_make_instrument_phrase_ex(
+			instrument_id,
+			twinkle,
+			"%s Simple Melody 3: Twinkle, Twinkle, Little Star!" % dname,
+			timbre,
+			74
+		),
+		_make_instrument_phrase_ex(
+			instrument_id,
+			ode_joy,
+			"%s Simple Melody 4: Ode to Joy (First-Octave Finale)!" % dname,
+			timbre,
+			76
+		),
 	]
 
 
