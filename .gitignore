@@ -10,6 +10,9 @@ docs/screenshots/*.import
 builds/
 *.apk
 *.aab
+*.keystore
+*.jks
+*.idsig
 *.exe
 *.dmg
 *.zip
