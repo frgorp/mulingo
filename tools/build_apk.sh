@@ -6,7 +6,7 @@
 #   RELEASE=1 KEYSTORE=... KEYSTORE_USER=... \
 #     KEYSTORE_PASS=... ./tools/build_apk.sh    # Build signed release APK
 #   ./tools/build_apk.sh --print-godot          # Bootstrap/locate Godot 4.3 and print path
-#   ./tools/build_apk.sh --ensure-templates [android|linux|all]
+#   ./tools/build_apk.sh --ensure-templates [android|linux|win64|all]
 #
 # Environment overrides:
 #   GODOT                  Path to a Godot 4.3 executable
@@ -56,7 +56,7 @@ Usage: tools/build_apk.sh [options]
 Options:
   (default)                        Bootstrap toolchain, export & verify Android APK
   --print-godot                    Locate or download Godot 4.3 and print executable path
-  --ensure-templates [kind]        Ensure Godot 4.3 export templates (android|linux|all)
+  --ensure-templates [kind]        Ensure Godot 4.3 export templates (android|linux|win64|all)
   -h, --help                       Show this help message
 
 Environment variables:
@@ -96,7 +96,8 @@ detect_os_arch() {
 	case "$OS_NAME" in
 		Linux)  HOST_OS="linux" ;;
 		Darwin) HOST_OS="macos" ;;
-		*)      die "Unsupported host OS: $OS_NAME (supported: Linux, macOS)" ;;
+		MINGW*|MSYS*|CYGWIN*) HOST_OS="windows" ;;
+		*)      die "Unsupported host OS: $OS_NAME (supported: Linux, macOS, Windows Git Bash/MSYS2)" ;;
 	esac
 	case "$ARCH_NAME" in
 		x86_64|amd64)  HOST_ARCH="x86_64" ;;
@@ -191,6 +192,9 @@ ensure_godot() {
 			url="https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_linux.arm64.zip"
 			expected_bin="$godot_dir/Godot_v${GODOT_VERSION}_linux.arm64"
 		fi
+	elif [[ "$HOST_OS" == "windows" ]]; then
+		url="https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_win64.exe.zip"
+		expected_bin="$godot_dir/Godot_v${GODOT_VERSION}_win64_console.exe"
 	else
 		url="https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_macos.universal.zip"
 		expected_bin="$godot_dir/Godot.app/Contents/MacOS/Godot"
@@ -218,6 +222,9 @@ ensure_godot() {
 resolve_godot_data_dir() {
 	if [[ "$HOST_OS" == "macos" ]]; then
 		GODOT_DATA_DIR="$HOME/Library/Application Support/Godot"
+	elif [[ "$HOST_OS" == "windows" ]]; then
+		local appdata_dir="${APPDATA:-$HOME/AppData/Roaming}"
+		GODOT_DATA_DIR="$appdata_dir/Godot"
 	else
 		local base="${XDG_DATA_HOME:-$HOME/.local/share}"
 		if mkdir -p "$base/godot/export_templates" 2>/dev/null && [[ -w "$base/godot/export_templates" ]]; then
@@ -244,8 +251,11 @@ templates_present() {
 		linux)
 			[[ -f "$TEMPLATE_DIR/linux_release.x86_64" && -f "$TEMPLATE_DIR/linux_debug.x86_64" ]]
 			;;
+		win64|windows)
+			[[ -f "$TEMPLATE_DIR/windows_release_x86_64.exe" && -f "$TEMPLATE_DIR/windows_debug_x86_64.exe" ]]
+			;;
 		all|*)
-			[[ -f "$TEMPLATE_DIR/android_debug.apk" && -f "$TEMPLATE_DIR/android_release.apk" && -f "$TEMPLATE_DIR/linux_release.x86_64" ]]
+			[[ -f "$TEMPLATE_DIR/android_debug.apk" && -f "$TEMPLATE_DIR/android_release.apk" && -f "$TEMPLATE_DIR/linux_release.x86_64" && -f "$TEMPLATE_DIR/windows_release_x86_64.exe" ]]
 			;;
 	esac
 }

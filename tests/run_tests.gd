@@ -1943,11 +1943,16 @@ func _test_local_secrets_config() -> void:
 		var gi: String = FileAccess.get_file_as_string("res://.gitignore")
 		_assert(gi.contains("secrets.json"), ".gitignore excludes secrets.json")
 
-	# 3. Verify export_presets.cfg packages secrets.json on builds (include_filter="secrets.json")
+	# 3. Verify export_presets.cfg packages secrets.json on builds & includes native Win64 target
 	_assert(FileAccess.file_exists("res://export_presets.cfg"), "export_presets.cfg exists")
 	if FileAccess.file_exists("res://export_presets.cfg"):
 		var ep: String = FileAccess.get_file_as_string("res://export_presets.cfg")
 		_assert(ep.contains("include_filter=\"secrets.json\""), "export_presets.cfg bundles secrets.json into builds when present")
+		_assert(ep.contains("name=\"Windows Desktop\"") and ep.contains("binary_format/architecture=\"x86_64\"") and ep.contains("binary_format/embed_pck=true"), "export_presets.cfg defines self-contained native Win64 (x86_64) target")
+	_assert(FileAccess.file_exists("res://Makefile"), "Makefile exists")
+	if FileAccess.file_exists("res://Makefile"):
+		var mf: String = FileAccess.get_file_as_string("res://Makefile")
+		_assert(mf.contains("win64:") and mf.contains("--export-release \"Windows Desktop\""), "Makefile exposes turnkey make win64 native Windows x86_64 target")
 
 	# 4. Verify LocalSecrets active Gemini model defaults & automatic upgrade of deprecated models
 	_assert(LocalSecrets.DEFAULT_GEMINI_MODEL == "gemini-3.8-flash", "Default Gemini model is active stable gemini-3.8-flash")

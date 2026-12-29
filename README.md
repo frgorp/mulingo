@@ -222,7 +222,7 @@ Mulingo runs **100% offline by default** with zero keys required. When you want 
 
 ## Running Automated Headless Tests
 
-Mulingo includes a **2,742-assertion** headless Godot test suite covering the pluggable **InstrumentModule / InstrumentRegistry** plugin system (including dynamic runtime registration of a 10th custom `Alto Sax` module across all engines & UI screens), **Modular Firebase Firestore v2** schema & forward-compatible unknown-instrument merges, **100% pure Firebase Auth** REST helpers (zero Google Cloud OAuth) & active `gemini-3.8-flash` model guards, offline **Record Melody → Sheet Music (`MelodyTranscriber`)** & 3-tab import dialog, music theory math (key signatures, flat/natural spelling, 2-octave scales, 9 cultural world scales, compound intervals, pop chords/inversions, key transposition, Capo calculation, Flute/Dizi/Trumpet fingerings, 3rd/4th string positions, and the 3-tier instrument notation policy), procedural sheet-music engraving (`StaffWidget`, `SongPlayAlongWidget`, `SheetPageWidget` Page View, Two-Hand LH bass, A–B loops, trouble bars, syncopated Pop rhythms), live rising/falling vocal pitch contours & dots across all singing modes, real-time **AcousticCoach** DSP waveform analysis, native USB/Bluetooth **MidiInputEngine**, offline **MusicXML/MIDI** `SheetFileImporter`, offline Photo OMR `SheetMusicScanner`, **60-Second Sight-Reading Sprint & Weak-Notes Trainer**, **Audio Balance Mix** channels, literacy-first Teach-First & Play-From-Staff curriculum, unified gitignored `secrets.json` (`LocalSecrets`), design system widgets, guided progression, responsive 5-tab shell, YIN pitch accuracy, YouTube VTT/LRC/pitch merging, melody composition evaluation, all 22+ Global Songbook songs, Pop Song Workshop, Duet Mode, multi-profile persistence, and MIT `LICENSE` verification:
+Mulingo includes a **2,745-assertion** headless Godot test suite covering the pluggable **InstrumentModule / InstrumentRegistry** plugin system (including dynamic runtime registration of a 10th custom `Alto Sax` module across all engines & UI screens), **Modular Firebase Firestore v2** schema & forward-compatible unknown-instrument merges, **100% pure Firebase Auth** REST helpers (zero Google Cloud OAuth) & active `gemini-3.8-flash` model guards, offline **Record Melody → Sheet Music (`MelodyTranscriber`)** & 3-tab import dialog, music theory math (key signatures, flat/natural spelling, 2-octave scales, 9 cultural world scales, compound intervals, pop chords/inversions, key transposition, Capo calculation, Flute/Dizi/Trumpet fingerings, 3rd/4th string positions, and the 3-tier instrument notation policy), procedural sheet-music engraving (`StaffWidget`, `SongPlayAlongWidget`, `SheetPageWidget` Page View, Two-Hand LH bass, A–B loops, trouble bars, syncopated Pop rhythms), live rising/falling vocal pitch contours & dots across all singing modes, real-time **AcousticCoach** DSP waveform analysis, native USB/Bluetooth **MidiInputEngine**, offline **MusicXML/MIDI** `SheetFileImporter`, offline Photo OMR `SheetMusicScanner`, **60-Second Sight-Reading Sprint & Weak-Notes Trainer**, **Audio Balance Mix** channels, literacy-first Teach-First & Play-From-Staff curriculum, unified gitignored `secrets.json` (`LocalSecrets`), design system widgets, guided progression, responsive 5-tab shell, YIN pitch accuracy, YouTube VTT/LRC/pitch merging, melody composition evaluation, all 22+ Global Songbook songs, Pop Song Workshop, Duet Mode, multi-profile persistence, and MIT `LICENSE` verification:
 
 ```bash
 make test
@@ -241,12 +241,12 @@ adb install -r builds/android/Mulingo.apk
 ```
 
 - Automatically downloads & caches Godot 4.3, official export templates, Android `build-tools` (`apksigner` / `zipalign`), and a local debug keystore in `~/.cache/mulingo-toolchain` (keeping the repo clean).
-- Also includes `make apk-release` (supports `KEYSTORE`, `KEYSTORE_PASS`, `KEY_ALIAS` env vars), `make test`, `make linux`, `make clean`, and `make help`.
+- Also includes `make apk-release` (supports `KEYSTORE`, `KEYSTORE_PASS`, `KEY_ALIAS` env vars), `make win64` (native Windows x86_64 `.exe`), `make linux`, `make test`, `make clean`, and `make help`.
 
 ### Other Targets (`export_presets.cfg`)
 
+- **Windows 64-bit (`win64` Native Executable):** Run `make win64` (outputs self-contained `builds/windows/Mulingo.exe` with embedded `.pck` — cross-builds cleanly from Linux/macOS or natively on Windows Git Bash/MSYS2, and bundles `secrets.json` automatically when present!), or from Godot: **Project → Export → Windows Desktop → Export Project**.
 - **Linux/X11 (Native Binary):** Run `make linux` (outputs `builds/linux/Mulingo.x86_64`), or from Godot: **Project → Export → Linux/X11 → Export Project**.
-- **Windows Desktop:** Install Godot Export Templates → **Project → Export → Windows Desktop → Export Project** (`builds/windows/Mulingo.exe`).
 - **macOS:** Includes `NSMicrophoneUsageDescription` in `export_presets.cfg` → **Project → Export → macOS → Export Project** (`builds/macos/Mulingo.dmg`).
 - **Android (via Godot Editor):** Includes `RECORD_AUDIO`, `MODIFY_AUDIO_SETTINGS`, and `INTERNET` permissions in `export_presets.cfg`.
 
@@ -255,7 +255,7 @@ adb install -r builds/android/Mulingo.apk
 ```text
 mulingo/
 ├── LICENSE                               # MIT License
-├── Makefile                              # Turnkey make apk, make apk-release, make test, make linux, make clean
+├── Makefile                              # Turnkey make apk, make apk-release, make win64, make linux, make test, make clean
 ├── secrets.example.json                  # Single unified config template (copy -> gitignored secrets.json)
 ├── project.godot
 ├── default_bus_layout.tres               # Master + Record bus (AudioEffectCapture + silent pass)
@@ -278,7 +278,7 @@ mulingo/
 │   ├── autoload/
 │   │   ├── app_state.gd                  # SAVE_VERSION=2 multi-profile save, modular instrument_progress & badges
 │   │   ├── audio_engine.gd               # Polyphonic synth delegating instrument timbres to InstrumentRegistry + drums/bass
-│   │   ├── cloud_sync.gd                 # Offline-first Google Sign-In + Modular Firebase Firestore v2 REST sync
+│   │   ├── cloud_sync.gd                 # Offline-first 100% Pure Firebase Auth + Modular Firestore v2 REST sync
 │   │   ├── mic_pitch_engine.gd           # Live mic capture + YIN pitch tracking + AcousticCoach
 │   │   └── midi_input_engine.gd          # Native USB/Bluetooth MIDI keyboard input (InputEventMIDI)
 │   ├── core/

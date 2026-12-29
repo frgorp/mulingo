@@ -6,10 +6,11 @@
 
 SHELL := /usr/bin/env bash
 .DEFAULT_GOAL := help
-.PHONY: help apk apk-release test linux clean
+.PHONY: help apk apk-release test linux win64 windows clean
 
 BUILD_SCRIPT := ./tools/build_apk.sh
-LINUX_OUT    := builds/linux/Mulingo.x86_64
+LINUX_OUT    ?= builds/linux/Mulingo.x86_64
+WIN64_OUT    ?= $(if $(OUT_WIN64),$(OUT_WIN64),builds/windows/Mulingo.exe)
 
 help: ## Show available targets
 	@printf 'Mulingo Makefile Targets:\n\n'
@@ -17,12 +18,14 @@ help: ## Show available targets
 	@printf '  make apk-release   Build & verify signed release APK (set KEYSTORE, KEYSTORE_USER, KEYSTORE_PASS)\n'
 	@printf '  make test          Run the headless automated test suite (res://tests/test_runner.tscn)\n'
 	@printf '  make linux         Export standalone Linux/X11 binary (builds/linux/Mulingo.x86_64)\n'
+	@printf '  make win64         Export standalone native Windows x86_64 executable (builds/windows/Mulingo.exe)\n'
 	@printf '  make clean         Remove builds/ (preserves cached toolchains in ~/.cache/mulingo-toolchain)\n'
 	@printf '  make help          Print this help summary\n\n'
 	@printf 'Optional overrides:\n'
 	@printf '  GODOT=/path/to/godot                 Use a specific Godot 4.3 executable\n'
 	@printf '  MULINGO_TOOLCHAIN_DIR=/custom/cache  Override local toolchain cache directory\n'
 	@printf '  OUT_APK=builds/android/Custom.apk    Override APK output path\n'
+	@printf '  OUT_WIN64=builds/windows/Custom.exe  Override Win64 EXE output path\n'
 
 apk: ## Build & verify signed debug Android APK
 	@chmod +x $(BUILD_SCRIPT)
@@ -49,6 +52,21 @@ linux: ## Export standalone Linux/X11 binary
 	"$$GODOT_BIN" --headless --path . --export-release "Linux/X11" "$(LINUX_OUT)"; \
 	test -s "$(LINUX_OUT)"; \
 	printf '\n[mulingo] Linux export ready: %s (%s)\n' "$(LINUX_OUT)" "$$(du -h "$(LINUX_OUT)" | awk '{print $$1}')"
+
+win64: ## Export standalone native Windows x86_64 executable (with embedded PCK)
+	@set -euo pipefail; \
+	chmod +x $(BUILD_SCRIPT); \
+	GODOT_BIN="$$($(BUILD_SCRIPT) --print-godot)"; \
+	$(BUILD_SCRIPT) --ensure-templates win64; \
+	mkdir -p "$$(dirname "$(WIN64_OUT)")"; \
+	"$$GODOT_BIN" --headless --path . --import --quit; \
+	"$$GODOT_BIN" --headless --path . --export-release "Windows Desktop" "$(WIN64_OUT)"; \
+	test -s "$(WIN64_OUT)"; \
+	MAGIC="$$(LC_ALL=C head -c 2 "$(WIN64_OUT)")"; \
+	test "$$MAGIC" = "MZ" || { printf '[mulingo] ERROR: %s does not have a valid Windows PE (MZ) header.\n' "$(WIN64_OUT)" >&2; exit 1; }; \
+	printf '\n[mulingo] Win64 native export ready: %s (%s)\n' "$(WIN64_OUT)" "$$(du -h "$(WIN64_OUT)" | awk '{print $$1}')"
+
+windows: win64
 
 clean: ## Remove generated builds/ directory (preserves toolchain cache)
 	@rm -rf builds

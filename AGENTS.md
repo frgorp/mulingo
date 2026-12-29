@@ -65,7 +65,7 @@ Mulingo's visual identity is inspired by **Studio Ghibli / *Kiki's Delivery Serv
 
 ## 3. Target Platforms & UI Layout Guidelines
 
-- **Targets:** Linux/X11 (native binary for quick validation), Windows, macOS, and Android (`export_presets.cfg`).
+- **Targets:** Linux/X11 (`make linux`), **Native Windows x86_64 (`make win64` → `builds/windows/Mulingo.exe`)**, macOS, and Android (`make apk` → `builds/android/Mulingo.apk`) via `export_presets.cfg`.
 - **Responsive 5-Destination Navigation Shell (`main.gd`):**
   - Consolidates all modes into 5 clear primary destinations (**Learn · Songs · Practice · Create · Progress**):
     - **Learn:** Guided path with "Up Next" Continue hero card, Daily XP Goal bar, 7-day dots, unit progress bars, sequential unlocking + 1-tap `Free Explore` toggle, and post-lesson `NEXT LESSON →` flow.
@@ -140,7 +140,7 @@ This rule is enforced across `SongbookScreen`, `PopStageScreen`, `DuetScreen`, `
 ```text
 mulingo/
 ├── LICENSE                               # MIT License (code & original artwork)
-├── Makefile                              # Turnkey make apk, make apk-release, make test, make linux, make clean
+├── Makefile                              # Turnkey make apk, make apk-release, make win64, make linux, make test, make clean
 ├── secrets.example.json                  # Single unified config template (copy -> gitignored secrets.json for Gemini & Firebase)
 ├── project.godot                         # 1280x800 landscape, GL Compatibility, 5 autoloads
 ├── default_bus_layout.tres               # Master + Record bus (AudioEffectCapture)
@@ -159,7 +159,7 @@ mulingo/
 │   └── import_youtube_song.py            # Desktop CLI helper for YouTube -> Karaoke JSON
 ├── tests/
 │   ├── test_runner.tscn                  # Headless test harness scene
-│   └── run_tests.gd                      # 2,742+ assertion automated test suite
+│   └── run_tests.gd                      # 2,745+ assertion automated test suite
 └── scripts/
     ├── instruments/                      # Pluggable Instrument Modules (1 file per instrument + central registry!)
     │   ├── instrument_module.gd          # Base plugin contract (metadata, DSP, coaching, curriculum, badges, UI stages)
