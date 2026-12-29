@@ -11,8 +11,13 @@ extends Control
 #   - "koda": Koda the Forest Echo Spirit (porcelain echo spirit + chime bell)
 # Tap/click the mascot anytime to cycle companions with a playful hop & chime!
 # Also supports custom drop-in PNGs in user://custom_mascot/.
+#
+# Low-processor friendly: throttles idle bobbing redraws (~15 fps idle, ~30 fps during
+# active taps/celebrations) and halts processing completely whenever hidden!
 
 const CHARACTER_ORDER := ["pip", "bramble", "sootie", "ember", "mochi", "koda"]
+const IDLE_REDRAW_INTERVAL := 1.0 / 15.0
+const ACTIVE_REDRAW_INTERVAL := 1.0 / 30.0
 
 var character: String = "pip"
 var mood: String = "idle"     # "idle", "happy", "excited", "thinking", "oops", "singing"
@@ -21,6 +26,7 @@ var accent_color: Color = UITheme.GREEN
 var _t := 0.0
 var _bounce := 0.0
 var _wiggle := 0.0
+var _redraw_accum := 0.0
 var _textures: Dictionary = {}
 
 
@@ -29,6 +35,18 @@ func _ready() -> void:
 	mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	tooltip_text = "Tap to swap between Pip, Bramble, Sootie, Ember, Mochi & Koda!"
 	_load_sprites()
+	set_process(is_visible_in_tree())
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_VISIBILITY_CHANGED or what == NOTIFICATION_ENTER_TREE:
+		var vis := is_visible_in_tree()
+		set_process(vis)
+		if vis:
+			_redraw_accum = 0.0
+			queue_redraw()
+	elif what == NOTIFICATION_EXIT_TREE:
+		set_process(false)
 
 
 func _load_sprites() -> void:
@@ -50,7 +68,9 @@ func set_character(char_id: String) -> void:
 	character = char_id if CHARACTER_ORDER.has(char_id) else "pip"
 	_bounce = 1.0
 	_wiggle = 0.9
-	queue_redraw()
+	_redraw_accum = 0.0
+	if is_visible_in_tree():
+		queue_redraw()
 
 
 func set_robot_mode(use_alt: bool) -> void:
@@ -79,7 +99,9 @@ func set_mood(new_mood: String) -> void:
 		_wiggle = 1.3
 	elif new_mood == "oops":
 		_wiggle = 0.9
-	queue_redraw()
+	_redraw_accum = 0.0
+	if is_visible_in_tree():
+		queue_redraw()
 
 
 func _gui_input(event: InputEvent) -> void:
@@ -88,6 +110,7 @@ func _gui_input(event: InputEvent) -> void:
 		character = CHARACTER_ORDER[(idx + 1) % CHARACTER_ORDER.size()]
 		_bounce = 1.0
 		_wiggle = 1.1
+		_redraw_accum = 0.0
 		match character:
 			"bramble":
 				AudioEngine.play_note(74, 0.14, "voice", 0.6)
@@ -111,12 +134,20 @@ func _gui_input(event: InputEvent) -> void:
 
 
 func _process(delta: float) -> void:
+	if not is_visible_in_tree():
+		set_process(false)
+		return
 	_t += delta
 	if _bounce > 0.0:
 		_bounce = maxf(0.0, _bounce - delta * 2.8)
 	if _wiggle > 0.0:
 		_wiggle = maxf(0.0, _wiggle - delta * 1.4)
-	if is_visible_in_tree():
+
+	var is_energetic := _bounce > 0.001 or _wiggle > 0.001 or mood == "excited" or mood == "oops"
+	var interval := ACTIVE_REDRAW_INTERVAL if is_energetic else IDLE_REDRAW_INTERVAL
+	_redraw_accum += delta
+	if _redraw_accum >= interval:
+		_redraw_accum = fmod(_redraw_accum, interval)
 		queue_redraw()
 
 

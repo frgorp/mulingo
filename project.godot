@@ -13,6 +13,8 @@ config_version=5
 config/name="Mulingo"
 config/description="Gamified music theory, daily pitch training, piano, guitar, and singing lessons for learners."
 run/main_scene="res://scenes/main.tscn"
+run/low_processor_mode=true
+run/low_processor_mode_sleep_usec=6900
 config/features=PackedStringArray("4.3", "GL Compatibility")
 config/icon="res://assets/icons/mulingo_icon.png"
 
