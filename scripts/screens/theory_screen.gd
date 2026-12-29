@@ -10,6 +10,16 @@ extends VBoxContainer
 signal start_theory_lesson(lesson: Dictionary)
 signal choose_world_scale_requested(current_scale_id: String)
 signal celebration_requested
+# Emitted after a composed melody is saved into the Songbook (main.gd jumps straight to it).
+signal open_composed_song_requested(song_id: String)
+
+# Where composed songs are persisted (overridable for tests).
+var songbook_save_path: String = SheetMusicScanner.IMPORTED_PATH
+var _last_exported_song_id: String = ""
+var _export_card: PanelContainer
+var _export_title: Label
+var _export_msg: Label
+var _export_open_btn: Button
 
 var _main_hdr: BoxContainer
 var _sub_row: HFlowContainer
@@ -147,6 +157,9 @@ func _update_responsive_layout() -> void:
 	if _world_story_row != null:
 		_world_story_row.vertical = (w < 640.0)
 
+	if _export_card != null and _export_card.get_child_count() > 0:
+		(_export_card.get_child(0) as BoxContainer).vertical = (w < 640.0)
+
 	var stack_rows := (w < 540.0)
 	for row in _lesson_rows:
 		if is_instance_valid(row):
@@ -204,6 +217,7 @@ func _build_composer_pane() -> void:
 	_composer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_composer.composition_evaluated.connect(_on_evaluated)
 	_composer.composition_saved.connect(func(_c): _refresh_saved_songs())
+	_composer.export_to_songbook_requested.connect(_on_export_to_songbook)
 	cv.add_child(_composer)
 
 	# Tighten composer inner vertical heights slightly & remove fixed min-widths so it fits
@@ -251,6 +265,34 @@ func _build_composer_pane() -> void:
 	ev.add_child(_eval_title)
 	_eval_msg = UITheme.make_label("", 13, UITheme.TEXT_DARK)
 	ev.add_child(_eval_msg)
+
+	# "Saved to Songbook" celebration banner with a 1-tap jump into the Songbook
+	_export_card = PanelContainer.new()
+	_export_card.visible = false
+	_export_card.add_theme_stylebox_override("panel", UITheme.make_panel_style(UITheme.SAGE_TINT, UITheme.GREEN, 14, 2, 2))
+	cv.add_child(_export_card)
+	var exr := BoxContainer.new()
+	exr.vertical = false
+	exr.add_theme_constant_override("separation", 10)
+	_export_card.add_child(exr)
+	var exv := VBoxContainer.new()
+	exv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	exv.add_theme_constant_override("separation", 2)
+	exr.add_child(exv)
+	_export_title = UITheme.make_heading("Saved to Songbook → My Sheet Photos!", 16, UITheme.GREEN_SHADOW)
+	exv.add_child(_export_title)
+	_export_msg = UITheme.make_label("", 13, UITheme.TEXT_DARK)
+	exv.add_child(_export_msg)
+	_export_open_btn = Button.new()
+	_export_open_btn.text = "Open in Songbook →"
+	_export_open_btn.custom_minimum_size = Vector2(0, 44)
+	_export_open_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	UITheme.style_button(_export_open_btn, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, 14)
+	_export_open_btn.pressed.connect(func():
+		if not _last_exported_song_id.is_empty():
+			open_composed_song_requested.emit(_last_exported_song_id)
+	)
+	exr.add_child(_export_open_btn)
 
 	# Saved Compositions Shelf
 	var shelf := PanelContainer.new()
@@ -521,6 +563,8 @@ func _select_challenge(cid: String) -> void:
 	_challenge_title.text = str(ch["title"])
 	_challenge_sub.text = str(ch["subtitle"])
 	_eval_card.visible = false
+	if _export_card != null:
+		_export_card.visible = false
 	_composer.configure_challenge(cid, false, true)
 
 	for k in _challenge_btns.keys():
@@ -547,6 +591,36 @@ func _on_evaluated(res: Dictionary) -> void:
 		_eval_title.text = str(res["headline"])
 		_eval_title.add_theme_color_override("font_color", UITheme.ORANGE_SHADOW)
 	_eval_msg.text = str(res["feedback"])
+
+
+# Persists the composed song into user://imported_songs.json (keeping its id, key, chords,
+# culture & rests intact) so it appears instantly in the Songbook on all 9 instruments.
+func _on_export_to_songbook(song_dict: Dictionary) -> void:
+	if song_dict.is_empty():
+		return
+	var saved: Dictionary = SheetFileImporter.save_to_songbook(song_dict, songbook_save_path)
+	var sid := str(saved.get("id", song_dict.get("id", "")))
+	if sid.is_empty():
+		return
+	_last_exported_song_id = sid
+	_eval_card.visible = false
+	_export_card.visible = true
+	var key_label := str(MusicTheory.get_key_signature_info(str(saved.get("key_signature", "C"))).get("label", "C Major"))
+	var chord_list: Array = song_dict.get("chords", [])
+	var chord_txt := ""
+	for raw_c in chord_list:
+		chord_txt += (" – " if not chord_txt.is_empty() else "") + str(raw_c)
+	_export_msg.text = "\"%s\" is ready in %s with auto chords (%s) — play it on any instrument, in Page View, or with Two-Hand Piano!" % [
+		str(saved.get("title", "My Song")), key_label, chord_txt
+	]
+	if _mascot != null:
+		_mascot.set_mood("excited")
+	celebration_requested.emit()
+	open_composed_song_requested.emit(sid)
+
+
+func get_last_exported_song_id() -> String:
+	return _last_exported_song_id
 
 
 func _refresh_saved_songs() -> void:
