@@ -1241,6 +1241,16 @@ static func _normalize_instrument_progress_for_merge(src: Dictionary) -> Diction
 				}
 	out["note_mastery"] = nm_out
 
+	var sm_out: Dictionary = {}
+	var raw_sm: Variant = src.get("skill_memory", {})
+	if typeof(raw_sm) == TYPE_DICTIONARY:
+		for raw_ck in (raw_sm as Dictionary).keys():
+			var ckey: String = str(raw_ck).strip_edges()
+			var raw_ce: Variant = (raw_sm as Dictionary)[raw_ck]
+			if not ckey.is_empty() and typeof(raw_ce) == TYPE_DICTIONARY:
+				sm_out[ckey] = (raw_ce as Dictionary).duplicate(true)
+	out["skill_memory"] = sm_out
+
 	var raw_cs: Variant = src.get("custom_settings", {})
 	if typeof(raw_cs) == TYPE_DICTIONARY:
 		out["custom_settings"] = (raw_cs as Dictionary).duplicate(true)
@@ -1265,7 +1275,7 @@ static func _merge_instrument_progress_entry(
 
 	# Start with normalized copy of a_entry and preserve any extra forward-compatible fields from b_entry
 	var out: Dictionary = _normalize_instrument_progress_for_merge(a_entry)
-	var std_keys := ["xp", "sessions", "last_played_date", "completed_lessons", "note_mastery", "custom_settings"]
+	var std_keys := ["xp", "sessions", "last_played_date", "completed_lessons", "note_mastery", "skill_memory", "custom_settings"]
 	for raw_bk in b_entry.keys():
 		var bk: String = str(raw_bk)
 		if std_keys.has(bk):
@@ -1323,6 +1333,27 @@ static func _merge_instrument_progress_entry(
 			else:
 				mastery[mkey] = {"hits": bh, "misses": bm}
 	out["note_mastery"] = mastery
+
+	# Merge skill_memory (SRS): union all concepts, newer last_ts wins schedule + max hits/misses
+	var merged_sm: Dictionary = (out.get("skill_memory", {}) as Dictionary).duplicate(true)
+	var b_sm_var: Variant = b_entry.get("skill_memory", {})
+	if typeof(b_sm_var) == TYPE_DICTIONARY:
+		var b_sm: Dictionary = b_sm_var as Dictionary
+		for raw_ck in b_sm.keys():
+			var ckey: String = str(raw_ck).strip_edges()
+			var raw_bce: Variant = b_sm[raw_ck]
+			if ckey.is_empty() or typeof(raw_bce) != TYPE_DICTIONARY:
+				continue
+			var bce: Dictionary = raw_bce as Dictionary
+			if not merged_sm.has(ckey) or typeof(merged_sm[ckey]) != TYPE_DICTIONARY:
+				merged_sm[ckey] = bce.duplicate(true)
+			else:
+				var ace: Dictionary = merged_sm[ckey] as Dictionary
+				var base_e: Dictionary = bce.duplicate(true) if int(bce.get("last_ts", 0)) >= int(ace.get("last_ts", 0)) else ace.duplicate(true)
+				base_e["hits"] = maxi(int(ace.get("hits", 0)), int(bce.get("hits", 0)))
+				base_e["misses"] = maxi(int(ace.get("misses", 0)), int(bce.get("misses", 0)))
+				merged_sm[ckey] = base_e
+	out["skill_memory"] = merged_sm
 
 	# Merge custom_settings: union all keys, newest-date-wins on conflicting keys
 	var merged_cs: Dictionary = (out["custom_settings"] as Dictionary).duplicate(true)

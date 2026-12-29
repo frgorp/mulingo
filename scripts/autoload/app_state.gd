@@ -17,6 +17,16 @@ const UI_SCALE_MODES := {
 	"large": 1.12,
 	"xlarge": 1.22,
 }
+const PRACTICE_MODE_TOUCH := "touch"
+const PRACTICE_MODE_MIC := "mic"
+const PRACTICE_MODE_MIDI := "midi"
+const PRACTICE_INPUT_MODES := ["touch", "mic", "midi"]
+const PRACTICE_INPUT_MODE_LABELS := {
+	"touch": "On-Screen Touch",
+	"mic": "Real Instrument (Mic)",
+	"midi": "MIDI Keyboard",
+}
+const SRS_INTERVALS_DAYS := [0.5, 1.0, 3.0, 7.0, 14.0, 30.0]
 const DEFAULT_DAILY_XP_GOAL := 50
 const DAILY_XP_GOAL_PRESETS := [
 	{"xp": 30, "label": "Casual", "minutes": "5 min"},
@@ -253,6 +263,7 @@ static func _make_empty_instrument_progress() -> Dictionary:
 		"last_played_date": "",
 		"completed_lessons": {},
 		"note_mastery": {},
+		"skill_memory": {},
 		"custom_settings": {},
 	}
 
@@ -323,6 +334,7 @@ static func _normalize_instrument_progress_entry(raw_entry: Variant) -> Dictiona
 	out["completed_lessons"] = cl_out
 
 	out["note_mastery"] = _normalize_note_mastery_map(src.get("note_mastery", {}))
+	out["skill_memory"] = _normalize_skill_memory_map(src.get("skill_memory", {}))
 
 	var raw_cs: Variant = src.get("custom_settings", {})
 	if typeof(raw_cs) == TYPE_DICTIONARY:
@@ -361,6 +373,36 @@ static func _infer_instrument_for_lesson(lesson_id: String, fallback_instrument:
 	return fallback_instrument if not fallback_instrument.is_empty() else MusicTheory.INSTRUMENT_PIANO
 
 
+static func _normalize_skill_memory_map(raw_map: Variant) -> Dictionary:
+	var out: Dictionary = {}
+	if typeof(raw_map) != TYPE_DICTIONARY:
+		return out
+	var src: Dictionary = raw_map as Dictionary
+	for raw_k in src.keys():
+		var key: String = str(raw_k).strip_edges()
+		if key.is_empty():
+			continue
+		var raw_e: Variant = src[raw_k]
+		if typeof(raw_e) != TYPE_DICTIONARY:
+			continue
+		var e: Dictionary = raw_e as Dictionary
+		var meta_out: Dictionary = {}
+		if typeof(e.get("meta")) == TYPE_DICTIONARY:
+			meta_out = (e["meta"] as Dictionary).duplicate(true)
+		out[key] = {
+			"kind": str(e.get("kind", "note")),
+			"label": str(e.get("label", key)),
+			"strength": clampf(float(e.get("strength", 0.5)), 0.0, 1.0),
+			"interval_days": maxf(0.25, float(e.get("interval_days", 1.0))),
+			"last_ts": maxi(0, int(e.get("last_ts", 0))),
+			"due_ts": maxi(0, int(e.get("due_ts", 0))),
+			"hits": maxi(0, int(e.get("hits", 0))),
+			"misses": maxi(0, int(e.get("misses", 0))),
+			"meta": meta_out,
+		}
+	return out
+
+
 func _ensure_instrument_progress(p: Dictionary, instrument_id: String) -> Dictionary:
 	var ip: Dictionary = {}
 	if typeof(p.get("instrument_progress")) == TYPE_DICTIONARY:
@@ -381,6 +423,8 @@ func _ensure_instrument_progress(p: Dictionary, instrument_id: String) -> Dictio
 			cur["completed_lessons"] = {}
 		if not cur.has("note_mastery") or typeof(cur.get("note_mastery")) != TYPE_DICTIONARY:
 			cur["note_mastery"] = {}
+		if not cur.has("skill_memory") or typeof(cur.get("skill_memory")) != TYPE_DICTIONARY:
+			cur["skill_memory"] = {}
 		if not cur.has("custom_settings") or typeof(cur.get("custom_settings")) != TYPE_DICTIONARY:
 			cur["custom_settings"] = {}
 	return ip[instrument_id] as Dictionary
@@ -489,6 +533,14 @@ func _migrate_profiles() -> void:
 		if not UI_SCALE_MODES.has(scale_mode):
 			scale_mode = "auto"
 		p["ui_scale_mode"] = scale_mode
+		var pm := str(p.get("practice_input_mode", PRACTICE_MODE_TOUCH)).strip_edges().to_lower()
+		if not PRACTICE_INPUT_MODES.has(pm):
+			pm = PRACTICE_MODE_TOUCH
+		p["practice_input_mode"] = pm
+		if not p.has("vocal_range_low_midi"):
+			p["vocal_range_low_midi"] = -1
+		if not p.has("vocal_range_high_midi"):
+			p["vocal_range_high_midi"] = -1
 		if not p.has("onboarding_completed"):
 			var completed_dict: Dictionary = p.get("completed_lessons", {}) as Dictionary
 			p["onboarding_completed"] = int(p.get("xp", 0)) > 0 or completed_dict.size() > 0
@@ -639,6 +691,9 @@ func create_profile(
 		"daily_xp_by_date": {},
 		"free_explore_mode": false,
 		"ui_scale_mode": "auto",
+		"practice_input_mode": PRACTICE_MODE_TOUCH,
+		"vocal_range_low_midi": -1,
+		"vocal_range_high_midi": -1,
 		"onboarding_completed": mark_onboarded,
 		"xp": 0,
 		"gems": 25,
@@ -803,6 +858,260 @@ func set_ui_scale_mode(mode: String) -> void:
 
 func get_ui_scale_multiplier() -> float:
 	return float(UI_SCALE_MODES.get(get_ui_scale_mode(), 1.0))
+
+
+func get_practice_input_mode() -> String:
+	var p := get_active_profile()
+	var mode := str(p.get("practice_input_mode", PRACTICE_MODE_TOUCH)).strip_edges().to_lower()
+	return mode if PRACTICE_INPUT_MODES.has(mode) else PRACTICE_MODE_TOUCH
+
+
+func set_practice_input_mode(mode: String) -> void:
+	var clean := mode.strip_edges().to_lower()
+	if not PRACTICE_INPUT_MODES.has(clean):
+		return
+	var p := get_active_profile()
+	if p.is_empty():
+		return
+	p["practice_input_mode"] = clean
+	save_state()
+	state_changed.emit()
+
+
+func get_practice_input_mode_label(mode: String = "") -> String:
+	var m: String = get_practice_input_mode() if mode.is_empty() else mode
+	return str(PRACTICE_INPUT_MODE_LABELS.get(m, "On-Screen Touch"))
+
+
+func get_personal_vocal_range() -> Dictionary:
+	var p := get_active_profile()
+	var lo: int = int(p.get("vocal_range_low_midi", -1))
+	var hi: int = int(p.get("vocal_range_high_midi", -1))
+	var calibrated: bool = lo >= 36 and hi <= 96 and hi >= lo + 5
+	if calibrated:
+		return {
+			"low": lo,
+			"high": hi,
+			"center": int(round(0.5 * float(lo + hi))),
+			"calibrated": true,
+		}
+	var bucket: String = get_vocal_range_id()
+	var vr: Dictionary = MusicTheory.VOCAL_RANGES.get(bucket, MusicTheory.VOCAL_RANGES["soprano"])
+	var b_lo: int = int(vr.get("low", 60))
+	var b_hi: int = int(vr.get("high", 72))
+	return {
+		"low": b_lo,
+		"high": b_hi,
+		"center": int(round(0.5 * float(b_lo + b_hi))),
+		"calibrated": false,
+	}
+
+
+func set_personal_vocal_range(low_midi: int, high_midi: int) -> void:
+	var p := get_active_profile()
+	if p.is_empty():
+		return
+	var lo: int = clampi(mini(low_midi, high_midi), 36, 84)
+	var hi: int = clampi(maxi(low_midi, high_midi), lo + 5, 96)
+	p["vocal_range_low_midi"] = lo
+	p["vocal_range_high_midi"] = hi
+	var center_m: float = 0.5 * float(lo + hi)
+	p["vocal_range"] = MusicTheory.detect_vocal_range_for_midi(center_m)
+	save_state()
+	state_changed.emit()
+
+
+func clear_personal_vocal_range() -> void:
+	var p := get_active_profile()
+	if p.is_empty():
+		return
+	p["vocal_range_low_midi"] = -1
+	p["vocal_range_high_midi"] = -1
+	save_state()
+	state_changed.emit()
+
+
+# --- Per-Instrument Spaced Repetition (SRS) Skill Memory ---
+
+func _get_effective_skill_memory(p: Dictionary, instrument_id: String = "") -> Dictionary:
+	if p.is_empty():
+		return {}
+	var iid: String = instrument_id.strip_edges()
+	if iid.is_empty():
+		iid = get_active_instrument()
+	var raw_ip: Variant = p.get("instrument_progress", {})
+	var ip: Dictionary = raw_ip as Dictionary if typeof(raw_ip) == TYPE_DICTIONARY else {}
+	if ip.has(iid) and typeof(ip[iid]) == TYPE_DICTIONARY:
+		return _normalize_skill_memory_map((ip[iid] as Dictionary).get("skill_memory", {}))
+	return {}
+
+
+func record_skill_attempt(
+	concept_id: String,
+	kind: String,
+	label: String,
+	correct: bool,
+	meta: Dictionary = {},
+	instrument_id: String = "",
+	now_unix: int = -1
+) -> void:
+	var cid: String = concept_id.strip_edges()
+	if cid.is_empty():
+		return
+	var p := get_active_profile()
+	if p.is_empty():
+		return
+	var iid: String = instrument_id.strip_edges()
+	if iid.is_empty():
+		iid = get_active_instrument()
+	var ts: int = int(Time.get_unix_time_from_system()) if now_unix < 0 else now_unix
+	var inst_prog: Dictionary = _ensure_instrument_progress(p, iid)
+	var sm: Dictionary = inst_prog["skill_memory"]
+	var cur: Dictionary = {}
+	if sm.has(cid) and typeof(sm[cid]) == TYPE_DICTIONARY:
+		cur = sm[cid] as Dictionary
+
+	var prev_strength: float = float(cur.get("strength", 0.45))
+	var prev_interval: float = maxf(0.25, float(cur.get("interval_days", 0.5)))
+	var hits: int = maxi(0, int(cur.get("hits", 0)))
+	var misses: int = maxi(0, int(cur.get("misses", 0)))
+	var new_strength: float = prev_strength
+	var new_interval: float = prev_interval
+
+	if correct:
+		hits += 1
+		new_strength = clampf(prev_strength + (1.0 - prev_strength) * 0.38, 0.25, 1.0)
+		var next_step: float = 30.0
+		for iv in SRS_INTERVALS_DAYS:
+			if float(iv) > prev_interval + 0.05:
+				next_step = float(iv)
+				break
+		new_interval = next_step
+	else:
+		misses += 1
+		new_strength = clampf(prev_strength * 0.52, 0.08, 0.65)
+		new_interval = 0.5
+
+	var merged_meta: Dictionary = {}
+	if typeof(cur.get("meta")) == TYPE_DICTIONARY:
+		merged_meta = (cur["meta"] as Dictionary).duplicate(true)
+	for mk in meta.keys():
+		merged_meta[mk] = meta[mk]
+
+	var due_ts: int = ts + int(round(new_interval * 86400.0))
+	if not correct:
+		due_ts = ts # Missed concepts are immediately eligible for Smart Review!
+
+	sm[cid] = {
+		"kind": kind if not kind.is_empty() else str(cur.get("kind", "note")),
+		"label": label if not label.is_empty() else str(cur.get("label", cid)),
+		"strength": new_strength,
+		"interval_days": new_interval,
+		"last_ts": ts,
+		"due_ts": due_ts,
+		"hits": hits,
+		"misses": misses,
+		"meta": merged_meta,
+	}
+	inst_prog["skill_memory"] = sm
+	save_state()
+	state_changed.emit()
+
+
+static func compute_decayed_strength(entry: Dictionary, now_unix: int) -> float:
+	var base: float = clampf(float(entry.get("strength", 0.5)), 0.0, 1.0)
+	var last_ts: int = maxi(0, int(entry.get("last_ts", 0)))
+	if last_ts <= 0 or now_unix <= last_ts:
+		return base
+	var elapsed_days: float = float(now_unix - last_ts) / 86400.0
+	var iv: float = maxf(0.5, float(entry.get("interval_days", 1.0)))
+	# Exponential forgetting curve: decays smoothly past the target interval
+	var ratio: float = elapsed_days / maxf(1.0, iv * 1.45)
+	return clampf(base * exp(-0.42 * ratio), 0.05, 1.0)
+
+
+func get_due_review_skills(limit: int = 8, instrument_id: String = "", now_unix: int = -1) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	if limit <= 0:
+		return out
+	var p := get_active_profile()
+	if p.is_empty():
+		return out
+	var iid: String = instrument_id.strip_edges()
+	if iid.is_empty():
+		iid = get_active_instrument()
+	var ts: int = int(Time.get_unix_time_from_system()) if now_unix < 0 else now_unix
+	var sm: Dictionary = _get_effective_skill_memory(p, iid)
+
+	var candidates: Array[Dictionary] = []
+	for raw_cid in sm.keys():
+		var cid: String = str(raw_cid)
+		var entry: Dictionary = sm[raw_cid] as Dictionary
+		var decayed: float = compute_decayed_strength(entry, ts)
+		var due_ts: int = int(entry.get("due_ts", 0))
+		var is_due: bool = (ts >= due_ts) or (decayed < 0.68) or (int(entry.get("misses", 0)) > int(entry.get("hits", 0)))
+		if not is_due:
+			continue
+		var overdue_days: float = maxf(0.0, float(ts - due_ts) / 86400.0)
+		var urgency: float = (1.0 - decayed) * 2.0 + minf(2.0, overdue_days * 0.25)
+		if int(entry.get("misses", 0)) > 0:
+			urgency += 0.35
+		candidates.append({
+			"concept_id": cid,
+			"kind": str(entry.get("kind", "note")),
+			"label": str(entry.get("label", cid)),
+			"strength": decayed,
+			"overdue_days": overdue_days,
+			"urgency": urgency,
+			"hits": int(entry.get("hits", 0)),
+			"misses": int(entry.get("misses", 0)),
+			"meta": (entry.get("meta", {}) as Dictionary).duplicate(true),
+		})
+
+	# Fold in struggling notes from note_mastery that aren't yet in skill_memory
+	var nm: Dictionary = _get_effective_note_mastery(p, iid)
+	for raw_mk in nm.keys():
+		var mkey: String = str(raw_mk)
+		if not mkey.is_valid_int():
+			continue
+		var cid_note: String = "note_%s" % mkey
+		if sm.has(cid_note):
+			continue
+		var ne: Dictionary = nm[raw_mk] as Dictionary
+		var nh: int = maxi(0, int(ne.get("hits", 0)))
+		var nmis: int = maxi(0, int(ne.get("misses", 0)))
+		if nmis <= 0:
+			continue
+		var acc: float = float(nh) / float(maxi(1, nh + nmis))
+		if acc < 0.78:
+			var m_val: int = int(mkey)
+			candidates.append({
+				"concept_id": cid_note,
+				"kind": "note",
+				"label": MusicTheory.midi_to_full_name(m_val),
+				"strength": clampf(acc, 0.1, 0.75),
+				"overdue_days": 1.0,
+				"urgency": (1.0 - acc) * 2.0 + 0.3,
+				"hits": nh,
+				"misses": nmis,
+				"meta": {"midi": m_val},
+			})
+
+	candidates.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		var ua: float = float(a.get("urgency", 0.0))
+		var ub: float = float(b.get("urgency", 0.0))
+		if absf(ua - ub) > 0.0001:
+			return ua > ub
+		return str(a.get("concept_id", "")) < str(b.get("concept_id", ""))
+	)
+
+	for i in range(mini(limit, candidates.size())):
+		out.append(candidates[i])
+	return out
+
+
+func get_due_review_count(instrument_id: String = "", now_unix: int = -1) -> int:
+	return get_due_review_skills(24, instrument_id, now_unix).size()
 
 
 static func _reading_profile_for_instrument(instrument_id: String) -> Dictionary:
