@@ -9,38 +9,55 @@ extends RefCounted
 static func get_units_for_instrument(instrument_id: String) -> Array[Dictionary]:
 	var units: Array[Dictionary] = []
 
+	# 1. Sound & Pitch Explorer
 	units.append(_unit_sound_and_pitch(instrument_id))
 
+	# 2. Instrument Spotlight (+ Milestone Song)
+	var spotlight: Dictionary
 	match instrument_id:
 		MusicTheory.INSTRUMENT_PIANO:
-			units.append(_unit_piano_spotlight())
+			spotlight = _unit_piano_spotlight()
 		MusicTheory.INSTRUMENT_GUITAR:
-			units.append(_unit_guitar_spotlight())
+			spotlight = _unit_guitar_spotlight()
 		MusicTheory.INSTRUMENT_UKULELE:
-			units.append(_unit_ukulele_spotlight())
+			spotlight = _unit_ukulele_spotlight()
 		MusicTheory.INSTRUMENT_VIOLIN:
-			units.append(_unit_violin_spotlight())
+			spotlight = _unit_violin_spotlight()
 		MusicTheory.INSTRUMENT_CELLO:
-			units.append(_unit_cello_spotlight())
+			spotlight = _unit_cello_spotlight()
 		MusicTheory.INSTRUMENT_FLUTE:
-			units.append(_unit_flute_spotlight())
+			spotlight = _unit_flute_spotlight()
 		MusicTheory.INSTRUMENT_DIZI:
-			units.append(_unit_dizi_spotlight())
+			spotlight = _unit_dizi_spotlight()
 		MusicTheory.INSTRUMENT_TRUMPET:
-			units.append(_unit_trumpet_spotlight())
+			spotlight = _unit_trumpet_spotlight()
 		MusicTheory.INSTRUMENT_VOICE:
-			units.append(_unit_singing_spotlight())
+			spotlight = _unit_singing_spotlight()
 		_:
-			units.append(_unit_piano_spotlight())
+			spotlight = _unit_piano_spotlight()
+	spotlight["song_milestone"] = {
+		"mode": "songbook",
+		"song_id": "hot_cross_groove",
+		"title": "Milestone Song: Hot Cross Groove",
+	}
+	units.append(spotlight)
 
-	units.append(_unit_scales_and_chords(instrument_id))
-	units.append(_unit_pop_music_bootcamp(instrument_id))
-	units.append(_unit_world_scales(instrument_id))
+	# 3. Reading Sheet Music (Literacy-First — early in the journey!)
 	units.append(_unit_staff_reading(instrument_id))
+	# 4. Rhythm, Rests & Real Grooves
 	units.append(_unit_rhythm_lab())
+	# 5. Major & Minor Scales + Chords
+	units.append(_unit_scales_and_chords(instrument_id))
+	# 6. Pop Music Bootcamp
+	units.append(_unit_pop_music_bootcamp(instrument_id))
+	# 7. World Scales & Cultural Music Explorer
+	units.append(_unit_world_scales(instrument_id))
+	# 8. Intervals & Super Ears
 	units.append(_unit_intervals(instrument_id))
+	# 9. Multi-Octave Mastery & Extended Range
 	units.append(_unit_multi_octave_mastery(instrument_id))
 
+	# 10. Singing Studio (if non-voice)
 	if instrument_id != MusicTheory.INSTRUMENT_VOICE:
 		units.append(_unit_singing_spotlight())
 
@@ -693,14 +710,19 @@ static func _unit_scales_and_chords(instrument_id: String) -> Dictionary:
 
 
 static func _unit_staff_reading(instrument_id: String) -> Dictionary:
-	var sub := "Decode notes on the Treble and Bass musical staves!"
+	var sub := "Decode real black-ink notes, key signatures & melodies on the Treble and Bass staves!"
 	if instrument_id == MusicTheory.INSTRUMENT_CELLO:
-		sub = "Master Bass Clef (essential for Cello!) plus Treble basics!"
+		sub = "Master Bass Clef (essential for Cello!), key signatures & reading real melodies!"
 	return {
 		"id": "unit_staff",
 		"title": "Reading Sheet Music",
 		"subtitle": sub,
 		"color": Color("#4A9894"),
+		"song_milestone": {
+			"mode": "songbook",
+			"song_id": "ode_to_joy_song",
+			"title": "Milestone Song: Ode to Joy (Read from Staff!)",
+		},
 		"lessons": [
 			{
 				"id": "staff_treble_spaces",
@@ -721,6 +743,15 @@ static func _unit_staff_reading(instrument_id: String) -> Dictionary:
 				"generator": "staff_treble_lines",
 			},
 			{
+				"id": "staff_play_first_notes",
+				"title": "Play From the Staff (C–D–E–F–G)",
+				"subtitle": "Read real black-ink notes on the staff and play short melodies!",
+				"xp": 40,
+				"gems": 16,
+				"icon": "PLY",
+				"generator": "staff_play_first_notes",
+			},
+			{
 				"id": "staff_bass_basics",
 				"title": "Bass Clef Explorer",
 				"subtitle": "Read low notes on the Bass staff!",
@@ -728,6 +759,15 @@ static func _unit_staff_reading(instrument_id: String) -> Dictionary:
 				"gems": 16,
 				"icon": "BAS",
 				"generator": "staff_bass_basics",
+			},
+			{
+				"id": "staff_keys_accidentals",
+				"title": "Key Signatures, Flats (♭) & Sharps (♯)",
+				"subtitle": "Decode G Major (1♯), F Major (1♭), flats & naturals in real sheet music!",
+				"xp": 45,
+				"gems": 18,
+				"icon": "KEY",
+				"generator": "staff_keys_accidentals",
 			},
 			{
 				"id": "staff_ledger_lines",
@@ -745,8 +785,8 @@ static func _unit_staff_reading(instrument_id: String) -> Dictionary:
 static func _unit_rhythm_lab() -> Dictionary:
 	return {
 		"id": "unit_rhythm",
-		"title": "Rhythm & Beat Lab",
-		"subtitle": "Feel the groove, count beats, and tap along in time!",
+		"title": "Rhythm, Rests & Real Grooves",
+		"subtitle": "Feel the groove, read rests & dotted notes, and tap real pop rhythms!",
 		"color": Color("#C84B4B"),
 		"lessons": [
 			{
@@ -766,6 +806,15 @@ static func _unit_rhythm_lab() -> Dictionary:
 				"gems": 15,
 				"icon": "TAP",
 				"generator": "rhythm_tap_steady",
+			},
+			{
+				"id": "rhythm_rests_ties",
+				"title": "Rests, Dotted Notes & Pop Syncopation",
+				"subtitle": "Read quarter rests, dotted half notes, and real pop rhythms!",
+				"xp": 40,
+				"gems": 16,
+				"icon": "RST",
+				"generator": "rhythm_rests_ties",
 			},
 			{
 				"id": "rhythm_tap_groove",
@@ -898,6 +947,11 @@ static func _unit_pop_music_bootcamp(instrument_id: String) -> Dictionary:
 		"title": "Pop Music Bootcamp: Play Real Pop Songs!",
 		"subtitle": "Learn the 4-chord pop formula, Island Strum, 7th/Sus color chords & Capo transposition!",
 		"color": Color("#C84B4B"),
+		"song_milestone": {
+			"mode": "pop",
+			"song_id": "starlight_anthem",
+			"title": "Pop Stage Milestone: Jam Starlight Anthem!",
+		},
 		"lessons": [
 			{
 				"id": "pop_four_chord_formula",

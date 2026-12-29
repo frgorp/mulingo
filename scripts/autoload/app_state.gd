@@ -8,6 +8,10 @@ signal profile_changed(profile: Dictionary)
 signal badge_unlocked(badge_id: String)
 
 const SAVE_VERSION := 1
+const CUE_STAGE_GUIDED := 0
+const CUE_STAGE_BRIDGE := 1
+const CUE_STAGE_SIGHT_READ := 2
+const CUE_STAGE_LABELS := ["Guided", "Bridge", "Sight-Read"]
 const DEFAULT_DAILY_XP_GOAL := 50
 const DAILY_XP_GOAL_PRESETS := [
 	{"xp": 30, "label": "Casual", "minutes": "5 min"},
@@ -238,6 +242,16 @@ func _migrate_profiles() -> void:
 			p["color_keys"] = true
 		if not p.has("hide_visual_cues"):
 			p["hide_visual_cues"] = false
+		if not p.has("cue_stage"):
+			p["cue_stage"] = CUE_STAGE_SIGHT_READ if bool(p.get("hide_visual_cues", false)) else CUE_STAGE_GUIDED
+		else:
+			p["cue_stage"] = clampi(int(p.get("cue_stage", CUE_STAGE_GUIDED)), CUE_STAGE_GUIDED, CUE_STAGE_SIGHT_READ)
+		if int(p["cue_stage"]) == CUE_STAGE_SIGHT_READ:
+			p["hide_visual_cues"] = true
+		elif bool(p.get("hide_visual_cues", false)):
+			p["cue_stage"] = CUE_STAGE_SIGHT_READ
+		if not p.has("note_mastery") or typeof(p.get("note_mastery")) != TYPE_DICTIONARY:
+			p["note_mastery"] = {}
 		if not p.has("xp"):
 			p["xp"] = 0
 		if not p.has("gems"):
@@ -304,6 +318,8 @@ func create_profile(
 		"vocal_range": vocal_range_id,
 		"color_keys": true,
 		"hide_visual_cues": false,
+		"cue_stage": CUE_STAGE_GUIDED,
+		"note_mastery": {},
 		"daily_xp_goal": DEFAULT_DAILY_XP_GOAL,
 		"daily_xp_by_date": {},
 		"free_explore_mode": false,
@@ -411,8 +427,197 @@ func set_hide_visual_cues(enabled: bool) -> void:
 	if p.is_empty():
 		return
 	p["hide_visual_cues"] = enabled
+	if enabled:
+		p["cue_stage"] = CUE_STAGE_SIGHT_READ
+	elif int(p.get("cue_stage", CUE_STAGE_GUIDED)) == CUE_STAGE_SIGHT_READ:
+		p["cue_stage"] = CUE_STAGE_GUIDED
 	save_state()
 	state_changed.emit()
+
+
+func get_cue_stage() -> int:
+	var p := get_active_profile()
+	if p.is_empty():
+		return CUE_STAGE_GUIDED
+	if bool(p.get("hide_visual_cues", false)):
+		return CUE_STAGE_SIGHT_READ
+	return clampi(int(p.get("cue_stage", CUE_STAGE_GUIDED)), CUE_STAGE_GUIDED, CUE_STAGE_SIGHT_READ)
+
+
+func set_cue_stage(stage: int) -> void:
+	var p := get_active_profile()
+	if p.is_empty():
+		return
+	var clamped: int = clampi(stage, CUE_STAGE_GUIDED, CUE_STAGE_SIGHT_READ)
+	p["cue_stage"] = clamped
+	p["hide_visual_cues"] = (clamped == CUE_STAGE_SIGHT_READ)
+	save_state()
+	state_changed.emit()
+
+
+func get_cue_stage_label(stage: int = -1) -> String:
+	var s: int = get_cue_stage() if stage < 0 else stage
+	var idx: int = clampi(s, CUE_STAGE_GUIDED, CUE_STAGE_SIGHT_READ)
+	return str(CUE_STAGE_LABELS[idx])
+
+
+func should_use_color_notes() -> bool:
+	return get_color_keys_enabled() and get_cue_stage() == CUE_STAGE_GUIDED
+
+
+static func _reading_profile_for_instrument(instrument_id: String) -> Dictionary:
+	match instrument_id:
+		MusicTheory.INSTRUMENT_CELLO:
+			return {"min": 36, "max": 62, "anchors": [48, 50, 52, 53, 55, 43, 45, 47, 57]}
+		MusicTheory.INSTRUMENT_VIOLIN:
+			return {"min": 55, "max": 81, "anchors": [62, 64, 65, 67, 69, 71, 72, 74, 76]}
+		MusicTheory.INSTRUMENT_GUITAR:
+			return {"min": 48, "max": 72, "anchors": [60, 62, 64, 65, 67, 69, 55, 57, 59, 71]}
+		MusicTheory.INSTRUMENT_UKULELE:
+			return {"min": 60, "max": 76, "anchors": [60, 62, 64, 65, 67, 69, 71, 72]}
+		MusicTheory.INSTRUMENT_FLUTE:
+			return {"min": 62, "max": 84, "anchors": [71, 69, 67, 72, 74, 65, 64, 76]}
+		MusicTheory.INSTRUMENT_DIZI:
+			return {"min": 69, "max": 86, "anchors": [74, 76, 78, 79, 81, 83, 69, 71]}
+		MusicTheory.INSTRUMENT_TRUMPET:
+			return {"min": 58, "max": 74, "anchors": [60, 62, 64, 65, 67, 58, 63, 69, 70]}
+		MusicTheory.INSTRUMENT_VOICE:
+			return {"min": 55, "max": 74, "anchors": [60, 62, 64, 65, 67, 69, 71, 72]}
+		_:
+			# Piano: covers Middle Treble & Bass anchor notes
+			return {"min": 48, "max": 79, "anchors": [60, 62, 64, 65, 67, 69, 71, 72, 55, 57, 59]}
+
+
+func record_note_attempt(midi: int, correct: bool) -> void:
+	if midi < 0 or midi > 127:
+		return
+	var p := get_active_profile()
+	if p.is_empty():
+		return
+	var nm: Dictionary = {}
+	if typeof(p.get("note_mastery")) == TYPE_DICTIONARY:
+		nm = p["note_mastery"]
+	var key := str(midi)
+	var entry: Dictionary = {}
+	if nm.has(key) and typeof(nm[key]) == TYPE_DICTIONARY:
+		entry = nm[key]
+	var hits: int = maxi(0, int(entry.get("hits", 0)))
+	var misses: int = maxi(0, int(entry.get("misses", 0)))
+	if correct:
+		hits += 1
+	else:
+		misses += 1
+	nm[key] = {"hits": hits, "misses": misses}
+	p["note_mastery"] = nm
+	save_state()
+	state_changed.emit()
+
+
+func get_note_accuracy(midi: int) -> float:
+	var p := get_active_profile()
+	if p.is_empty():
+		return -1.0
+	var nm = p.get("note_mastery", {})
+	if typeof(nm) != TYPE_DICTIONARY:
+		return -1.0
+	var key := str(midi)
+	if not (nm as Dictionary).has(key):
+		return -1.0
+	var entry = (nm as Dictionary)[key]
+	if typeof(entry) != TYPE_DICTIONARY:
+		return -1.0
+	var hits: int = maxi(0, int((entry as Dictionary).get("hits", 0)))
+	var misses: int = maxi(0, int((entry as Dictionary).get("misses", 0)))
+	var total: int = hits + misses
+	if total <= 0:
+		return -1.0
+	return float(hits) / float(total)
+
+
+func get_weak_notes(instrument_id: String, limit: int = 6) -> Array[int]:
+	var result: Array[int] = []
+	if limit <= 0:
+		return result
+	var rprof := _reading_profile_for_instrument(instrument_id)
+	var min_m: int = int(rprof["min"])
+	var max_m: int = int(rprof["max"])
+	var anchors: Array = rprof["anchors"]
+
+	var candidates: Array[Dictionary] = []
+	var p := get_active_profile()
+	var nm = p.get("note_mastery", {})
+	if typeof(nm) == TYPE_DICTIONARY:
+		for raw_k in (nm as Dictionary).keys():
+			var k_str: String = str(raw_k)
+			if not k_str.is_valid_int():
+				continue
+			var m: int = int(k_str)
+			if m < min_m or m > max_m:
+				continue
+			var entry = (nm as Dictionary)[raw_k]
+			if typeof(entry) != TYPE_DICTIONARY:
+				continue
+			var hits: int = maxi(0, int((entry as Dictionary).get("hits", 0)))
+			var misses: int = maxi(0, int((entry as Dictionary).get("misses", 0)))
+			var total: int = hits + misses
+			if total <= 0:
+				continue
+			candidates.append({
+				"midi": m,
+				"hits": hits,
+				"misses": misses,
+				"acc": float(hits) / float(total),
+			})
+
+	candidates.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		var a_has_miss: bool = int(a["misses"]) > 0
+		var b_has_miss: bool = int(b["misses"]) > 0
+		if a_has_miss != b_has_miss:
+			return a_has_miss
+		var a_acc: float = float(a["acc"])
+		var b_acc: float = float(b["acc"])
+		if absf(a_acc - b_acc) > 0.0001:
+			return a_acc < b_acc
+		if int(a["misses"]) != int(b["misses"]):
+			return int(a["misses"]) > int(b["misses"])
+		if int(a["hits"]) != int(b["hits"]):
+			return int(a["hits"]) < int(b["hits"])
+		return int(a["midi"]) < int(b["midi"])
+	)
+
+	for cand in candidates:
+		if result.size() >= limit:
+			break
+		result.append(int(cand["midi"]))
+
+	for raw_a in anchors:
+		if result.size() >= limit:
+			break
+		var am: int = int(raw_a)
+		if not result.has(am):
+			result.append(am)
+
+	return result
+
+
+func get_mastered_note_count() -> int:
+	var p := get_active_profile()
+	if p.is_empty():
+		return 0
+	var nm = p.get("note_mastery", {})
+	if typeof(nm) != TYPE_DICTIONARY:
+		return 0
+	var count: int = 0
+	for raw_k in (nm as Dictionary).keys():
+		var entry = (nm as Dictionary)[raw_k]
+		if typeof(entry) != TYPE_DICTIONARY:
+			continue
+		var hits: int = maxi(0, int((entry as Dictionary).get("hits", 0)))
+		var misses: int = maxi(0, int((entry as Dictionary).get("misses", 0)))
+		var total: int = hits + misses
+		if hits >= 3 and total > 0 and hits * 5 >= total * 4:
+			count += 1
+	return count
 
 
 func set_profile_name(new_name: String) -> void:
