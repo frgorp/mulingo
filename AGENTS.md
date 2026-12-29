@@ -69,7 +69,7 @@ Mulingo's visual identity is inspired by **Studio Ghibli / *Kiki's Delivery Serv
   - Consolidates all modes into 5 clear primary destinations (**Learn · Songs · Practice · Create · Progress**):
     - **Learn:** Guided path with "Up Next" Continue hero card, Daily XP Goal bar, 7-day dots, unit progress bars, sequential unlocking + 1-tap `Free Explore` toggle, and post-lesson `NEXT LESSON →` flow.
     - **Songs (`SongsHubScreen`):** Unified 4-mode segmented hub (**Songbook · Pop Band · Karaoke · Duet (2P)**).
-    - **Practice (`PracticeHubScreen`):** Unified 2-mode segmented hub (**Daily Pitch · Free Studio**).
+    - **Practice (`PracticeHubScreen`):** Unified 3-mode segmented hub (**Daily Pitch · Sight-Read · Free Studio**), including the 60-Second Sight-Reading Sprint & Weak-Notes Trainer (`SightReadingSprintScreen`).
     - **Create (`TheoryScreen`):** **Melody Composer · World Scales · Theory Path**.
     - **Progress (`BadgesScreen`):** Musician level, 7-day practice rhythm calendar, per-instrument mastery cards, and responsive trophy grid.
   - **Tablet Landscape & Desktop (`width >= 880`):** Displays a sleek **Left Navigation Rail** (`172px` tablet / `196px` desktop) with `NavIconWidget` icons and bottom Profile shortcut (`AvatarBadgeWidget`), hiding the bottom nav bar to reclaim vertical space on `1280×800` tablets. Supports Desktop `1–5` keyboard tab shortcuts.
@@ -104,7 +104,7 @@ This rule is enforced across `SongbookScreen`, `PopStageScreen`, `DuetScreen`, `
 ### B. 3-Stage Reading Scaffolding (`cue_stage`) & Sight-Reading Mode (`hide_visual_cues`)
 - **Graduated 3-Stage Scaffolding (`AppState.cue_stage`):** `0 = Guided` (rainbow note colors + note labels + instrument guides) → `1 = Bridge` (classic black-ink sheet music without color/letter crutches while keeping the instrument visible) → `2 = Sight-Read` (`hide_visual_cues = true`, hiding keyboards/fretboards/finger tapes so learners read straight from black-ink sheet music via microphone, USB/Bluetooth MIDI keyboard, or blind PC keyboard input).
 - Staff-reading lessons set `"force_black_ink": true` so beginners read staff line/space positions rather than matching Boomwhacker colors, and `AppState` tracks per-note accuracy (`note_mastery`) to target weak notes in the Sight-Reading Sprint.
-- **Authentic Vector Sheet Engraving (`StaffWidget`, `SongPlayAlongWidget`):** Uses 100% procedural vector primitives (zero Unicode glyph tofu risk) for key signatures (`C/G/D/A/F/Bb/Eb` + relative minors), time signatures (`4/4`, `3/4`, `6/8`), sharps/flats/naturals (`MusicTheory.midi_to_staff_step_in_key`), quarter/half/whole/eighth rests, curved ties, beamed eighth-note groups, and simultaneous two-hand Grand Staff notation (`lh_events`).
+- **Authentic Vector Sheet Engraving (`StaffWidget`, `SongPlayAlongWidget`, `SheetPageWidget`):** Uses 100% procedural vector primitives (zero Unicode glyph tofu risk) for key signatures (`C/G/D/A/F/Bb/Eb` + relative minors), time signatures (`4/4`, `3/4`, `6/8`), sharps/flats/naturals (`MusicTheory.midi_to_staff_step_in_key`), quarter/half/whole/eighth rests, curved ties, beamed eighth-note groups, simultaneous two-hand Grand Staff notation (`lh_events` with `RH / LH / Both` focus), and printed-style multi-system **Page View** (`SheetPageWidget`) with measure numbers, A–B bar loops, and trouble-bar highlights.
 
 ### C. Offline-First Persistence & Zero Native Plugin Dependencies
 - Local save paths:
@@ -166,7 +166,8 @@ mulingo/
     │   ├── acoustic_coach.gd             # Pure-GDScript DSP tone & technique coach (bow/breath/buzz/strain)
     │   └── youtube_importer.gd           # YouTube URL (yt-dlp/ffmpeg) & LRC/VTT/plain lyrics importer
     ├── widgets/
-    │   ├── song_play_along_widget.gd     # Scrolling Sheet Music (non-vocal) OR Vocal Pitch Bar (Singing only)
+    │   ├── song_play_along_widget.gd     # Scrolling Sheet Music (with keys/rests/beams/two-hand) OR Vocal Pitch Bar
+    │   ├── sheet_page_widget.gd          # Multi-system printed Page View sheet music (Two-Hand, A-B loop, trouble bars)
     │   ├── pop_band_stage_widget.gd      # Warm parchment 4-bar Pop Lead Sheet + 8-slot Groove Coach
     │   ├── staff_widget.gd               # Treble / Bass / Grand musical staff & rhythm symbol renderer
     │   ├── pitch_meter_widget.gd         # Full Singing pitch meter + 44px thin_mode + live acoustic tone tips
@@ -193,7 +194,8 @@ mulingo/
         ├── main.gd                       # Responsive 5-tab shell (Left Rail tablet/desktop, Bottom Bar mobile)
         ├── learn_path_screen.gd          # Continue Hero, Daily Goal, 7-day dots & guided progression path
         ├── songs_hub_screen.gd           # Unified 4-mode Songs Hub (Songbook, Pop Band, Karaoke, Duet)
-        ├── practice_hub_screen.gd        # Unified 2-mode Practice Hub (Daily Pitch, Free Studio)
+        ├── practice_hub_screen.gd        # Unified 3-mode Practice Hub (Daily Pitch, Sight-Read Sprint, Free Studio)
+        ├── sight_reading_sprint_screen.gd # 60s Sight-Reading Sprint & Weak-Notes Trainer (Note Pad, Piano, Mic, MIDI)
         ├── songbook_screen.gd            # Global Songbook play-along stage
         ├── pop_stage_screen.gd           # Pop Song Workshop, Backing Band & Capo Transposer
         ├── daily_pitch_screen.gd         # Daily Pitch Training hub & vocal mic tester
