@@ -40,6 +40,15 @@ var _hits: int = 0
 var _combo: int = 0
 var _mic_cooldown: float = 0.0
 
+# Combined Pitch + Rhythm Timing Grading (Tempo / Band mode only)
+const TIMING_ON_BEAT_WINDOW := 0.18 # beats
+const MIC_LATENCY_COMP_SEC := 0.06 # YIN analysis window latency compensation for mic-detected hits
+var _timing_on_beat: int = 0
+var _timing_early: int = 0
+var _timing_late: int = 0
+var _timing_err_sum: float = 0.0
+var _hit_from_mic: bool = false
+
 # Demo playback state (accurate rhythms + two-hand audio preview)
 var _demo_playing: bool = false
 var _demo_beat: float = 0.0
@@ -1784,6 +1793,7 @@ func start_song() -> void:
 	_is_playing = true
 	_hits = 0
 	_combo = 0
+	_reset_timing_stats()
 	if _step_by_step_on and not _step_complete:
 		if _chunk_total <= 0:
 			_chunk_total = _compute_chunk_total()
@@ -2061,6 +2071,8 @@ func _handle_played_midi(midi: int) -> void:
 
 		# Sound full LH chord cleanly + optional RH melody guide in Wait Mode
 		var lh_beat: float = float(lh_ev.get("beat", 0.0))
+		if not _wait_mode:
+			_grade_hit_timing(lh_beat)
 		if lh_targets.size() >= 2:
 			AudioEngine.play_chord(lh_targets, 0.65, "piano", 0.01)
 		if _wait_mode and _band_on:
@@ -2137,6 +2149,8 @@ func _handle_played_midi(midi: int) -> void:
 	_hits += 1
 	_combo += 1
 	AppState.record_note_attempt(target_m, true)
+	if not _wait_mode:
+		_grade_hit_timing(target_beat)
 
 	# Musical accompaniment on Wait Mode hits: sound LH bass notes for two-hand instruments or chord pulse for Band!
 	if _wait_mode:
@@ -2210,7 +2224,67 @@ func _on_mic_pitch(info: Dictionary) -> void:
 		return
 	if MusicTheory.pitch_matches_target(float(info.get("midi_float", -1.0)), target_m, 38.0, true):
 		_mic_cooldown = 0.24
+		_hit_from_mic = true
 		_handle_played_midi(target_m)
+		_hit_from_mic = false
+
+
+# --- Combined Pitch + Rhythm Timing Grading (Tempo mode) ---
+
+func _reset_timing_stats() -> void:
+	_timing_on_beat = 0
+	_timing_early = 0
+	_timing_late = 0
+	_timing_err_sum = 0.0
+
+
+# Grades a correct pitch hit against its written beat: |err| <= 0.18 beat = ON BEAT!,
+# negative = EARLY, positive = LATE. Returns the graded label.
+func _grade_hit_timing(target_beat: float) -> String:
+	var beat_err: float = _current_beat - target_beat
+	if _hit_from_mic:
+		var song: Dictionary = SongbookCatalog.get_song(_song_id)
+		var bpm: float = maxf(45.0, float(song.get("bpm", 96)) * _speed_mult)
+		beat_err -= MIC_LATENCY_COMP_SEC * (bpm / 60.0)
+	_timing_err_sum += beat_err
+	var label: String = "ON BEAT!"
+	var col: Color = UITheme.GREEN
+	if absf(beat_err) <= TIMING_ON_BEAT_WINDOW:
+		_timing_on_beat += 1
+	elif beat_err < 0.0:
+		_timing_early += 1
+		label = "EARLY"
+		col = UITheme.YELLOW_SHADOW
+	else:
+		_timing_late += 1
+		label = "LATE"
+		col = UITheme.ORANGE
+	if _play_lane != null:
+		_play_lane.trigger_timing_feedback(label, col)
+	return label
+
+
+func get_timing_summary() -> Dictionary:
+	var total: int = _timing_on_beat + _timing_early + _timing_late
+	var pct: float = (float(_timing_on_beat) * 100.0 / float(total)) if total > 0 else 0.0
+	var avg: float = (_timing_err_sum / float(total)) if total > 0 else 0.0
+	var tip: String = "Switch to Tempo mode to measure your rhythm precision!"
+	if total > 0:
+		if pct >= 80.0:
+			tip = "Great groove! Rock-steady timing!"
+		elif _timing_early > _timing_late or (_timing_early == _timing_late and avg < 0.0):
+			tip = "Slightly early — relax into the snare beat!"
+		else:
+			tip = "Slightly late — anticipate the barline!"
+	return {
+		"total": total,
+		"on_beat": _timing_on_beat,
+		"early": _timing_early,
+		"late": _timing_late,
+		"on_beat_pct": pct,
+		"avg_offset_beats": avg,
+		"tip": tip,
+	}
 
 
 func _compute_trouble_bars() -> Array[int]:
@@ -2293,6 +2367,24 @@ func _finish_song() -> void:
 	v.add_child(UITheme.make_label("%s (%s)  |  %d/%d notes (%d%%)  |  +50 XP" % [
 		str(song["title"]), str(song["culture"]), mini(_hits, playable_total), playable_total, int(round(acc * 100.0))
 	], 13, UITheme.TEXT_DARK))
+
+	# Rhythm Precision pill + 1-line timing coach tip (Tempo mode only)
+	var timing: Dictionary = get_timing_summary()
+	if int(timing["total"]) >= 3:
+		var t_pct: int = int(round(float(timing["on_beat_pct"])))
+		var t_col: Color = UITheme.GREEN if t_pct >= 80 else (UITheme.YELLOW_SHADOW if t_pct >= 55 else UITheme.ORANGE)
+		var t_row := HFlowContainer.new()
+		t_row.add_theme_constant_override("h_separation", 8)
+		t_row.add_theme_constant_override("v_separation", 4)
+		v.add_child(t_row)
+		var t_pill := UITheme.make_pill("Rhythm Precision: %d%% On Beat" % t_pct, t_col, Color.WHITE, 13)
+		t_pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		t_row.add_child(t_pill)
+		var t_tip := UITheme.make_label(str(timing["tip"]), 13, UITheme.TEXT_MUTED)
+		t_tip.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		t_tip.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		t_tip.custom_minimum_size.x = 200.0
+		t_row.add_child(t_tip)
 
 	var actions_flow := HFlowContainer.new()
 	actions_flow.size_flags_vertical = Control.SIZE_SHRINK_CENTER
