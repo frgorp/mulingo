@@ -33,6 +33,7 @@ var _song_entries: Array[Dictionary] = [] # [{kind: "builtin"|"saved", idx: int,
 const SMALL_MOBILE_BREAKPOINT := 560.0
 
 var _hdr_box: BoxContainer
+var _hdr_left: HBoxContainer
 var _hdr_actions: HBoxContainer
 var _title_lbl: Label
 var _subtitle_lbl: Label
@@ -47,7 +48,8 @@ var _canvas: Control
 var _lyric_curr_lbl: Label
 var _lyric_next_lbl: Label
 var _pitch_meter: PitchMeterWidget
-var _ctrl_flow: HFlowContainer
+var _ctrl_box: BoxContainer
+var _ctrl_secondary_row: HBoxContainer
 var _play_btn: Button
 var _speed_btn: Button
 var _guide_btn: Button
@@ -58,6 +60,7 @@ var _coach_drill_btn: Button
 var _import_panel: PanelContainer
 var _yt_row: BoxContainer
 var _paste_row: BoxContainer
+var _paste_btn: Button
 var _yt_url_input: LineEdit
 var _paste_title_input: LineEdit
 var _paste_text_input: TextEdit
@@ -89,23 +92,23 @@ func _build_ui() -> void:
 	_hdr_box.add_theme_constant_override("separation", 12)
 	add_child(_hdr_box)
 
-	var hdr_left := HBoxContainer.new()
-	hdr_left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	hdr_left.add_theme_constant_override("separation", 10)
-	_hdr_box.add_child(hdr_left)
+	_hdr_left = HBoxContainer.new()
+	_hdr_left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_hdr_left.add_theme_constant_override("separation", 10)
+	_hdr_box.add_child(_hdr_left)
 
 	_mascot = MascotWidget.new()
 	_mascot.custom_minimum_size = Vector2(60, 60)
 	_mascot.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_mascot.set_character("bramble")
 	_mascot.set_mood("singing")
-	hdr_left.add_child(_mascot)
+	_hdr_left.add_child(_mascot)
 
 	var tv := VBoxContainer.new()
 	tv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	tv.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	tv.add_theme_constant_override("separation", 2)
-	hdr_left.add_child(tv)
+	_hdr_left.add_child(tv)
 	_title_lbl = UITheme.make_heading("Singing Karaoke & Vocal Coach", 22, UITheme.TEXT_DARK)
 	tv.add_child(_title_lbl)
 	_subtitle_lbl = UITheme.make_label("Sing along with live pitch tracking, a precision pitch meter, and trouble-note coaching!", 13, UITheme.TEXT_MUTED)
@@ -199,12 +202,12 @@ func _build_ui() -> void:
 	_paste_row.add_theme_constant_override("separation", 10)
 	iv.add_child(_paste_row)
 
-	var paste_btn := Button.new()
-	paste_btn.text = "Create Karaoke Track"
-	paste_btn.custom_minimum_size = Vector2(0, 44)
-	UITheme.style_button(paste_btn, UITheme.PURPLE, UITheme.PURPLE_SHADOW, Color.WHITE, 14)
-	paste_btn.pressed.connect(_on_create_from_paste)
-	_paste_row.add_child(paste_btn)
+	_paste_btn = Button.new()
+	_paste_btn.text = "Create Karaoke Track"
+	_paste_btn.custom_minimum_size = Vector2(0, 44)
+	UITheme.style_button(_paste_btn, UITheme.PURPLE, UITheme.PURPLE_SHADOW, Color.WHITE, 14)
+	_paste_btn.pressed.connect(_on_create_from_paste)
+	_paste_row.add_child(_paste_btn)
 
 	_import_status_lbl = UITheme.make_label("", 13, UITheme.TEXT_MUTED)
 	_import_status_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -251,26 +254,33 @@ func _build_ui() -> void:
 	_pitch_meter.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	sv.add_child(_pitch_meter)
 
-	# Transport Controls (all >= 44px touch height, wrapping cleanly in HFlowContainer)
-	_ctrl_flow = HFlowContainer.new()
-	_ctrl_flow.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_ctrl_flow.add_theme_constant_override("h_separation", 10)
-	_ctrl_flow.add_theme_constant_override("v_separation", 8)
-	sv.add_child(_ctrl_flow)
+	# Transport Controls:
+	# - Narrow mobile (< 560px): Row 1 full-width 54px SING KARAOKE CTA, Row 2 equal-width 46px Speed + Guide
+	# - Tablet / Desktop (>= 560px): Clean single horizontal row
+	_ctrl_box = BoxContainer.new()
+	_ctrl_box.vertical = false
+	_ctrl_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_ctrl_box.add_theme_constant_override("separation", 10)
+	sv.add_child(_ctrl_box)
 
 	_play_btn = Button.new()
 	_play_btn.text = "SING KARAOKE!"
 	_play_btn.custom_minimum_size = Vector2(168, 48)
 	UITheme.style_button(_play_btn, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, 16)
 	_play_btn.pressed.connect(_toggle_play)
-	_ctrl_flow.add_child(_play_btn)
+	_ctrl_box.add_child(_play_btn)
+
+	_ctrl_secondary_row = HBoxContainer.new()
+	_ctrl_secondary_row.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	_ctrl_secondary_row.add_theme_constant_override("separation", 10)
+	_ctrl_box.add_child(_ctrl_secondary_row)
 
 	_speed_btn = Button.new()
 	_speed_btn.text = "Speed: 1.0x"
 	_speed_btn.custom_minimum_size = Vector2(0, 46)
 	UITheme.style_soft_button(_speed_btn, UITheme.SKY_TINT, UITheme.BLUE_SHADOW, 14)
 	_speed_btn.pressed.connect(_toggle_speed)
-	_ctrl_flow.add_child(_speed_btn)
+	_ctrl_secondary_row.add_child(_speed_btn)
 
 	_guide_btn = Button.new()
 	_guide_btn.text = "Guide Voice: ON"
@@ -280,7 +290,7 @@ func _build_ui() -> void:
 		_guide_voice = not _guide_voice
 		_refresh_guide_btn(_effective_width() < SMALL_MOBILE_BREAKPOINT)
 	)
-	_ctrl_flow.add_child(_guide_btn)
+	_ctrl_secondary_row.add_child(_guide_btn)
 
 	# Vocal Coach Trouble-Note Feedback Card
 	_coach_card = PanelContainer.new()
@@ -366,18 +376,46 @@ func select_song_by_id(song_id: String) -> bool:
 	return false
 
 
+func _fit_text_width(font: Font, text: String, font_size: int, max_w: float) -> String:
+	if font == null or text.is_empty() or max_w <= 12.0:
+		return text
+	if font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x <= max_w:
+		return text
+	var trimmed := text
+	while trimmed.length() > 3:
+		trimmed = trimmed.substr(0, trimmed.length() - 1)
+		var cand := trimmed.strip_edges() + "…"
+		if font.get_string_size(cand, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x <= max_w:
+			return cand
+	return trimmed
+
+
+func _sync_song_option_labels(small_mob: bool, eff_w: float) -> void:
+	if _song_opt == null or _song_entries.is_empty():
+		return
+	var opt_font: Font = UITheme.get_display_font() if small_mob else UITheme.get_display_medium_font()
+	var opt_fs: int = 15 if small_mob else 14
+	# Reserve room for "+ Lyrics" button (~88px), row separation (8px), dropdown arrow & L/R padding
+	var max_txt_w: float = maxf(110.0, eff_w - 134.0)
+	for i in range(mini(_song_entries.size(), _song_opt.item_count)):
+		var full_t: String = str((_song_entries[i] as Dictionary).get("full_title", ""))
+		var disp_t: String = _fit_text_width(opt_font, full_t, opt_fs, max_txt_w) if small_mob else full_t
+		_song_opt.set_item_text(i, disp_t)
+
+
 func _refresh_play_btn(small_mob: bool) -> void:
 	if _play_btn == null:
 		return
-	var btn_h: float = 44.0 if small_mob else 48.0
-	var btn_w: float = 104.0 if small_mob else 168.0
-	var fs: int = 14 if small_mob else 16
+	var btn_h: float = 54.0 if small_mob else 48.0
+	var btn_w: float = 0.0 if small_mob else 168.0
+	var fs: int = 17 if small_mob else 16
+	_play_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL if small_mob else Control.SIZE_SHRINK_BEGIN
 	if _playing:
-		_play_btn.text = "■ STOP" if small_mob else "STOP"
+		_play_btn.text = "■ STOP SINGING" if small_mob else "STOP"
 		_play_btn.custom_minimum_size = Vector2(btn_w, btn_h)
 		UITheme.style_button(_play_btn, UITheme.RED, UITheme.RED_SHADOW, Color.WHITE, fs)
 	else:
-		_play_btn.text = "▶ SING" if small_mob else "SING KARAOKE!"
+		_play_btn.text = "▶ SING KARAOKE" if small_mob else "SING KARAOKE!"
 		_play_btn.custom_minimum_size = Vector2(btn_w, btn_h)
 		UITheme.style_button(_play_btn, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, fs)
 
@@ -385,22 +423,30 @@ func _refresh_play_btn(small_mob: bool) -> void:
 func _refresh_speed_btn(small_mob: bool) -> void:
 	if _speed_btn == null:
 		return
-	var fs: int = 13 if small_mob else 14
-	_speed_btn.custom_minimum_size = Vector2(0, 44 if small_mob else 46)
+	var fs: int = 15 if small_mob else 14
+	_speed_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL if small_mob else Control.SIZE_SHRINK_BEGIN
+	_speed_btn.custom_minimum_size = Vector2(0, 46)
 	if absf(_speed - 0.85) < 0.02:
-		_speed_btn.text = "0.85x" if small_mob else "Speed: 0.85x (Coach)"
+		_speed_btn.text = "Speed: 0.85x" if small_mob else "Speed: 0.85x (Coach)"
 	elif _speed < 0.85:
-		_speed_btn.text = "0.72x" if small_mob else "Speed: 0.72x (Slow)"
+		_speed_btn.text = "Speed: 0.72x" if small_mob else "Speed: 0.72x (Slow)"
 	else:
-		_speed_btn.text = "1.0x" if small_mob else "Speed: 1.0x"
+		_speed_btn.text = "Speed: 1.0x"
 	UITheme.style_soft_button(_speed_btn, UITheme.SKY_TINT, UITheme.BLUE_SHADOW, fs)
+	if small_mob:
+		for st_name in ["normal", "hover", "pressed", "focus", "disabled"]:
+			var sb := _speed_btn.get_theme_stylebox(st_name) as StyleBoxFlat
+			if sb != null:
+				sb.content_margin_left = 10
+				sb.content_margin_right = 10
 
 
 func _refresh_guide_btn(small_mob: bool) -> void:
 	if _guide_btn == null:
 		return
-	var fs: int = 13 if small_mob else 14
-	_guide_btn.custom_minimum_size = Vector2(0, 44 if small_mob else 46)
+	var fs: int = 15 if small_mob else 14
+	_guide_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL if small_mob else Control.SIZE_SHRINK_BEGIN
+	_guide_btn.custom_minimum_size = Vector2(0, 46)
 	if small_mob:
 		_guide_btn.text = "Guide: ON" if _guide_voice else "Guide: OFF"
 	else:
@@ -409,6 +455,24 @@ func _refresh_guide_btn(small_mob: bool) -> void:
 		UITheme.style_soft_button(_guide_btn, Color("#F1ECF7"), UITheme.PURPLE_SHADOW, fs)
 	else:
 		UITheme.style_soft_button(_guide_btn, UITheme.BG_SUBTLE, UITheme.TEXT_MUTED, fs)
+	if small_mob:
+		for st_name in ["normal", "hover", "pressed", "focus", "disabled"]:
+			var sb := _guide_btn.get_theme_stylebox(st_name) as StyleBoxFlat
+			if sb != null:
+				sb.content_margin_left = 10
+				sb.content_margin_right = 10
+
+
+func _refresh_idle_lyrics(small_mob: bool) -> void:
+	if _playing or _chart.is_empty() or _lyric_curr_lbl == null or _lyric_next_lbl == null:
+		return
+	var title: String = str(_chart.get("title", "Song"))
+	if small_mob:
+		_lyric_curr_lbl.text = title
+		_lyric_next_lbl.text = "Vocal Coach Drill — slow & steady!" if _coaching_mode else "Tap ▶ SING KARAOKE to start!"
+	else:
+		_lyric_curr_lbl.text = "%s — Press SING KARAOKE!" % title
+		_lyric_next_lbl.text = "Vocal Coach Drill (slow & steady!)" if _coaching_mode else str(_chart.get("artist", ""))
 
 
 func _update_responsive_layout() -> void:
@@ -417,30 +481,46 @@ func _update_responsive_layout() -> void:
 	var hide_yt: bool = (w < 520.0)
 	var compact_hdr: bool = (w < 640.0)
 
-	add_theme_constant_override("separation", 7 if small_mob else 12)
+	add_theme_constant_override("separation", 6 if small_mob else 12)
 	if _hdr_box != null:
 		_hdr_box.vertical = compact_hdr
 		_hdr_box.add_theme_constant_override("separation", 6 if small_mob else 12)
+	if _hdr_left != null:
+		_hdr_left.visible = not small_mob
 	if _mascot != null:
 		_mascot.visible = not small_mob
 	if _title_lbl != null:
 		_title_lbl.text = "Singing Karaoke" if small_mob else "Singing Karaoke & Vocal Coach"
-		_title_lbl.add_theme_font_size_override("font_size", 17 if small_mob else 22)
+		_title_lbl.add_theme_font_size_override("font_size", 18 if small_mob else 22)
 	if _subtitle_lbl != null:
 		_subtitle_lbl.visible = not small_mob
 	if _hdr_actions != null:
 		_hdr_actions.size_flags_horizontal = Control.SIZE_EXPAND_FILL if compact_hdr else Control.SIZE_SHRINK_END
-		_hdr_actions.add_theme_constant_override("separation", 6 if small_mob else 8)
+		_hdr_actions.add_theme_constant_override("separation", 8)
 	if _song_opt != null:
 		_song_opt.clip_text = small_mob
 		_song_opt.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS if small_mob else TextServer.OVERRUN_NO_TRIMMING
-		_song_opt.custom_minimum_size = Vector2(120 if small_mob else 190, 38 if small_mob else 44)
+		_song_opt.custom_minimum_size = Vector2(130 if small_mob else 190, 48 if small_mob else 44)
 		_song_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL if compact_hdr else Control.SIZE_SHRINK_END
-		UITheme.style_option_button(_song_opt, UITheme.BORDER_SOFT, UITheme.TEXT_DARK, 13 if small_mob else 14)
+		UITheme.style_option_button(_song_opt, UITheme.BORDER_SOFT, UITheme.TEXT_DARK, 15 if small_mob else 14)
+		if small_mob:
+			_song_opt.add_theme_font_override("font", UITheme.get_display_font())
+			for st_name in ["normal", "hover", "pressed", "focus", "disabled"]:
+				var osb := _song_opt.get_theme_stylebox(st_name) as StyleBoxFlat
+				if osb != null:
+					osb.content_margin_left = 10
+					osb.content_margin_right = 10
+		_sync_song_option_labels(small_mob, w)
 	if _import_toggle_btn != null:
 		_import_toggle_btn.text = "+ Lyrics" if small_mob else "+ YouTube / Lyrics"
-		_import_toggle_btn.custom_minimum_size = Vector2(0, 38 if small_mob else 44)
-		UITheme.style_soft_button(_import_toggle_btn, Color("#FBECE9"), UITheme.RED_SHADOW, 13 if small_mob else 14)
+		_import_toggle_btn.custom_minimum_size = Vector2(0, 48 if small_mob else 44)
+		UITheme.style_soft_button(_import_toggle_btn, Color("#FBECE9"), UITheme.RED_SHADOW, 15 if small_mob else 14)
+		if small_mob:
+			for st_name in ["normal", "hover", "pressed", "focus", "disabled"]:
+				var isb := _import_toggle_btn.get_theme_stylebox(st_name) as StyleBoxFlat
+				if isb != null:
+					isb.content_margin_left = 12
+					isb.content_margin_right = 12
 
 	# Hide desktop-only YouTube yt-dlp row on narrow phones (< 520px), keeping Paste Lyrics clean
 	if _yt_row != null:
@@ -450,12 +530,18 @@ func _update_responsive_layout() -> void:
 		_pitch_only_check.visible = not hide_yt
 	if _import_title_lbl != null:
 		_import_title_lbl.text = "Paste Lyrics" if hide_yt else "Import from YouTube URL or Paste Lyrics"
+		_import_title_lbl.add_theme_font_size_override("font_size", 18 if small_mob else 16)
+	if _paste_btn != null:
+		_paste_btn.custom_minimum_size = Vector2(0, 48 if small_mob else 44)
+		UITheme.style_button(_paste_btn, UITheme.PURPLE, UITheme.PURPLE_SHADOW, Color.WHITE, 15 if small_mob else 14)
 	if _paste_row != null:
 		_paste_row.vertical = (w < 600.0)
 	if _coach_row != null:
 		_coach_row.vertical = (w < 600.0)
+	if _coach_drill_btn != null:
+		_coach_drill_btn.custom_minimum_size = Vector2(0, 48 if small_mob else 46)
 
-	# Compact Karaoke stage card & lyrics banner on small phones so everything fits 100% above the fold
+	# Spacious Karaoke stage card & bold lyrics banner tuned to fit 100% above the fold on 360x740
 	if _stage_card != null:
 		var sc_sb := UITheme.make_card_style(UITheme.BG_SURFACE, UITheme.BORDER_HAIRLINE, 18 if small_mob else 20, true)
 		sc_sb.content_margin_left = 10 if small_mob else 18
@@ -464,27 +550,31 @@ func _update_responsive_layout() -> void:
 		sc_sb.content_margin_bottom = 8 if small_mob else 16
 		_stage_card.add_theme_stylebox_override("panel", sc_sb)
 	if _stage_vbox != null:
-		_stage_vbox.add_theme_constant_override("separation", 7 if small_mob else 10)
+		_stage_vbox.add_theme_constant_override("separation", 6 if small_mob else 10)
 	if _lyr_panel != null:
-		var l_sb := UITheme.make_panel_style(Color("#2D263C"), UITheme.PURPLE, 12 if small_mob else 14, 1, 0)
-		l_sb.content_margin_left = 10 if small_mob else 16
-		l_sb.content_margin_right = 10 if small_mob else 16
-		l_sb.content_margin_top = 6 if small_mob else 10
-		l_sb.content_margin_bottom = 6 if small_mob else 10
+		var l_sb := UITheme.make_panel_style(Color("#2D263C"), UITheme.PURPLE, 14, 1, 0)
+		l_sb.content_margin_left = 12 if small_mob else 16
+		l_sb.content_margin_right = 12 if small_mob else 16
+		l_sb.content_margin_top = 8 if small_mob else 10
+		l_sb.content_margin_bottom = 8 if small_mob else 10
 		_lyr_panel.add_theme_stylebox_override("panel", l_sb)
 	if _lyric_curr_lbl != null:
-		_lyric_curr_lbl.add_theme_font_size_override("font_size", 15 if small_mob else 20)
+		_lyric_curr_lbl.add_theme_font_size_override("font_size", 19 if small_mob else 20)
 	if _lyric_next_lbl != null:
-		_lyric_next_lbl.add_theme_font_size_override("font_size", 12 if small_mob else 13)
+		_lyric_next_lbl.add_theme_font_size_override("font_size", 13)
+	_refresh_idle_lyrics(small_mob)
 	if _canvas != null:
-		_canvas.custom_minimum_size = Vector2(0, 188)
+		_canvas.custom_minimum_size = Vector2(0, 215 if small_mob else 188)
 	if _pitch_meter != null:
 		if _pitch_meter.thin_mode != small_mob:
 			_pitch_meter.set_thin_mode(small_mob)
-		_pitch_meter.custom_minimum_size = Vector2(0, 44 if small_mob else 126)
-	if _ctrl_flow != null:
-		_ctrl_flow.add_theme_constant_override("h_separation", 6 if small_mob else 10)
-		_ctrl_flow.add_theme_constant_override("v_separation", 6 if small_mob else 8)
+		_pitch_meter.custom_minimum_size = Vector2(0, 54 if small_mob else 126)
+	if _ctrl_box != null:
+		_ctrl_box.vertical = small_mob
+		_ctrl_box.add_theme_constant_override("separation", 7 if small_mob else 10)
+	if _ctrl_secondary_row != null:
+		_ctrl_secondary_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL if small_mob else Control.SIZE_SHRINK_BEGIN
+		_ctrl_secondary_row.add_theme_constant_override("separation", 8 if small_mob else 10)
 	_refresh_play_btn(small_mob)
 	_refresh_speed_btn(small_mob)
 	_refresh_guide_btn(small_mob)
@@ -498,13 +588,15 @@ func _rebuild_song_options() -> void:
 
 	for i in range(MusicTheory.KARAOKE_SONGS.size()):
 		var s: Dictionary = MusicTheory.KARAOKE_SONGS[i]
-		_song_opt.add_item(str(s["title"]), _song_entries.size())
-		_song_entries.append({"kind": "builtin", "idx": i})
+		var full_t: String = str(s["title"])
+		_song_opt.add_item(full_t, _song_entries.size())
+		_song_entries.append({"kind": "builtin", "idx": i, "full_title": full_t})
 
 	for saved in YouTubeImporter.list_saved_songs():
 		var saved_dict: Dictionary = saved
-		_song_opt.add_item("[YT] " + str(saved_dict.get("title", "Imported")), _song_entries.size())
-		_song_entries.append({"kind": "saved", "chart": saved_dict})
+		var full_s: String = "[YT] " + str(saved_dict.get("title", "Imported"))
+		_song_opt.add_item(full_s, _song_entries.size())
+		_song_entries.append({"kind": "saved", "chart": saved_dict, "full_title": full_s})
 
 	_update_responsive_layout()
 
@@ -548,8 +640,7 @@ func load_chart(chart: Dictionary, is_coach_drill: bool = false) -> void:
 	_last_mic_detected = false
 	_reset_stats()
 	_coach_card.visible = false
-	_lyric_curr_lbl.text = "%s — Press SING KARAOKE!" % str(chart.get("title", "Song"))
-	_lyric_next_lbl.text = "Vocal Coach Drill (slow & steady!)" if is_coach_drill else str(chart.get("artist", ""))
+	_refresh_idle_lyrics(_effective_width() < SMALL_MOBILE_BREAKPOINT)
 	if not _events.is_empty():
 		_pitch_meter.set_target_midi(int(_events[0]["midi"]), MusicTheory.INSTRUMENT_VOICE)
 	_canvas.queue_redraw()
@@ -815,36 +906,40 @@ func _draw_karaoke_canvas() -> void:
 		min_m = mid - 5.0
 		max_m = mid + 5.0
 
-	var left_pad := 48.0
-	var top_pad := 16.0
-	var bot_pad := 24.0
-	var plot := Rect2(left_pad, top_pad, maxf(80.0, s.x - left_pad - 14.0), maxf(60.0, s.y - top_pad - bot_pad))
+	var is_mob_canvas: bool = s.x < 520.0
+	var left_pad := 50.0 if is_mob_canvas else 48.0
+	var top_pad := 18.0 if is_mob_canvas else 16.0
+	var bot_pad := 28.0 if is_mob_canvas else 24.0
+	var plot := Rect2(left_pad, top_pad, maxf(80.0, s.x - left_pad - 12.0), maxf(60.0, s.y - top_pad - bot_pad))
 
 	# Playhead line ("NOW") at 24% across plot
 	var now_x := plot.position.x + plot.size.x * (WINDOW_PAST / (WINDOW_PAST + WINDOW_FUTURE))
 	var px_per_sec := plot.size.x / (WINDOW_PAST + WINDOW_FUTURE)
 
 	# Pitch gridlines (with label spacing guard so semitone-adjacent B/C and E/F never crowd)
+	var axis_fs: int = 13 if is_mob_canvas else 11
+	var axis_min_gap: float = 18.0 if is_mob_canvas else 13.0
 	var last_lbl_y := 99999.0
 	for m in range(int(ceil(min_m)), int(floor(max_m)) + 1):
 		if MusicTheory.is_black_key(m):
 			continue
 		var gy := lerpf(plot.end.y, plot.position.y, (float(m) - min_m) / maxf(1.0, max_m - min_m))
 		var is_c := (posmod(m, 12) == 0)
-		_canvas.draw_line(Vector2(plot.position.x, gy), Vector2(plot.end.x, gy), Color(1, 1, 1, 0.14 if is_c else 0.08), 1.0)
-		if font != null and absf(gy - last_lbl_y) >= 13.0:
+		_canvas.draw_line(Vector2(plot.position.x, gy), Vector2(plot.end.x, gy), Color(1, 1, 1, 0.16 if is_c else 0.09), 1.0)
+		if font != null and absf(gy - last_lbl_y) >= axis_min_gap:
 			last_lbl_y = gy
-			_canvas.draw_string(font, Vector2(8.0, gy + 4.0), MusicTheory.midi_to_full_name(m), HORIZONTAL_ALIGNMENT_LEFT, 36.0, 11, Color("#C2CEE8") if is_c else Color("#8F9EC0"))
+			_canvas.draw_string(font, Vector2(6.0, gy + 4.5), MusicTheory.midi_to_full_name(m), HORIZONTAL_ALIGNMENT_LEFT, left_pad - 8.0, axis_fs, Color("#D7E1F7") if is_c else Color("#9EAECE"))
 
 	# Draw scrolling melody + lyric bars
-	var bar_h := 22.0
+	var bar_h := 30.0 if is_mob_canvas else 22.0
+	var lyric_fs: int = 15 if is_mob_canvas else 12
 	var active_target_y := -1.0
 	for i in range(_events.size()):
 		var ev: Dictionary = _events[i]
 		var st := float(ev["start"])
 		var dur := float(ev["duration"])
 		var bx := now_x + (st - _play_time) * px_per_sec
-		var bw := maxf(24.0, dur * px_per_sec - 3.0)
+		var bw := maxf(30.0 if is_mob_canvas else 24.0, dur * px_per_sec - 3.0)
 		if bx + bw < plot.position.x or bx > plot.end.x:
 			continue
 
@@ -860,17 +955,21 @@ func _draw_karaoke_canvas() -> void:
 		var vis_x := maxf(plot.position.x, bx)
 		var vis_end := minf(plot.end.x, bx + bw)
 		if vis_end > vis_x:
-			_canvas.draw_rect(Rect2(vis_x, by - bar_h * 0.5, vis_end - vis_x, bar_h), Color(col.r, col.g, col.b, 0.42), true)
-			_canvas.draw_rect(Rect2(vis_x, by - bar_h * 0.5, vis_end - vis_x, bar_h), col, false, 2.0)
-			if font != null and vis_end - vis_x > 26.0:
-				_canvas.draw_string(font, Vector2(vis_x + 5.0, by + 4.0), str(ev["lyric"]), HORIZONTAL_ALIGNMENT_LEFT, vis_end - vis_x - 8.0, 12, Color.WHITE)
+			_canvas.draw_rect(Rect2(vis_x, by - bar_h * 0.5, vis_end - vis_x, bar_h), Color(col.r, col.g, col.b, 0.50 if is_mob_canvas else 0.42), true)
+			_canvas.draw_rect(Rect2(vis_x, by - bar_h * 0.5, vis_end - vis_x, bar_h), col, false, 2.2 if is_mob_canvas else 2.0)
+			if font != null and vis_end - vis_x > 24.0:
+				var lyr_txt := _fit_text_width(font, str(ev["lyric"]), lyric_fs, vis_end - vis_x - 10.0)
+				_canvas.draw_string(font, Vector2(vis_x + 5.0, by + (5.5 if is_mob_canvas else 4.0)), lyr_txt, HORIZONTAL_ALIGNMENT_LEFT, vis_end - vis_x - 8.0, lyric_fs, Color.WHITE)
 
 	# Vertical NOW playhead (behind glowing voice dot so dot shines clearly on top!)
-	_canvas.draw_line(Vector2(now_x, plot.position.y), Vector2(now_x, plot.end.y), UITheme.YELLOW, 2.4)
+	_canvas.draw_line(Vector2(now_x, plot.position.y), Vector2(now_x, plot.end.y), UITheme.YELLOW, 2.8 if is_mob_canvas else 2.4)
 	if font != null:
-		_canvas.draw_string(font, Vector2(now_x - 14.0, s.y - 6.0), "NOW", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, UITheme.YELLOW)
+		var now_fs: int = 13 if is_mob_canvas else 11
+		_canvas.draw_string(font, Vector2(now_x - 18.0, s.y - 7.0), "NOW", HORIZONTAL_ALIGNMENT_LEFT, -1, now_fs, UITheme.YELLOW)
 
 	# Draw live sung pitch curve (breaks cleanly across silence/breaths > 0.25s!)
+	var curve_glow_w: float = 9.5 if is_mob_canvas else 7.5
+	var curve_core_w: float = 4.0 if is_mob_canvas else 3.2
 	if _pitch_trail.size() >= 2:
 		for i in range(1, _pitch_trail.size()):
 			var a: Dictionary = _pitch_trail[i - 1]
@@ -886,8 +985,8 @@ func _draw_karaoke_canvas() -> void:
 			var b_on := bool(b.get("on_target", false))
 			var b_dir := int(b.get("dir", 0))
 			var seg_col := Color("#6EEB83") if b_on else (Color("#FFB86C") if b_dir > 0 else Color("#7CE8FF"))
-			_canvas.draw_line(Vector2(maxf(plot.position.x, x1), y1), Vector2(minf(plot.end.x, x2), y2), Color(seg_col.r, seg_col.g, seg_col.b, 0.28), 7.5, true)
-			_canvas.draw_line(Vector2(maxf(plot.position.x, x1), y1), Vector2(minf(plot.end.x, x2), y2), seg_col, 3.2, true)
+			_canvas.draw_line(Vector2(maxf(plot.position.x, x1), y1), Vector2(minf(plot.end.x, x2), y2), Color(seg_col.r, seg_col.g, seg_col.b, 0.30), curve_glow_w, true)
+			_canvas.draw_line(Vector2(maxf(plot.position.x, x1), y1), Vector2(minf(plot.end.x, x2), y2), seg_col, curve_core_w, true)
 
 	# Live Rising & Falling Voice Dot + Horizontal Level Line right at the NOW playhead!
 	if _voice_alpha > 0.02 and _smooth_voice_midi >= 0.0:
@@ -899,34 +998,37 @@ func _draw_karaoke_canvas() -> void:
 		var hx := maxf(plot.position.x, now_x - 36.0)
 		var hx_end := minf(plot.end.x, now_x + px_per_sec * 1.4)
 		while hx < hx_end:
-			_canvas.draw_line(Vector2(hx, vy), Vector2(minf(hx_end, hx + 6.0), vy), Color(v_col.r, v_col.g, v_col.b, 0.34 * av), 1.5)
+			_canvas.draw_line(Vector2(hx, vy), Vector2(minf(hx_end, hx + 6.0), vy), Color(v_col.r, v_col.g, v_col.b, 0.34 * av), 1.8 if is_mob_canvas else 1.5)
 			hx += 11.0
 
 		# Vertical tether + directional arrow toward active lyric bar
 		if active_target_y >= 0.0 and not _last_voice_on_target and absf(vy - active_target_y) > 8.0:
-			_canvas.draw_line(Vector2(now_x, vy), Vector2(now_x, active_target_y), Color(v_col.r, v_col.g, v_col.b, 0.45 * av), 2.0, true)
+			_canvas.draw_line(Vector2(now_x, vy), Vector2(now_x, active_target_y), Color(v_col.r, v_col.g, v_col.b, 0.45 * av), 2.4 if is_mob_canvas else 2.0, true)
 			var adir := -1.0 if active_target_y < vy else 1.0
-			var tip_y := vy + adir * 14.0
+			var tip_y := vy + adir * (17.0 if is_mob_canvas else 14.0)
 			var arrow_tri := PackedVector2Array([
-				Vector2(now_x, tip_y + adir * 5.5),
-				Vector2(now_x - 4.5, tip_y),
-				Vector2(now_x + 4.5, tip_y),
+				Vector2(now_x, tip_y + adir * 6.0),
+				Vector2(now_x - 5.0, tip_y),
+				Vector2(now_x + 5.0, tip_y),
 			])
 			_canvas.draw_colored_polygon(arrow_tri, Color(v_col.r, v_col.g, v_col.b, 0.92 * av))
 
-		# Glowing Voice Dot (outer halo + orb + crisp white core)
-		var halo_r := 12.0 + 1.5 * sin(_voice_pulse * 8.0)
-		_canvas.draw_circle(Vector2(now_x, vy), halo_r, Color(v_col.r, v_col.g, v_col.b, 0.30 * av))
-		_canvas.draw_circle(Vector2(now_x, vy), 7.5, Color(v_col.r, v_col.g, v_col.b, 0.98 * av))
-		_canvas.draw_circle(Vector2(now_x, vy), 3.6, Color(1.0, 1.0, 1.0, 0.98 * av))
+		# Glowing Voice Dot (outer halo + luminous orb + crisp white core)
+		var dot_r: float = 11.0 if is_mob_canvas else 7.5
+		var core_r: float = 4.8 if is_mob_canvas else 3.6
+		var halo_r := (16.5 if is_mob_canvas else 12.0) + 1.8 * sin(_voice_pulse * 8.0)
+		_canvas.draw_circle(Vector2(now_x, vy), halo_r, Color(v_col.r, v_col.g, v_col.b, 0.32 * av))
+		_canvas.draw_circle(Vector2(now_x, vy), dot_r, Color(v_col.r, v_col.g, v_col.b, 0.98 * av))
+		_canvas.draw_circle(Vector2(now_x, vy), core_r, Color(1.0, 1.0, 1.0, 0.98 * av))
 
 		# Floating live pitch pill beside the Voice Dot
 		if font != null and not _last_voice_name.is_empty():
+			var pill_fs: int = 14 if is_mob_canvas else 10
 			var tag_txt := _last_voice_name + (" ✓" if _last_voice_on_target else (" ▲" if _last_voice_dir < 0 else (" ▼" if _last_voice_dir > 0 else "")))
-			var tag_w := clampf(font.get_string_size(tag_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 10).x + 12.0, 34.0, 68.0)
-			var tag_h := 18.0
-			var tag_x := minf(plot.end.x - tag_w - 2.0, now_x + 14.0)
+			var tag_w := clampf(font.get_string_size(tag_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, pill_fs).x + (16.0 if is_mob_canvas else 12.0), 50.0 if is_mob_canvas else 34.0, 92.0 if is_mob_canvas else 68.0)
+			var tag_h := 24.0 if is_mob_canvas else 18.0
+			var tag_x := minf(plot.end.x - tag_w - 2.0, now_x + (16.0 if is_mob_canvas else 14.0))
 			var tag_y := clampf(vy - tag_h * 0.5, plot.position.y + 2.0, plot.end.y - tag_h - 2.0)
-			_canvas.draw_rect(Rect2(tag_x, tag_y, tag_w, tag_h), Color(0.11, 0.14, 0.22, 0.88 * av), true)
-			_canvas.draw_rect(Rect2(tag_x, tag_y, tag_w, tag_h), Color(v_col.r, v_col.g, v_col.b, 0.85 * av), false, 1.5)
-			_canvas.draw_string(font, Vector2(tag_x, tag_y + 13.0), tag_txt, HORIZONTAL_ALIGNMENT_CENTER, tag_w, 10, Color(1.0, 1.0, 1.0, av))
+			_canvas.draw_rect(Rect2(tag_x, tag_y, tag_w, tag_h), Color(0.11, 0.14, 0.22, 0.92 * av), true)
+			_canvas.draw_rect(Rect2(tag_x, tag_y, tag_w, tag_h), Color(v_col.r, v_col.g, v_col.b, 0.90 * av), false, 1.8 if is_mob_canvas else 1.5)
+			_canvas.draw_string(font, Vector2(tag_x, tag_y + (17.5 if is_mob_canvas else 13.0)), tag_txt, HORIZONTAL_ALIGNMENT_CENTER, tag_w, pill_fs, Color(1.0, 1.0, 1.0, av))

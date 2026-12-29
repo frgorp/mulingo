@@ -27,6 +27,7 @@ var _bar_grid: GridContainer
 var _mode_btns: Dictionary = {}
 var _active_mode: String = "songbook"
 var _duet_notice_card: PanelContainer
+var _duet_notice_lbl: Label
 var _duet_notice_dismissed: bool = false
 
 
@@ -84,10 +85,10 @@ func _ready() -> void:
 	nsb.set_border_width_all(1)
 	nsb.set_corner_radius_all(12)
 	nsb.anti_aliasing = true
-	nsb.content_margin_left = 10
-	nsb.content_margin_right = 6
-	nsb.content_margin_top = 4
-	nsb.content_margin_bottom = 4
+	nsb.content_margin_left = 12
+	nsb.content_margin_right = 8
+	nsb.content_margin_top = 6
+	nsb.content_margin_bottom = 6
 	_duet_notice_card.add_theme_stylebox_override("panel", nsb)
 	add_child(_duet_notice_card)
 
@@ -96,21 +97,21 @@ func _ready() -> void:
 	nhb.add_theme_constant_override("separation", 8)
 	_duet_notice_card.add_child(nhb)
 
-	var notice_lbl := UITheme.make_label(
+	_duet_notice_lbl = UITheme.make_label(
 		"Tip: Duet (2P) works best on Tablet or Landscape",
-		12,
+		14,
 		UITheme.ORANGE_SHADOW
 	)
-	notice_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	notice_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	nhb.add_child(notice_lbl)
+	_duet_notice_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_duet_notice_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	nhb.add_child(_duet_notice_lbl)
 
 	var dismiss_btn := Button.new()
 	dismiss_btn.text = "✕"
 	dismiss_btn.tooltip_text = "Dismiss tip"
-	dismiss_btn.custom_minimum_size = Vector2(34, 34)
+	dismiss_btn.custom_minimum_size = Vector2(38, 38)
 	dismiss_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	UITheme.style_soft_button(dismiss_btn, Color("#F6E7C8"), UITheme.ORANGE_SHADOW, 12, 10)
+	UITheme.style_soft_button(dismiss_btn, Color("#F6E7C8"), UITheme.ORANGE_SHADOW, 14, 10)
 	dismiss_btn.pressed.connect(func():
 		_duet_notice_dismissed = true
 		_duet_notice_card.visible = false
@@ -160,6 +161,7 @@ func _update_responsive_bar() -> void:
 	if _bar_grid == null:
 		return
 	var narrow: bool = _is_narrow_mobile()
+	add_theme_constant_override("separation", 5 if narrow else 8)
 	_bar_grid.columns = 3 if narrow else 4
 
 	var sb_btn: Button = (_mode_btns["songbook"] as Dictionary)["btn"] as Button
@@ -186,7 +188,8 @@ func _update_responsive_bar() -> void:
 
 
 func _apply_mode_button_styles(narrow: bool) -> void:
-	var fs: int = 13 if narrow else 14
+	var fs: int = 16 if narrow else 14
+	var btn_h: float = 48.0 if narrow else 38.0
 	for key in _mode_btns.keys():
 		var mid: String = str(key)
 		var entry: Dictionary = _mode_btns[mid] as Dictionary
@@ -194,14 +197,17 @@ func _apply_mode_button_styles(narrow: bool) -> void:
 		var accent: Color = entry["color"] as Color
 		var is_active: bool = (mid == _active_mode)
 		btn.text = str(entry["compact_label"]) if narrow else str(entry["label"])
+		btn.custom_minimum_size = Vector2(0, btn_h)
 		UITheme.style_segmented_button(btn, is_active, accent, fs)
+		if narrow:
+			btn.add_theme_font_override("font", UITheme.get_display_font())
 		for st_name in ["normal", "hover", "pressed", "focus", "disabled"]:
 			var sb := btn.get_theme_stylebox(st_name) as StyleBoxFlat
 			if sb != null:
 				sb.content_margin_left = 6 if narrow else 14
 				sb.content_margin_right = 6 if narrow else 14
-				sb.content_margin_top = 7 if narrow else 8
-				sb.content_margin_bottom = 7 if narrow else 8
+				sb.content_margin_top = 8
+				sb.content_margin_bottom = 8
 				if not is_active and st_name == "normal":
 					sb.bg_color = Color(0.0, 0.0, 0.0, 0.0)
 					sb.set_border_width_all(0)

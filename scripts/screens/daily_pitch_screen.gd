@@ -11,6 +11,7 @@ signal launch_daily_pitch(mode: String)
 
 const SIREN_WARMUP_SECONDS := 60.0
 const DETECT_SAMPLE_COUNT := 6
+const NARROW_MOBILE_BREAKPOINT := 560.0
 
 var _hero_card: PanelContainer
 var _hero_box: BoxContainer
@@ -22,8 +23,14 @@ var _daily_xp_lbl: Label
 var _mascot: MascotWidget
 var _modes_grid: GridContainer
 var _mode_cards: Array[PanelContainer] = []
+var _mode_title_lbls: Array[Label] = []
+var _mode_desc_lbls: Array[Label] = []
+var _mode_tag_lbls: Array[Label] = []
+var _mode_cta_entries: Array[Dictionary] = [] # [{btn, color, shadow}]
 var _mic_card: PanelContainer
 var _mic_heading: Label
+var _rng_grid: GridContainer
+var _test_grid: GridContainer
 var _range_btns: Dictionary = {}
 var _detect_range_btn: Button
 var _mic_test_btn: Button
@@ -154,14 +161,22 @@ func _ready() -> void:
 
 		var tag_row := HBoxContainer.new()
 		col.add_child(tag_row)
-		tag_row.add_child(UITheme.make_pill(str(m["tag"]), m["tag_bg"], m["tag_fg"], 11))
+		var tag_pill := UITheme.make_pill(str(m["tag"]), m["tag_bg"], m["tag_fg"], 12)
+		tag_row.add_child(tag_pill)
+		var tag_lbl := tag_pill.get_child(0) as Label
+		if tag_lbl != null:
+			_mode_tag_lbls.append(tag_lbl)
 
 		var tv := VBoxContainer.new()
 		tv.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		tv.add_theme_constant_override("separation", 6)
 		col.add_child(tv)
-		tv.add_child(UITheme.make_heading(str(m["title"]), 18, UITheme.TEXT_DARK))
-		tv.add_child(UITheme.make_label(str(m["desc"]), 14, UITheme.TEXT_MUTED))
+		var mt_lbl := UITheme.make_heading(str(m["title"]), 18, UITheme.TEXT_DARK)
+		tv.add_child(mt_lbl)
+		_mode_title_lbls.append(mt_lbl)
+		var md_lbl := UITheme.make_label(str(m["desc"]), 15, UITheme.TEXT_MUTED)
+		tv.add_child(md_lbl)
+		_mode_desc_lbls.append(md_lbl)
 
 		var b := Button.new()
 		b.text = str(m["btn"])
@@ -174,6 +189,7 @@ func _ready() -> void:
 			launch_daily_pitch.emit(mode_id)
 		)
 		col.add_child(b)
+		_mode_cta_entries.append({"btn": b, "color": m["color"], "shadow": m["shadow"]})
 
 	# Vocal Range + Auto-Detect + 60s Siren Warm-Up + Live Mic Check Card
 	_mic_card = PanelContainer.new()
@@ -189,18 +205,20 @@ func _ready() -> void:
 	_mic_heading = UITheme.make_heading("Voice Range & Microphone Check", 19, UITheme.TEXT_DARK)
 	mv.add_child(_mic_heading)
 
-	var rng_row := HFlowContainer.new()
-	rng_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	rng_row.add_theme_constant_override("h_separation", 8)
-	rng_row.add_theme_constant_override("v_separation", 8)
-	mv.add_child(rng_row)
+	_rng_grid = GridContainer.new()
+	_rng_grid.columns = 4
+	_rng_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_rng_grid.add_theme_constant_override("h_separation", 8)
+	_rng_grid.add_theme_constant_override("v_separation", 8)
+	mv.add_child(_rng_grid)
 
 	for raw_rid in ["soprano", "alto", "low"]:
 		var rid: String = str(raw_rid)
 		var rinfo: Dictionary = MusicTheory.VOCAL_RANGES[rid]
 		var rb := Button.new()
 		rb.text = "%s (%s)" % [str(rinfo["name"]), str(rinfo["label"])]
-		rb.custom_minimum_size = Vector2(0, 42)
+		rb.custom_minimum_size = Vector2(0, 44)
+		rb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		rb.pressed.connect(func():
 			if _mic_mode == "detect_range":
 				stop_mic_test()
@@ -211,52 +229,57 @@ func _ready() -> void:
 				_configure_next_siren_glide()
 		)
 		_range_btns[rid] = rb
-		rng_row.add_child(rb)
+		_rng_grid.add_child(rb)
 
 	_detect_range_btn = Button.new()
 	_detect_range_btn.text = "Auto-Detect My Range"
-	_detect_range_btn.custom_minimum_size = Vector2(0, 42)
-	UITheme.style_soft_button(_detect_range_btn, UITheme.SKY_TINT, UITheme.BLUE_SHADOW, 13)
+	_detect_range_btn.custom_minimum_size = Vector2(0, 44)
+	_detect_range_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	UITheme.style_soft_button(_detect_range_btn, UITheme.SKY_TINT, UITheme.BLUE_SHADOW, 14)
 	_detect_range_btn.pressed.connect(_toggle_detect_range)
-	rng_row.add_child(_detect_range_btn)
+	_rng_grid.add_child(_detect_range_btn)
 
-	var test_row := HFlowContainer.new()
-	test_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	test_row.add_theme_constant_override("h_separation", 8)
-	test_row.add_theme_constant_override("v_separation", 8)
-	mv.add_child(test_row)
+	_test_grid = GridContainer.new()
+	_test_grid.columns = 3
+	_test_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_test_grid.add_theme_constant_override("h_separation", 8)
+	_test_grid.add_theme_constant_override("v_separation", 8)
+	mv.add_child(_test_grid)
 
 	_siren_warmup_btn = Button.new()
 	_siren_warmup_btn.text = "60s Siren Warm-Up"
-	_siren_warmup_btn.custom_minimum_size = Vector2(0, 44)
+	_siren_warmup_btn.custom_minimum_size = Vector2(0, 46)
+	_siren_warmup_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	UITheme.style_button(_siren_warmup_btn, UITheme.ROSE, UITheme.ROSE_SHADOW, Color.WHITE, 14)
 	_siren_warmup_btn.pressed.connect(_toggle_siren_warmup)
-	test_row.add_child(_siren_warmup_btn)
+	_test_grid.add_child(_siren_warmup_btn)
 
 	_mic_test_btn = Button.new()
 	_mic_test_btn.text = "Test My Microphone"
-	_mic_test_btn.custom_minimum_size = Vector2(0, 44)
+	_mic_test_btn.custom_minimum_size = Vector2(0, 46)
+	_mic_test_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	UITheme.style_button(_mic_test_btn, UITheme.ORANGE, UITheme.ORANGE_SHADOW, Color.WHITE, 14)
 	_mic_test_btn.pressed.connect(_toggle_mic_test)
-	test_row.add_child(_mic_test_btn)
+	_test_grid.add_child(_mic_test_btn)
 
 	_ref_btn = Button.new()
 	_ref_btn.text = "Play Reference Note"
-	_ref_btn.custom_minimum_size = Vector2(0, 44)
-	UITheme.style_soft_button(_ref_btn, Color("#F1ECF7"), UITheme.PURPLE_SHADOW, 13)
+	_ref_btn.custom_minimum_size = Vector2(0, 46)
+	_ref_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	UITheme.style_soft_button(_ref_btn, Color("#F1ECF7"), UITheme.PURPLE_SHADOW, 14)
 	_ref_btn.pressed.connect(func():
 		var vr := MusicTheory.get_vocal_range(AppState.get_vocal_range_id())
 		AudioEngine.play_note(int(vr["home_midi"]), 1.1, "voice")
 	)
-	test_row.add_child(_ref_btn)
+	_test_grid.add_child(_ref_btn)
 
-	_mic_status_lbl = UITheme.make_label("", 13, UITheme.TEXT_MUTED)
+	_mic_status_lbl = UITheme.make_label("", 15, UITheme.TEXT_MUTED)
 	_mic_status_lbl.visible = false
 	mv.add_child(_mic_status_lbl)
 
 	_tuner_lane = VocalPitchLaneWidget.new()
 	_tuner_lane.visible = false
-	_tuner_lane.custom_minimum_size = Vector2(0, 195)
+	_tuner_lane.custom_minimum_size = Vector2(0, 215)
 	_tuner_lane.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_tuner_lane.all_targets_completed.connect(_on_siren_glide_completed)
 	mv.add_child(_tuner_lane)
@@ -268,10 +291,11 @@ func _ready() -> void:
 
 
 func _effective_width() -> float:
-	if size.x > 1.0:
-		return size.x
 	var vp := get_viewport()
-	return vp.get_visible_rect().size.x if vp != null else 1280.0
+	var vp_w: float = vp.get_visible_rect().size.x if vp != null else 1280.0
+	if size.x > 1.0:
+		return minf(size.x, vp_w)
+	return vp_w
 
 
 func _apply_card_margins(card: PanelContainer, bg: Color, border: Color, radius: int, pad_x: int, pad_y: int) -> void:
@@ -287,34 +311,62 @@ func _apply_card_margins(card: PanelContainer, bg: Color, border: Color, radius:
 
 func _update_responsive_layout() -> void:
 	var w := _effective_width()
-	var is_small := w < 520.0
-	var pad_x := 11 if is_small else 18
-	var pad_y := 11 if is_small else 16
+	var narrow_mob := w < NARROW_MOBILE_BREAKPOINT
+	var pad_x := 12 if narrow_mob else 18
+	var pad_y := 12 if narrow_mob else 16
 
-	add_theme_constant_override("separation", 10 if is_small else 14)
-	_apply_card_margins(_hero_card, UITheme.SKY_TINT, UITheme.BORDER_HAIRLINE, 18 if is_small else 20, pad_x, pad_y)
-	_apply_card_margins(_mic_card, UITheme.BG_SURFACE, UITheme.BORDER_HAIRLINE, 16 if is_small else 18, pad_x, pad_y)
+	add_theme_constant_override("separation", 12 if narrow_mob else 14)
+	_apply_card_margins(_hero_card, UITheme.SKY_TINT, UITheme.BORDER_HAIRLINE, 18 if narrow_mob else 20, pad_x, pad_y)
+	_apply_card_margins(_mic_card, UITheme.BG_SURFACE, UITheme.BORDER_HAIRLINE, 16 if narrow_mob else 18, pad_x, pad_y)
 	for mc in _mode_cards:
-		_apply_card_margins(mc, UITheme.BG_SURFACE, UITheme.BORDER_HAIRLINE, 16 if is_small else 18, pad_x, pad_y)
+		_apply_card_margins(mc, UITheme.BG_SURFACE, UITheme.BORDER_HAIRLINE, 16 if narrow_mob else 18, pad_x, pad_y)
 
 	if _hero_box != null:
-		_hero_box.vertical = (w < 560.0)
-		_hero_box.add_theme_constant_override("separation", 10 if is_small else 14)
+		_hero_box.vertical = narrow_mob
+		_hero_box.add_theme_constant_override("separation", 10 if narrow_mob else 14)
 	if _title_row != null:
-		_title_row.vertical = is_small
-		_title_row.add_theme_constant_override("separation", 6 if is_small else 10)
+		_title_row.vertical = narrow_mob
+		_title_row.add_theme_constant_override("separation", 6 if narrow_mob else 10)
 	if _hero_title != null:
-		_hero_title.add_theme_font_size_override("font_size", 20 if is_small else 24)
+		_hero_title.add_theme_font_size_override("font_size", 22 if narrow_mob else 24)
+	if _daily_xp_lbl != null:
+		_daily_xp_lbl.add_theme_font_size_override("font_size", 14 if narrow_mob else 13)
+	if _status_lbl != null:
+		_status_lbl.add_theme_font_size_override("font_size", 15)
 	if _mic_heading != null:
-		_mic_heading.add_theme_font_size_override("font_size", 17 if is_small else 19)
+		_mic_heading.add_theme_font_size_override("font_size", 21 if narrow_mob else 19)
+	if _mic_status_lbl != null:
+		_mic_status_lbl.add_theme_font_size_override("font_size", 15 if narrow_mob else 14)
 	if _mascot != null:
-		var m_sz := 52.0 if is_small else (58.0 if w < 560.0 else 72.0)
+		var m_sz := 58.0 if narrow_mob else 72.0
 		_mascot.custom_minimum_size = Vector2(m_sz, m_sz)
 	if _modes_grid != null:
 		_modes_grid.columns = 3 if w >= 780.0 else 1
-		_modes_grid.add_theme_constant_override("v_separation", 10 if is_small else 14)
+		_modes_grid.add_theme_constant_override("v_separation", 12 if narrow_mob else 14)
+	for lbl in _mode_title_lbls:
+		if lbl != null:
+			lbl.add_theme_font_size_override("font_size", 21 if narrow_mob else 18)
+	for dlbl in _mode_desc_lbls:
+		if dlbl != null:
+			dlbl.add_theme_font_size_override("font_size", 15 if narrow_mob else 14)
+	for tlbl in _mode_tag_lbls:
+		if tlbl != null:
+			tlbl.add_theme_font_size_override("font_size", 12 if narrow_mob else 11)
+	for entry in _mode_cta_entries:
+		var b: Button = entry["btn"] as Button
+		if b != null:
+			b.custom_minimum_size = Vector2(0, 54 if narrow_mob else 48)
+			UITheme.style_button(b, entry["color"] as Color, entry["shadow"] as Color, Color.WHITE, 17 if narrow_mob else 14)
+	if _rng_grid != null:
+		_rng_grid.columns = 1 if narrow_mob else (2 if w < 960.0 else 4)
+		_rng_grid.add_theme_constant_override("v_separation", 8)
+		_rng_grid.add_theme_constant_override("h_separation", 8)
+	if _test_grid != null:
+		_test_grid.columns = 1 if w < 720.0 else 3
+		_test_grid.add_theme_constant_override("v_separation", 8)
+		_test_grid.add_theme_constant_override("h_separation", 8)
 	if _tuner_lane != null:
-		_tuner_lane.custom_minimum_size = Vector2(0, 174 if is_small else 195)
+		_tuner_lane.custom_minimum_size = Vector2(0, 215 if narrow_mob else 195)
 	if not _range_btns.is_empty():
 		refresh()
 
@@ -341,31 +393,34 @@ func refresh() -> void:
 		_mascot.set_mood("singing")
 
 	var active_range := AppState.get_vocal_range_id()
-	var is_small := _effective_width() < 460.0
-	var small_fs := 12 if is_small else (13 if _effective_width() < 520.0 else 14)
+	var narrow_mob := _effective_width() < NARROW_MOBILE_BREAKPOINT
+	var btn_h: float = 48.0 if narrow_mob else 44.0
+	var btn_fs: int = 15 if narrow_mob else 14
 	for rid in _range_btns.keys():
 		var btn: Button = _range_btns[rid]
 		var rinfo: Dictionary = MusicTheory.VOCAL_RANGES[rid]
-		if is_small:
-			var short_nm := "Soprano" if rid == "soprano" else ("Alto" if rid == "alto" else "Low")
-			btn.text = "%s (%s)" % [short_nm, str(rinfo["label"]).replace(" ", "")]
-			btn.custom_minimum_size = Vector2(0, 38)
-		else:
-			btn.text = "%s (%s)" % [str(rinfo["name"]), str(rinfo["label"])]
-			btn.custom_minimum_size = Vector2(0, 42)
-		UITheme.style_segmented_button(btn, rid == active_range, UITheme.PURPLE, small_fs)
+		btn.text = "%s (%s)" % [str(rinfo["name"]), str(rinfo["label"])]
+		btn.custom_minimum_size = Vector2(0, btn_h)
+		UITheme.style_segmented_button(btn, rid == active_range, UITheme.PURPLE, btn_fs)
+		if narrow_mob:
+			btn.add_theme_font_override("font", UITheme.get_display_font())
 
 	if _detect_range_btn != null and _mic_mode != "detect_range":
-		_detect_range_btn.custom_minimum_size = Vector2(0, 38 if is_small else 42)
-		_detect_range_btn.text = "Auto-Detect Range" if is_small else "Auto-Detect My Range"
+		_detect_range_btn.custom_minimum_size = Vector2(0, btn_h)
+		_detect_range_btn.text = "Auto-Detect My Range"
+		UITheme.style_soft_button(_detect_range_btn, UITheme.SKY_TINT, UITheme.BLUE_SHADOW, btn_fs)
 	if _siren_warmup_btn != null and _mic_mode != "siren_warmup":
-		_siren_warmup_btn.custom_minimum_size = Vector2(0, 40 if is_small else 44)
+		_siren_warmup_btn.custom_minimum_size = Vector2(0, btn_h)
+		_siren_warmup_btn.text = "60s Siren Warm-Up"
+		UITheme.style_button(_siren_warmup_btn, UITheme.ROSE, UITheme.ROSE_SHADOW, Color.WHITE, btn_fs)
 	if _mic_test_btn != null and _mic_mode != "tuner":
-		_mic_test_btn.custom_minimum_size = Vector2(0, 40 if is_small else 44)
-		_mic_test_btn.text = "Mic Check" if is_small else "Test My Microphone"
+		_mic_test_btn.custom_minimum_size = Vector2(0, btn_h)
+		_mic_test_btn.text = "Test My Microphone"
+		UITheme.style_button(_mic_test_btn, UITheme.ORANGE, UITheme.ORANGE_SHADOW, Color.WHITE, btn_fs)
 	if _ref_btn != null:
-		_ref_btn.custom_minimum_size = Vector2(0, 40 if is_small else 44)
-		_ref_btn.text = "Ref Note" if is_small else "Play Reference Note"
+		_ref_btn.custom_minimum_size = Vector2(0, btn_h)
+		_ref_btn.text = "Play Reference Note"
+		UITheme.style_soft_button(_ref_btn, Color("#F1ECF7"), UITheme.PURPLE_SHADOW, btn_fs)
 
 	if _mic_mode != "siren_warmup" and _mic_mode != "detect_range":
 		var vr := MusicTheory.get_vocal_range(active_range)
@@ -373,16 +428,21 @@ func refresh() -> void:
 
 
 func _reset_mic_buttons() -> void:
-	var is_small := _effective_width() < 460.0
+	var narrow_mob := _effective_width() < NARROW_MOBILE_BREAKPOINT
+	var btn_h: float = 48.0 if narrow_mob else 44.0
+	var btn_fs: int = 15 if narrow_mob else 14
 	if _mic_test_btn != null:
-		_mic_test_btn.text = "Mic Check" if is_small else "Test My Microphone"
-		UITheme.style_button(_mic_test_btn, UITheme.ORANGE, UITheme.ORANGE_SHADOW, Color.WHITE, 13 if is_small else 14)
+		_mic_test_btn.custom_minimum_size = Vector2(0, btn_h)
+		_mic_test_btn.text = "Test My Microphone"
+		UITheme.style_button(_mic_test_btn, UITheme.ORANGE, UITheme.ORANGE_SHADOW, Color.WHITE, btn_fs)
 	if _detect_range_btn != null:
-		_detect_range_btn.text = "Auto-Detect Range" if is_small else "Auto-Detect My Range"
-		UITheme.style_soft_button(_detect_range_btn, UITheme.SKY_TINT, UITheme.BLUE_SHADOW, 12 if is_small else 13)
+		_detect_range_btn.custom_minimum_size = Vector2(0, btn_h)
+		_detect_range_btn.text = "Auto-Detect My Range"
+		UITheme.style_soft_button(_detect_range_btn, UITheme.SKY_TINT, UITheme.BLUE_SHADOW, btn_fs)
 	if _siren_warmup_btn != null:
+		_siren_warmup_btn.custom_minimum_size = Vector2(0, btn_h)
 		_siren_warmup_btn.text = "60s Siren Warm-Up"
-		UITheme.style_button(_siren_warmup_btn, UITheme.ROSE, UITheme.ROSE_SHADOW, Color.WHITE, 13 if is_small else 14)
+		UITheme.style_button(_siren_warmup_btn, UITheme.ROSE, UITheme.ROSE_SHADOW, Color.WHITE, btn_fs)
 
 
 func stop_mic_test() -> void:
@@ -410,8 +470,9 @@ func _toggle_mic_test() -> void:
 	var vr := MusicTheory.get_vocal_range(AppState.get_vocal_range_id())
 	_tuner_lane.configure_targets([int(vr["min_midi"]), int(vr["max_midi"])], 0.5, true)
 	_tuner_lane.visible = true
+	var btn_fs: int = 15 if _effective_width() < NARROW_MOBILE_BREAKPOINT else 14
 	_mic_test_btn.text = "Stop Mic Test"
-	UITheme.style_button(_mic_test_btn, UITheme.RED, UITheme.RED_SHADOW, Color.WHITE, 14)
+	UITheme.style_button(_mic_test_btn, UITheme.RED, UITheme.RED_SHADOW, Color.WHITE, btn_fs)
 	_mic_status_lbl.text = "Live Mic Active — sing or hum any note to see your glowing pitch curve!"
 	_mic_status_lbl.add_theme_color_override("font_color", UITheme.TEXT_MUTED)
 	_mic_status_lbl.visible = true
@@ -429,8 +490,9 @@ func _toggle_detect_range() -> void:
 	_detect_samples.clear()
 	_tuner_lane.configure_targets([46, 72], 0.5, true)
 	_tuner_lane.visible = true
+	var btn_fs: int = 15 if _effective_width() < NARROW_MOBILE_BREAKPOINT else 14
 	_detect_range_btn.text = "Listening... (Cancel)"
-	UITheme.style_button(_detect_range_btn, UITheme.BLUE, UITheme.BLUE_SHADOW, Color.WHITE, 13)
+	UITheme.style_button(_detect_range_btn, UITheme.BLUE, UITheme.BLUE_SHADOW, Color.WHITE, btn_fs)
 	_mic_status_lbl.text = "Hum a relaxed, comfortable home note ('Mmmm') for ~1 second..."
 	_mic_status_lbl.add_theme_color_override("font_color", UITheme.BLUE_SHADOW)
 	_mic_status_lbl.visible = true
@@ -449,8 +511,9 @@ func _toggle_siren_warmup() -> void:
 	_siren_cycles_done = 0
 	_siren_next_delay = 0.0
 	_tuner_lane.visible = true
+	var btn_fs: int = 15 if _effective_width() < NARROW_MOBILE_BREAKPOINT else 14
 	_siren_warmup_btn.text = "Stop Siren (60s)"
-	UITheme.style_button(_siren_warmup_btn, UITheme.RED, UITheme.RED_SHADOW, Color.WHITE, 14)
+	UITheme.style_button(_siren_warmup_btn, UITheme.RED, UITheme.RED_SHADOW, Color.WHITE, btn_fs)
 	_configure_next_siren_glide()
 	MicPitchEngine.start_listening()
 
