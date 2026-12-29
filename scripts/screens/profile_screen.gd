@@ -81,6 +81,7 @@ var _midi_status_lbl: Label
 var _midi_refresh_btn: Button
 
 var _avatar_btns: Dictionary = {}
+var _inst_row: HFlowContainer
 var _inst_btns: Dictionary = {}
 var _range_btns: Dictionary = {}
 
@@ -625,47 +626,11 @@ func _build_ui() -> void:
 		_avatar_btns[aid] = {"btn": b, "lbl": lbl, "color": a["color"]}
 
 	cv.add_child(UITheme.make_label("Starting Instrument (changeable anytime):", 14, UITheme.TEXT_MUTED))
-	var inst_row := HFlowContainer.new()
-	inst_row.add_theme_constant_override("h_separation", 8)
-	inst_row.add_theme_constant_override("v_separation", 8)
-	cv.add_child(inst_row)
-	for raw_iid in MusicTheory.INSTRUMENT_ORDER:
-		var iid: String = str(raw_iid)
-		var info: Dictionary = MusicTheory.INSTRUMENTS[iid]
-		var b := Button.new()
-		b.text = ""
-		b.custom_minimum_size = Vector2(118, 42)
-		b.pressed.connect(func():
-			_selected_instrument = iid
-			AudioEngine.play_sfx_tap()
-			_refresh_picker_styles()
-		)
-		inst_row.add_child(b)
-
-		var ihb := HBoxContainer.new()
-		ihb.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-		ihb.alignment = BoxContainer.ALIGNMENT_CENTER
-		ihb.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		ihb.add_theme_constant_override("separation", 6)
-		b.add_child(ihb)
-
-		var ic := InstrumentIconWidget.new()
-		ic.set_instrument(iid)
-		ic.custom_minimum_size = Vector2(28, 20)
-		ic.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		ihb.add_child(ic)
-
-		var ilbl := Label.new()
-		ilbl.text = str(info["name"])
-		ilbl.autowrap_mode = TextServer.AUTOWRAP_OFF
-		ilbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		ilbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		ilbl.add_theme_font_override("font", UITheme.get_display_font())
-		ilbl.add_theme_font_size_override("font_size", 13)
-		ilbl.add_theme_color_override("font_color", UITheme.TEXT_DARK)
-		ihb.add_child(ilbl)
-
-		_inst_btns[iid] = {"btn": b, "lbl": ilbl, "color": info["color"], "accent": info["accent"]}
+	_inst_row = HFlowContainer.new()
+	_inst_row.add_theme_constant_override("h_separation", 8)
+	_inst_row.add_theme_constant_override("v_separation", 8)
+	cv.add_child(_inst_row)
+	_rebuild_instrument_picker()
 
 	cv.add_child(UITheme.make_label("Singing Voice Range:", 14, UITheme.TEXT_MUTED))
 	var rng_row := HFlowContainer.new()
@@ -776,8 +741,70 @@ func _update_responsive_layout() -> void:
 		_midi_refresh_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL if vp_w < 540.0 else Control.SIZE_SHRINK_END
 
 
+func _rebuild_instrument_picker() -> void:
+	if _inst_row == null:
+		return
+	for c in _inst_row.get_children():
+		_inst_row.remove_child(c)
+		c.queue_free()
+	_inst_btns.clear()
+
+	for mod in InstrumentRegistry.get_all_modules():
+		var iid: String = mod.get_id()
+		var info: Dictionary = mod.get_metadata()
+		var b := Button.new()
+		b.text = ""
+		b.custom_minimum_size = Vector2(118, 42)
+		var chosen_iid: String = iid
+		b.pressed.connect(func():
+			_selected_instrument = chosen_iid
+			AudioEngine.play_sfx_tap()
+			_refresh_picker_styles()
+		)
+		_inst_row.add_child(b)
+
+		var ihb := HBoxContainer.new()
+		ihb.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		ihb.alignment = BoxContainer.ALIGNMENT_CENTER
+		ihb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		ihb.add_theme_constant_override("separation", 6)
+		b.add_child(ihb)
+
+		var ic := InstrumentIconWidget.new()
+		ic.set_instrument(iid)
+		ic.custom_minimum_size = Vector2(28, 20)
+		ic.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		ihb.add_child(ic)
+
+		var ilbl := Label.new()
+		ilbl.text = str(info.get("name", mod.get_display_name()))
+		ilbl.autowrap_mode = TextServer.AUTOWRAP_OFF
+		ilbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		ilbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		ilbl.add_theme_font_override("font", UITheme.get_display_font())
+		ilbl.add_theme_font_size_override("font_size", 13)
+		ilbl.add_theme_color_override("font_color", UITheme.TEXT_DARK)
+		ihb.add_child(ilbl)
+
+		_inst_btns[iid] = {
+			"btn": b,
+			"lbl": ilbl,
+			"color": info.get("color", mod.get_color()),
+			"accent": info.get("accent", mod.get_accent_color()),
+		}
+
+
 func refresh() -> void:
 	_update_responsive_layout()
+	var reg_ids: Array[String] = InstrumentRegistry.get_all_ids()
+	var picker_dirty: bool = (_inst_btns.size() != reg_ids.size())
+	if not picker_dirty:
+		for rid in reg_ids:
+			if not _inst_btns.has(rid):
+				picker_dirty = true
+				break
+	if picker_dirty:
+		_rebuild_instrument_picker()
 	for c in _profiles_box.get_children():
 		c.queue_free()
 
@@ -794,10 +821,8 @@ func refresh() -> void:
 		var pid := str(p.get("id", ""))
 		var is_active := pid == active_id
 		var av_id := str(p.get("avatar", "pip"))
-		var inst_info: Dictionary = MusicTheory.INSTRUMENTS.get(
-			str(p.get("instrument", "piano")),
-			MusicTheory.INSTRUMENTS["piano"]
-		)
+		var inst_id: String = str(p.get("instrument", MusicTheory.INSTRUMENT_PIANO))
+		var inst_info: Dictionary = InstrumentRegistry.get_module(inst_id).get_metadata()
 
 		var row_panel := PanelContainer.new()
 		var bg_col := UITheme.SAGE_TINT if is_active else UITheme.BG_SURFACE

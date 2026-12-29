@@ -140,12 +140,23 @@ func _ready() -> void:
 
 func open() -> void:
 	_selected_instrument = AppState.get_active_instrument()
-	if not MusicTheory.INSTRUMENTS.has(_selected_instrument):
-		_selected_instrument = MusicTheory.INSTRUMENT_PIANO
+	if not InstrumentRegistry.has_module(_selected_instrument):
+		var all_ids: Array[String] = InstrumentRegistry.get_all_ids()
+		_selected_instrument = all_ids[0] if not all_ids.is_empty() else MusicTheory.INSTRUMENT_PIANO
 	_selected_companion = AppState.get_companion_id()
 	_selected_goal = AppState.get_daily_xp_goal()
 	if _selected_goal != 30 and _selected_goal != 50 and _selected_goal != 100:
 		_selected_goal = AppState.DEFAULT_DAILY_XP_GOAL
+
+	var reg_ids: Array[String] = InstrumentRegistry.get_all_ids()
+	var grid_dirty: bool = (_inst_cards.size() != reg_ids.size())
+	if not grid_dirty:
+		for rid in reg_ids:
+			if not _inst_cards.has(rid):
+				grid_dirty = true
+				break
+	if grid_dirty:
+		_rebuild_instrument_grid()
 
 	var profile := AppState.get_active_profile()
 	var current_name := str(profile.get("name", ""))
@@ -336,10 +347,24 @@ func _build_step_1(parent: Control) -> void:
 	_inst_grid.add_theme_constant_override("h_separation", 10)
 	_inst_grid.add_theme_constant_override("v_separation", 10)
 	_step1_box.add_child(_inst_grid)
+	_rebuild_instrument_grid()
 
-	for iid in MusicTheory.INSTRUMENT_ORDER:
-		var inst_id: String = str(iid)
-		var info: Dictionary = MusicTheory.INSTRUMENTS[inst_id]
+
+func _rebuild_instrument_grid() -> void:
+	if _inst_grid == null:
+		return
+	for c in _inst_grid.get_children():
+		_inst_grid.remove_child(c)
+		c.queue_free()
+	_inst_cards.clear()
+
+	var mods: Array[InstrumentModule] = InstrumentRegistry.get_all_modules()
+	if _step1_sub != null:
+		_step1_sub.text = "Tap any instrument to hear its voice — you can explore all %d anytime!" % mods.size()
+
+	for mod in mods:
+		var inst_id: String = mod.get_id()
+		var info: Dictionary = mod.get_metadata()
 		var card := PanelContainer.new()
 		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		card.custom_minimum_size = Vector2(0, 86)
@@ -370,19 +395,19 @@ func _build_step_1(parent: Control) -> void:
 		icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		top_row.add_child(icon)
 
-		var name_lbl := UITheme.make_label(str(info["name"]), 17, UITheme.TEXT_DARK)
+		var name_lbl := UITheme.make_label(str(info.get("name", mod.get_display_name())), 17, UITheme.TEXT_DARK)
 		name_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		name_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		name_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		top_row.add_child(name_lbl)
 
-		var badge := UITheme.make_pill("★", info["color"], Color.WHITE, 12)
+		var badge := UITheme.make_pill("★", info.get("color", mod.get_color()) as Color, Color.WHITE, 12)
 		badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		badge.visible = false
 		top_row.add_child(badge)
 
-		var tag_lbl := UITheme.make_label(str(info["tagline"]), 12, UITheme.TEXT_MUTED)
+		var tag_lbl := UITheme.make_label(str(info.get("tagline", mod.get_tagline())), 12, UITheme.TEXT_MUTED)
 		tag_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		tag_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		inner_v.add_child(tag_lbl)
@@ -649,27 +674,18 @@ func _on_instrument_picked(inst_id: String) -> void:
 
 func _play_instrument_welcome_note(inst_id: String) -> void:
 	AudioEngine.stop_all()
-	match inst_id:
-		MusicTheory.INSTRUMENT_PIANO:
-			AudioEngine.play_chord([60, 64, 67], 0.75, "piano", 0.055)
-		MusicTheory.INSTRUMENT_GUITAR:
-			AudioEngine.play_guitar_chord("C", 0.95)
-		MusicTheory.INSTRUMENT_UKULELE:
-			AudioEngine.play_ukulele_chord("C", 0.85)
-		MusicTheory.INSTRUMENT_VIOLIN:
-			AudioEngine.play_note(69, 0.55, "violin", 0.78)
-		MusicTheory.INSTRUMENT_CELLO:
-			AudioEngine.play_note(48, 0.60, "cello", 0.82)
-		MusicTheory.INSTRUMENT_FLUTE:
-			AudioEngine.play_note(72, 0.55, "flute", 0.78)
-		MusicTheory.INSTRUMENT_DIZI:
-			AudioEngine.play_note(74, 0.55, "dizi", 0.78)
-		MusicTheory.INSTRUMENT_TRUMPET:
-			AudioEngine.play_note(60, 0.50, "trumpet", 0.74)
-		MusicTheory.INSTRUMENT_VOICE:
-			AudioEngine.play_note(64, 0.55, "voice", 0.78)
-		_:
-			AudioEngine.play_note(60, 0.50, "piano", 0.80)
+	var mod: InstrumentModule = InstrumentRegistry.get_module(inst_id)
+	var timbre: String = mod.get_timbre()
+	if inst_id == MusicTheory.INSTRUMENT_GUITAR:
+		AudioEngine.play_guitar_chord("C", 0.95)
+	elif inst_id == MusicTheory.INSTRUMENT_UKULELE:
+		AudioEngine.play_ukulele_chord("C", 0.85)
+	elif mod.supports_two_hand():
+		AudioEngine.play_chord([60, 64, 67], 0.75, timbre, 0.055)
+	else:
+		var demos: Array[int] = mod.get_studio_demo_notes()
+		var sample_midi: int = demos[demos.size() / 2] if not demos.is_empty() else 60
+		AudioEngine.play_note(sample_midi, 0.55, timbre, 0.78)
 
 
 func _on_companion_picked(cid: String) -> void:
@@ -751,9 +767,9 @@ func _apply_step_visibility() -> void:
 func _update_footer_hint_text() -> void:
 	if _footer_hint == null:
 		return
-	if _step == 1 and MusicTheory.INSTRUMENTS.has(_selected_instrument):
-		var cur_info: Dictionary = MusicTheory.INSTRUMENTS[_selected_instrument]
-		_footer_hint.text = "First instrument: %s" % str(cur_info["name"])
+	if _step == 1 and InstrumentRegistry.has_module(_selected_instrument):
+		var cur_info: Dictionary = InstrumentRegistry.get_module(_selected_instrument).get_metadata()
+		_footer_hint.text = "First instrument: %s" % str(cur_info.get("name", _selected_instrument))
 	else:
 		_footer_hint.text = ""
 
@@ -763,10 +779,11 @@ func _refresh_selection_visuals() -> void:
 	for key in _inst_cards.keys():
 		var inst_id: String = str(key)
 		var entry: Dictionary = _inst_cards[inst_id]
-		var info: Dictionary = MusicTheory.INSTRUMENTS[inst_id]
+		var mod: InstrumentModule = InstrumentRegistry.get_module(inst_id)
+		var info: Dictionary = mod.get_metadata()
 		var selected := inst_id == _selected_instrument
 		var card: PanelContainer = entry["card"]
-		card.add_theme_stylebox_override("panel", _make_selectable_card_style(selected, info["color"], 16))
+		card.add_theme_stylebox_override("panel", _make_selectable_card_style(selected, info.get("color", mod.get_color()) as Color, 16))
 		var badge: Control = entry["badge"]
 		badge.visible = selected
 

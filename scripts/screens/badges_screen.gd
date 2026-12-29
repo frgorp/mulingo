@@ -476,21 +476,31 @@ func _add_stat_tile(title: String, val: String, icon_id: String, col: Color) -> 
 
 func _rebuild_instrument_mastery(p: Dictionary) -> void:
 	for c in _mastery_grid.get_children():
+		_mastery_grid.remove_child(c)
 		c.queue_free()
 
-	var active_inst := AppState.get_active_instrument()
-	var shown_insts: Array[String] = [active_inst]
+	var active_inst: String = AppState.get_active_instrument()
+	var registered_ids: Array[String] = InstrumentRegistry.get_all_ids()
+	var shown_insts: Array[String] = []
+	if registered_ids.has(active_inst) or InstrumentRegistry.has_module(active_inst):
+		shown_insts.append(active_inst)
 	var played: Array = p.get("instruments_played", [])
-	for raw_id in played:
-		var iid := str(raw_id)
-		if MusicTheory.INSTRUMENTS.has(iid) and not shown_insts.has(iid):
+	var inst_prog_raw: Variant = p.get("instrument_progress", {})
+	var inst_prog: Dictionary = (inst_prog_raw as Dictionary) if typeof(inst_prog_raw) == TYPE_DICTIONARY else {}
+	for iid in registered_ids:
+		if shown_insts.has(iid):
+			continue
+		if played.has(iid) or inst_prog.has(iid):
 			shown_insts.append(iid)
+	if shown_insts.is_empty() and not registered_ids.is_empty():
+		shown_insts.append(registered_ids[0])
 
 	_mastery_item_count = shown_insts.size()
 
 	for iid in shown_insts:
-		var info: Dictionary = MusicTheory.INSTRUMENTS.get(iid, MusicTheory.INSTRUMENTS[MusicTheory.INSTRUMENT_PIANO])
-		var inst_col: Color = info.get("color", UITheme.BLUE)
+		var mod: InstrumentModule = InstrumentRegistry.get_module(iid)
+		var info: Dictionary = mod.get_metadata()
+		var inst_col: Color = info.get("color", mod.get_color()) as Color
 		var m := AppState.get_instrument_mastery(iid)
 		var is_active := (iid == active_inst)
 
@@ -585,19 +595,21 @@ func _badge_icon_id(bid: String) -> String:
 
 func _rebuild_trophy_shelf(p: Dictionary) -> void:
 	for c in _badges_grid.get_children():
+		_badges_grid.remove_child(c)
 		c.queue_free()
 
+	var badge_catalog: Dictionary = AppState.get_badge_catalog()
 	var owned: Array = p.get("badges", [])
 	var unlocked_ids: Array[String] = []
 	var locked_ids: Array[String] = []
-	for raw_bid in AppState.BADGE_CATALOG.keys():
-		var bid := str(raw_bid)
+	for raw_bid in badge_catalog.keys():
+		var bid: String = str(raw_bid)
 		if owned.has(bid):
 			unlocked_ids.append(bid)
 		else:
 			locked_ids.append(bid)
 
-	var total_badges := unlocked_ids.size() + locked_ids.size()
+	var total_badges: int = unlocked_ids.size() + locked_ids.size()
 	_trophy_count_lbl.text = "%d / %d Unlocked" % [unlocked_ids.size(), total_badges]
 
 	var ordered_ids: Array[String] = []
@@ -605,7 +617,7 @@ func _rebuild_trophy_shelf(p: Dictionary) -> void:
 	ordered_ids.append_array(locked_ids)
 
 	for bid in ordered_ids:
-		var info: Dictionary = AppState.BADGE_CATALOG[bid]
+		var info: Dictionary = badge_catalog[bid] as Dictionary
 		var unlocked := owned.has(bid)
 		var bcol: Color = info.get("color", UITheme.YELLOW)
 

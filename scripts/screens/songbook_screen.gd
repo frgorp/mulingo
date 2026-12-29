@@ -11,6 +11,7 @@ extends VBoxContainer
 signal celebration_requested
 signal choose_song_requested(current_song_id: String)
 signal import_sheet_requested
+signal record_melody_requested
 
 var _level_filter: int = 0 # 0 = All, 1..4
 var _region_filter: String = "all"
@@ -58,6 +59,7 @@ var _hdr_actions: HFlowContainer
 var _song_title_lbl: Label
 var _song_meta_lbl: Label
 var _choose_song_btn: Button
+var _record_btn: Button
 var _view_btn: Button
 var _hand_btn: Button
 var _mode_btn: Button
@@ -74,6 +76,7 @@ var _result_inner: VBoxContainer
 var _inst_stage: VBoxContainer
 var _stage_split: BoxContainer
 var _stage_side: Control
+var _stage_side_w: float = 250.0
 var _active_inst_built: String = ""
 
 var _piano: PianoWidget
@@ -132,7 +135,7 @@ func set_view_mode(mode: String) -> void:
 
 func get_view_mode() -> String:
 	var inst: String = AppState.get_active_instrument()
-	if MusicTheory.get_notation_mode(inst) == MusicTheory.NOTATION_PITCH_BAR_ONLY:
+	if InstrumentRegistry.get_module(inst).get_notation_mode() == MusicTheory.NOTATION_PITCH_BAR_ONLY:
 		return "scroll"
 	return _view_mode
 
@@ -210,7 +213,7 @@ func _sync_flow_min_width(flow: HFlowContainer, single_row: bool) -> void:
 
 func _update_responsive_layout() -> void:
 	var w: float = _effective_width()
-	var compact_hdr: bool = (w < 680.0)
+	var compact_hdr: bool = (w < 820.0)
 	if _hdr_box != null:
 		_hdr_box.vertical = compact_hdr
 	_sync_flow_min_width(_hdr_actions, not compact_hdr)
@@ -219,7 +222,7 @@ func _update_responsive_layout() -> void:
 	if is_instance_valid(_stage_split):
 		_stage_split.vertical = stack_stage
 	if is_instance_valid(_stage_side):
-		_stage_side.custom_minimum_size.x = 0.0 if stack_stage else 250.0
+		_stage_side.custom_minimum_size.x = 0.0 if stack_stage else _stage_side_w
 	_sync_piano_range()
 
 
@@ -281,6 +284,15 @@ func _build_ui() -> void:
 	UITheme.style_soft_button(import_btn, Color("#F1ECF7"), UITheme.PURPLE_SHADOW, 13)
 	import_btn.pressed.connect(func(): import_sheet_requested.emit())
 	_hdr_actions.add_child(import_btn)
+
+	_record_btn = Button.new()
+	_record_btn.text = "● Record"
+	_record_btn.tooltip_text = "Record a melody from your mic or instrument into sheet music"
+	_record_btn.custom_minimum_size = Vector2(0, 42)
+	_record_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	UITheme.style_soft_button(_record_btn, Color("#F9EEF2"), UITheme.ROSE_SHADOW, 13)
+	_record_btn.pressed.connect(func(): record_melody_requested.emit())
+	_hdr_actions.add_child(_record_btn)
 
 	_play_btn = Button.new()
 	_play_btn.text = "▶ PLAY SONG"
@@ -502,13 +514,14 @@ func _refresh_cue_btn() -> void:
 
 func _refresh_toolbar_visibility() -> void:
 	var inst: String = AppState.get_active_instrument()
-	var is_voice: bool = (MusicTheory.get_notation_mode(inst) == MusicTheory.NOTATION_PITCH_BAR_ONLY)
+	var mod: InstrumentModule = InstrumentRegistry.get_module(inst)
+	var is_voice: bool = (mod.get_notation_mode() == MusicTheory.NOTATION_PITCH_BAR_ONLY)
 	if _view_btn != null:
 		_view_btn.visible = not is_voice
 	if _loop_btn != null:
 		_loop_btn.visible = not is_voice
 	if _hand_btn != null:
-		_hand_btn.visible = (inst == MusicTheory.INSTRUMENT_PIANO) and (not _lh_events.is_empty())
+		_hand_btn.visible = mod.supports_two_hand() and (not _lh_events.is_empty())
 	_refresh_view_btn()
 	_refresh_hand_btn()
 	_refresh_loop_btn()
@@ -518,7 +531,7 @@ func _apply_view_mode_visibility() -> void:
 	if _play_lane == null or _page_view == null:
 		return
 	var inst: String = AppState.get_active_instrument()
-	var is_voice: bool = (MusicTheory.get_notation_mode(inst) == MusicTheory.NOTATION_PITCH_BAR_ONLY)
+	var is_voice: bool = (InstrumentRegistry.get_module(inst).get_notation_mode() == MusicTheory.NOTATION_PITCH_BAR_ONLY)
 	var show_page: bool = (not is_voice) and (_view_mode == "page")
 	_play_lane.visible = not show_page
 	_page_view.visible = show_page
@@ -594,7 +607,7 @@ func _first_playable_index_at_beat(ev_list: Array[Dictionary], target_beat: floa
 
 
 func _is_lh_only_focus() -> bool:
-	return AppState.get_active_instrument() == MusicTheory.INSTRUMENT_PIANO and _hand_mode == "lh" and not _lh_events.is_empty()
+	return InstrumentRegistry.get_module(AppState.get_active_instrument()).supports_two_hand() and _hand_mode == "lh" and not _lh_events.is_empty()
 
 
 func _on_page_bar_clicked(bar_idx: int) -> void:
@@ -650,18 +663,19 @@ func _select_song(song_id: String) -> void:
 
 	var song: Dictionary = SongbookCatalog.get_song(song_id)
 	var rec_inst_id: String = str(song.get("recommended_inst", MusicTheory.INSTRUMENT_PIANO))
-	var rec_name: String = str(MusicTheory.INSTRUMENTS.get(rec_inst_id, MusicTheory.INSTRUMENTS[MusicTheory.INSTRUMENT_PIANO])["name"])
+	var rec_name: String = InstrumentRegistry.get_module(rec_inst_id).get_display_name()
 	_song_title_lbl.text = "%s  —  %s (Lv %d)" % [str(song["title"]), str(song["culture"]), int(song["level"])]
-	_song_meta_lbl.text = "%s  |  Great on %s (playable on all 9 instruments) — %s" % [str(song["scale_tag"]), rec_name, str(song["story"])]
+	_song_meta_lbl.text = "%s  |  Great on %s (playable on all %d instruments) — %s" % [str(song["scale_tag"]), rec_name, InstrumentRegistry.get_all_ids().size(), str(song["story"])]
 	_reload_song_events()
 	_update_choose_song_label()
 
 
 func _reload_song_events() -> void:
 	var inst: String = AppState.get_active_instrument()
+	var mod: InstrumentModule = InstrumentRegistry.get_module(inst)
 	var song: Dictionary = SongbookCatalog.get_song(_song_id)
 	_events = SongbookCatalog.build_playable_events(_song_id, inst)
-	if inst == MusicTheory.INSTRUMENT_PIANO:
+	if mod.supports_two_hand():
 		_lh_events = SongbookCatalog.build_lh_events(_song_id, inst)
 	else:
 		_lh_events = []
@@ -690,7 +704,7 @@ func _reload_song_events() -> void:
 	_apply_view_mode_visibility()
 
 	var clef: String = _play_lane.get_active_clef()
-	var lane_h: float = 176.0 if MusicTheory.get_notation_mode(inst) == MusicTheory.NOTATION_PITCH_BAR_ONLY else (190.0 if clef == "grand" else 166.0)
+	var lane_h: float = 176.0 if mod.get_notation_mode() == MusicTheory.NOTATION_PITCH_BAR_ONLY else (190.0 if clef == "grand" else 166.0)
 	_play_lane.custom_minimum_size = Vector2(0, lane_h)
 	_sync_piano_range()
 	_sync_active_note_guides()
@@ -738,7 +752,7 @@ func _sync_notation_widgets() -> void:
 
 
 func _sync_piano_range() -> void:
-	if _piano == null:
+	if _piano == null or not InstrumentRegistry.get_module(AppState.get_active_instrument()).supports_two_hand():
 		return
 	var wide: bool = _effective_width() >= 760.0
 	if _hand_mode == "lh" and not _lh_events.is_empty():
@@ -772,7 +786,9 @@ func _rebuild_instrument_stage() -> void:
 		_tone_pill.reset()
 
 	var inst_id: String = AppState.get_active_instrument()
+	var mod: InstrumentModule = InstrumentRegistry.get_module(inst_id)
 	_active_inst_built = inst_id
+	_stage_side_w = 250.0
 	var guided_cues: bool = (_cue_stage == AppState.CUE_STAGE_GUIDED)
 	if _play_lane != null:
 		_play_lane.set_instrument(inst_id)
@@ -781,14 +797,14 @@ func _rebuild_instrument_stage() -> void:
 		_page_view.set_instrument(inst_id)
 		_page_view.set_cue_stage(_cue_stage)
 
-	var nmode: String = MusicTheory.get_notation_mode(inst_id)
+	var nmode: String = mod.get_notation_mode()
 
 	# SIGHT-READING MODE (cue_stage == 2): Hide on-screen keys/diagrams; keep sheet music above!
 	# Strictly enforces 3-tier instrument notation policy (NEVER add _meter for set-pitch instruments!).
 	if _hide_cues:
 		if nmode == MusicTheory.NOTATION_PITCH_BAR_ONLY:
 			_meter = PitchMeterWidget.new()
-			_meter.instrument_id = MusicTheory.INSTRUMENT_VOICE
+			_meter.instrument_id = inst_id
 			_meter.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			_inst_stage.add_child(_meter)
 			_meter.set_thin_mode(true)
@@ -809,159 +825,26 @@ func _rebuild_instrument_stage() -> void:
 		_sync_active_note_guides()
 		return
 
-	match inst_id:
-		MusicTheory.INSTRUMENT_PIANO:
-			_piano = PianoWidget.new()
-			_piano.custom_minimum_size = Vector2(0, 168)
-			_piano.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			_piano.color_keys = guided_cues and AppState.get_color_keys_enabled()
-			_piano.show_labels = guided_cues
-			_piano.keyboard_input_enabled = true
-			_piano.note_pressed.connect(func(midi: int): _handle_played_midi(midi))
-			_inst_stage.add_child(_piano)
-			_sync_piano_range()
-
-		MusicTheory.INSTRUMENT_GUITAR:
-			var hb := BoxContainer.new()
-			hb.vertical = false
-			hb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			hb.add_theme_constant_override("separation", 12)
-			_inst_stage.add_child(hb)
-			_stage_split = hb
-
-			_guitar = GuitarFretboardWidget.new()
-			_guitar.mode = "free_play"
-			_guitar.show_string_names = guided_cues
-			_guitar.set_fret_window(1, 5)
-			_guitar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			_guitar.string_fret_tapped.connect(func(_s: int, _f: int, midi: int): _handle_played_midi(midi))
-			hb.add_child(_guitar)
-			_guitar.custom_minimum_size = Vector2(0, 195)
-
-			var rv := VBoxContainer.new()
-			rv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			rv.alignment = BoxContainer.ALIGNMENT_CENTER
-			rv.add_theme_constant_override("separation", 10)
-			hb.add_child(rv)
-			_stage_side = rv
-
-			rv.add_child(UITheme.make_label("Read the sheet music above — pluck any fret or strum the chord!", 13, UITheme.TEXT_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
-
-			var strum_b := Button.new()
-			strum_b.text = "STRUM CURRENT CHORD / ADVANCE"
-			strum_b.custom_minimum_size = Vector2(0, 50)
-			UITheme.style_button(strum_b, UITheme.ORANGE, UITheme.ORANGE_SHADOW, Color.WHITE, 14)
-			strum_b.pressed.connect(_strum_current_chord)
-			rv.add_child(strum_b)
-
-		MusicTheory.INSTRUMENT_UKULELE:
-			var hb := BoxContainer.new()
-			hb.vertical = false
-			hb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			hb.add_theme_constant_override("separation", 12)
-			_inst_stage.add_child(hb)
-			_stage_split = hb
-
-			_ukulele = UkuleleFretboardWidget.new()
-			_ukulele.mode = "free_play"
-			_ukulele.show_string_names = guided_cues
-			_ukulele.set_fret_window(1, 5)
-			_ukulele.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			_ukulele.string_fret_tapped.connect(func(_s: int, _f: int, midi: int): _handle_played_midi(midi))
-			hb.add_child(_ukulele)
-			_ukulele.custom_minimum_size = Vector2(0, 195)
-
-			var rv := VBoxContainer.new()
-			rv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			rv.alignment = BoxContainer.ALIGNMENT_CENTER
-			rv.add_theme_constant_override("separation", 10)
-			hb.add_child(rv)
-			_stage_side = rv
-
-			rv.add_child(UITheme.make_label("Read the sheet music above — pluck any fret or strum the ukulele chord!", 13, UITheme.TEXT_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
-
-			var strum_b := Button.new()
-			strum_b.text = "STRUM CURRENT UKULELE CHORD"
-			strum_b.custom_minimum_size = Vector2(0, 50)
-			UITheme.style_button(strum_b, UITheme.TEAL, UITheme.TEAL_SHADOW, Color.WHITE, 14)
-			strum_b.pressed.connect(_strum_current_chord)
-			rv.add_child(strum_b)
-
-		MusicTheory.INSTRUMENT_VIOLIN, MusicTheory.INSTRUMENT_CELLO:
-			# Variable string instruments: Sheet music above + THIN 44px pitch bar + fingerboard!
-			_meter = PitchMeterWidget.new()
-			_meter.instrument_id = inst_id
-			_meter.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			_inst_stage.add_child(_meter)
-			_meter.set_thin_mode(true)
-			_meter.custom_minimum_size = Vector2(0, 44)
-
-			_bowed = BowedStringWidget.new()
-			_bowed.set_instrument(inst_id)
-			_bowed.show_finger_tapes = guided_cues
-			_bowed.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			_bowed.note_tapped.connect(func(midi: int): _handle_played_midi(midi))
-			_inst_stage.add_child(_bowed)
-			_bowed.custom_minimum_size = Vector2(0, 172)
-
-		MusicTheory.INSTRUMENT_FLUTE, MusicTheory.INSTRUMENT_DIZI:
-			# Set-pitch wind instruments: Sheet music above + fingering diagram (NO pitch bar!)
-			_wind = WindFingeringWidget.new()
-			_wind.set_instrument(inst_id)
-			_wind.show_fingering = guided_cues
-			_wind.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			_wind.note_played.connect(func(midi: int): _handle_played_midi(midi))
-			_inst_stage.add_child(_wind)
-			_wind.custom_minimum_size = Vector2(0, 158)
-
-		MusicTheory.INSTRUMENT_TRUMPET:
-			# Set-pitch brass instrument: Sheet music above + 3-valve diagram (NO pitch bar!)
-			_trumpet = TrumpetValveWidget.new()
-			_trumpet.mode = "diagram"
-			_trumpet.show_guide = guided_cues
-			_trumpet.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			_trumpet.note_blown.connect(func(midi: int, _v: Array): _handle_played_midi(midi))
-			_inst_stage.add_child(_trumpet)
-			_trumpet.custom_minimum_size = Vector2(0, 162)
-
-		MusicTheory.INSTRUMENT_VOICE:
-			# Singing ONLY: Scrolling vocal pitch bar above (displays note & solfege!) + pitch meter (NO staff!)
-			_meter = PitchMeterWidget.new()
-			_meter.instrument_id = MusicTheory.INSTRUMENT_VOICE
-			_meter.tolerance_cents = 30.0
-			_meter.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			_inst_stage.add_child(_meter)
-			_meter.custom_minimum_size = Vector2(0, 126)
-
-			var vrow := HFlowContainer.new()
-			vrow.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			vrow.alignment = FlowContainer.ALIGNMENT_CENTER
-			vrow.add_theme_constant_override("h_separation", 10)
-			vrow.add_theme_constant_override("v_separation", 8)
-			_inst_stage.add_child(vrow)
-
-			var ref_btn := Button.new()
-			ref_btn.text = "Hear Target Note"
-			ref_btn.custom_minimum_size = Vector2(0, 44)
-			UITheme.style_soft_button(ref_btn, Color("#F1ECF7"), UITheme.PURPLE_SHADOW, 13)
-			ref_btn.pressed.connect(func():
-				var tm: int = _get_current_target_midi()
-				if tm >= 0:
-					AudioEngine.play_note(tm, 0.9, "voice", 0.9)
-			)
-			vrow.add_child(ref_btn)
-
-			var tap_btn := Button.new()
-			tap_btn.text = "Quiet Room: Advance Note"
-			tap_btn.custom_minimum_size = Vector2(0, 44)
-			UITheme.style_soft_button(tap_btn, UITheme.BG_SUBTLE, UITheme.TEXT_MUTED, 13)
-			tap_btn.pressed.connect(func():
-				var tm: int = _get_current_target_midi()
-				if tm >= 0:
-					AudioEngine.play_note(tm, 0.65, "voice", 0.85)
-					_handle_played_midi(tm)
-			)
-			vrow.add_child(tap_btn)
+	var ctx: Dictionary = {
+		"guided_cues": guided_cues,
+		"on_note_played": _handle_played_midi,
+		"on_strum_chord": _strum_current_chord,
+		"get_target_midi": _get_current_target_midi,
+	}
+	var handles: Dictionary = mod.build_songbook_stage(_inst_stage, ctx)
+	_piano = handles.get("piano") as PianoWidget
+	_guitar = handles.get("guitar") as GuitarFretboardWidget
+	_ukulele = handles.get("ukulele") as UkuleleFretboardWidget
+	_bowed = handles.get("bowed") as BowedStringWidget
+	_wind = handles.get("wind") as WindFingeringWidget
+	_trumpet = handles.get("trumpet") as TrumpetValveWidget
+	_meter = handles.get("meter") as PitchMeterWidget
+	_staff = handles.get("staff") as StaffWidget
+	_stage_split = handles.get("stage_split") as BoxContainer
+	_stage_side = handles.get("stage_side") as Control
+	_stage_side_w = float(handles.get("side_w", 250.0))
+	if _piano != null:
+		_sync_piano_range()
 
 	_refresh_toolbar_visibility()
 	_apply_view_mode_visibility()
@@ -1034,7 +917,8 @@ func _sync_active_note_guides() -> void:
 	if _meter != null:
 		_meter.set_target_midi(target_m, inst_id)
 	if _staff != null:
-		var cl: String = "bass" if inst_id == MusicTheory.INSTRUMENT_CELLO else ("grand" if (inst_id == MusicTheory.INSTRUMENT_PIANO and target_m < 60) else "treble")
+		var mod: InstrumentModule = InstrumentRegistry.get_module(inst_id)
+		var cl: String = "grand" if (mod.supports_grand_staff() and target_m < 60) else mod.get_default_clef()
 		var next_slice: Array[int] = []
 		for k in range(idx, _events.size()):
 			if _is_rest_event(_events[k]):
@@ -1064,7 +948,8 @@ func _play_demo() -> void:
 
 func _fire_demo_events_at(beat_now: float) -> void:
 	var inst: String = AppState.get_active_instrument()
-	var tim: String = str(MusicTheory.INSTRUMENTS[inst]["timbre"])
+	var mod: InstrumentModule = InstrumentRegistry.get_module(inst)
+	var tim: String = mod.get_timbre()
 	var song: Dictionary = SongbookCatalog.get_song(_song_id)
 	var sec_per_beat: float = 60.0 / maxf(45.0, float(song.get("bpm", 96)) * _speed_mult)
 
@@ -1088,7 +973,7 @@ func _fire_demo_events_at(beat_now: float) -> void:
 					elif ms.size() == 1:
 						AudioEngine.play_note(ms[0], dur_sec, tim, 0.82)
 
-	if inst == MusicTheory.INSTRUMENT_PIANO and not _lh_events.is_empty() and _hand_mode != "rh":
+	if mod.supports_two_hand() and not _lh_events.is_empty() and _hand_mode != "rh":
 		for j in range(_lh_events.size()):
 			if _demo_lh_triggered.has(j):
 				continue
@@ -1103,9 +988,9 @@ func _fire_demo_events_at(beat_now: float) -> void:
 					var ldur_sec: float = clampf(float(lh_ev.get("dur", 1.0)) * sec_per_beat * 0.92, 0.18, 2.4)
 					var lms: Array[int] = _event_midis(lh_ev)
 					if lms.size() >= 2:
-						AudioEngine.play_chord(lms, ldur_sec, "piano", 0.012)
+						AudioEngine.play_chord(lms, ldur_sec, tim, 0.012)
 					elif lms.size() == 1:
-						AudioEngine.play_note(lms[0], ldur_sec, "piano", 0.62)
+						AudioEngine.play_note(lms[0], ldur_sec, tim, 0.62)
 
 
 func _strum_current_chord() -> void:
@@ -1116,10 +1001,13 @@ func _strum_current_chord() -> void:
 		return
 	var ch: String = str(_events[idx]["chord"])
 	var inst: String = AppState.get_active_instrument()
+	var mod: InstrumentModule = InstrumentRegistry.get_module(inst)
 	if inst == MusicTheory.INSTRUMENT_UKULELE:
 		AudioEngine.play_ukulele_chord(ch, 1.0)
-	else:
+	elif inst == MusicTheory.INSTRUMENT_GUITAR:
 		AudioEngine.play_guitar_chord(ch, 1.0)
+	else:
+		AudioEngine.play_chord(MusicTheory.chord_symbol_to_midis(ch, 4), 1.0, mod.get_timbre(), 0.02)
 	_handle_played_midi(int(_events[idx]["midi"]))
 
 
@@ -1159,11 +1047,7 @@ func start_song() -> void:
 		_tone_pill.reset()
 
 	var inst_id: String = AppState.get_active_instrument()
-	if _hide_cues or inst_id in [
-		MusicTheory.INSTRUMENT_VIOLIN, MusicTheory.INSTRUMENT_CELLO,
-		MusicTheory.INSTRUMENT_FLUTE, MusicTheory.INSTRUMENT_DIZI,
-		MusicTheory.INSTRUMENT_TRUMPET, MusicTheory.INSTRUMENT_VOICE
-	]:
+	if _hide_cues or InstrumentRegistry.get_module(inst_id).uses_mic_by_default():
 		MicPitchEngine.start_listening()
 	_sync_active_note_guides()
 
@@ -1296,12 +1180,13 @@ func _process(delta: float) -> void:
 		return
 
 	var inst_id: String = AppState.get_active_instrument()
-	var tim: String = str(MusicTheory.INSTRUMENTS[inst_id]["timbre"])
+	var mod: InstrumentModule = InstrumentRegistry.get_module(inst_id)
+	var tim: String = mod.get_timbre()
 	var sec_per_beat: float = 60.0 / maxf(45.0, bpm)
 	var lh_only: bool = _is_lh_only_focus()
 
-	# Sound Bass-Clef LH accompaniment cleanly on its beat for Piano!
-	if inst_id == MusicTheory.INSTRUMENT_PIANO and not _lh_events.is_empty():
+	# Sound Bass-Clef LH accompaniment cleanly on its beat for two-hand instruments!
+	if mod.supports_two_hand() and not _lh_events.is_empty():
 		for j in range(_lh_events.size()):
 			var lh_ev: Dictionary = _lh_events[j]
 			var lb: float = float(lh_ev.get("beat", 0.0))
@@ -1315,9 +1200,9 @@ func _process(delta: float) -> void:
 					var lms: Array[int] = _event_midis(lh_ev)
 					var ldur: float = clampf(float(lh_ev.get("dur", 1.0)) * sec_per_beat * 0.85, 0.2, 2.0)
 					if lms.size() >= 2:
-						AudioEngine.play_chord(lms, ldur, "piano", 0.01)
+						AudioEngine.play_chord(lms, ldur, tim, 0.01)
 					elif lms.size() == 1:
-						AudioEngine.play_note(lms[0], ldur, "piano", 0.40)
+						AudioEngine.play_note(lms[0], ldur, tim, 0.40)
 			if lh_only and not bool(lh_ev.get("hit", false)) and not bool(lh_ev.get("missed", false)) and _current_beat > lb + 0.65:
 				lh_ev["missed"] = true
 				_combo = 0
@@ -1370,7 +1255,7 @@ func _on_midi_note_on(midi: int, velocity: float, _channel: int) -> void:
 	if not is_visible_in_tree():
 		return
 	var inst_id: String = AppState.get_active_instrument()
-	var tim: String = str(MusicTheory.INSTRUMENTS[inst_id]["timbre"])
+	var tim: String = InstrumentRegistry.get_module(inst_id).get_timbre()
 	AudioEngine.play_note(midi, 0.75, tim, clampf(velocity, 0.35, 1.0))
 	if _piano != null:
 		_piano.flash_note(midi)
@@ -1461,8 +1346,11 @@ func _handle_played_midi(midi: int) -> void:
 	var target_beat: float = float(target_ev.get("beat", 0.0))
 	var ok: bool = (midi == target_m) or (posmod(midi, 12) == posmod(target_m, 12))
 
+	var active_mod: InstrumentModule = InstrumentRegistry.get_module(AppState.get_active_instrument())
+	var active_timbre: String = active_mod.get_timbre()
+
 	# In Two-Hand "both" mode, accept concurrent Left-Hand bass notes cleanly without penalty!
-	if not ok and AppState.get_active_instrument() == MusicTheory.INSTRUMENT_PIANO and _hand_mode == "both" and not _lh_events.is_empty():
+	if not ok and active_mod.supports_two_hand() and _hand_mode == "both" and not _lh_events.is_empty():
 		for lh_ev in _lh_events:
 			if _is_rest_event(lh_ev) or bool(lh_ev.get("hit", false)):
 				continue
@@ -1488,10 +1376,10 @@ func _handle_played_midi(midi: int) -> void:
 	_combo += 1
 	AppState.record_note_attempt(target_m, true)
 
-	# Musical accompaniment on Wait Mode hits: sound LH bass notes for Piano or chord pulse for Band!
+	# Musical accompaniment on Wait Mode hits: sound LH bass notes for two-hand instruments or chord pulse for Band!
 	if _wait_mode:
 		var sounded_lh: bool = false
-		if AppState.get_active_instrument() == MusicTheory.INSTRUMENT_PIANO and _hand_mode == "both" and not _lh_events.is_empty():
+		if active_mod.supports_two_hand() and _hand_mode == "both" and not _lh_events.is_empty():
 			for lh_ev in _lh_events:
 				if _is_rest_event(lh_ev):
 					continue
@@ -1500,9 +1388,9 @@ func _handle_played_midi(midi: int) -> void:
 						lh_ev["hit"] = true
 						var lms: Array[int] = _event_midis(lh_ev)
 						if lms.size() >= 2:
-							AudioEngine.play_chord(lms, 0.65, "piano", 0.012)
+							AudioEngine.play_chord(lms, 0.65, active_timbre, 0.012)
 						elif lms.size() == 1:
-							AudioEngine.play_note(lms[0], 0.65, "piano", 0.55)
+							AudioEngine.play_note(lms[0], 0.65, active_timbre, 0.55)
 					sounded_lh = true
 					break
 		if not sounded_lh and _band_on:
@@ -1651,7 +1539,7 @@ func _finish_song() -> void:
 	row.add_child(actions_flow)
 
 	var inst_id: String = AppState.get_active_instrument()
-	if not _trouble_bars.is_empty() and MusicTheory.get_notation_mode(inst_id) != MusicTheory.NOTATION_PITCH_BAR_ONLY:
+	if not _trouble_bars.is_empty() and InstrumentRegistry.get_module(inst_id).get_notation_mode() != MusicTheory.NOTATION_PITCH_BAR_ONLY:
 		var total_b: int = _get_total_bars()
 		var drill_start: int = _trouble_bars[0]
 		var drill_end: int = _trouble_bars[_trouble_bars.size() - 1]

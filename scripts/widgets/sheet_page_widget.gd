@@ -157,9 +157,8 @@ func trigger_hit() -> void:
 
 
 func get_active_clef() -> String:
-	if instrument_id == MusicTheory.INSTRUMENT_CELLO:
-		return "bass"
-	if instrument_id == MusicTheory.INSTRUMENT_PIANO:
+	var mod: InstrumentModule = InstrumentRegistry.get_module(instrument_id)
+	if mod.supports_grand_staff():
 		if not lh_events.is_empty():
 			return "grand"
 		var has_low: bool = false
@@ -176,7 +175,7 @@ func get_active_clef() -> String:
 			return "grand"
 		if has_low and not has_high:
 			return "bass"
-	return "treble"
+	return mod.get_default_clef()
 
 
 func get_total_bars() -> int:
