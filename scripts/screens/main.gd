@@ -37,6 +37,7 @@ var _inst_btn_lbl: Label
 
 var _inst_popover: Control
 var _inst_popover_card: PanelContainer
+var _inst_popover_count_lbl: Label
 var _inst_popover_scroll: ScrollContainer
 var _inst_popover_list: GridContainer
 
@@ -606,7 +607,11 @@ func _build_content_area(parent: Control) -> void:
 	)
 	_songbook_screen.import_sheet_requested.connect(func():
 		_songs_hub.stop_all()
-		_import_dialog.open_dialog()
+		_open_import_dialog_tab("omr")
+	)
+	_songbook_screen.record_melody_requested.connect(func():
+		_songs_hub.stop_all()
+		_open_import_dialog_tab("record")
 	)
 	_pop_screen.choose_song_requested.connect(func(cur_id: String):
 		_picker_target = "pop"
@@ -746,8 +751,9 @@ func _build_instrument_popover() -> void:
 	pop_hdr.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	hdr_row.add_child(pop_hdr)
 
-	var count_pill := UITheme.make_pill("9 Instruments", UITheme.BG_SUBTLE, UITheme.TEXT_MUTED, 11)
+	var count_pill := UITheme.make_pill("%d Instruments" % InstrumentRegistry.get_all_modules().size(), UITheme.BG_SUBTLE, UITheme.TEXT_MUTED, 11)
 	count_pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_inst_popover_count_lbl = count_pill.get_child(0) as Label
 	hdr_row.add_child(count_pill)
 
 	_inst_popover_scroll = ScrollContainer.new()
@@ -932,7 +938,8 @@ func _position_instrument_popover() -> void:
 		anchor_x = clampf(_inst_btn.global_position.x, 12.0, maxf(12.0, vp.x - pop_w - 12.0))
 
 	var max_card_h := maxf(240.0, minf(vp.y - anchor_y - 16.0, 440.0))
-	var rows := int(ceil(float(MusicTheory.INSTRUMENT_ORDER.size()) / float(cols)))
+	var mod_count: int = maxi(1, InstrumentRegistry.get_all_modules().size())
+	var rows := int(ceil(float(mod_count) / float(cols)))
 	var ideal_list_h := float(rows) * 54.0 + float(maxi(0, rows - 1)) * 8.0 + 4.0
 	var scroll_h := minf(ideal_list_h, maxf(160.0, max_card_h - 66.0))
 
@@ -944,7 +951,12 @@ func _position_instrument_popover() -> void:
 
 func _rebuild_instrument_popover() -> void:
 	for c in _inst_popover_list.get_children():
+		_inst_popover_list.remove_child(c)
 		c.queue_free()
+
+	var mods: Array[InstrumentModule] = InstrumentRegistry.get_all_modules()
+	if _inst_popover_count_lbl != null:
+		_inst_popover_count_lbl.text = "%d Instruments" % mods.size()
 
 	var vp := size
 	if vp.x <= 1.0:
@@ -961,10 +973,10 @@ func _rebuild_instrument_popover() -> void:
 	var active_inst := AppState.get_active_instrument()
 	var tag_font := UITheme.get_body_font()
 
-	for raw_iid in MusicTheory.INSTRUMENT_ORDER:
-		var inst_key: String = str(raw_iid)
-		var info: Dictionary = MusicTheory.INSTRUMENTS[inst_key]
-		var inst_col: Color = info["color"] as Color
+	for mod in mods:
+		var inst_key: String = mod.get_id()
+		var info: Dictionary = mod.get_metadata()
+		var inst_col: Color = info.get("color", mod.get_color()) as Color
 		var is_sel: bool = (inst_key == active_inst)
 
 		var row_btn := Button.new()
@@ -1003,7 +1015,7 @@ func _rebuild_instrument_popover() -> void:
 		hb.add_child(tv)
 
 		var nm := Label.new()
-		nm.text = str(info["name"])
+		nm.text = str(info.get("name", mod.get_display_name()))
 		nm.autowrap_mode = TextServer.AUTOWRAP_OFF
 		nm.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		nm.add_theme_font_override("font", UITheme.get_display_font())
@@ -1014,7 +1026,7 @@ func _rebuild_instrument_popover() -> void:
 		var badge_reserve := 66.0 if is_sel else 0.0
 		var max_tag_w := maxf(80.0, col_w - 20.0 - 34.0 - 10.0 - badge_reserve - 6.0)
 		var tag := Label.new()
-		tag.text = _ellipsize(str(info["tagline"]), tag_font, 11, max_tag_w)
+		tag.text = _ellipsize(str(info.get("tagline", mod.get_tagline())), tag_font, 11, max_tag_w)
 		tag.autowrap_mode = TextServer.AUTOWRAP_OFF
 		tag.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		tag.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -1030,22 +1042,11 @@ func _rebuild_instrument_popover() -> void:
 			hb.add_child(chk)
 
 		var chosen_id: String = inst_key
-		var chosen_timbre: String = str(info["timbre"])
+		var chosen_timbre: String = str(info.get("timbre", mod.get_timbre()))
+		var demo_notes: Array[int] = mod.get_studio_demo_notes()
+		var sample_midi: int = demo_notes[demo_notes.size() / 2] if not demo_notes.is_empty() else 60
 		row_btn.pressed.connect(func():
 			AppState.set_active_instrument(chosen_id)
-			var sample_midi := 60
-			if chosen_id == MusicTheory.INSTRUMENT_GUITAR:
-				sample_midi = 52
-			elif chosen_id == MusicTheory.INSTRUMENT_UKULELE:
-				sample_midi = 69
-			elif chosen_id == MusicTheory.INSTRUMENT_VIOLIN:
-				sample_midi = 69
-			elif chosen_id == MusicTheory.INSTRUMENT_CELLO:
-				sample_midi = 48
-			elif chosen_id == MusicTheory.INSTRUMENT_FLUTE or chosen_id == MusicTheory.INSTRUMENT_DIZI:
-				sample_midi = 74
-			elif chosen_id == MusicTheory.INSTRUMENT_TRUMPET:
-				sample_midi = 65
 			AudioEngine.play_note(sample_midi, 0.45, chosen_timbre)
 			_inst_popover.visible = false
 			if _active_nav == "practice" and _practice_hub.get_active_mode() == "studio":
@@ -1168,9 +1169,10 @@ func _refresh_hud_text_only() -> void:
 	var p := AppState.get_active_profile()
 	var player_name := str(p.get("name", "Player"))
 	var av_id := str(p.get("avatar", "pip"))
-	var inst_id := AppState.get_active_instrument()
-	var inst_info: Dictionary = MusicTheory.INSTRUMENTS.get(inst_id, MusicTheory.INSTRUMENTS[MusicTheory.INSTRUMENT_PIANO])
-	var inst_col: Color = inst_info["color"] as Color
+	var inst_id: String = AppState.get_active_instrument()
+	var inst_mod: InstrumentModule = InstrumentRegistry.get_module(inst_id)
+	var inst_info: Dictionary = inst_mod.get_metadata()
+	var inst_col: Color = inst_info.get("color", inst_mod.get_color()) as Color
 
 	var vp_w := size.x if size.x > 1.0 else get_viewport_rect().size.x
 	if vp_w <= 1.0:
@@ -1271,9 +1273,17 @@ func _on_picker_item_selected(item_id: String) -> void:
 
 
 func _on_practice_instrument_requested(instrument_id: String) -> void:
-	if MusicTheory.INSTRUMENTS.has(instrument_id):
+	if InstrumentRegistry.has_module(instrument_id) or MusicTheory.INSTRUMENTS.has(instrument_id):
 		AppState.set_active_instrument(instrument_id)
 	_select_nav("learn")
+
+
+func _open_import_dialog_tab(tab_id: String = "omr") -> void:
+	if _import_dialog == null:
+		return
+	_import_dialog.open_dialog()
+	if not tab_id.is_empty() and _import_dialog.has_method("select_import_tab"):
+		_import_dialog.call("select_import_tab", tab_id)
 
 
 func _on_open_song_milestone(mode: String, song_id: String) -> void:

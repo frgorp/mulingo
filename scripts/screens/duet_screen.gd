@@ -96,6 +96,13 @@ func _ready() -> void:
 	_update_responsive_split()
 
 
+func refresh() -> void:
+	_refresh_player_controls(_p1)
+	_refresh_player_controls(_p2)
+	_refresh_timeline_meta()
+	_update_responsive_split()
+
+
 func _effective_width() -> float:
 	if size.x > 1.0:
 		return size.x
@@ -376,16 +383,19 @@ func _build_player_pane(p: Dictionary) -> void:
 
 	var inst_opt := OptionButton.new()
 	inst_opt.custom_minimum_size = Vector2(134, 38)
-	for i in range(MusicTheory.INSTRUMENT_ORDER.size()):
-		var iid: String = str(MusicTheory.INSTRUMENT_ORDER[i])
-		inst_opt.add_item(str(MusicTheory.INSTRUMENTS[iid]["name"]), i)
-	UITheme.style_option_button(inst_opt, pcol, UITheme.TEXT_DARK, 13)
+	p["inst_opt"] = inst_opt
+	p["inst_ids"] = [] as Array[String]
+	_sync_player_inst_options(p)
+	var init_mod: InstrumentModule = InstrumentRegistry.get_module(str(p["inst"]))
+	UITheme.style_option_button(inst_opt, init_mod.get_color(), UITheme.TEXT_DARK, 13)
 	inst_opt.item_selected.connect(func(idx: int):
-		p["inst"] = str(MusicTheory.INSTRUMENT_ORDER[clampi(idx, 0, MusicTheory.INSTRUMENT_ORDER.size() - 1)])
+		var ids: Array[String] = p.get("inst_ids", [] as Array[String])
+		if ids.is_empty():
+			return
+		p["inst"] = ids[clampi(idx, 0, ids.size() - 1)]
 		_on_player_config_changed(pnum)
 	)
 	cfg_row.add_child(inst_opt)
-	p["inst_opt"] = inst_opt
 
 	var diff_btns: Dictionary = {}
 	for did in DuetCatalog.DIFFICULTY_ORDER:
@@ -413,16 +423,43 @@ func _build_player_pane(p: Dictionary) -> void:
 	_rebuild_player_instrument(p)
 
 
+func _sync_player_inst_options(p: Dictionary) -> void:
+	var inst_opt: OptionButton = p.get("inst_opt") as OptionButton
+	if inst_opt == null:
+		return
+	var mods: Array[InstrumentModule] = InstrumentRegistry.get_all_modules()
+	var new_ids: Array[String] = []
+	for mod in mods:
+		new_ids.append(mod.get_id())
+	var cur_ids_raw: Variant = p.get("inst_ids", [])
+	var cur_ids: Array = cur_ids_raw as Array if cur_ids_raw is Array else []
+	var changed: bool = (cur_ids.size() != new_ids.size()) or (inst_opt.item_count != mods.size())
+	if not changed:
+		for i in range(new_ids.size()):
+			if str(cur_ids[i]) != new_ids[i]:
+				changed = true
+				break
+	if changed:
+		inst_opt.clear()
+		for i in range(mods.size()):
+			inst_opt.add_item(mods[i].get_display_name(), i)
+		p["inst_ids"] = new_ids
+
+
 func _refresh_player_controls(p: Dictionary) -> void:
+	_sync_player_inst_options(p)
 	var inst_id: String = str(p["inst"])
+	var mod: InstrumentModule = InstrumentRegistry.get_module(inst_id)
 	var diff_id: String = str(p["diff"])
 	var hide_cues: bool = bool(p["hide_cues"])
 
-	var inst_opt: OptionButton = p.get("inst_opt")
+	var inst_opt: OptionButton = p.get("inst_opt") as OptionButton
 	if inst_opt != null:
-		var idx := MusicTheory.INSTRUMENT_ORDER.find(inst_id)
+		var ids: Array[String] = p.get("inst_ids", [] as Array[String])
+		var idx: int = ids.find(inst_id)
 		if idx >= 0:
 			inst_opt.select(idx)
+		UITheme.style_option_button(inst_opt, mod.get_color(), UITheme.TEXT_DARK, 13)
 
 	var diff_btns: Dictionary = p["diff_btns"]
 	for did in diff_btns.keys():
@@ -460,17 +497,18 @@ func _rebuild_player_instrument(p: Dictionary) -> void:
 
 	var pnum: int = int(p["num"])
 	var inst_id: String = str(p["inst"])
+	var mod: InstrumentModule = InstrumentRegistry.get_module(inst_id)
 	var hide_cues: bool = bool(p["hide_cues"])
-	var clef := "bass" if inst_id == MusicTheory.INSTRUMENT_CELLO else "treble"
+	var clef: String = mod.get_default_clef()
 
 	# SIGHT-READING MODE: Follows 3-tier notation policy!
 	if hide_cues:
-		var nmode := MusicTheory.get_notation_mode(inst_id)
+		var nmode: String = mod.get_notation_mode()
 		if nmode != MusicTheory.NOTATION_PITCH_BAR_ONLY:
 			var staff := StaffWidget.new()
 			staff.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			staff.color_notes = false # Pure black sheet music ink for genuine note reading!
-			staff.show_notes([60 if clef == "treble" else 48], clef)
+			staff.show_notes([48 if clef == "bass" else 60], clef)
 			stage.add_child(staff)
 			staff.custom_minimum_size = Vector2(0, 134 if nmode == MusicTheory.NOTATION_STAFF_ONLY else 112)
 			p["staff"] = staff
@@ -510,238 +548,12 @@ func _rebuild_player_instrument(p: Dictionary) -> void:
 		_check_shared_mic_hint()
 		return
 
-	# STANDARD INTERACTIVE VISUAL INSTRUMENT MODE:
-	match inst_id:
-		MusicTheory.INSTRUMENT_PIANO:
-			var piano := PianoWidget.new()
-			piano.set_range(55, 76) # Wide G3 -> E5 range (~2 octaves!) in split-screen
-			piano.custom_minimum_size = Vector2(0, 162)
-			piano.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			piano.color_keys = AppState.get_color_keys_enabled()
-			piano.show_labels = (str(p["diff"]) != "hard")
-			piano.keyboard_input_enabled = false # Handled per-player by DuetScreen dual keyboard map
-			piano.note_pressed.connect(func(midi: int): _on_player_note_input(pnum, midi, ""))
-			stage.add_child(piano)
-			p["piano"] = piano
-
-			var kh := "PC Keys: Z X C V B N M ," if pnum == 1 else "PC Keys: Q W E R T Y U I"
-			stage.add_child(UITheme.make_label("Tap keys or use %s" % kh, 12, UITheme.TEXT_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
-
-		MusicTheory.INSTRUMENT_GUITAR:
-			var hb := BoxContainer.new()
-			hb.vertical = false
-			hb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			hb.add_theme_constant_override("separation", 8)
-			stage.add_child(hb)
-			p["chord_split"] = hb
-
-			var gf := GuitarFretboardWidget.new()
-			gf.mode = "diagram_view"
-			gf.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			gf.load_chord_diagram(str(p["active_chord"]), false)
-			hb.add_child(gf)
-			gf.custom_minimum_size = Vector2(0, 184)
-			p["guitar"] = gf
-
-			var side_v := VBoxContainer.new()
-			side_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			side_v.add_theme_constant_override("separation", 6)
-			hb.add_child(side_v)
-			p["chord_side"] = side_v
-
-			var strum := Button.new()
-			strum.text = "STRUM %s" % str(p["active_chord"])
-			strum.custom_minimum_size = Vector2(0, 48)
-			UITheme.style_button(strum, UITheme.ORANGE, UITheme.ORANGE_SHADOW, Color.WHITE, 14)
-			strum.pressed.connect(func():
-				gf.strum_current()
-				_on_player_note_input(pnum, -1, str(p["active_chord"]))
-			)
-			side_v.add_child(strum)
-			p["strum_btn"] = strum
-
-			var cgrid := GridContainer.new()
-			cgrid.columns = 2
-			cgrid.add_theme_constant_override("h_separation", 5)
-			cgrid.add_theme_constant_override("v_separation", 5)
-			side_v.add_child(cgrid)
-			var cbtns: Dictionary = {}
-			for ch in CHORD_PALETTE:
-				var csym: String = str(ch)
-				var cb := Button.new()
-				cb.text = csym
-				cb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-				cb.custom_minimum_size = Vector2(0, 36)
-				UITheme.style_soft_button(cb, UITheme.BG_SUBTLE, UITheme.TEXT_DARK, 13)
-				cb.pressed.connect(func():
-					p["active_chord"] = csym
-					gf.load_chord_diagram(csym, false)
-					gf.strum_current()
-					strum.text = "STRUM %s" % csym
-					_on_player_note_input(pnum, -1, csym)
-				)
-				cbtns[csym] = cb
-				cgrid.add_child(cb)
-			p["chord_btns"] = cbtns
-
-		MusicTheory.INSTRUMENT_UKULELE:
-			var hb := BoxContainer.new()
-			hb.vertical = false
-			hb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			hb.add_theme_constant_override("separation", 8)
-			stage.add_child(hb)
-			p["chord_split"] = hb
-
-			var uf := UkuleleFretboardWidget.new()
-			uf.mode = "diagram_view"
-			uf.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			uf.load_chord_diagram(str(p["active_chord"]), false)
-			hb.add_child(uf)
-			uf.custom_minimum_size = Vector2(0, 184)
-			p["ukulele"] = uf
-
-			var side_v := VBoxContainer.new()
-			side_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			side_v.add_theme_constant_override("separation", 6)
-			hb.add_child(side_v)
-			p["chord_side"] = side_v
-
-			var strum := Button.new()
-			strum.text = "STRUM %s" % str(p["active_chord"])
-			strum.custom_minimum_size = Vector2(0, 48)
-			UITheme.style_button(strum, UITheme.TEAL, UITheme.TEAL_SHADOW, Color.WHITE, 14)
-			strum.pressed.connect(func():
-				uf.strum_current()
-				_on_player_note_input(pnum, -1, str(p["active_chord"]))
-			)
-			side_v.add_child(strum)
-			p["strum_btn"] = strum
-
-			var cgrid := GridContainer.new()
-			cgrid.columns = 2
-			cgrid.add_theme_constant_override("h_separation", 5)
-			cgrid.add_theme_constant_override("v_separation", 5)
-			side_v.add_child(cgrid)
-			var cbtns: Dictionary = {}
-			for ch in CHORD_PALETTE:
-				var csym: String = str(ch)
-				var cb := Button.new()
-				cb.text = csym
-				cb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-				cb.custom_minimum_size = Vector2(0, 36)
-				UITheme.style_soft_button(cb, UITheme.BG_SUBTLE, UITheme.TEXT_DARK, 13)
-				cb.pressed.connect(func():
-					p["active_chord"] = csym
-					uf.load_chord_diagram(csym, false)
-					uf.strum_current()
-					strum.text = "STRUM %s" % csym
-					_on_player_note_input(pnum, -1, csym)
-				)
-				cbtns[csym] = cb
-				cgrid.add_child(cb)
-			p["chord_btns"] = cbtns
-
-		MusicTheory.INSTRUMENT_VIOLIN, MusicTheory.INSTRUMENT_CELLO:
-			# Variable strings: Notes on Staff + THIN 44px pitch bar + Bowed Fingerboard!
-			var staff := StaffWidget.new()
-			staff.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			staff.color_notes = AppState.get_color_keys_enabled()
-			staff.show_notes([62 if clef == "treble" else 48], clef)
-			stage.add_child(staff)
-			staff.custom_minimum_size = Vector2(0, 96)
-			p["staff"] = staff
-
-			var meter := PitchMeterWidget.new()
-			meter.instrument_id = inst_id
-			meter.tolerance_cents = 28.0
-			meter.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			stage.add_child(meter)
-			meter.set_thin_mode(true)
-			meter.custom_minimum_size = Vector2(0, 44)
-			p["meter"] = meter
-
-			var bw := BowedStringWidget.new()
-			bw.set_instrument(inst_id)
-			bw.show_finger_tapes = (str(p["diff"]) != "hard")
-			bw.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			bw.note_tapped.connect(func(midi: int): _on_player_note_input(pnum, midi, ""))
-			stage.add_child(bw)
-			bw.custom_minimum_size = Vector2(0, 172)
-			p["bowed"] = bw
-
-		MusicTheory.INSTRUMENT_FLUTE, MusicTheory.INSTRUMENT_DIZI:
-			# Set-pitch wind instruments: Staff notation + fingering diagram (NO pitch bar!)
-			var staff_w := StaffWidget.new()
-			staff_w.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			staff_w.color_notes = AppState.get_color_keys_enabled()
-			staff_w.show_notes([74], "treble")
-			stage.add_child(staff_w)
-			staff_w.custom_minimum_size = Vector2(0, 96)
-			p["staff"] = staff_w
-
-			var wf := WindFingeringWidget.new()
-			wf.set_instrument(inst_id)
-			wf.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			wf.note_played.connect(func(midi: int): _on_player_note_input(pnum, midi, ""))
-			stage.add_child(wf)
-			wf.custom_minimum_size = Vector2(0, 136)
-			p["wind"] = wf
-
-		MusicTheory.INSTRUMENT_TRUMPET:
-			# Set-pitch brass instrument: Staff notation + 3-valve diagram (NO pitch bar!)
-			var staff_t := StaffWidget.new()
-			staff_t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			staff_t.color_notes = AppState.get_color_keys_enabled()
-			staff_t.show_notes([65], "treble")
-			stage.add_child(staff_t)
-			staff_t.custom_minimum_size = Vector2(0, 96)
-			p["staff"] = staff_t
-
-			var tw := TrumpetValveWidget.new()
-			tw.mode = "diagram"
-			tw.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			tw.note_blown.connect(func(midi: int, _v: Array): _on_player_note_input(pnum, midi, ""))
-			stage.add_child(tw)
-			tw.custom_minimum_size = Vector2(0, 144)
-			p["trumpet"] = tw
-
-		MusicTheory.INSTRUMENT_VOICE:
-			# Singing ONLY: Live rising/falling vocal pitch lane + thin meter + tap reference buttons (NO staff!)
-			var vlane := VocalPitchLaneWidget.new()
-			vlane.compact_mode = true
-			vlane.allow_octave_equiv = true
-			vlane.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			stage.add_child(vlane)
-			vlane.custom_minimum_size = Vector2(0, 104)
-			p["vocal_lane"] = vlane
-
-			var meter := PitchMeterWidget.new()
-			meter.instrument_id = MusicTheory.INSTRUMENT_VOICE
-			meter.tolerance_cents = 35.0
-			meter.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			stage.add_child(meter)
-			meter.set_thin_mode(true)
-			meter.custom_minimum_size = Vector2(0, 44)
-			p["meter"] = meter
-
-			var note_row := HFlowContainer.new()
-			note_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			note_row.alignment = FlowContainer.ALIGNMENT_CENTER
-			note_row.add_theme_constant_override("h_separation", 6)
-			note_row.add_theme_constant_override("v_separation", 6)
-			stage.add_child(note_row)
-
-			for m in [60, 62, 64, 65, 67, 69, 71, 72]:
-				var mv: int = int(m)
-				var nb := Button.new()
-				nb.text = "%s (%s)" % [MusicTheory.midi_to_note_name(mv), MusicTheory.midi_to_solfege(mv)]
-				nb.custom_minimum_size = Vector2(0, 40)
-				UITheme.style_soft_button(nb, Color("#F9EEF2"), UITheme.ROSE_SHADOW, 13)
-				nb.pressed.connect(func():
-					AudioEngine.play_note(mv, 0.75, "voice", 0.85)
-					_on_player_note_input(pnum, mv, "")
-				)
-				note_row.add_child(nb)
+	# STANDARD INTERACTIVE VISUAL INSTRUMENT MODE (polymorphic via InstrumentModule):
+	var ctx: Dictionary = {
+		"on_note_input": _on_player_note_input,
+		"chord_palette": CHORD_PALETTE,
+	}
+	mod.build_duet_stage(stage, p, ctx)
 
 	_update_responsive_split()
 	_sync_player_guides(p)
@@ -749,12 +561,8 @@ func _rebuild_player_instrument(p: Dictionary) -> void:
 
 
 func _uses_mic(p: Dictionary) -> bool:
-	var inst := str(p["inst"])
-	return bool(p["hide_cues"]) or inst in [
-		MusicTheory.INSTRUMENT_VIOLIN, MusicTheory.INSTRUMENT_CELLO,
-		MusicTheory.INSTRUMENT_FLUTE, MusicTheory.INSTRUMENT_DIZI,
-		MusicTheory.INSTRUMENT_TRUMPET, MusicTheory.INSTRUMENT_VOICE
-	]
+	var mod: InstrumentModule = InstrumentRegistry.get_module(str(p["inst"]))
+	return bool(p["hide_cues"]) or mod.uses_mic_by_default()
 
 
 func _check_shared_mic_hint() -> void:
@@ -810,10 +618,10 @@ func _rebuild_charts() -> void:
 
 
 func _refresh_timeline_meta() -> void:
-	var i1 := str(MusicTheory.INSTRUMENTS[str(_p1["inst"])]["name"])
-	var d1 := str(DuetCatalog.get_difficulty_info(str(_p1["diff"]))["label"])
-	var i2 := str(MusicTheory.INSTRUMENTS[str(_p2["inst"])]["name"])
-	var d2 := str(DuetCatalog.get_difficulty_info(str(_p2["diff"]))["label"])
+	var i1: String = InstrumentRegistry.get_module(str(_p1["inst"])).get_display_name()
+	var d1: String = str(DuetCatalog.get_difficulty_info(str(_p1["diff"]))["label"])
+	var i2: String = InstrumentRegistry.get_module(str(_p2["inst"])).get_display_name()
+	var d2: String = str(DuetCatalog.get_difficulty_info(str(_p2["diff"]))["label"])
 
 	_timeline.p1_title = "P1: %s (%s)" % [i1, d1]
 	_timeline.p2_title = "P2: %s (%s)" % [i2, d2]
@@ -871,7 +679,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		var code: int = event.keycode
 		if P1_KEY_MAP.has(code):
 			var m1: int = int(P1_KEY_MAP[code])
-			var tim1: String = str(MusicTheory.INSTRUMENTS[str(_p1["inst"])]["timbre"])
+			var tim1: String = InstrumentRegistry.get_module(str(_p1["inst"])).get_timbre()
 			AudioEngine.play_note(m1, 0.75, tim1, 0.85)
 			if _p1.get("piano") != null:
 				(_p1["piano"] as PianoWidget).flash_note(m1)
@@ -879,7 +687,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 		elif P2_KEY_MAP.has(code):
 			var m2: int = int(P2_KEY_MAP[code])
-			var tim2: String = str(MusicTheory.INSTRUMENTS[str(_p2["inst"])]["timbre"])
+			var tim2: String = InstrumentRegistry.get_module(str(_p2["inst"])).get_timbre()
 			AudioEngine.play_note(m2, 0.75, tim2, 0.85)
 			if _p2.get("piano") != null:
 				(_p2["piano"] as PianoWidget).flash_note(m2)
@@ -924,16 +732,17 @@ func _update_player_events(p: Dictionary) -> void:
 	var events: Array = p["events"]
 	var win: float = float(DuetCatalog.get_difficulty_info(str(p["diff"]))["window_beats"])
 	var inst_id: String = str(p["inst"])
-	var timbre: String = str(MusicTheory.INSTRUMENTS[inst_id]["timbre"])
+	var mod: InstrumentModule = InstrumentRegistry.get_module(inst_id)
+	var timbre: String = mod.get_timbre()
 
 	for ev in events:
 		var eb: float = float(ev["beat"])
 		if _guide_audio_on and not bool(ev["guide_played"]) and _current_beat >= eb:
 			ev["guide_played"] = true
 			if not bool(ev["hit"]):
-				if DuetCatalog.is_chord_instrument(inst_id):
-					var sym := str(ev["chord"])
-					var mids := MusicTheory.ukulele_chord_midis(sym) if inst_id == MusicTheory.INSTRUMENT_UKULELE else MusicTheory.guitar_chord_midis(sym)
+				if mod.is_chord_instrument():
+					var sym: String = str(ev["chord"])
+					var mids: Array[int] = MusicTheory.ukulele_chord_midis(sym) if inst_id == MusicTheory.INSTRUMENT_UKULELE else (MusicTheory.guitar_chord_midis(sym) if inst_id == MusicTheory.INSTRUMENT_GUITAR else MusicTheory.chord_symbol_to_midis(sym, 4))
 					AudioEngine.play_chord(mids, 0.55, timbre, 0.016)
 				else:
 					AudioEngine.play_note(int(ev["midi"]), 0.45, timbre, 0.40)
@@ -957,6 +766,7 @@ func _sync_player_guides(p: Dictionary) -> void:
 	var target_lbl: Label = p["target_lbl"]
 	var hide_cues: bool = bool(p["hide_cues"])
 	var inst_id: String = str(p["inst"])
+	var mod: InstrumentModule = InstrumentRegistry.get_module(inst_id)
 
 	if upcoming.is_empty():
 		target_lbl.text = "Free Jam!" if _timeline.is_free_jam else "Done!"
@@ -965,11 +775,12 @@ func _sync_player_guides(p: Dictionary) -> void:
 	var cur := upcoming[0]
 	var target_midi: int = int(cur["midi"])
 	var target_chord: String = str(cur["chord"])
-	target_lbl.text = ("Sing: %s" % str(cur["label"])) if (hide_cues and inst_id == MusicTheory.INSTRUMENT_VOICE) else ("Read Staff!" if hide_cues else ("Next: %s" % str(cur["label"])))
+	var is_pitch_only: bool = (mod.get_notation_mode() == MusicTheory.NOTATION_PITCH_BAR_ONLY)
+	target_lbl.text = ("Sing: %s" % str(cur["label"])) if (hide_cues and is_pitch_only) else ("Read Staff!" if hide_cues else ("Next: %s" % str(cur["label"])))
 
 	if p.get("staff") != null:
 		var staff: StaffWidget = p["staff"]
-		var clef := "bass" if inst_id == MusicTheory.INSTRUMENT_CELLO else "treble"
+		var clef: String = mod.get_default_clef()
 		var staff_midis: Array[int] = []
 		for u in upcoming:
 			staff_midis.append(int(u["midi"]))
@@ -996,8 +807,8 @@ func _sync_player_guides(p: Dictionary) -> void:
 	if p.get("trumpet") != null:
 		(p["trumpet"] as TrumpetValveWidget).set_target_note(target_midi, true)
 
-	# For Easy/Medium Guitar/Ukulele, highlight the next chord button & auto-preview the diagram!
-	if DuetCatalog.is_chord_instrument(inst_id):
+	# For Easy/Medium chord instruments, highlight the next chord button & auto-preview the diagram!
+	if mod.is_chord_instrument():
 		if str(p["diff"]) == "easy":
 			p["active_chord"] = target_chord
 			if p.get("guitar") != null:
@@ -1012,7 +823,7 @@ func _sync_player_guides(p: Dictionary) -> void:
 			if csym == target_chord and str(p["diff"]) != "hard":
 				UITheme.style_button(cb, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, 13, 10)
 			elif csym == str(p["active_chord"]):
-				UITheme.style_button(cb, p["color"], p["shadow"], Color.WHITE, 13, 10)
+				UITheme.style_button(cb, mod.get_color(), mod.get_accent_color(), Color.WHITE, 13, 10)
 			else:
 				UITheme.style_soft_button(cb, UITheme.BG_SUBTLE, UITheme.TEXT_DARK, 13)
 
@@ -1040,8 +851,8 @@ func _on_player_note_input(pnum: int, midi: int, chord_sym: String) -> void:
 	if best_ev.is_empty():
 		return
 
-	var matched := false
-	if not chord_sym.is_empty() and DuetCatalog.is_chord_instrument(inst_id):
+	var matched: bool = false
+	if not chord_sym.is_empty() and InstrumentRegistry.get_module(inst_id).is_chord_instrument():
 		matched = (chord_sym == str(best_ev["chord"]))
 	elif midi >= 0:
 		matched = (midi == int(best_ev["midi"])) or (posmod(midi, 12) == posmod(int(best_ev["midi"]), 12))
@@ -1148,10 +959,10 @@ func _finish_duet() -> void:
 	mid_v.add_child(UITheme.make_heading("Duet Complete!  %s" % star_str.strip_edges(), 20, UITheme.GREEN_SHADOW, HORIZONTAL_ALIGNMENT_CENTER))
 	mid_v.add_child(UITheme.make_label(
 		"P1 %s (%s): %d%%   |   P2 %s (%s): %d%%   |   +50 XP" % [
-			str(MusicTheory.INSTRUMENTS[str(_p1["inst"])]["name"]),
+			InstrumentRegistry.get_module(str(_p1["inst"])).get_display_name(),
 			str(DuetCatalog.get_difficulty_info(str(_p1["diff"]))["label"]),
 			int(round(p1_acc * 100.0)),
-			str(MusicTheory.INSTRUMENTS[str(_p2["inst"])]["name"]),
+			InstrumentRegistry.get_module(str(_p2["inst"])).get_display_name(),
 			str(DuetCatalog.get_difficulty_info(str(_p2["diff"]))["label"]),
 			int(round(p2_acc * 100.0)),
 		],

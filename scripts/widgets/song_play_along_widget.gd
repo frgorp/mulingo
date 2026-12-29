@@ -110,7 +110,7 @@ func _get_resolved_beats_per_bar() -> int:
 
 func get_layout_metrics() -> Dictionary:
 	var narrow := is_narrow_layout()
-	var is_vocal := MusicTheory.get_notation_mode(instrument_id) == MusicTheory.NOTATION_PITCH_BAR_ONLY
+	var is_vocal: bool = InstrumentRegistry.get_module(instrument_id).get_notation_mode() == MusicTheory.NOTATION_PITCH_BAR_ONLY
 	if is_vocal:
 		var top_h := 30.0 if narrow else 0.0
 		var left_w := 0.0 if narrow else 172.0
@@ -185,7 +185,7 @@ func set_instrument(inst_id: String) -> void:
 
 func feed_live_pitch(info: Dictionary) -> void:
 	_live_pitch_info = info
-	if MusicTheory.get_notation_mode(instrument_id) == MusicTheory.NOTATION_PITCH_BAR_ONLY:
+	if InstrumentRegistry.get_module(instrument_id).get_notation_mode() == MusicTheory.NOTATION_PITCH_BAR_ONLY:
 		var det: bool = bool(info.get("detected", false))
 		var mf: float = float(info.get("midi_float", -1.0))
 		var on_t: bool = false
@@ -226,7 +226,7 @@ func _process(delta: float) -> void:
 	if hit_flash > 0.0:
 		hit_flash = maxf(0.0, hit_flash - delta * 3.5)
 		dirty = true
-	if MusicTheory.get_notation_mode(instrument_id) == MusicTheory.NOTATION_PITCH_BAR_ONLY:
+	if InstrumentRegistry.get_module(instrument_id).get_notation_mode() == MusicTheory.NOTATION_PITCH_BAR_ONLY:
 		if bool(_live_pitch_info.get("detected", false)) and _target_voice_midi >= 0.0:
 			_smooth_voice_midi = lerpf(_smooth_voice_midi, _target_voice_midi, clampf(delta * 20.0, 0.0, 1.0))
 			_voice_alpha = minf(1.0, _voice_alpha + delta * 12.0)
@@ -244,13 +244,12 @@ func trigger_hit() -> void:
 
 
 func get_active_clef() -> String:
-	if instrument_id == MusicTheory.INSTRUMENT_CELLO:
-		return "bass"
-	if instrument_id == MusicTheory.INSTRUMENT_PIANO:
+	var mod: InstrumentModule = InstrumentRegistry.get_module(instrument_id)
+	if mod.supports_grand_staff():
 		if not lh_events.is_empty():
 			return "grand"
-		var has_low := false
-		var has_high := false
+		var has_low: bool = false
+		var has_high: bool = false
 		for ev in events:
 			if _is_rest_event(ev):
 				continue
@@ -263,12 +262,12 @@ func get_active_clef() -> String:
 			return "grand"
 		if has_low and not has_high:
 			return "bass"
-	return "treble"
+	return mod.get_default_clef()
 
 
 func _draw() -> void:
 	var font := ThemeDB.fallback_font
-	if MusicTheory.get_notation_mode(instrument_id) == MusicTheory.NOTATION_PITCH_BAR_ONLY:
+	if InstrumentRegistry.get_module(instrument_id).get_notation_mode() == MusicTheory.NOTATION_PITCH_BAR_ONLY:
 		_draw_vocal_pitch_bar(font)
 	else:
 		_draw_scrolling_sheet_music(font)

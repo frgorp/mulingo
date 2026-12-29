@@ -497,19 +497,20 @@ func get_streak() -> int:
 
 func refresh() -> void:
 	var inst: String = AppState.get_active_instrument()
+	var mod: InstrumentModule = InstrumentRegistry.get_module(inst)
 	var inst_changed: bool = (inst != _built_instrument)
 	if inst_changed:
 		if _is_running:
 			stop_sprint()
 		_built_instrument = inst
-		if inst != MusicTheory.INSTRUMENT_PIANO:
+		if not mod.supports_grand_staff():
 			_use_piano_input = false
 		_rebuild_notation_for_instrument(inst)
 		_prepare_preview_queue(inst)
 		_display_current_card()
 
 	if _piano_toggle_btn != null:
-		_piano_toggle_btn.visible = (inst == MusicTheory.INSTRUMENT_PIANO)
+		_piano_toggle_btn.visible = mod.supports_grand_staff()
 	_refresh_input_mode()
 	_refresh_header_stats(inst)
 	_refresh_hud_pills()
@@ -605,7 +606,8 @@ func _rebuild_notation_for_instrument(inst: String) -> void:
 	_voice_target_lbl = null
 	_voice_heard_lbl = null
 
-	var notation_mode: String = MusicTheory.get_notation_mode(inst)
+	var mod: InstrumentModule = InstrumentRegistry.get_module(inst)
+	var notation_mode: String = mod.get_notation_mode()
 
 	if notation_mode == MusicTheory.NOTATION_PITCH_BAR_ONLY:
 		# Singing (Voice) ONLY: Vocal Pitch Bar + prominent Target/Heard Note Display, NO staff!
@@ -651,7 +653,7 @@ func _rebuild_notation_for_instrument(inst: String) -> void:
 	_staff = StaffWidget.new()
 	_staff.color_notes = false
 	_staff.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var is_grand: bool = (inst == MusicTheory.INSTRUMENT_PIANO)
+	var is_grand: bool = mod.supports_grand_staff()
 	if notation_mode == MusicTheory.NOTATION_STAFF_AND_THIN_PITCH:
 		_staff.custom_minimum_size = Vector2(0, 126)
 	elif is_grand:
@@ -695,11 +697,12 @@ func _get_current_card() -> Dictionary:
 
 func _display_current_card() -> void:
 	var card: Dictionary = _get_current_card()
+	var inst: String = AppState.get_active_instrument()
+	var mod: InstrumentModule = InstrumentRegistry.get_module(inst)
 	var midi: int = int(card.get("target_midi", 60))
-	var clef: String = str(card.get("clef", "treble"))
+	var clef: String = str(card.get("clef", mod.get_default_clef()))
 	var key_sig: String = str(card.get("key_signature", "C"))
 	var use_flats: bool = bool(card.get("prefer_flats", false))
-	var inst: String = AppState.get_active_instrument()
 	_current_target_midi = midi
 
 	if _staff != null:
@@ -869,7 +872,7 @@ func _on_midi_note_on(midi: int, velocity: float, _channel: int) -> void:
 	if not _is_running or not is_visible_in_tree():
 		return
 	var inst: String = AppState.get_active_instrument()
-	var timbre: String = str(MusicTheory.INSTRUMENTS.get(inst, MusicTheory.INSTRUMENTS[MusicTheory.INSTRUMENT_PIANO])["timbre"])
+	var timbre: String = InstrumentRegistry.get_module(inst).get_timbre()
 	AudioEngine.play_note(midi, 0.35, timbre, clampf(velocity, 0.35, 1.0))
 	if _piano != null and _piano.visible:
 		_piano.flash_note(midi, 0.25)
@@ -948,9 +951,10 @@ func _grade_pitch_class(ans_pc: int, ans_display: String) -> void:
 
 func _apply_grade_result(hit: bool, given_label: String, extra_tag: String) -> void:
 	var card: Dictionary = _get_current_card()
+	var mod: InstrumentModule = InstrumentRegistry.get_module(AppState.get_active_instrument())
 	var target_midi: int = int(card.get("target_midi", 60))
-	var clef: String = str(card.get("clef", "treble"))
-	var timbre: String = str(card.get("timbre", "piano"))
+	var clef: String = str(card.get("clef", mod.get_default_clef()))
+	var timbre: String = str(card.get("timbre", mod.get_timbre()))
 	var full_name: String = MusicTheory.midi_to_full_name(target_midi)
 	var solfege: String = MusicTheory.midi_to_solfege(target_midi)
 
@@ -1088,7 +1092,7 @@ func _on_start_stop_pressed() -> void:
 
 func _play_current_target_note() -> void:
 	var inst: String = AppState.get_active_instrument()
-	var timbre: String = str(MusicTheory.INSTRUMENTS.get(inst, MusicTheory.INSTRUMENTS[MusicTheory.INSTRUMENT_PIANO])["timbre"])
+	var timbre: String = InstrumentRegistry.get_module(inst).get_timbre()
 	AudioEngine.play_note(_current_target_midi, 0.75, timbre, 0.85)
 
 
@@ -1121,7 +1125,7 @@ func _toggle_piano_input() -> void:
 
 
 func _refresh_input_mode() -> void:
-	var is_piano: bool = (AppState.get_active_instrument() == MusicTheory.INSTRUMENT_PIANO)
+	var is_piano: bool = InstrumentRegistry.get_module(AppState.get_active_instrument()).supports_grand_staff()
 	var show_piano: bool = is_piano and _use_piano_input
 	if _note_pad_box != null:
 		_note_pad_box.visible = not show_piano
