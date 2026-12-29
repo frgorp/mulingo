@@ -412,6 +412,59 @@ func _capture_all_screens() -> void:
 		await _capture("18_songbook_singing_pitch_bar")
 		AppState.set_active_instrument(MusicTheory.INSTRUMENT_PIANO)
 
+	# 19. Practice -> Sight-Reading Sprint (active Grand Staff + Note Pad + Timer)
+	if _should_capture("sight_reading_sprint"):
+		_dismiss_all_overlays()
+		AppState.set_active_instrument(MusicTheory.INSTRUMENT_PIANO)
+		_select_main_nav(["sprint", "practice"])
+		_select_practice_submode("sprint")
+		var sprint_scr = _main.get("_sprint_screen")
+		if sprint_scr == null:
+			var phub = _main.get("_practice_hub")
+			if phub != null:
+				sprint_scr = phub.get("sprint_screen")
+		if sprint_scr != null and sprint_scr.has_method("start_sprint"):
+			sprint_scr.call("start_sprint", "sprint")
+		_reset_scroll()
+		await _capture("19_sight_reading_sprint")
+		if sprint_scr != null and sprint_scr.has_method("stop_sprint"):
+			sprint_scr.call("stop_sprint")
+
+	# 20 & 21. Active Lesson Session: Teach-First Card -> Black-Ink Play-From-Staff Phrase
+	if _should_capture("lesson_teach_first") or _should_capture("lesson_staff_phrase"):
+		_dismiss_all_overlays()
+		AppState.set_active_instrument(MusicTheory.INSTRUMENT_PIANO)
+		var staff_lesson := Curriculum.find_lesson("staff_play_first_notes", MusicTheory.INSTRUMENT_PIANO)
+		if not staff_lesson.is_empty() and _main.has_method("_launch_lesson"):
+			_main.call("_launch_lesson", staff_lesson)
+			if _should_capture("lesson_teach_first"):
+				_reset_scroll()
+				await _capture("20_lesson_teach_first")
+			if _should_capture("lesson_staff_phrase"):
+				var lesson_ov = _main.get("_lesson_overlay")
+				if lesson_ov != null and lesson_ov.has_method("dismiss_teach_card"):
+					lesson_ov.call("dismiss_teach_card")
+				_reset_scroll()
+				await _capture("21_lesson_staff_phrase")
+			_dismiss_all_overlays()
+
+	# 22. Songs -> Songbook Two-Hand Multi-System Page View (Minuet in G on Piano)
+	if _should_capture("songbook_page_view"):
+		_dismiss_all_overlays()
+		AppState.set_active_instrument(MusicTheory.INSTRUMENT_PIANO)
+		_select_main_nav(["songs", "pop"])
+		_select_songs_submode("songbook")
+		var sb_scr = _main.get("_songbook_screen")
+		if sb_scr != null:
+			if sb_scr.has_method("_select_song"):
+				sb_scr.call("_select_song", "minuet_in_g")
+			if sb_scr.has_method("set_view_mode"):
+				sb_scr.call("set_view_mode", "page")
+		_reset_scroll()
+		await _capture("22_songbook_page_view")
+		if sb_scr != null and sb_scr.has_method("set_view_mode"):
+			sb_scr.call("set_view_mode", "scroll")
+
 
 func _select_main_nav(candidates: Array[String]) -> void:
 	var nav_btns = _main.get("_nav_btns")

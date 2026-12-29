@@ -32,6 +32,10 @@ func _run_all() -> void:
 	_test_progression_and_onboarding()
 	_test_acoustic_coach()
 	_test_responsive_5tab_shell()
+	_test_notation_and_literacy()
+	_test_page_view_twohand_and_pop()
+	_test_midi_musicxml_and_sprint()
+	_test_shell_milestone_and_picker_wiring()
 
 	print("")
 	print("===================================")
@@ -1281,3 +1285,549 @@ func _test_responsive_5tab_shell() -> void:
 
 	remove_child(main_node)
 	main_node.free()
+
+
+func _test_notation_and_literacy() -> void:
+	print("-- Testing Key Signatures, Engraving, 3-Stage Cues, Note Mastery & Literacy-First Lessons --")
+	# 1. MusicTheory.KEY_SIGNATURES & midi_to_staff_step_in_key
+	for k_id in ["C", "G", "D", "A", "F", "Bb", "Eb", "Am", "Dm", "Cm"]:
+		var ks_key: String = str(k_id)
+		_assert(MusicTheory.KEY_SIGNATURES.has(ks_key), "KEY_SIGNATURES includes %s" % ks_key)
+	_assert(int(MusicTheory.KEY_SIGNATURES["G"]["count"]) == 1 and str(MusicTheory.KEY_SIGNATURES["G"]["type"]) == "sharp", "G Major has 1 sharp")
+	_assert(int(MusicTheory.KEY_SIGNATURES["F"]["count"]) == 1 and bool(MusicTheory.KEY_SIGNATURES["F"]["prefer_flats"]), "F Major has 1 flat & prefer_flats")
+	_assert(int(MusicTheory.KEY_SIGNATURES["Cm"]["count"]) == 3 and str(MusicTheory.KEY_SIGNATURES["Cm"]["type"]) == "flat", "C Minor has 3 flats")
+
+	var g_fsharp: Dictionary = MusicTheory.midi_to_staff_step_in_key(66, "treble", "G", false)
+	_assert(str(g_fsharp["accidental"]) == "" and str(g_fsharp["letter"]) == "F" and int(g_fsharp["step"]) == 1, "G Major F#4 needs no accidental (in-key)")
+	var g_fnat: Dictionary = MusicTheory.midi_to_staff_step_in_key(65, "treble", "G", false)
+	_assert(str(g_fnat["accidental"]) == "n" and str(g_fnat["letter"]) == "F" and int(g_fnat["step"]) == 1, "G Major F4 natural gets explicit natural sign")
+
+	var f_bflat: Dictionary = MusicTheory.midi_to_staff_step_in_key(70, "treble", "F", true)
+	_assert(str(f_bflat["accidental"]) == "" and str(f_bflat["letter"]) == "B" and int(f_bflat["step"]) == 4, "F Major Bb4 needs no accidental (in-key)")
+	var f_bnat: Dictionary = MusicTheory.midi_to_staff_step_in_key(71, "treble", "F", true)
+	_assert(str(f_bnat["accidental"]) == "n" and str(f_bnat["letter"]) == "B" and int(f_bnat["step"]) == 4, "F Major B4 natural gets explicit natural sign")
+
+	var cm_eflat: Dictionary = MusicTheory.midi_to_staff_step_in_key(63, "treble", "Cm", true)
+	_assert(str(cm_eflat["accidental"]) == "" and str(cm_eflat["letter"]) == "E" and str(cm_eflat["display_name"]) == "Eb4", "C Minor spells MIDI 63 cleanly as in-key Eb4")
+	var c_eflat_pref: Dictionary = MusicTheory.midi_to_staff_step_in_key(63, "treble", "C", true)
+	_assert(str(c_eflat_pref["accidental"]) == "b" and str(c_eflat_pref["letter"]) == "E", "C Major with prefer_flats spells MIDI 63 as Eb")
+
+	var steps_c: Array[Dictionary] = MusicTheory.get_key_signature_steps("treble", "C")
+	var steps_g_t: Array[Dictionary] = MusicTheory.get_key_signature_steps("treble", "G")
+	var steps_g_b: Array[Dictionary] = MusicTheory.get_key_signature_steps("bass", "G")
+	var steps_f_t: Array[Dictionary] = MusicTheory.get_key_signature_steps("treble", "F")
+	var steps_bb_b: Array[Dictionary] = MusicTheory.get_key_signature_steps("bass", "Bb")
+	_assert(steps_c.is_empty(), "Key of C has 0 key signature steps")
+	_assert(steps_g_t.size() == 1 and int(steps_g_t[0]["step"]) == 8 and str(steps_g_t[0]["type"]) == "#", "Treble G Major sharp sits on F5 (step 8)")
+	_assert(steps_g_b.size() == 1 and int(steps_g_b[0]["step"]) == 6 and str(steps_g_b[0]["type"]) == "#", "Bass G Major sharp sits on F3 (step 6)")
+	_assert(steps_f_t.size() == 1 and int(steps_f_t[0]["step"]) == 4 and str(steps_f_t[0]["type"]) == "b", "Treble F Major flat sits on B4 (step 4)")
+	_assert(steps_bb_b.size() == 2 and int(steps_bb_b[0]["step"]) == 2 and int(steps_bb_b[1]["step"]) == 5, "Bass Bb Major flats sit on B2 (step 2) & E3 (step 5)")
+
+	# 2. StaffWidget show_phrase, set_phrase_progress & new rhythm cards
+	var sw := StaffWidget.new()
+	sw.show_phrase([62, 64, 66, 67], [1.0, 1.0, 1.0, 2.0], "treble", "G", "4/4", false)
+	_assert(sw.note_midis.size() == 4 and sw.note_durations.size() == 4, "StaffWidget.show_phrase stores notes & durations")
+	_assert(sw.key_signature == "G" and sw.time_signature == "4/4" and sw.clef == "treble", "StaffWidget.show_phrase stores key, time & clef")
+	sw.set_phrase_progress(2, 2)
+	_assert(sw.highlight_index == 2 and sw.completed_count == 2, "StaffWidget.set_phrase_progress updates highlight & completed counts")
+	for sym in ["dotted_half", "quarter_rest", "half_rest", "eighth_rest", "sharp_flat_natural"]:
+		var sym_s: String = str(sym)
+		sw.show_rhythm_symbol(sym_s)
+		_assert(sw.rhythm_symbol == sym_s and sw.note_midis.is_empty(), "StaffWidget renders rhythm card '%s'" % sym_s)
+	sw.free()
+
+	# 3. AppState 3-stage cue_stage + note_mastery + CloudSync merge
+	var state_script := load("res://scripts/autoload/app_state.gd")
+	var st = state_script.new()
+	st.save_path = "user://mulingo_literacy_unit_test_save.json"
+	var abs_save := ProjectSettings.globalize_path(st.save_path)
+	if FileAccess.file_exists(st.save_path):
+		DirAccess.remove_absolute(abs_save)
+	st.load_state()
+
+	_assert(st.get_cue_stage() == AppState.CUE_STAGE_GUIDED and st.get_cue_stage_label() == "Guided", "Default cue_stage is Guided (0)")
+	_assert(st.should_use_color_notes() and not st.get_hide_visual_cues(), "Guided stage enables color notes & shows instrument cues")
+	st.set_cue_stage(AppState.CUE_STAGE_BRIDGE)
+	_assert(st.get_cue_stage() == AppState.CUE_STAGE_BRIDGE and st.get_cue_stage_label() == "Bridge", "Bridge stage (1) persists cleanly")
+	_assert(not st.should_use_color_notes() and not st.get_hide_visual_cues(), "Bridge stage switches to black ink while keeping instrument visible")
+	st.set_cue_stage(AppState.CUE_STAGE_SIGHT_READ)
+	_assert(st.get_cue_stage() == AppState.CUE_STAGE_SIGHT_READ and st.get_cue_stage_label() == "Sight-Read", "Sight-Read stage (2) persists cleanly")
+	_assert(not st.should_use_color_notes() and st.get_hide_visual_cues(), "Sight-Read stage syncs hide_visual_cues = true")
+	st.set_hide_visual_cues(false)
+	_assert(st.get_cue_stage() == AppState.CUE_STAGE_GUIDED, "set_hide_visual_cues(false) syncs cue_stage back to Guided")
+	st.set_hide_visual_cues(true)
+	_assert(st.get_cue_stage() == AppState.CUE_STAGE_SIGHT_READ, "set_hide_visual_cues(true) syncs cue_stage to Sight-Read")
+
+	_assert(st.get_note_accuracy(64) < 0.0 and st.get_mastered_note_count() == 0, "Untested note returns -1.0 accuracy and 0 mastered")
+	st.record_note_attempt(64, true)
+	st.record_note_attempt(64, true)
+	st.record_note_attempt(64, true)
+	_assert_near(st.get_note_accuracy(64), 1.0, 0.001, "3/3 hits yields 1.0 accuracy on E4")
+	_assert(st.get_mastered_note_count() == 1, "3+ hits at >=80% marks note as mastered")
+	st.record_note_attempt(65, false)
+	st.record_note_attempt(65, false)
+	st.record_note_attempt(65, true)
+	_assert_near(st.get_note_accuracy(65), 1.0 / 3.0, 0.01, "1/3 hits yields ~0.333 accuracy on F4")
+	var weak_piano: Array[int] = st.get_weak_notes(MusicTheory.INSTRUMENT_PIANO, 4)
+	_assert(weak_piano.size() == 4 and weak_piano[0] == 65, "get_weak_notes prioritizes missed note F4 first")
+
+	if FileAccess.file_exists(st.save_path):
+		DirAccess.remove_absolute(abs_save)
+	st.free()
+
+	# CloudSync merge of note_mastery & cue_stage
+	var loc_lit := {
+		"version": 1,
+		"active_profile_id": "p_lit",
+		"profiles": [{
+			"id": "p_lit",
+			"name": "Rin",
+			"last_active_date": "2026-12-26",
+			"cue_stage": 1,
+			"hide_visual_cues": false,
+			"note_mastery": {
+				"60": {"hits": 4, "misses": 1},
+				"64": {"hits": 2, "misses": 0},
+			},
+		}],
+	}
+	var rem_lit := {
+		"version": 1,
+		"active_profile_id": "p_lit",
+		"profiles": [{
+			"id": "p_lit",
+			"name": "Rin",
+			"last_active_date": "2026-12-28",
+			"cue_stage": 2,
+			"hide_visual_cues": true,
+			"note_mastery": {
+				"60": {"hits": 2, "misses": 3},
+				"67": {"hits": 5, "misses": 0},
+			},
+		}],
+	}
+	var merged_lit: Dictionary = CloudSync.merge_save_data(loc_lit, rem_lit)
+	var m_prof: Dictionary = (merged_lit["profiles"] as Array)[0]
+	var m_nm: Dictionary = m_prof["note_mastery"]
+	_assert(int(m_nm["60"]["hits"]) == 4 and int(m_nm["60"]["misses"]) == 3, "CloudSync merges note_mastery taking max hits & misses")
+	_assert(m_nm.has("64") and m_nm.has("67"), "CloudSync unions note_mastery MIDI keys")
+	_assert(int(m_prof["cue_stage"]) == 2 and bool(m_prof["hide_visual_cues"]), "CloudSync merges newer cue_stage & syncs hide_visual_cues")
+
+	# 4. Literacy-first Curriculum order, Teach-First cards, force_black_ink & staff_play_phrase
+	var p_units: Array[Dictionary] = Curriculum.get_units_for_instrument(MusicTheory.INSTRUMENT_PIANO)
+	_assert(str(p_units[2]["id"]) == "unit_staff", "Literacy-first Curriculum puts unit_staff at index 2 (Unit 3)")
+	_assert(str(p_units[3]["id"]) == "unit_rhythm", "Literacy-first Curriculum puts unit_rhythm at index 3 (Unit 4)")
+	_assert(p_units[1].has("song_milestone") and str(p_units[1]["song_milestone"]["mode"]) == "songbook", "Unit 2 (Spotlight) exposes Songbook milestone")
+	_assert(p_units[2].has("song_milestone") and str(p_units[2]["song_milestone"]["song_id"]) == "ode_to_joy_song", "Unit 3 (Staff) exposes Ode to Joy milestone")
+	_assert(p_units[5].has("song_milestone") and str(p_units[5]["song_milestone"]["mode"]) == "pop", "Unit 6 (Pop Bootcamp) exposes Pop Stage milestone")
+
+	for tc_lid in ["staff_treble_spaces", "staff_play_first_notes", "staff_keys_accidentals", "rhythm_values", "rhythm_rests_ties"]:
+		var lid_s: String = str(tc_lid)
+		var l_dict: Dictionary = Curriculum.find_lesson(lid_s, MusicTheory.INSTRUMENT_PIANO)
+		var l_exs: Array[Dictionary] = ExerciseGenerator.generate_for_lesson(l_dict, MusicTheory.INSTRUMENT_PIANO, "kids")
+		_assert(not l_exs.is_empty() and l_exs[0].has("teach_card"), "Lesson %s includes Teach-First card on Exercise 0" % lid_s)
+
+	var spaces_exs: Array[Dictionary] = ExerciseGenerator.generate_for_lesson(Curriculum.find_lesson("staff_treble_spaces", MusicTheory.INSTRUMENT_PIANO), MusicTheory.INSTRUMENT_PIANO, "kids")
+	_assert(bool(spaces_exs[0].get("force_black_ink", false)), "Staff quiz enforces force_black_ink = true")
+
+	for inst_id in MusicTheory.INSTRUMENT_ORDER:
+		var iid: String = str(inst_id)
+		var ph_lesson: Dictionary = Curriculum.find_lesson("staff_play_first_notes", iid)
+		var ph_exs: Array[Dictionary] = ExerciseGenerator.generate_for_lesson(ph_lesson, iid, "kids")
+		_assert(ph_exs.size() >= 4 and str(ph_exs[0]["type"]) == "staff_play_phrase", "staff_play_first_notes generates staff_play_phrase for %s" % iid)
+		_assert(bool(ph_exs[0].get("force_black_ink", false)) and (ph_exs[0]["notes"] as Array).size() >= 3, "staff_play_phrase is black-ink with >=3 notes for %s" % iid)
+
+	var cello_ph: Array[Dictionary] = ExerciseGenerator.generate_for_lesson(Curriculum.find_lesson("staff_play_first_notes", MusicTheory.INSTRUMENT_CELLO), MusicTheory.INSTRUMENT_CELLO, "kids")
+	_assert(str(cello_ph[0]["clef"]) == "bass", "Cello staff_play_phrase uses Bass Clef")
+
+	# 5. LessonSessionScreen: Teach-First dismiss + staff_play_phrase launch + Mistake Re-Queue
+	var saved_app_data: Dictionary = AppState.data.duplicate(true)
+	var saved_muted := AudioEngine.is_muted()
+	AudioEngine.set_muted(true)
+
+	var lss := LessonSessionScreen.new()
+	add_child(lss)
+	var staff_l: Dictionary = Curriculum.find_lesson("staff_play_first_notes", MusicTheory.INSTRUMENT_PIANO)
+	var staff_exs: Array[Dictionary] = ExerciseGenerator.generate_for_lesson(staff_l, MusicTheory.INSTRUMENT_PIANO, "kids")
+	lss.start_session(str(staff_l["id"]), str(staff_l["title"]), staff_exs, false, 40, 16, MusicTheory.INSTRUMENT_PIANO)
+	_assert(lss.is_showing_teach_card(), "LessonSessionScreen displays Teach-First card before Exercise 0")
+	lss.dismiss_teach_card()
+	_assert(not lss.is_showing_teach_card() and lss._phrase_active, "dismiss_teach_card transitions straight into staff_play_phrase")
+	_assert(lss._phrase_staff != null and not lss._phrase_staff.color_notes, "staff_play_phrase mounts black-ink StaffWidget")
+
+	# Mistake Re-Queue verification
+	var rq_exs: Array[Dictionary] = [
+		{"type": "multiple_choice", "prompt": "Q1", "choices": ["A", "B"], "correct_index": 0, "target_midi": 60},
+		{"type": "multiple_choice", "prompt": "Q2", "choices": ["C", "D"], "correct_index": 1, "target_midi": 64},
+	]
+	lss.start_session("test_requeue", "Mistake Review Test", rq_exs, false, 20, 10, MusicTheory.INSTRUMENT_PIANO)
+	lss._handle_answer(false, "Try again!")
+	lss._on_continue()
+	lss._handle_answer(true, "Correct!")
+	lss._on_continue()
+	_assert(lss._in_mistake_review and lss._review_pill.visible and lss._exercises.size() == 3, "Missed exercise is re-queued into Quick Review at end of lesson")
+	lss._exit_session()
+	remove_child(lss)
+	lss.free()
+
+	AudioEngine.set_muted(saved_muted)
+	AppState.data = saved_app_data
+	AppState.save_state()
+
+
+func _test_page_view_twohand_and_pop() -> void:
+	print("-- Testing 22-Song Catalog, Two-Hand Bass LH, SheetPageWidget & Syncopated Pop Charts --")
+	# 1. SongbookCatalog 22+ songs, new classics, rests & LH generation
+	_assert(SongbookCatalog.SONGS.size() >= 22, "SongbookCatalog now includes >= 22 songs")
+	var expected_new := {
+		"minuet_in_g": {"key": "G", "time": "3/4"},
+		"fur_elise_theme": {"key": "Am", "time": "3/4"},
+		"canon_in_d_piano": {"key": "D", "time": "4/4"},
+		"moonlight_pop_ballad": {"key": "F", "time": "4/4"},
+	}
+	for raw_sid in expected_new.keys():
+		var sid: String = str(raw_sid)
+		var exp: Dictionary = expected_new[sid]
+		var song: Dictionary = SongbookCatalog.get_song(sid)
+		_assert(str(song["id"]) == sid, "New flagship song '%s' exists in SongbookCatalog" % sid)
+		_assert(str(song.get("key_signature", "")) == str(exp["key"]), "%s has key_signature %s" % [sid, exp["key"]])
+		_assert(str(song.get("time_signature", "")) == str(exp["time"]), "%s has time_signature %s" % [sid, exp["time"]])
+		_assert(song.has("lh_notes") and not (song["lh_notes"] as Array).is_empty(), "%s includes explicit two-hand lh_notes" % sid)
+
+	var minuet_ev: Array[Dictionary] = SongbookCatalog.build_playable_events("minuet_in_g", MusicTheory.INSTRUMENT_PIANO)
+	var minuet_has_rest: bool = false
+	for ev in minuet_ev:
+		if int(ev["midi"]) == -1 and bool(ev["is_rest"]):
+			minuet_has_rest = true
+			break
+	_assert(minuet_has_rest, "build_playable_events preserves rests (midi == -1, is_rest == true) in Minuet in G")
+
+	for raw_s in SongbookCatalog.SONGS:
+		var s: Dictionary = raw_s
+		var sid: String = str(s["id"])
+		var lh_ev: Array[Dictionary] = SongbookCatalog.build_lh_events(sid, MusicTheory.INSTRUMENT_PIANO)
+		_assert(not lh_ev.is_empty(), "build_lh_events generates Bass-Clef events for %s" % sid)
+		var all_bass: bool = true
+		for lev in lh_ev:
+			if not bool(lev.get("is_rest", false)) and int(lev.get("midi", 48)) > 62:
+				all_bass = false
+				break
+		_assert(all_bass, "LH events stay in Bass-Clef range (<=62) for %s" % sid)
+
+	# 2. SheetPageWidget API & layout
+	var spw := SheetPageWidget.new()
+	spw.size = Vector2(960.0, 320.0)
+	spw.beats_per_bar = 3
+	spw.key_signature = "G"
+	spw.time_signature = "3/4"
+	spw.events = minuet_ev
+	spw.lh_events = SongbookCatalog.build_lh_events("minuet_in_g", MusicTheory.INSTRUMENT_PIANO)
+	spw.set_instrument(MusicTheory.INSTRUMENT_PIANO)
+	_assert(spw.get_active_clef() == "grand", "SheetPageWidget uses Grand Staff for Two-Hand Piano")
+	_assert(spw.get_total_bars() >= 4, "SheetPageWidget computes >= 4 bars for Minuet in G")
+	_assert(spw.get_bars_per_system() == 4, "SheetPageWidget renders 4 bars/system on wide tablet/desktop")
+
+	spw.set_instrument(MusicTheory.INSTRUMENT_CELLO)
+	_assert(spw.get_active_clef() == "bass", "SheetPageWidget uses Bass Clef for Cello")
+	spw.set_instrument(MusicTheory.INSTRUMENT_VIOLIN)
+	_assert(spw.get_active_clef() == "treble", "SheetPageWidget uses Treble Clef for Violin")
+	spw.set_instrument(MusicTheory.INSTRUMENT_PIANO)
+
+	spw.set_cue_stage(0)
+	_assert(spw.color_notes and not spw.hide_cues, "SheetPageWidget cue_stage 0 = Guided")
+	spw.set_cue_stage(1)
+	_assert(not spw.color_notes and not spw.hide_cues, "SheetPageWidget cue_stage 1 = Bridge black-ink")
+	spw.set_cue_stage(2)
+	_assert(not spw.color_notes and spw.hide_cues, "SheetPageWidget cue_stage 2 = Sight-Read")
+
+	spw.set_hand_mode("rh")
+	_assert(spw.hand_mode == "rh", "SheetPageWidget switches hand_mode to 'rh'")
+	spw.set_hand_mode("lh")
+	_assert(spw.hand_mode == "lh", "SheetPageWidget switches hand_mode to 'lh'")
+	spw.set_hand_mode("both")
+	_assert(spw.hand_mode == "both", "SheetPageWidget switches hand_mode to 'both'")
+
+	spw.set_loop_bars(5, 2)
+	_assert(spw.loop_start_bar == 2 and spw.loop_end_bar == 5, "SheetPageWidget normalizes A-B loop range 2..5")
+	spw.clear_loop()
+	_assert(spw.loop_start_bar == -1 and spw.loop_end_bar == -1, "SheetPageWidget.clear_loop resets loop")
+
+	spw.set_trouble_bars([4, 1, 4])
+	_assert(spw.trouble_bars == [1, 4], "SheetPageWidget deduplicates & sorts trouble_bars")
+	spw.clear_trouble_bars()
+	_assert(spw.trouble_bars.is_empty(), "SheetPageWidget.clear_trouble_bars empties trouble bars")
+
+	var page_info: Dictionary = spw.get_page_info()
+	var bar_rects: Array = page_info.get("bar_rects", [])
+	_assert(not bar_rects.is_empty(), "SheetPageWidget computes interactive bar hit-rects")
+	if not bar_rects.is_empty():
+		var first_entry: Dictionary = bar_rects[0]
+		var first_rect: Rect2 = first_entry["rect"]
+		_assert(spw.get_bar_at_position(first_rect.get_center()) == int(first_entry["bar"]), "SheetPageWidget.get_bar_at_position hits bar 0")
+
+	spw.size = Vector2(380.0, 320.0)
+	_assert(spw.get_bars_per_system() == 2, "SheetPageWidget adapts to 2 bars/system on narrow mobile")
+	spw.free()
+
+	# 3. PopSongCatalog syncopated melody_events (4.0 beats/bar) & transposed_key_signature
+	for raw_ps in PopSongCatalog.SONGS:
+		var ps: Dictionary = raw_ps
+		var psid: String = str(ps["id"])
+		var chart_c: Array[Dictionary] = PopSongCatalog.build_chart(psid, 0, "all")
+		var all_sum_four: bool = true
+		for bar in chart_c:
+			var mevs: Array = bar.get("melody_events", [])
+			if mevs.is_empty():
+				all_sum_four = false
+				break
+			var total_b: float = 0.0
+			for raw_me in mevs:
+				var me: Dictionary = raw_me
+				total_b += float(me.get("beats", 0.0))
+			if absf(total_b - 4.0) > 0.01:
+				all_sum_four = false
+				break
+		_assert(all_sum_four, "PopSongCatalog %s melody_events sum to exactly 4.0 beats/bar" % psid)
+		_assert(str(chart_c[0].get("transposed_key_signature", "")) == "C", "PopSongCatalog %s untransposed key is C" % psid)
+		var chart_g: Array[Dictionary] = PopSongCatalog.build_chart(psid, 7, "chorus")
+		_assert(str(chart_g[0].get("transposed_key_signature", "")) == "G", "PopSongCatalog %s transposed +7 key is G" % psid)
+		var chart_f: Array[Dictionary] = PopSongCatalog.build_chart(psid, 5, "verse")
+		_assert(str(chart_f[0].get("transposed_key_signature", "")) == "F", "PopSongCatalog %s transposed +5 key is F" % psid)
+
+
+func _test_midi_musicxml_and_sprint() -> void:
+	print("-- Testing MidiInputEngine, SheetFileImporter (MusicXML/MXL/MIDI), Audio Mix & Sight-Reading Sprint --")
+	# 1. MidiInputEngine deterministic simulation helpers
+	MidiInputEngine.clear_all_notes()
+	_assert(MidiInputEngine.get_active_midis().is_empty(), "MidiInputEngine starts clear")
+	var midi_log := {"on": 0, "off": 0, "chord": 0}
+	var on_cb := func(_m: int, _v: float, _c: int): midi_log["on"] = int(midi_log["on"]) + 1
+	var off_cb := func(_m: int, _c: int): midi_log["off"] = int(midi_log["off"]) + 1
+	var ch_cb := func(_ms: Array[int]): midi_log["chord"] = int(midi_log["chord"]) + 1
+	MidiInputEngine.note_on.connect(on_cb)
+	MidiInputEngine.note_off.connect(off_cb)
+	MidiInputEngine.chord_changed.connect(ch_cb)
+
+	MidiInputEngine.simulate_note_on(60, 0.8)
+	_assert(MidiInputEngine.is_note_active(60) and MidiInputEngine.get_active_midis() == [60], "simulate_note_on activates MIDI 60")
+	_assert_near(MidiInputEngine.get_note_velocity(60), 0.8, 0.01, "simulate_note_on preserves velocity")
+	MidiInputEngine.simulate_note_off(60)
+	_assert(not MidiInputEngine.is_note_active(60) and MidiInputEngine.get_active_midis().is_empty(), "simulate_note_off releases MIDI 60")
+	MidiInputEngine.simulate_chord([67, 60, 64], 0.9)
+	_assert(MidiInputEngine.get_active_midis() == [60, 64, 67], "simulate_chord tracks sorted polyphonic chord [60, 64, 67]")
+	MidiInputEngine.clear_all_notes()
+	_assert(MidiInputEngine.get_active_midis().is_empty(), "clear_all_notes releases all active notes")
+	_assert(int(midi_log["on"]) == 4 and int(midi_log["off"]) == 4 and int(midi_log["chord"]) >= 4, "MidiInputEngine emits note_on, note_off & chord_changed")
+	MidiInputEngine.note_on.disconnect(on_cb)
+	MidiInputEngine.note_off.disconnect(off_cb)
+	MidiInputEngine.chord_changed.disconnect(ch_cb)
+
+	# 2. SheetFileImporter: MusicXML, MIDI, MXL ZIP round-trip & save_to_songbook
+	var sample_xml: String = SheetFileImporter.build_sample_musicxml()
+	var xml_res: Dictionary = SheetFileImporter.parse_musicxml_string(sample_xml)
+	_assert(bool(xml_res["ok"]), "SheetFileImporter parses sample MusicXML cleanly")
+	var xml_song: Dictionary = xml_res["song"]
+	_assert(str(xml_song["title"]) == "Koriko Morning Waltz", "MusicXML title parsed as 'Koriko Morning Waltz'")
+	_assert(str(xml_song["key_signature"]) == "G" and str(xml_song["time_signature"]) == "3/4", "MusicXML key G & 3/4 time parsed")
+	var xml_notes: Array = xml_song["notes"]
+	var xml_lh: Array = xml_song["lh_notes"]
+	var xml_has_rest: bool = false
+	var xml_has_tie: bool = false
+	for raw_xn in xml_notes:
+		var xn: Dictionary = raw_xn
+		if bool(xn.get("is_rest", false)):
+			xml_has_rest = true
+		if bool(xn.get("tied_to_next", false)):
+			xml_has_tie = true
+	_assert(xml_notes.size() >= 10 and xml_has_rest and xml_has_tie, "MusicXML parses RH notes, explicit rest & tie")
+	_assert(xml_lh.size() >= 4, "MusicXML extracts LH bass accompaniment notes")
+
+	var sample_mid: PackedByteArray = SheetFileImporter.build_sample_midi_bytes()
+	var mid_res: Dictionary = SheetFileImporter.parse_midi_bytes(sample_mid)
+	_assert(bool(mid_res["ok"]), "SheetFileImporter parses sample SMF MIDI bytes cleanly")
+	var mid_song: Dictionary = mid_res["song"]
+	_assert(str(mid_song["key_signature"]) == "F" and str(mid_song["time_signature"]) == "4/4", "MIDI key F & 4/4 time parsed")
+	var mid_notes: Array = mid_song["notes"]
+	var mid_lh: Array = mid_song["lh_notes"]
+	var mid_has_rest: bool = false
+	for raw_mn in mid_notes:
+		var mn: Dictionary = raw_mn
+		if bool(mn.get("is_rest", false)):
+			mid_has_rest = true
+			break
+	_assert(mid_notes.size() >= 12 and mid_has_rest and mid_lh.size() >= 4, "MIDI splits RH + LH tracks and detects silent rest gap")
+
+	# Compressed .mxl ZIP round-trip via ZIPPacker -> import_file
+	var mxl_path := "user://test_sample_roundtrip.mxl"
+	var mxl_abs := ProjectSettings.globalize_path(mxl_path)
+	if FileAccess.file_exists(mxl_path):
+		DirAccess.remove_absolute(mxl_abs)
+	var zp := ZIPPacker.new()
+	var zerr: Error = zp.open(mxl_path)
+	_assert(zerr == OK, "ZIPPacker creates temp .mxl archive")
+	if zerr == OK:
+		zp.start_file("META-INF/container.xml")
+		zp.write_file('<?xml version="1.0"?><container><rootfiles><rootfile full-path="score.musicxml"/></rootfiles></container>'.to_utf8_buffer())
+		zp.close_file()
+		zp.start_file("score.musicxml")
+		zp.write_file(sample_xml.to_utf8_buffer())
+		zp.close_file()
+		zp.close()
+	var mxl_res: Dictionary = SheetFileImporter.import_file(mxl_path)
+	_assert(bool(mxl_res["ok"]) and str(mxl_res["song"]["title"]) == "Koriko Morning Waltz", "import_file unpacks & parses .mxl archive")
+	_assert(str(mxl_res["song"]["key_signature"]) == "G" and str(mxl_res["song"].get("source_format", "")) == "mxl", ".mxl sets key G & source_format='mxl'")
+	if FileAccess.file_exists(mxl_path):
+		DirAccess.remove_absolute(mxl_abs)
+
+	# save_to_songbook persistence round-trip to isolated temp path
+	var imp_path := "user://test_sheet_file_imported.json"
+	var imp_abs := ProjectSettings.globalize_path(imp_path)
+	if FileAccess.file_exists(imp_path):
+		DirAccess.remove_absolute(imp_abs)
+	var saved_rec: Dictionary = SheetFileImporter.save_to_songbook(xml_song, imp_path)
+	var loaded_recs: Array[Dictionary] = SheetMusicScanner.load_imported_songs(imp_path)
+	_assert(loaded_recs.size() == 1 and str(loaded_recs[0]["id"]) == str(saved_rec["id"]), "save_to_songbook persists imported MusicXML song")
+	_assert(str(loaded_recs[0]["key_signature"]) == "G" and not (loaded_recs[0]["lh_notes"] as Array).is_empty(), "Persisted imported song retains key_signature & lh_notes")
+	if FileAccess.file_exists(imp_path):
+		DirAccess.remove_absolute(imp_abs)
+
+	# 3. AudioEngine independent mix controls
+	var orig_mix: Dictionary = AudioEngine.get_mix_levels()
+	AudioEngine.set_melody_volume(0.65)
+	AudioEngine.set_backing_volume(0.45)
+	AudioEngine.set_metronome_volume(0.25)
+	var cur_mix: Dictionary = AudioEngine.get_mix_levels()
+	_assert_near(float(cur_mix["melody"]), 0.65, 0.001, "AudioEngine.set_melody_volume persists")
+	_assert_near(float(cur_mix["backing"]), 0.45, 0.001, "AudioEngine.set_backing_volume persists")
+	_assert_near(float(cur_mix["metronome"]), 0.25, 0.001, "AudioEngine.set_metronome_volume persists")
+	AudioEngine.set_melody_volume(-2.0)
+	AudioEngine.set_backing_volume(9.0)
+	var clamped_mix: Dictionary = AudioEngine.get_mix_levels()
+	_assert_near(float(clamped_mix["melody"]), 0.0, 0.001, "AudioEngine clamps negative volume to 0.0")
+	_assert_near(float(clamped_mix["backing"]), 1.2, 0.001, "AudioEngine clamps excessive volume to 1.2")
+	AudioEngine.set_melody_volume(float(orig_mix["melody"]))
+	AudioEngine.set_backing_volume(float(orig_mix["backing"]))
+	AudioEngine.set_metronome_volume(float(orig_mix["metronome"]))
+
+	# 4. PracticeHubScreen 3 tabs + SightReadingSprintScreen 3-Tier Policy & Note Pad / MIDI answer flow
+	var saved_data: Dictionary = AppState.data.duplicate(true)
+	var saved_muted := AudioEngine.is_muted()
+	AudioEngine.set_muted(true)
+
+	var phub := PracticeHubScreen.new()
+	add_child(phub)
+	for pm in ["daily", "sprint", "studio"]:
+		var pm_s: String = str(pm)
+		phub.select_mode(pm_s)
+		_assert(phub.get_active_mode() == pm_s, "PracticeHubScreen switches cleanly to '%s'" % pm_s)
+	phub.select_mode("sprint")
+	_assert(phub.sprint_screen.visible and not phub.daily_screen.visible and not phub.studio_screen.visible, "PracticeHubScreen displays SightReadingSprintScreen exclusively")
+
+	# 3-tier notation policy check across Piano / Violin / Voice
+	var srs: SightReadingSprintScreen = phub.sprint_screen
+	AppState.set_active_instrument(MusicTheory.INSTRUMENT_PIANO)
+	srs.refresh()
+	_assert(srs._staff != null and srs._pitch_meter == null and srs._vocal_lane == null, "Sprint Piano enforces STAFF_ONLY (no pitch bar)")
+	AppState.set_active_instrument(MusicTheory.INSTRUMENT_VIOLIN)
+	srs.refresh()
+	_assert(srs._staff != null and srs._pitch_meter != null and srs._pitch_meter.thin_mode, "Sprint Violin enforces STAFF_AND_THIN_PITCH")
+	AppState.set_active_instrument(MusicTheory.INSTRUMENT_VOICE)
+	srs.refresh()
+	_assert(srs._staff == null and srs._vocal_lane != null and srs._voice_target_lbl != null, "Sprint Voice enforces PITCH_BAR_ONLY (no staff + note label)")
+
+	# Interactive start_sprint -> Note Pad answer -> MIDI answer -> stop_sprint
+	AppState.set_active_instrument(MusicTheory.INSTRUMENT_PIANO)
+	srs.refresh()
+	srs.start_sprint("sprint")
+	_assert(srs.is_running() and srs.get_score() == 0, "SightReadingSprintScreen starts sprint cleanly")
+
+	# Answer Card 1 via Note Pad (handles sharps cleanly if any)
+	var target1: int = srs._current_target_midi
+	var name1: String = MusicTheory.midi_to_note_name(target1)
+	if name1.ends_with("#"):
+		srs._set_accidental_mod(1)
+		srs._on_letter_button_pressed(name1.substr(0, 1))
+	else:
+		srs._set_accidental_mod(0)
+		srs._on_letter_button_pressed(name1)
+	_assert(srs.get_score() == 1 and srs.get_streak() == 1, "Note Pad answer scores +1 and increments streak")
+
+	# Answer Card 2 via MidiInputEngine
+	var target2: int = srs._current_target_midi
+	MidiInputEngine.simulate_note_on(target2, 0.85)
+	_assert(srs.get_score() == 2 and srs.get_streak() == 2, "USB/BT MIDI answer scores +1 and increments streak to 2")
+	MidiInputEngine.clear_all_notes()
+
+	srs.stop_sprint()
+	_assert(not srs.is_running(), "SightReadingSprintScreen stops cleanly")
+
+	remove_child(phub)
+	phub.free()
+	AudioEngine.set_muted(saved_muted)
+	AppState.data = saved_data
+	AppState.save_state()
+
+
+func _test_shell_milestone_and_picker_wiring() -> void:
+	print("-- Testing Main Milestone Routing, Sprint Alias, MIDI HUD Pill & SongPickerDialog Hints --")
+	var packed := load("res://scenes/main.tscn") as PackedScene
+	_assert(packed != null, "Main scene loads for shell wiring test")
+	if packed == null:
+		return
+
+	var main_node := packed.instantiate()
+	add_child(main_node)
+
+	# 1. _select_nav("sprint") alias
+	main_node._select_nav("sprint")
+	_assert(main_node._active_nav == "practice" and main_node._practice_hub.get_active_mode() == "sprint", "Main _select_nav('sprint') opens Practice -> Sight-Read")
+	_assert(main_node._sprint_screen != null and main_node._sprint_screen.visible, "Main exposes visible _sprint_screen on 'sprint' alias")
+
+	# 2. LearnPathScreen open_song_milestone routing (Songbook & Pop modes)
+	main_node._learn_screen.open_song_milestone.emit("songbook", "minuet_in_g")
+	_assert(main_node._active_nav == "songs" and main_node._songs_hub.get_active_mode() == "songbook", "Songbook milestone switches to Songs -> Songbook")
+	_assert(main_node._songbook_screen._song_id == "minuet_in_g", "Songbook milestone selects minuet_in_g")
+
+	main_node._learn_screen.open_song_milestone.emit("pop", "starlight_anthem")
+	_assert(main_node._active_nav == "songs" and main_node._songs_hub.get_active_mode() == "pop", "Pop milestone switches to Songs -> Pop Band")
+	_assert(main_node._pop_screen._song_id == "starlight_anthem", "Pop milestone selects starlight_anthem")
+
+	# 3. PracticeHub celebration_requested -> Confetti wiring
+	_assert(main_node._practice_hub.celebration_requested.get_connections().size() >= 1, "Main connects _practice_hub.celebration_requested to confetti")
+	main_node._practice_hub.celebration_requested.emit()
+
+	# 4. Top HUD MIDI Connected pill reacts live to MidiInputEngine.devices_changed
+	_assert(main_node._midi_pill != null and not main_node._midi_pill.visible, "MIDI HUD pill hidden when no MIDI device is connected")
+	MidiInputEngine.devices_changed.emit(PackedStringArray(["Koriko USB Piano"]))
+	_assert(main_node._midi_pill.visible, "MIDI HUD pill lights up when MIDI device connects")
+	MidiInputEngine.devices_changed.emit(PackedStringArray())
+	_assert(not main_node._midi_pill.visible, "MIDI HUD pill hides when MIDI device disconnects")
+
+	# 5. SongPickerDialog imported filter label & Key/2-Hand subtitle hints
+	var picker: SongPickerDialog = main_node._song_picker_dialog
+	_assert((picker._region_btns["imported"] as Button).text == "My Sheets & Files", "SongPickerDialog displays 'My Sheets & Files' filter pill")
+	picker.open_for_songbook("minuet_in_g")
+	_assert(picker._cards_grid.get_child_count() >= 22, "SongPickerDialog lists all >= 22 songs")
+	var found_minuet_hint: bool = false
+	for card_node in picker._cards_grid.get_children():
+		var labels: Array[Node] = []
+		_collect_labels(card_node, labels)
+		for lbl_n in labels:
+			var lbl := lbl_n as Label
+			if lbl != null and lbl.text.contains("Key G · 3/4 · 2-Hand"):
+				found_minuet_hint = true
+				break
+		if found_minuet_hint:
+			break
+	_assert(found_minuet_hint, "SongPickerDialog displays 'Key G · 3/4 · 2-Hand' hint for Minuet in G")
+	picker.visible = false
+
+	remove_child(main_node)
+	main_node.free()
+
+
+func _collect_labels(node: Node, out: Array[Node]) -> void:
+	if node is Label:
+		out.append(node)
+	for child in node.get_children():
+		_collect_labels(child, out)
