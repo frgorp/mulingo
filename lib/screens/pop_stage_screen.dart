@@ -1,0 +1,1478 @@
+// Interactive Pop Song Workshop & Backing Band Screen ("Pop Band" tab).
+// 1:1 port of `scripts/screens/pop_stage_screen.gd`.
+//
+// Bridges beginners from isolated drills -> playing full multi-section pop songs:
+//  - Verse / Pre-Chorus / Chorus chord charts + Nashville Roman numerals (I, V, vi, IV)
+//  - Real syncopated Pop melodies (beamed eighths, rests, ties) & transposed key
+//    signatures on StaffWidget
+//  - Live procedural Pop Backing Band (Kick, Snare, Hi-Hat + Bassline)
+//  - Key & Capo Transposer (play any pop key using easy C or G shapes + Capo helper)
+//  - Section Looper (Full Song / Loop Verse / Loop Pre-Chorus / Loop Chorus) + Tempo
+//    Trainer (56–136 BPM)
+//  - Animated strumming (↓/↑) & Piano comping (BASS/CHORD) groove coach
+//  - 1-Tap Smart Chord Pads (Piano / Guitar / Ukulele), validated piano chord scoring,
+//    natural swipe-to-strum on the fretboards
+//  - 3-Stage Reading Scaffolding (Guided / Bridge / Sight-Read), native USB/BT MIDI input,
+//    and the strict 3-tier instrument notation policy (AGENTS.md §4A):
+//      * set-pitch instruments -> staff only (never a pitch bar)
+//      * violin / cello        -> staff + thin pitch bar
+//      * voice                 -> live vocal pitch lane + thin meter only (NO staff)
+//
+// Performance: the band clock is a Ticker that only runs while the band plays; all
+// mic / MIDI subscriptions and the ticker are released in dispose().
+
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
+import 'package:flutter/services.dart';
+
+import '../core/music_theory.dart';
+import '../core/ui_theme.dart';
+import '../data/pop_song_catalog.dart';
+import '../instruments/instrument_module.dart';
+import '../instruments/instrument_registry.dart';
+import '../services/audio_engine.dart';
+import '../services/mic_pitch_engine.dart';
+import '../services/midi_input_engine.dart';
+import '../state/app_state.dart';
+import '../widgets/bowed_string_widget.dart';
+import '../widgets/guitar_fretboard_widget.dart';
+import '../widgets/mascot_widget.dart';
+import '../widgets/piano_widget.dart';
+import '../widgets/pitch_meter_widget.dart';
+import '../widgets/pop_band_stage_widget.dart';
+import '../widgets/song_picker_dialog.dart';
+import '../widgets/staff_widget.dart';
+import '../widgets/trumpet_valve_widget.dart';
+import '../widgets/ukulele_fretboard_widget.dart';
+import '../widgets/vocal_pitch_lane_widget.dart';
+import '../widgets/wind_fingering_widget.dart';
+import 'navigation_callbacks.dart';
+
+class PopStageScreen extends StatefulWidget {
+  const PopStageScreen({
+    super.key,
+    this.router = const MulingoRouter(),
+    this.initialSongId = 'starlight_anthem',
+    this.onCelebrationRequested,
+  });
+
+  final MulingoRouter router;
+
+  /// Pop song shown on first build (any `PopSongCatalog.songs` id).
+  final String initialSongId;
+
+  /// Fired when a full song is completed (Godot `celebration_requested`), e.g. confetti.
+  final VoidCallback? onCelebrationRequested;
+
+  // Responsive breakpoints (Godot parity, measured on the screen's own width).
+  static const double compactHeaderWidth = 680.0;
+  static const double narrowCapoWidth = 540.0;
+  static const double stackStageWidth = 720.0;
+  static const double stackStrumWidth = 500.0;
+  static const double chordPadMobileWidth = 560.0;
+
+  static const double minBpm = 56.0;
+  static const double maxBpm = 136.0;
+
+  @override
+  State<PopStageScreen> createState() => PopStageScreenState();
+}
+
+class PopStageScreenState extends State<PopStageScreen> with SingleTickerProviderStateMixin {
+  // --- Song / transport state ---
+  String _songId = 'starlight_anthem';
+  int _transposeSemis = 0;
+  String _sectionMode = 'all'; // "all" or a section id ("verse", "prechorus", "chorus")
+  double _bpm = 106.0;
+  bool _bandOn = true;
+  int _cueStage = AppState.cueStageGuided;
+  bool _hideCues = false;
+  String _builtInst = '';
+
+  List<Map<String, dynamic>> _bars = <Map<String, dynamic>>[];
+  bool _isPlaying = false;
+  double _countInBeats = 0.0;
+  int _lastCountTick = -1;
+  int _countInNum = 0;
+  int _barIdx = 0;
+  int _slotIdx = -1; // 0..7 eighth-note slots per bar
+  double _slotAccum = 0.0;
+  int _hits = 0;
+  int _hitFlashSerial = 0;
+  bool _micStarted = false;
+
+  // --- Result card ---
+  bool _showResult = false;
+  int _resultStars = 1;
+  int _resultBarsHit = 0;
+
+  // --- Instrument handles ---
+  final GlobalKey<PianoWidgetState> _pianoKey = GlobalKey<PianoWidgetState>();
+  final GlobalKey<FrettedBoardState> _fretKey = GlobalKey<FrettedBoardState>();
+  final PitchMeterController _meter = PitchMeterController();
+  final VocalPitchLaneController _vocal = VocalPitchLaneController(allowOctaveEquiv: true);
+  List<int> _pianoWrong = const <int>[];
+  double _liveMidiFloat = -1.0;
+  bool _liveDetected = false;
+  bool _strumFromButton = false;
+
+  // --- Clock / subscriptions ---
+  late final Ticker _ticker = createTicker(_onTick);
+  Duration _lastElapsed = Duration.zero;
+  StreamSubscription<Map<String, dynamic>>? _micSub;
+  StreamSubscription<MidiNoteEvent>? _midiSub;
+  bool _visible = true;
+  double _width = 1280.0;
+
+  // ===========================================================================
+  // Public read-only API (tests / SongsHub)
+  // ===========================================================================
+
+  String get songId => _songId;
+  int get transposeSemis => _transposeSemis;
+  String get sectionMode => _sectionMode;
+  double get bpm => _bpm;
+  bool get bandOn => _bandOn;
+  bool get isPlaying => _isPlaying;
+  int get hits => _hits;
+  int get barIndex => _barIdx;
+  int get slotIndex => _slotIdx;
+  List<Map<String, dynamic>> get bars => List<Map<String, dynamic>>.unmodifiable(_bars);
+
+  /// Current Key & Capo helper text shown in the capo pill.
+  String get capoText => _capoText();
+
+  /// Unique chord symbols of the active chart (the Smart Chord Pads).
+  List<String> get songChords => _uniqueSongChords();
+
+  // ===========================================================================
+  // Lifecycle
+  // ===========================================================================
+
+  @override
+  void initState() {
+    super.initState();
+    final app = AppState.instance;
+    _cueStage = app.cueStage;
+    _hideCues = _cueStage >= AppState.cueStageSightRead;
+    _builtInst = app.activeInstrument;
+    _selectSong(widget.initialSongId, notify: false);
+    app.addListener(_onAppStateChanged);
+    _micSub = MicPitchEngine.instance.pitchStream.listen(_onMicPitch);
+    _midiSub = MidiInputEngine.instance.noteStream.listen((e) {
+      if (e.isNoteOn) _onMidiNoteOn(e.midi, e.normalizedVelocity);
+    });
+  }
+
+  @override
+  void dispose() {
+    AppState.instance.removeListener(_onAppStateChanged);
+    _micSub?.cancel();
+    _midiSub?.cancel();
+    if (_ticker.isActive) _ticker.stop();
+    _ticker.dispose();
+    if (_isPlaying) AudioEngine.instance.stopAll(notify: false);
+    _isPlaying = false;
+    if (_micStarted) {
+      _micStarted = false;
+      MicPitchEngine.instance.stopListening();
+    }
+    _meter.dispose();
+    _vocal.dispose();
+    super.dispose();
+  }
+
+  void _onAppStateChanged() {
+    if (!mounted) return;
+    final app = AppState.instance;
+    final inst = app.activeInstrument;
+    final stage = app.cueStage;
+    if (inst != _builtInst || stage != _cueStage) {
+      _builtInst = inst;
+      _cueStage = stage;
+      _hideCues = _cueStage >= AppState.cueStageSightRead;
+      _pianoWrong = const <int>[];
+    }
+    setState(() {});
+    _syncTargets();
+  }
+
+  /// Godot `refresh()`: re-reads the active instrument / cue stage from AppState.
+  void refresh() => _onAppStateChanged();
+
+  // ===========================================================================
+  // Song / key / section / tempo selection
+  // ===========================================================================
+
+  void selectSong(String songId) => _selectSong(songId);
+
+  void _selectSong(String songId, {bool notify = true}) {
+    stopPopJam(notify: notify);
+    final song = PopSongCatalog.getSong(songId);
+    _songId = '${song['id']}';
+    _bpm = ((song['bpm'] as num?) ?? 104).toDouble();
+    _showResult = false;
+    if (_sectionMode != 'all' && !_songSectionIds(song).contains(_sectionMode)) {
+      _sectionMode = 'all';
+    }
+    _rebuildChart();
+    if (notify && mounted) setState(() {});
+  }
+
+  void selectSectionMode(String mode) {
+    stopPopJam();
+    final song = PopSongCatalog.getSong(_songId);
+    _sectionMode = (mode == 'all' || _songSectionIds(song).contains(mode)) ? mode : 'all';
+    _rebuildChart();
+    setState(() {});
+  }
+
+  void selectKey(int semis) {
+    stopPopJam();
+    _transposeSemis = semis;
+    _rebuildChart();
+    setState(() {});
+  }
+
+  /// Steps the Key Transposer through `MusicTheory.popKeys` (dir = -1 / +1, wrapping).
+  void stepKey(int dir) {
+    const keys = MusicTheory.popKeys;
+    var idx = keys.indexWhere((k) => (k['semis'] as int) == _transposeSemis);
+    if (idx < 0) idx = 0;
+    final next = MusicTheory.posMod(idx + (dir < 0 ? -1 : 1), keys.length);
+    selectKey(keys[next]['semis'] as int);
+  }
+
+  void adjustBpm(double delta) {
+    setState(() {
+      _bpm = (_bpm + delta).clamp(PopStageScreen.minBpm, PopStageScreen.maxBpm).toDouble();
+    });
+  }
+
+  void toggleBand() => setState(() => _bandOn = !_bandOn);
+
+  void cycleCueStage() {
+    final next = (AppState.instance.cueStage + 1) % 3;
+    AppState.instance.setCueStage(next);
+    // The AppState listener rebuilds; also handle a profile-less state gracefully.
+    if (_cueStage != next) {
+      setState(() {
+        _cueStage = next;
+        _hideCues = _cueStage >= AppState.cueStageSightRead;
+      });
+      _syncTargets();
+    }
+  }
+
+  static List<String> _songSectionIds(Map<String, dynamic> song) => [
+        for (final s in (song['sections'] as List?) ?? const <dynamic>[]) '${(s as Map)['id']}',
+      ];
+
+  void _rebuildChart() {
+    _bars = PopSongCatalog.buildChart(_songId, _transposeSemis, _sectionMode);
+    _barIdx = 0;
+    _slotIdx = -1;
+    _hits = 0;
+    _pianoWrong = const <int>[];
+    _syncTargets();
+  }
+
+  Future<void> _openSongPicker() async {
+    final res = await SongPickerDialog.showPop(context, _songId);
+    if (!mounted) return;
+    if (res is String && res.isNotEmpty) _selectSong(res);
+  }
+
+  String _capoText() {
+    final inst = AppState.instance.activeInstrument;
+    final mod = InstrumentRegistry.getModule(inst);
+    if (mod.supportsCapo) {
+      final cap = MusicTheory.capoSuggestion(_transposeSemis, inst);
+      return '${cap['text']}'.replaceAll('->', '→');
+    }
+    final kname = MusicTheory.transposeChordSymbol('C', _transposeSemis);
+    final sign = _transposeSemis >= 0 ? '+' : '';
+    return 'Key of $kname ($sign$_transposeSemis semitones) — practice any pop key!';
+  }
+
+  // ===========================================================================
+  // Per-bar derived targets
+  // ===========================================================================
+
+  Map<String, dynamic>? get _currentBar =>
+      _bars.isEmpty ? null : _bars[_barIdx.clamp(0, _bars.length - 1)];
+
+  int _activeSyncopatedMidi(Map<String, dynamic> b, String instId) {
+    final melEvents = (b['melody_events'] as List?) ?? const <dynamic>[];
+    final slotBeat = math.max(0, _slotIdx) * 0.5;
+    final shift = InstrumentRegistry.getModule(instId).popMelodyShift;
+    if (melEvents.isNotEmpty) {
+      var best = -1;
+      for (final raw in melEvents) {
+        final ev = raw as Map;
+        final midi = (ev['midi'] as num?)?.toInt() ?? -1;
+        if (ev['is_rest'] == true || midi < 0) continue;
+        final eb = (ev['beat'] as num?)?.toDouble() ?? 0.0;
+        if (best < 0) best = midi + shift;
+        if (eb <= slotBeat + 0.05) best = midi + shift;
+      }
+      if (best >= 0) return best;
+    }
+    final mel = (b['melody'] as List?) ?? const <dynamic>[];
+    if (mel.isEmpty) return 60 + shift;
+    final beatInBar = (math.max(0.0, _slotIdx.toDouble()) / 2.0).floor().clamp(0, mel.length - 1);
+    return (mel[beatInBar] as num).toInt() + shift;
+  }
+
+  /// Pushes the active bar's melody target into the persistent pitch controllers.
+  void _syncTargets() {
+    final b = _currentBar;
+    if (b == null) return;
+    final inst = AppState.instance.activeInstrument;
+    final m = _activeSyncopatedMidi(b, inst);
+    final nmode = InstrumentRegistry.getModule(inst).notationMode;
+    if (nmode != MusicTheory.notationStaffOnly) {
+      if (_meter.targetMidi != m || _meter.instrumentId != inst) {
+        _meter.setTargetMidi(m, instrumentId: inst);
+      }
+      if (nmode == MusicTheory.notationPitchBarOnly) _vocal.setLiveTarget(m);
+    }
+  }
+
+  // ===========================================================================
+  // Transport
+  // ===========================================================================
+
+  void togglePlay() {
+    if (_isPlaying) {
+      stopPopJam();
+    } else {
+      startPopJam();
+    }
+  }
+
+  void startPopJam() {
+    _showResult = false;
+    _rebuildChart();
+    _isPlaying = true;
+    _countInBeats = 4.0;
+    _lastCountTick = 5;
+    _countInNum = 4;
+    _barIdx = 0;
+    _slotIdx = -1;
+    _slotAccum = 0.0;
+    _hits = 0;
+    _lastElapsed = Duration.zero;
+    if (!_ticker.isActive) _ticker.start();
+
+    final inst = AppState.instance.activeInstrument;
+    if (_hideCues || InstrumentRegistry.getModule(inst).usesMicByDefault) {
+      _micStarted = true;
+      MicPitchEngine.instance.startListening(instrumentId: inst);
+    }
+    if (mounted) setState(() {});
+  }
+
+  void stopPopJam({bool notify = true}) {
+    final wasPlaying = _isPlaying;
+    _isPlaying = false;
+    _countInNum = 0;
+    _countInBeats = 0.0;
+    _slotIdx = -1;
+    if (_ticker.isActive) _ticker.stop();
+    if (_micStarted) {
+      _micStarted = false;
+      MicPitchEngine.instance.stopListening();
+    }
+    if (wasPlaying) AudioEngine.instance.stopAll(notify: false);
+    if (notify && mounted) setState(() {});
+  }
+
+  void _onTick(Duration elapsed) {
+    if (!_isPlaying || !mounted) return;
+    var dt = (elapsed - _lastElapsed).inMicroseconds / 1e6;
+    _lastElapsed = elapsed;
+    if (dt <= 0.0) return;
+    dt = math.min(dt, 0.1);
+
+    // 4-beat band count-in
+    if (_countInBeats > 0.0) {
+      _countInBeats -= dt * (_bpm / 60.0);
+      final cNum = math.max(0, _countInBeats.ceil());
+      if (cNum != _lastCountTick && cNum > 0) {
+        _lastCountTick = cNum;
+        AudioEngine.instance.playDrum('hihat', velocity: 0.75);
+        AudioEngine.instance.playClick(accent: cNum == 4);
+        setState(() => _countInNum = cNum);
+      }
+      if (_countInBeats <= 0.0) {
+        setState(() => _countInNum = 0);
+        _slotAccum = 99.0; // Fire Bar 0, Slot 0 immediately!
+      }
+      return;
+    }
+
+    final eighthSec = (60.0 / math.max(45.0, _bpm)) * 0.5;
+    _slotAccum += dt;
+    if (_slotAccum < eighthSec) return;
+    _slotAccum = 0.0;
+
+    _slotIdx += 1;
+    if (_slotIdx >= 8) {
+      _slotIdx = 0;
+      _barIdx += 1;
+      if (_barIdx >= _bars.length) {
+        if (_sectionMode != 'all') {
+          _barIdx = 0; // Loop the selected section seamlessly!
+        } else {
+          _finishPopSong();
+          return;
+        }
+      }
+    }
+    setState(() {
+      if (_pianoWrong.isNotEmpty) _pianoWrong = const <int>[];
+    });
+    _syncTargets();
+    if (_bandOn) _triggerBackingBandSlot(_barIdx, _slotIdx, eighthSec);
+  }
+
+  void _triggerBackingBandSlot(int bIdx, int slot, double eighthSec) {
+    if (_bars.isEmpty) return;
+    final audio = AudioEngine.instance;
+    final song = PopSongCatalog.getSong(_songId);
+    final grooveId = '${song['groove_id']}';
+    final b = _bars[bIdx.clamp(0, _bars.length - 1)];
+    final ch = MusicTheory.chordSymbolToMidis('${b['chord']}', 4);
+    var bassRoot = ch[0] - 24; // Deep pop bass register (C2..B2)
+    while (bassRoot < 36) {
+      bassRoot += 12;
+    }
+
+    // Procedural Pop Drums (Kick / Snare / Hi-Hat)
+    if (grooveId == 'ballad_pulse') {
+      if (slot == 0 || slot == 4) audio.playDrum('kick', velocity: 0.75);
+      if (slot == 2 || slot == 6) audio.playDrum('snare', velocity: 0.55);
+      if (slot.isEven) audio.playDrum('hihat', velocity: 0.45);
+    } else if (grooveId == 'island_strum') {
+      if (slot == 0 || slot == 5) audio.playDrum('kick', velocity: 0.78);
+      if (slot == 2 || slot == 6) audio.playDrum('snare', velocity: 0.60);
+      audio.playDrum('hihat', velocity: slot.isEven ? 0.50 : 0.30);
+    } else {
+      // Classic Pop 4-on-the-floor / Upbeat Bounce
+      if (slot == 0 || slot == 4 || (grooveId == 'upbeat_bounce' && slot == 5)) {
+        audio.playDrum('kick', velocity: 0.85);
+      }
+      if (slot == 2 || slot == 6) audio.playDrum('snare', velocity: 0.72);
+      audio.playDrum('hihat', velocity: slot.isEven ? 0.55 : 0.32);
+    }
+
+    // Warm Pop Bassline on beat 1 & beat 3 (and 5th bounce on slot 6!)
+    if (slot == 0) {
+      audio.playNote(bassRoot, duration: eighthSec * 3.8, timbre: 'bass', volume: 0.78);
+    } else if (slot == 4) {
+      audio.playNote(bassRoot, duration: eighthSec * 2.2, timbre: 'bass', volume: 0.65);
+    } else if (slot == 6) {
+      audio.playNote(bassRoot + 7, duration: eighthSec * 1.8, timbre: 'bass', volume: 0.55);
+    }
+
+    // Soft syncopated melody guide note for mic-driven melody instruments
+    final mod = InstrumentRegistry.getModule(AppState.instance.activeInstrument);
+    if (!mod.usesMicByDefault) return;
+    final shift = mod.popMelodyShift;
+    final melEvents = (b['melody_events'] as List?) ?? const <dynamic>[];
+    final slotBeat = slot * 0.5;
+    if (melEvents.isNotEmpty) {
+      for (final raw in melEvents) {
+        final ev = raw as Map;
+        final midi = (ev['midi'] as num?)?.toInt() ?? -1;
+        if (ev['is_rest'] == true || midi < 0) continue;
+        if ((((ev['beat'] as num?)?.toDouble() ?? -1.0) - slotBeat).abs() < 0.05) {
+          final durSlots = math.max(1.0, ((ev['beats'] as num?)?.toDouble() ?? 1.0) * 2.0);
+          audio.playNote(midi + shift, duration: eighthSec * durSlots * 0.9, timbre: 'piano', volume: 0.32);
+          break;
+        }
+      }
+    } else if (slot.isEven) {
+      final mel = (b['melody'] as List?) ?? const <dynamic>[];
+      final mIdx = slot ~/ 2;
+      if (mIdx < mel.length) {
+        audio.playNote((mel[mIdx] as num).toInt() + shift,
+            duration: eighthSec * 1.7, timbre: 'piano', volume: 0.32);
+      }
+    }
+  }
+
+  void _finishPopSong() {
+    stopPopJam(notify: false);
+    AudioEngine.instance.playSfx('fanfare');
+    widget.onCelebrationRequested?.call();
+
+    var barsHit = 0;
+    for (final b in _bars) {
+      if (b['hit'] == true) barsHit++;
+    }
+    final acc = (barsHit / math.max(1, _bars.length)).clamp(0.5, 1.0).toDouble();
+    final outcome = AppState.instance.recordSessionComplete(
+      sessionId: 'pop_$_songId',
+      isDailyPitch: false,
+      accuracy: acc,
+      xpEarned: 55,
+      gemsEarned: 24,
+      instrumentUsed: AppState.instance.activeInstrument,
+    );
+    if (!mounted) return;
+    setState(() {
+      _resultStars = ((outcome['stars'] as num?) ?? 1).toInt().clamp(1, 3);
+      _resultBarsHit = barsHit;
+      _showResult = true;
+    });
+  }
+
+  // ===========================================================================
+  // Groove hits (buttons, keys, pads, MIDI, mic)
+  // ===========================================================================
+
+  KeyEventResult _onKey(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent || !_visible) return KeyEventResult.ignored;
+    if (event.logicalKey == LogicalKeyboardKey.space) {
+      triggerPlayerGrooveHit('D');
+      return KeyEventResult.handled;
+    }
+    if (event.logicalKey == LogicalKeyboardKey.arrowUp) {
+      triggerPlayerGrooveHit('U');
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  void _onMidiNoteOn(int midi, double velocity) {
+    if (!mounted || !_visible) return;
+    final inst = AppState.instance.activeInstrument;
+    final tim = InstrumentRegistry.getModule(inst).timbre;
+    AudioEngine.instance.playNote(midi, duration: 0.78, timbre: tim, volume: velocity.clamp(0.35, 1.0));
+    _pianoKey.currentState?.flashNote(midi);
+    final b = _currentBar;
+    if (b == null) return;
+    if (_isPlaying && _countInBeats <= 0.0 && _isValidGrooveMidi(midi, b, inst)) {
+      _registerGrooveHit(b);
+      AppState.instance.recordNoteAttempt(midi, true);
+    }
+  }
+
+  /// Chord instruments must hit a chord tone (or the bass root); melody instruments may hit
+  /// the current melody note or a supporting chord tone.
+  bool _isValidGrooveMidi(int midi, Map<String, dynamic> b, String instId) {
+    final pc = MusicTheory.posMod(midi, 12);
+    for (final cm in MusicTheory.chordSymbolToMidis('${b['chord'] ?? 'C'}', 4)) {
+      if (MusicTheory.posMod(cm, 12) == pc) return true;
+    }
+    final mod = InstrumentRegistry.getModule(instId);
+    if (!mod.isChordInstrument && !mod.supportsTwoHand) {
+      return MusicTheory.posMod(_activeSyncopatedMidi(b, instId), 12) == pc;
+    }
+    return false;
+  }
+
+  void _registerGrooveHit(Map<String, dynamic> b) {
+    if (!_isPlaying || _countInBeats > 0.0) return;
+    setState(() {
+      _hits += 1;
+      b['hit'] = true;
+      _hitFlashSerial += 1;
+    });
+  }
+
+  /// Piano keys are scored only when they belong to the current bar's chord (or bass root).
+  void _onPopPianoNote(int midi) {
+    final b = _currentBar;
+    if (b == null) return;
+    if (_isValidGrooveMidi(midi, b, AppState.instance.activeInstrument)) {
+      if (_pianoWrong.isNotEmpty) setState(() => _pianoWrong = const <int>[]);
+      _registerGrooveHit(b);
+    } else {
+      setState(() => _pianoWrong = <int>[midi]);
+    }
+  }
+
+  // Fretboard swipe-strum: the widget already rang every crossed string live (with Capo-aware
+  // sounding pitch), so register the groove hit without re-sounding a duplicate chord.
+  void _onFretboardStrummed(String direction) {
+    if (_strumFromButton) return;
+    triggerPlayerGrooveHit(direction == 'U' ? 'U' : 'D', fromSwipe: true);
+  }
+
+  /// Plays the current bar's groove hit for the active instrument (`D`/`U` strum,
+  /// `B` piano bass + chord, `C` piano chord comp) and scores it while the band plays.
+  void triggerPlayerGrooveHit(String kind, {bool fromSwipe = false}) {
+    final b = _currentBar;
+    if (b == null) return;
+    final inst = AppState.instance.activeInstrument;
+    final mod = InstrumentRegistry.getModule(inst);
+    final midis = MusicTheory.chordSymbolToMidis('${b['chord']}', 4);
+    final audio = AudioEngine.instance;
+
+    if (inst == MusicTheory.instrumentGuitar || inst == MusicTheory.instrumentUkulele) {
+      if (!fromSwipe) {
+        final fret = _fretKey.currentState;
+        if (fret != null) {
+          // Real capo-aware strum of the shown shape + animated sweep (no duplicate scoring).
+          _strumFromButton = true;
+          try {
+            fret.simulateSwipeStrum(kind == 'U' ? 'U' : 'D');
+          } finally {
+            _strumFromButton = false;
+          }
+        } else {
+          final ordered = kind == 'U' ? midis.reversed.toList() : midis;
+          final isGuitar = inst == MusicTheory.instrumentGuitar;
+          audio.playChord(ordered,
+              duration: isGuitar ? 0.85 : 0.75,
+              timbre: mod.timbre,
+              strumStep: isGuitar ? (kind == 'D' ? 0.022 : 0.016) : 0.018);
+        }
+      }
+    } else if (mod.supportsTwoHand) {
+      if (kind == 'B') {
+        audio.playNote(midis[0] - 12, duration: 0.9, timbre: mod.timbre, volume: 0.8);
+      }
+      audio.playChord(midis, duration: 0.85, timbre: mod.timbre, strumStep: 0.015);
+    } else if (mod.isChordInstrument) {
+      audio.playChord(midis, duration: 0.80, timbre: mod.timbre, strumStep: 0.018);
+    } else {
+      audio.playNote(_activeSyncopatedMidi(b, inst), duration: 0.72, timbre: mod.timbre, volume: 0.80);
+    }
+    _registerGrooveHit(b);
+  }
+
+  void _onMicPitch(Map<String, dynamic> info) {
+    if (!mounted || !_visible) return;
+    if (!_isPlaying && !MicPitchEngine.instance.isListening) return;
+    final inst = AppState.instance.activeInstrument;
+    final nmode = InstrumentRegistry.getModule(inst).notationMode;
+    if (nmode == MusicTheory.notationPitchBarOnly) _vocal.feedPitch(info, 0.05);
+    if (nmode != MusicTheory.notationStaffOnly) _meter.feedPitch(info);
+    final detected = info['detected'] == true;
+    if (inst == MusicTheory.instrumentViolin || inst == MusicTheory.instrumentCello) {
+      final mf = (info['midi_float'] as num?)?.toDouble() ?? -1.0;
+      if (detected != _liveDetected || (mf - _liveMidiFloat).abs() > 0.02) {
+        setState(() {
+          _liveDetected = detected;
+          _liveMidiFloat = mf;
+        });
+      }
+    }
+    if (!_isPlaying || _countInBeats > 0.0 || !detected) return;
+    final b = _currentBar;
+    if (b == null) return;
+    final target = _activeSyncopatedMidi(b, inst);
+    final mf = (info['midi_float'] as num?)?.toDouble() ?? -1.0;
+    if (MusicTheory.pitchMatchesTarget(mf, target, toleranceCents: 42.0, allowOctaveEquiv: true)) {
+      if (b['hit'] != true) {
+        setState(() {
+          b['hit'] = true;
+          _hits += 1;
+          _hitFlashSerial += 1;
+        });
+        AppState.instance.recordNoteAttempt(target, true);
+      }
+    }
+  }
+
+  // ===========================================================================
+  // 1-Tap Smart Chord Pads (Piano / Guitar / Ukulele)
+  // ===========================================================================
+
+  bool _chordPadsAllowed() =>
+      AppState.instance.practiceInputMode == AppState.practiceModeTouch ||
+      _width < PopStageScreen.chordPadMobileWidth;
+
+  List<String> _uniqueSongChords() {
+    final out = <String>[];
+    for (final b in _bars) {
+      final sym = '${b['chord'] ?? ''}';
+      if (sym.isNotEmpty && !out.contains(sym)) out.add(sym);
+    }
+    return out;
+  }
+
+  /// Taps a Smart Chord Pad: a genuine groove hit when it matches the glowing bar,
+  /// otherwise a musical practice chord that never awards a fake hit.
+  void tapChordPad(String sym) {
+    final inst = AppState.instance.activeInstrument;
+    final mod = InstrumentRegistry.getModule(inst);
+    final curSym = '${_currentBar?['chord'] ?? ''}';
+    final midis = MusicTheory.chordSymbolToMidis(sym, 4);
+    final piano = _pianoKey.currentState;
+    if (piano != null) {
+      piano.flashNote(midis[0] - 12, seconds: 0.45);
+      for (final m in midis) {
+        piano.flashNote(m, seconds: 0.45);
+      }
+    }
+    if (sym == curSym) {
+      triggerPlayerGrooveHit(mod.supportsTwoHand ? 'B' : 'D');
+      return;
+    }
+    final audio = AudioEngine.instance;
+    if (inst == MusicTheory.instrumentGuitar) {
+      audio.playChord(midis, duration: 0.85, timbre: mod.timbre, strumStep: 0.022);
+    } else if (inst == MusicTheory.instrumentUkulele) {
+      audio.playChord(midis, duration: 0.75, timbre: mod.timbre, strumStep: 0.018);
+    } else {
+      audio.playNote(midis[0] - 12, duration: 0.9, timbre: mod.timbre, volume: 0.7);
+      audio.playChord(midis, duration: 0.85, timbre: mod.timbre, strumStep: 0.015);
+    }
+  }
+
+  // ===========================================================================
+  // Build
+  // ===========================================================================
+
+  @override
+  Widget build(BuildContext context) {
+    _visible = TickerMode.of(context);
+    return LayoutBuilder(builder: (context, constraints) {
+      final w = constraints.maxWidth.isFinite ? constraints.maxWidth : MediaQuery.sizeOf(context).width;
+      _width = w;
+      final padH = w < 400 ? 10.0 : 14.0;
+      return Focus(
+        autofocus: true,
+        onKeyEvent: _onKey,
+        child: SingleChildScrollView(
+          key: const Key('pop_scroll'),
+          child: StorybookCard(
+            radius: 20,
+            padding: EdgeInsets.symmetric(horizontal: padH, vertical: 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _buildHeader(w),
+                const SizedBox(height: 10),
+                _buildControls(w),
+                const SizedBox(height: 10),
+                PopBandStageWidget(
+                  key: const Key('pop_band_stage'),
+                  bars: _bars,
+                  activeBarIndex: _barIdx,
+                  activeSlotIndex: _isPlaying ? _slotIdx : -1,
+                  grooveId: '${PopSongCatalog.getSong(_songId)['groove_id']}',
+                  instrumentId: AppState.instance.activeInstrument,
+                  hideCues: _hideCues,
+                  isRunning: _isPlaying,
+                  countInNum: _countInNum,
+                  grooveHits: _hits,
+                  hitFlashSerial: _hitFlashSerial,
+                ),
+                if (_showResult) ...[
+                  const SizedBox(height: 10),
+                  _buildResultCard(w),
+                ],
+                const SizedBox(height: 10),
+                KeyedSubtree(
+                  key: ValueKey('pop_inst_${AppState.instance.activeInstrument}_$_cueStage'),
+                  child: _buildInstrumentStage(w),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    });
+  }
+
+  // --- Row 1: title + groove tip | Choose Pop Song + PLAY WITH BAND ---------
+  Widget _buildHeader(double w) {
+    final song = PopSongCatalog.getSong(_songId);
+    final groove = MusicTheory.popGrooves['${song['groove_id']}'] ?? MusicTheory.popGrooves['island_strum']!;
+    final mobile = w < PopStageScreen.chordPadMobileWidth;
+
+    final titleCol = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          '${song['title']} — Pop Band Jam',
+          key: const Key('pop_song_title'),
+          style: UITheme.displayStyle(size: mobile ? 18 : 19, color: UITheme.textDark, weight: FontWeight.w700),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          '${song['vibe']} — ${groove['name']}  |  ${song['tip']}',
+          style: UITheme.bodyStyle(size: 13, color: UITheme.textMuted),
+        ),
+      ],
+    );
+
+    final chooseBtn = StorybookButton(
+      key: const Key('pop_choose_song'),
+      label: 'Choose Pop Song (${PopSongCatalog.songs.length})',
+      trailing: const Icon(Icons.arrow_drop_down_rounded, color: Colors.white, size: 22),
+      onPressed: _openSongPicker,
+      fillColor: UITheme.blue,
+      shadowColor: UITheme.blueShadow,
+      fontSize: 14,
+      height: mobile ? 48 : 42,
+      expand: mobile,
+    );
+    final playBtn = ConstrainedBox(
+      constraints: BoxConstraints(minWidth: mobile ? 0 : 166),
+      child: StorybookButton(
+        key: const Key('pop_play'),
+        label: _isPlaying ? 'STOP BAND' : 'PLAY WITH BAND',
+        leading: Icon(_isPlaying ? Icons.stop_rounded : Icons.play_arrow_rounded, color: Colors.white, size: 20),
+        onPressed: togglePlay,
+        fillColor: _isPlaying ? UITheme.red : UITheme.green,
+        shadowColor: _isPlaying ? UITheme.redShadow : UITheme.greenShadow,
+        fontSize: 14,
+        height: mobile ? 50 : 42,
+        expand: mobile,
+      ),
+    );
+
+    if (mobile) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [titleCol, const SizedBox(height: 10), playBtn, const SizedBox(height: 8), chooseBtn],
+      );
+    }
+    final actions = Wrap(
+      spacing: 8,
+      runSpacing: 6,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [chooseBtn, playBtn],
+    );
+    if (w < PopStageScreen.compactHeaderWidth) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [titleCol, const SizedBox(height: 10), actions],
+      );
+    }
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        Expanded(child: titleCol),
+        const SizedBox(width: 10),
+        actions,
+      ],
+    );
+  }
+
+  // --- Row 2: Section, Key transposer, Capo pill, -8/BPM/+8, Band, Cues -----
+  Widget _buildControls(double w) {
+    final song = PopSongCatalog.getSong(_songId);
+    final sectionItems = <DropdownMenuItem<String>>[
+      const DropdownMenuItem(value: 'all', child: Text('Full Song')),
+      for (final s in (song['sections'] as List?) ?? const <dynamic>[])
+        DropdownMenuItem(value: '${(s as Map)['id']}', child: Text('Loop ${s['name']}')),
+    ];
+    final sectionDd = KeyedSubtree(
+      key: const Key('pop_section'),
+      child: StorybookDropdown<String>(
+        value: _sectionMode,
+        items: sectionItems,
+        onChanged: (v) {
+          if (v != null) selectSectionMode(v);
+        },
+        height: 40,
+        fontSize: 13,
+      ),
+    );
+
+    final keyGroup = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _softBtn('−', () => stepKey(-1), key: const Key('pop_key_down'), width: 36),
+        const SizedBox(width: 4),
+        KeyedSubtree(
+          key: const Key('pop_key'),
+          child: StorybookDropdown<int>(
+            value: _transposeSemis,
+            items: [
+              for (final k in MusicTheory.popKeys)
+                DropdownMenuItem(value: k['semis'] as int, child: Text('Key: ${k['name']}')),
+            ],
+            onChanged: (v) {
+              if (v != null) selectKey(v);
+            },
+            height: 40,
+            fontSize: 13,
+          ),
+        ),
+        const SizedBox(width: 4),
+        _softBtn('+', () => stepKey(1), key: const Key('pop_key_up'), width: 36),
+      ],
+    );
+
+    final narrowCapo = w < PopStageScreen.narrowCapoWidth;
+    final capoPill = Container(
+      key: const Key('pop_capo_pill'),
+      constraints: const BoxConstraints(minHeight: 40),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+      alignment: narrowCapo ? Alignment.center : null,
+      decoration: BoxDecoration(
+        color: UITheme.skyTint,
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Text(
+        _capoText(),
+        key: const Key('pop_capo_text'),
+        textAlign: TextAlign.center,
+        softWrap: narrowCapo,
+        style: UITheme.bodyBoldStyle(size: 12, color: UITheme.blueShadow),
+      ),
+    );
+
+    final bpmGroup = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _softBtn('-8', () => adjustBpm(-8), key: const Key('pop_bpm_down'), width: 42),
+        const SizedBox(width: 6),
+        StorybookPill(
+          key: const Key('pop_bpm'),
+          text: '${_bpm.round()} BPM',
+          backgroundColor: const Color(0xFFEDE4D2),
+          textColor: UITheme.textDark,
+          fontSize: 12,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+        ),
+        const SizedBox(width: 6),
+        _softBtn('+8', () => adjustBpm(8), key: const Key('pop_bpm_up'), width: 42),
+      ],
+    );
+
+    final bandBtn = _softBtn(
+      _bandOn ? 'Band: ON' : 'Band: OFF',
+      toggleBand,
+      key: const Key('pop_band'),
+      tint: _bandOn ? UITheme.goldTint : UITheme.bgSubtle,
+      text: _bandOn ? UITheme.orangeShadow : UITheme.textMuted,
+    );
+
+    final Widget cueBtn;
+    final stage = _cueStage.clamp(AppState.cueStageGuided, AppState.cueStageSightRead);
+    if (stage == AppState.cueStageSightRead) {
+      cueBtn = StorybookButton(
+        key: const Key('pop_cues'),
+        label: 'Sight-Read',
+        onPressed: cycleCueStage,
+        fillColor: UITheme.purple,
+        shadowColor: UITheme.purpleShadow,
+        fontSize: 13,
+        radius: 12,
+        height: 40,
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+      );
+    } else {
+      final bridge = stage == AppState.cueStageBridge;
+      cueBtn = _softBtn(
+        bridge ? 'Cues: Bridge' : 'Cues: Guided',
+        cycleCueStage,
+        key: const Key('pop_cues'),
+        tint: bridge ? UITheme.goldTint : UITheme.sageTint,
+        text: bridge ? UITheme.orangeShadow : UITheme.greenShadow,
+      );
+    }
+
+    if (narrowCapo) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(spacing: 8, runSpacing: 6, children: [sectionDd, keyGroup]),
+          const SizedBox(height: 6),
+          capoPill,
+          const SizedBox(height: 6),
+          Wrap(spacing: 8, runSpacing: 6, children: [bpmGroup, bandBtn, cueBtn]),
+        ],
+      );
+    }
+    return Wrap(
+      spacing: 8,
+      runSpacing: 6,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [sectionDd, keyGroup, capoPill, bpmGroup, bandBtn, cueBtn],
+    );
+  }
+
+  Widget _softBtn(
+    String label,
+    VoidCallback onPressed, {
+    Key? key,
+    double? width,
+    Color tint = UITheme.bgSubtle,
+    Color text = UITheme.textDark,
+    double height = 40,
+    double fontSize = 13,
+    double radius = 14,
+  }) {
+    final btn = StorybookSoftButton(
+      key: key,
+      label: label,
+      onPressed: onPressed,
+      tintBg: tint,
+      textColor: text,
+      fontSize: fontSize,
+      height: height,
+      radius: radius,
+      padding: EdgeInsets.symmetric(horizontal: width != null ? 4 : 14, vertical: 6),
+    );
+    return width != null ? SizedBox(width: width, child: btn) : btn;
+  }
+
+  // --- End-of-song celebration card -------------------------------------------
+  Widget _buildResultCard(double w) {
+    final song = PopSongCatalog.getSong(_songId);
+    // Vector star icons (no ★ glyph tofu risk).
+    final stars = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (var i = 0; i < 3; i++)
+          Icon(i < _resultStars ? Icons.star_rounded : Icons.star_outline_rounded,
+              color: UITheme.yellow, size: 24),
+      ],
+    );
+    final info = Column(
+      crossAxisAlignment: w < 600 ? CrossAxisAlignment.center : CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Wrap(
+          alignment: w < 600 ? WrapAlignment.center : WrapAlignment.start,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 8,
+          children: [
+            Text('Pop Song Complete!',
+                style: UITheme.displayStyle(size: 20, color: UITheme.greenShadow, weight: FontWeight.w700)),
+            stars,
+          ],
+        ),
+        const SizedBox(height: 4),
+        Text(
+          '${song['title']} ($_hits Groove Hits, $_resultBarsHit/${_bars.length} Bars)  |  +55 XP  |  +24 Gems',
+          textAlign: w < 600 ? TextAlign.center : TextAlign.start,
+          style: UITheme.bodyStyle(size: 13, color: UITheme.textDark),
+        ),
+      ],
+    );
+    final again = StorybookButton(
+      key: const Key('pop_play_again'),
+      label: 'PLAY AGAIN',
+      onPressed: startPopJam,
+      fillColor: UITheme.green,
+      shadowColor: UITheme.greenShadow,
+      fontSize: 14,
+      height: 44,
+    );
+    const mascot = MascotWidget(mood: 'excited', size: 68, tappable: false);
+    return Container(
+      key: const Key('pop_result_card'),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFF9EA),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: UITheme.yellow, width: 2),
+      ),
+      child: w < 600
+          ? Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [mascot, const SizedBox(height: 8), info, const SizedBox(height: 10), again],
+            )
+          : Row(
+              children: [mascot, const SizedBox(width: 14), Expanded(child: info), const SizedBox(width: 14), again],
+            ),
+    );
+  }
+
+  // --- Instrument-tailored play-along stage ------------------------------------
+  Widget _buildInstrumentStage(double w) {
+    final inst = AppState.instance.activeInstrument;
+    final mod = InstrumentRegistry.getModule(inst);
+    final guided = _cueStage == AppState.cueStageGuided;
+    final staffColors = guided && AppState.instance.colorKeysEnabled;
+    final stack = w < PopStageScreen.stackStageWidth;
+    final b = _currentBar ?? const <String, dynamic>{'chord': 'C', 'base_chord': 'C'};
+    final curMel = _currentBar == null ? 60 : _activeSyncopatedMidi(b, inst);
+
+    // SIGHT-READING MODE: strict 3-tier notation policy, no instrument crutches.
+    if (_hideCues) {
+      final nmode = mod.notationMode;
+      final Widget main;
+      if (nmode != MusicTheory.notationPitchBarOnly) {
+        final grand = mod.supportsGrandStaff;
+        main = Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _buildStaff(mod, inst, b, colors: false, height: grand ? 162 : 136, forceGrand: grand),
+            if (nmode == MusicTheory.notationStaffAndThinPitch) ...[
+              const SizedBox(height: 6),
+              PitchMeterWidget(key: const Key('pop_thin_meter'), controller: _meter, thinMode: true),
+            ],
+          ],
+        );
+      } else {
+        main = _buildVocalStage(114);
+      }
+      final tapBtn = StorybookButton(
+        key: const Key('pop_tap_groove'),
+        label: 'TAP GROOVE (SPACE)',
+        onPressed: () => triggerPlayerGrooveHit('D'),
+        fillColor: UITheme.purple,
+        shadowColor: UITheme.purpleShadow,
+        fontSize: 14,
+        height: 52,
+        expand: true,
+      );
+      return _split(stack, main, tapBtn, sideWidth: 210, gap: 12, sideExpands: false);
+    }
+
+    final children = <Widget>[];
+    var pads = false;
+
+    if (inst == MusicTheory.instrumentPiano) {
+      final ch = MusicTheory.chordSymbolToMidis('${b['chord']}', 4);
+      final guides = guided ? <int>[ch[0] - 12, ...ch] : const <int>[];
+      final piano = PianoWidget(
+        key: _pianoKey,
+        startMidi: 48,
+        endMidi: 72, // Full 2-octave C3 -> C5 for Bass + Right-Hand Pop Chords!
+        colorKeys: staffColors,
+        showLabels: guided,
+        keyboardInputEnabled: true,
+        guideMidis: guides,
+        highlightWrong: _pianoWrong,
+        timbre: mod.timbre,
+        onNotePressed: _onPopPianoNote,
+        height: 174,
+      );
+      final side = Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _buildStaff(mod, inst, b, colors: staffColors, height: 122),
+          const SizedBox(height: 8),
+          _strumRow(
+            w,
+            _actionBtn('LH Bass + Chord', UITheme.blue, UITheme.blueShadow, () => triggerPlayerGrooveHit('B'),
+                key: const Key('pop_strum_down'), fontSize: 13, height: 44),
+            _actionBtn('RH Comp Hit', UITheme.teal, UITheme.tealShadow, () => triggerPlayerGrooveHit('C'),
+                key: const Key('pop_strum_up'), fontSize: 13, height: 44),
+          ),
+        ],
+      );
+      children.add(_split(stack, piano, side, sideWidth: 295, gap: 12, sideExpands: false));
+    } else if (inst == MusicTheory.instrumentGuitar || inst == MusicTheory.instrumentUkulele) {
+      final isGuitar = inst == MusicTheory.instrumentGuitar;
+      final chordSym = '${b['chord']}';
+      final baseChord = '${b['base_chord'] ?? chordSym}';
+      String shape;
+      int capo;
+      String title;
+      if (isGuitar) {
+        final cap = MusicTheory.capoSuggestion(_transposeSemis, MusicTheory.instrumentGuitar);
+        var shapeShift = (cap['shape_offset'] as num).toInt();
+        shape = MusicTheory.transposeChordSymbol(baseChord, shapeShift);
+        if (!MusicTheory.guitarChords.containsKey(shape)) {
+          shape = baseChord;
+          shapeShift = 0;
+        }
+        // Swiped strings sound at the real (Capo-transposed) pitch: shape -> chord offset.
+        capo = MusicTheory.posMod(_transposeSemis - shapeShift, 12);
+        final info = MusicTheory.guitarChords[shape];
+        title = shape != chordSym
+            ? '$chordSym (Shape: $shape)'
+            : (info != null ? '${info['name']} ($shape)' : chordSym);
+      } else {
+        shape = MusicTheory.ukuleleChords.containsKey(baseChord) ? baseChord : 'C';
+        capo = shape == baseChord ? MusicTheory.posMod(_transposeSemis, 12) : 0;
+        final info = MusicTheory.ukuleleChords[shape];
+        title = _transposeSemis > 0
+            ? '$chordSym (Capo $_transposeSemis → $shape)'
+            : (info != null ? '${info['name']} ($shape)' : chordSym);
+      }
+      final board = isGuitar
+          ? GuitarFretboardWidget(
+              key: _fretKey,
+              mode: FretboardMode.diagramView,
+              targetChord: shape,
+              capoFret: capo,
+              title: title,
+              showStringNames: guided,
+              onStrumDirection: _onFretboardStrummed,
+              height: 196,
+            )
+          : UkuleleFretboardWidget(
+              key: _fretKey,
+              mode: FretboardMode.diagramView,
+              targetChord: shape,
+              capoFret: capo,
+              title: title,
+              showStringNames: guided,
+              onStrumDirection: _onFretboardStrummed,
+              height: 196,
+            );
+      final downCol = isGuitar ? UITheme.orange : UITheme.teal;
+      final downShadow = isGuitar ? UITheme.orangeShadow : UITheme.tealShadow;
+      final side = Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _buildStaff(mod, inst, b, colors: staffColors, height: 112),
+          const SizedBox(height: 8),
+          _strumRow(
+            w,
+            _actionBtn('DOWN STRUM (Space)', downCol, downShadow, () => triggerPlayerGrooveHit('D'),
+                key: const Key('pop_strum_down'), icon: Icons.arrow_downward_rounded),
+            _actionBtn('UP STRUM (Up Arrow)', UITheme.blue, UITheme.blueShadow, () => triggerPlayerGrooveHit('U'),
+                key: const Key('pop_strum_up'), icon: Icons.arrow_upward_rounded),
+          ),
+        ],
+      );
+      children.add(_split(stack, board, side, sideWidth: 0, gap: 14, sideExpands: true));
+    } else if (inst == MusicTheory.instrumentViolin || inst == MusicTheory.instrumentCello) {
+      // Variable bowed string: staff + THIN pitch bar + fingerboard.
+      final main = Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _buildStaff(mod, inst, b, colors: staffColors, height: 134),
+          const SizedBox(height: 8),
+          PitchMeterWidget(key: const Key('pop_thin_meter'), controller: _meter, thinMode: true),
+        ],
+      );
+      final bowed = BowedStringWidget(
+        instrumentId: inst,
+        targetMidi: curMel,
+        liveMidiFloat: _liveMidiFloat,
+        liveDetected: _liveDetected,
+        showFingerTapes: guided,
+        onNoteTapped: (_) => triggerPlayerGrooveHit('D'),
+        height: 200,
+      );
+      children.add(_split(stack, main, bowed, sideWidth: 240, gap: 12, sideExpands: false));
+    } else if (inst == MusicTheory.instrumentFlute ||
+        inst == MusicTheory.instrumentDizi ||
+        inst == MusicTheory.instrumentTrumpet) {
+      // Set-pitch winds / brass: fingering diagram + normal staff (NO pitch bar!).
+      final Widget diagram = inst == MusicTheory.instrumentTrumpet
+          ? TrumpetValveWidget(
+              targetMidi: curMel,
+              mode: TrumpetValveWidget.modeDiagram,
+              showGuide: guided,
+              onNoteBlown: (_, __) => triggerPlayerGrooveHit('D'),
+              height: 156,
+            )
+          : WindFingeringWidget(
+              instrumentId: inst,
+              targetMidi: curMel,
+              showFingering: guided,
+              onNotePlayed: (_) => triggerPlayerGrooveHit('D'),
+              height: 152,
+            );
+      children.add(_split(stack, diagram, _buildStaff(mod, inst, b, colors: staffColors, height: 140),
+          sideWidth: 0, gap: 12, sideExpands: true));
+    } else if (mod.notationMode == MusicTheory.notationPitchBarOnly) {
+      // Singing ONLY: live rising/falling vocal pitch lane + thin meter (NO staff!).
+      children.add(_buildVocalStage(120));
+    } else {
+      // Universal stage for any custom module, obeying the 3-tier notation policy.
+      final main = Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _buildStaff(mod, inst, b, colors: staffColors, height: 138),
+          if (mod.notationMode == MusicTheory.notationStaffAndThinPitch) ...[
+            const SizedBox(height: 6),
+            PitchMeterWidget(key: const Key('pop_thin_meter'), controller: _meter, thinMode: true),
+          ],
+        ],
+      );
+      final play = _actionBtn('PLAY ${mod.displayName.toUpperCase()} GROOVE', mod.color, mod.accentColor,
+          () => triggerPlayerGrooveHit('D'),
+          key: const Key('pop_strum_down'));
+      children.add(_split(stack, main, play, sideWidth: 220, gap: 12, sideExpands: false));
+    }
+
+    final padInst = inst == MusicTheory.instrumentPiano ||
+        inst == MusicTheory.instrumentGuitar ||
+        inst == MusicTheory.instrumentUkulele;
+    if (padInst && _chordPadsAllowed()) {
+      pads = true;
+      children
+        ..add(const SizedBox(height: 8))
+        ..add(_buildChordPads());
+    }
+    if ((inst == MusicTheory.instrumentGuitar || inst == MusicTheory.instrumentUkulele) &&
+        AppState.instance.practiceInputMode == AppState.practiceModeTouch) {
+      children
+        ..add(const SizedBox(height: 8))
+        ..add(Text(
+          '↔ ${pads ? 'Swipe across strings or tap pads!' : 'Swipe across strings to strum!'}',
+          key: const Key('pop_swipe_hint'),
+          textAlign: TextAlign.center,
+          style: UITheme.bodyStyle(size: 13, color: UITheme.textMuted),
+        ));
+    }
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children);
+  }
+
+  /// Side-by-side stage split (stacks vertically below 720dp).
+  Widget _split(bool stack, Widget main, Widget side,
+      {required double sideWidth, required double gap, required bool sideExpands}) {
+    if (stack) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [main, SizedBox(height: gap > 12 ? 10 : 8), side],
+      );
+    }
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        Expanded(child: main),
+        SizedBox(width: gap),
+        if (sideExpands) Expanded(child: side) else SizedBox(width: sideWidth, child: side),
+      ],
+    );
+  }
+
+  Widget _strumRow(double w, Widget a, Widget b) {
+    if (w < PopStageScreen.stackStrumWidth) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [a, const SizedBox(height: 8), b],
+      );
+    }
+    return Row(children: [Expanded(child: a), const SizedBox(width: 10), Expanded(child: b)]);
+  }
+
+  Widget _actionBtn(String label, Color fill, Color shadow, VoidCallback onPressed,
+      {Key? key, double fontSize = 14, double height = 50, IconData? icon}) {
+    return StorybookButton(
+      key: key,
+      label: label,
+      leading: icon != null ? Icon(icon, color: Colors.white, size: 18) : null,
+      onPressed: onPressed,
+      fillColor: fill,
+      shadowColor: shadow,
+      fontSize: fontSize,
+      height: height,
+      expand: true,
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+    );
+  }
+
+  Widget _buildVocalStage(double laneHeight) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        VocalPitchLaneWidget(
+          key: const Key('pop_vocal_lane'),
+          controller: _vocal,
+          compactMode: true,
+          height: laneHeight,
+        ),
+        const SizedBox(height: 6),
+        PitchMeterWidget(key: const Key('pop_thin_meter'), controller: _meter, thinMode: true),
+      ],
+    );
+  }
+
+  /// Black-ink / rainbow staff of the active bar's syncopated pop melody.
+  Widget _buildStaff(InstrumentModule mod, String inst, Map<String, dynamic> b,
+      {required bool colors, required double height, bool forceGrand = false}) {
+    final keySig = '${b['transposed_key_signature'] ?? 'C'}';
+    final ksInfo = MusicTheory.getKeySignatureInfo(keySig);
+    final useFlats = const ['F', 'Bb', 'Eb'].contains(keySig) || ksInfo['prefer_flats'] == true;
+    final melEvents = (b['melody_events'] as List?) ?? const <dynamic>[];
+    final shift = mod.popMelodyShift;
+    final midis = <int>[];
+    final durs = <double>[];
+    final ties = <bool>[];
+    var hasLow = false;
+    var activeIdx = -1;
+    final slotBeat = math.max(0, _slotIdx) * 0.5;
+
+    if (melEvents.isNotEmpty) {
+      for (var i = 0; i < melEvents.length; i++) {
+        final ev = melEvents[i] as Map;
+        final midi = (ev['midi'] as num?)?.toInt() ?? -1;
+        final isRest = ev['is_rest'] == true || midi < 0;
+        final dur = ((ev['beats'] ?? ev['dur'] ?? 1.0) as num).toDouble();
+        if (isRest) {
+          midis.add(-1);
+        } else {
+          final mv = midi + shift;
+          if (mv < 60) hasLow = true;
+          midis.add(mv);
+        }
+        durs.add(dur);
+        ties.add(!isRest && ev['tied_to_next'] == true);
+        if (_isPlaying && _slotIdx >= 0) {
+          final eb = (ev['beat'] as num?)?.toDouble() ?? 0.0;
+          if (slotBeat >= eb - 0.02 && slotBeat < eb + dur - 0.02) activeIdx = i;
+        }
+      }
+    } else {
+      for (final m in (b['melody'] as List?) ?? const <dynamic>[]) {
+        final mv = (m as num).toInt() + shift;
+        if (mv < 60) hasLow = true;
+        midis.add(mv);
+        durs.add(1.0);
+        ties.add(false);
+      }
+    }
+    final clef = (mod.supportsGrandStaff && (hasLow || forceGrand)) ? 'grand' : mod.defaultClef;
+    return StaffWidget(
+      key: const Key('pop_staff'),
+      midis: midis,
+      durations: durs,
+      ties: ties,
+      clef: clef,
+      keySignature: keySig,
+      timeSignature: '4/4',
+      preferFlats: useFlats,
+      colorNotes: colors,
+      highlightIndex: activeIdx,
+      completedCount: math.max(0, activeIdx),
+      height: clef == 'grand' ? math.max(height, 150) : height,
+    );
+  }
+
+  Widget _buildChordPads() {
+    final active = '${_currentBar?['chord'] ?? ''}';
+    return Wrap(
+      key: const Key('pop_chord_pads'),
+      alignment: WrapAlignment.center,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 8,
+      runSpacing: 6,
+      children: [
+        Text('Chord Pads:', style: UITheme.bodyStyle(size: 13, color: UITheme.textMuted)),
+        for (final sym in _uniqueSongChords())
+          ConstrainedBox(
+            constraints: const BoxConstraints(minWidth: 62),
+            child: sym == active
+                ? StorybookButton(
+                    key: Key('pop_chord_pad_$sym'),
+                    label: sym,
+                    onPressed: () => tapChordPad(sym),
+                    fillColor: UITheme.orange,
+                    shadowColor: UITheme.orangeShadow,
+                    fontSize: 16,
+                    radius: 23,
+                    height: 46,
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                  )
+                : StorybookSoftButton(
+                    key: Key('pop_chord_pad_$sym'),
+                    label: sym,
+                    onPressed: () => tapChordPad(sym),
+                    tintBg: UITheme.bgSubtle,
+                    textColor: UITheme.textDark,
+                    fontSize: 16,
+                    radius: 23,
+                    height: 46,
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                  ),
+          ),
+      ],
+    );
+  }
+}

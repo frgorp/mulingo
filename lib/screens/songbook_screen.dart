@@ -1,0 +1,2288 @@
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
+
+import '../core/music_theory.dart';
+import '../core/ui_theme.dart';
+import '../data/songbook_catalog.dart';
+import '../dsp/acoustic_coach.dart';
+import '../dsp/vocal_coach_analyzer.dart';
+import '../instruments/instrument_registry.dart';
+import '../services/audio_engine.dart';
+import '../services/mic_pitch_engine.dart';
+import '../services/midi_input_engine.dart';
+import '../state/app_state.dart';
+import '../widgets/bowed_string_widget.dart';
+import '../widgets/guitar_fretboard_widget.dart';
+import '../widgets/mascot_widget.dart';
+import '../widgets/piano_widget.dart';
+import '../widgets/pitch_meter_widget.dart';
+import '../widgets/sheet_music_import_dialog.dart';
+import '../widgets/sheet_page_widget.dart';
+import '../widgets/song_picker_dialog.dart';
+import '../widgets/song_play_along_widget.dart';
+import '../widgets/tone_coach_pill.dart';
+import '../widgets/trumpet_valve_widget.dart';
+import '../widgets/ukulele_fretboard_widget.dart';
+import '../widgets/wind_fingering_widget.dart';
+import 'navigation_callbacks.dart';
+
+// ==============================================================================
+// Global Songbook — 22+ playable songs across 4 levels & 8+ world cultures
+// (1:1 port of `scripts/screens/songbook_screen.gd`).
+//
+// Unified cream storybook stage card: song header + Choose Song / Import /
+// Record / PLAY, collapsible secondary practice strip (`⚙ Options ▾` drawer on
+// < 560dp phones), Scroll ↔ printed Page View, Two-Hand Piano (Both/RH/LH),
+// Wait / Tempo / Step-by-Step (2-bar chunks 70% → 85% → 100%), 4-beat tempo
+// Count-In, Speed 50–125%, A–B bar looper, live backing band, 3-stage reading
+// cues, singer Key: Auto transposition, Real-Instrument Mic Stand, rhythm
+// timing grading (ON BEAT! / EARLY / LATE) & the post-song Trouble-Bars Coach.
+//
+// Strictly enforces the 3-tier instrument notation policy:
+//  - Voice: twilight vocal pitch lane ONLY (no staff) + PitchMeterWidget.
+//  - Violin / Cello: sheet music + THIN pitch bar + bowed fingerboard.
+//  - Set-pitch instruments: sheet music ONLY (no pitch bar) + instrument.
+// ==============================================================================
+
+class SongbookScreen extends StatefulWidget {
+  const SongbookScreen({
+    super.key,
+    this.router = const MulingoRouter(),
+    this.pendingSongIdNotifier,
+    this.onCelebrate,
+  });
+
+  final MulingoRouter router;
+
+  /// When a non-null song id is pushed here the screen loads that song and
+  /// resets the notifier back to `null`.
+  final ValueNotifier<String?>? pendingSongIdNotifier;
+
+  /// Optional confetti hook (song complete / step-by-step mastered).
+  final VoidCallback? onCelebrate;
+
+  static const double smallMobileBreakpoint = 560.0;
+  static const List<double> speedSteps = [0.5, 0.65, 0.75, 0.85, 1.0, 1.1, 1.25];
+
+  @override
+  State<SongbookScreen> createState() => SongbookScreenState();
+}
+
+class SongbookScreenState extends State<SongbookScreen> with SingleTickerProviderStateMixin {
+  // --- Constants -----------------------------------------------------------------
+  static const double timingOnBeatWindow = 0.18; // beats
+  static const double micLatencyCompSec = 0.06;
+  static const int chunkBars = 2;
+  static const List<double> chunkSpeedStages = [0.70, 0.85, 1.00];
+  static const double chunkPassTarget = 0.85;
+  static const double stitchSpeed = 0.85;
+
+  // --- Song / practice state -------------------------------------------------------
+  final int _levelFilter = 0;
+  final String _regionFilter = 'all';
+  String _songId = 'hot_cross_groove';
+  bool _waitMode = true;
+  double _speedMult = 1.0;
+  bool _bandOn = true;
+  bool _countInOn = true;
+  int _cueStage = 0;
+  bool _hideCues = false;
+  String _viewMode = 'scroll';
+  String _handMode = 'both';
+  bool _keyAuto = true;
+  int _keyShift = 0;
+  bool _micStandOn = false;
+  bool _showVirtualInst = false;
+  bool _optionsExpanded = false;
+  bool _wasNarrow = false;
+
+  List<Map<String, dynamic>> _events = [];
+  List<Map<String, dynamic>> _lhEvents = [];
+  String _keySignature = 'C';
+  String _timeSignature = '4/4';
+  bool _preferFlats = false;
+  int _beatsPerBar = 4;
+
+  int _activeIdx = 0;
+  int _lhActiveIdx = 0;
+  bool _isPlaying = false;
+  double _currentBeat = -4.0;
+  int _lastTick = -99;
+  int _hits = 0;
+  int _combo = 0;
+  final Stopwatch _clock = Stopwatch()..start();
+  int _micCooldownUntilMs = 0;
+
+  int _timingOnBeat = 0;
+  int _timingEarly = 0;
+  int _timingLate = 0;
+  double _timingErrSum = 0.0;
+  bool _hitFromMic = false;
+
+  bool _demoPlaying = false;
+  double _demoBeat = 0.0;
+  double _demoEndBeat = 0.0;
+  final Set<int> _demoRhTriggered = {};
+  final Set<int> _demoLhTriggered = {};
+
+  int _loopStartBar = -1;
+  int _loopEndBar = -1;
+  int _loopClickStep = 0;
+  List<int> _troubleBars = [];
+  final Map<int, int> _barErrors = {};
+
+  bool _stepByStepOn = false;
+  int _chunkIdx = 0;
+  int _chunkSpeedStage = 0;
+  int _chunkTotal = 0;
+  bool _stitchActive = false;
+  int _stitchEndBar = -1;
+  int _stitchOfferBar = -1;
+  bool _stepComplete = false;
+  int _chunkPassWrong = 0;
+  double _chunkLastAcc = -1.0;
+  String _chunkStatusText = '';
+
+  Map<String, dynamic>? _result;
+  String _activeInstBuilt = '';
+
+  // --- Controllers -------------------------------------------------------------------
+  final SongPlayAlongController _lane = SongPlayAlongController();
+  final PitchMeterController _meter = PitchMeterController();
+  final ToneCoachController _tone = ToneCoachController();
+  final ValueNotifier<int> _guideTick = ValueNotifier<int>(0);
+  late final Ticker _ticker = createTicker(_onTick);
+  Duration _lastElapsed = Duration.zero;
+  StreamSubscription<Map<String, dynamic>>? _micSub;
+  StreamSubscription<MidiNoteEvent>? _midiSub;
+  bool _visible = true;
+  double _lastWidth = 1280.0;
+
+  // ===================================================================================
+  // Lifecycle
+  // ===================================================================================
+
+  @override
+  void initState() {
+    super.initState();
+    final app = AppState.instance;
+    _cueStage = app.cueStage;
+    _hideCues = _cueStage >= AppState.cueStageSightRead;
+    _micStandOn = app.practiceInputMode == AppState.practiceModeMic;
+    _selectSong(_songId);
+    _micSub = MicPitchEngine.instance.pitchStream.listen(_onMicPitch);
+    _midiSub = MidiInputEngine.instance.noteStream.listen(_onMidiNote);
+    app.addListener(_onAppStateChanged);
+    widget.pendingSongIdNotifier?.addListener(_onPendingSong);
+    final pending = widget.pendingSongIdNotifier?.value;
+    if (pending != null && pending.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _onPendingSong());
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _visible = TickerMode.valuesOf(context).enabled;
+  }
+
+  @override
+  void didUpdateWidget(covariant SongbookScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.pendingSongIdNotifier != widget.pendingSongIdNotifier) {
+      oldWidget.pendingSongIdNotifier?.removeListener(_onPendingSong);
+      widget.pendingSongIdNotifier?.addListener(_onPendingSong);
+    }
+  }
+
+  @override
+  void dispose() {
+    AppState.instance.removeListener(_onAppStateChanged);
+    widget.pendingSongIdNotifier?.removeListener(_onPendingSong);
+    _micSub?.cancel();
+    _midiSub?.cancel();
+    if (_isPlaying || MicPitchEngine.instance.isListening) {
+      MicPitchEngine.instance.stopListening();
+    }
+    _ticker.dispose();
+    _lane.dispose();
+    _meter.dispose();
+    _tone.dispose();
+    _guideTick.dispose();
+    super.dispose();
+  }
+
+  void _onPendingSong() {
+    final n = widget.pendingSongIdNotifier;
+    final id = n?.value;
+    if (n == null || id == null || id.isEmpty || !mounted) return;
+    n.value = null;
+    selectSong(id);
+  }
+
+  void _onAppStateChanged() {
+    if (!mounted) return;
+    final app = AppState.instance;
+    if (app.activeInstrument != _activeInstBuilt || app.cueStage != _cueStage) {
+      refresh();
+    }
+  }
+
+  void _setState(VoidCallback fn) {
+    if (!mounted) {
+      fn();
+      return;
+    }
+    setState(fn);
+  }
+
+  void _bumpGuides() => _guideTick.value++;
+
+  // ===================================================================================
+  // Public API (UI + widget tests)
+  // ===================================================================================
+
+  String get songId => _songId;
+  bool get isPlaying => _isPlaying;
+  bool get isDemoPlaying => _demoPlaying;
+  bool get waitMode => _waitMode;
+  double get speed => _speedMult;
+  bool get bandOn => _bandOn;
+  bool get countInEnabled => _countInOn;
+  int get cueStage => _cueStage;
+  double get currentBeat => _currentBeat;
+  int get activeIdx => _activeIdx;
+  int get hits => _hits;
+  int get keyShift => _keyShift;
+  bool get keyAuto => _keyAuto;
+  bool get isOptionsExpanded => _optionsExpanded;
+  List<int> get troubleBars => List.unmodifiable(_troubleBars);
+  Map<String, dynamic>? get lastResult => _result;
+  SongPlayAlongController get laneController => _lane;
+  List<Map<String, dynamic>> get events => _events;
+  List<Map<String, dynamic>> get lhEvents => _lhEvents;
+  int get loopStartBar => _loopStartBar;
+  int get loopEndBar => _loopEndBar;
+
+  String get _inst => AppState.instance.activeInstrument;
+  bool get _isVoice => MusicTheory.getNotationMode(_inst) == MusicTheory.notationPitchBarOnly;
+
+  void refresh() {
+    final app = AppState.instance;
+    final stageChanged = app.cueStage != _cueStage;
+    _setState(() {
+      if (stageChanged) {
+        _cueStage = app.cueStage;
+        _hideCues = _cueStage >= AppState.cueStageSightRead;
+      }
+      if (_inst != _activeInstBuilt) {
+        stopSong();
+        _reloadSongEvents();
+      } else if (stageChanged) {
+        _syncNotation();
+      }
+    });
+    _syncActiveNoteGuides();
+  }
+
+  void selectSong(String id) => _setState(() => _selectSong(id));
+
+  void setViewMode(String mode) {
+    final clean = mode.trim().toLowerCase();
+    _setState(() => _viewMode = clean == 'page' ? 'page' : 'scroll');
+  }
+
+  String get viewMode => _isVoice ? 'scroll' : _viewMode;
+
+  void setHandMode(String mode) {
+    final clean = mode.trim().toLowerCase();
+    _setState(() {
+      _handMode = (clean == 'rh' || clean == 'lh' || clean == 'both') ? clean : 'both';
+      _syncNotation();
+    });
+    _syncActiveNoteGuides();
+  }
+
+  String get handMode => _handMode;
+
+  void setLoopBars(int startB, int endB) {
+    final total = _totalBars();
+    if (startB < 0 || endB < 0 || total <= 0) {
+      clearLoop();
+      return;
+    }
+    _setState(() {
+      _loopStartBar = math.min(startB, endB).clamp(0, total - 1);
+      _loopEndBar = math.max(startB, endB).clamp(_loopStartBar, total - 1);
+      _loopClickStep = 2;
+      _syncNotation();
+    });
+  }
+
+  void clearLoop() {
+    _setState(() {
+      _loopStartBar = -1;
+      _loopEndBar = -1;
+      _loopClickStep = 0;
+      _syncNotation();
+    });
+  }
+
+  void drillBars(int startBar, int endBar, [double speed = 0.75]) {
+    setViewMode('page');
+    setLoopBars(startBar, endBar);
+    _setState(() => _speedMult = speed.clamp(0.5, 1.25));
+    startSong();
+  }
+
+  void setWaitMode(bool enabled) => _setState(() => _setWaitMode(enabled));
+
+  void setCountInEnabled(bool enabled) => _setState(() => _countInOn = enabled);
+
+  void setSpeed(double speed) => _setState(() => _speedMult = speed.clamp(0.5, 1.25));
+
+  void setKeyAuto(bool enabled) {
+    _setState(() {
+      _keyAuto = enabled;
+      stopSong();
+      _reloadSongEvents();
+    });
+  }
+
+  void setOptionsExpanded(bool expanded) => _setState(() => _optionsExpanded = expanded);
+
+  bool get isMicStandMode =>
+      _micStandOn && !_hideCues && MusicTheory.getNotationMode(_inst) == MusicTheory.notationStaffOnly;
+
+  bool get isVirtualInstrumentCollapsed => isMicStandMode && !_showVirtualInst;
+
+  void setMicStandMode(bool enabled) => _setState(() => _micStandOn = enabled);
+
+  void setVirtualInstrumentVisible(bool show) => _setState(() => _showVirtualInst = show);
+
+  /// Simulates a played note (touch, MIDI or mic) — handy for tests.
+  void playMidi(int midi) => _handlePlayedMidi(midi);
+
+  /// Auditions the notes of one bar (Page View measure tap).
+  void playBarPreview(int barIdx) {
+    if (_events.isEmpty && _lhEvents.isEmpty) return;
+    final total = _totalBars();
+    final b = barIdx.clamp(0, math.max(0, total - 1));
+    final startBeat = (b * _beatsPerBar).toDouble();
+    final endBeat = startBeat + _beatsPerBar;
+    final song = SongbookCatalog.getSong(_songId);
+    final secPerBeat = 60.0 / math.max(45.0, _num(song['bpm'], 96) * _speedMult);
+    final tim = InstrumentRegistry.getModule(_inst).timbre;
+    void fire(List<Map<String, dynamic>> list, double vol) {
+      for (final ev in list) {
+        final eb = NotationKit.eventBeat(ev);
+        if (eb < startBeat - 0.02 || eb >= endBeat - 0.02 || NotationKit.isRestEvent(ev)) continue;
+        final dur = (NotationKit.eventDur(ev) * secPerBeat * 0.9).clamp(0.16, 2.2).toDouble();
+        final delay = (eb - startBeat) * secPerBeat;
+        final ms = NotationKit.eventMidis(ev);
+        if (ms.length >= 2) {
+          for (final m in ms) {
+            AudioEngine.instance.playNote(m, duration: dur, timbre: tim, volume: vol * 0.7, delay: delay);
+          }
+        } else if (ms.length == 1) {
+          AudioEngine.instance.playNote(ms.first, duration: dur, timbre: tim, volume: vol, delay: delay);
+        }
+      }
+    }
+
+    if (_handMode != 'lh' || _lhEvents.isEmpty) fire(_events, 0.82);
+    if (_lhEvents.isNotEmpty && _handMode != 'rh') fire(_lhEvents, 0.6);
+  }
+
+  // --- Step-by-Step chunking ---------------------------------------------------------
+
+  void setStepByStepMode(bool enabled) {
+    _setState(() {
+      _stepByStepOn = enabled;
+      _stepComplete = false;
+      _stitchActive = false;
+      _stitchOfferBar = -1;
+      _chunkLastAcc = -1.0;
+      _chunkStatusText = '';
+      if (enabled) {
+        _resetStepProgress();
+      } else {
+        _chunkIdx = 0;
+        _chunkSpeedStage = 0;
+        _loopStartBar = -1;
+        _loopEndBar = -1;
+        _loopClickStep = 0;
+        _speedMult = 1.0;
+        _setWaitMode(true);
+      }
+    });
+  }
+
+  bool get isStepByStepMode => _stepByStepOn;
+
+  Map<String, dynamic> getStepChunkInfo() {
+    final b = _chunkBounds(_chunkIdx);
+    return {
+      'enabled': _stepByStepOn,
+      'chunk_idx': _chunkIdx,
+      'chunk_total': _chunkTotal,
+      'start_bar': b.$1,
+      'end_bar': b.$2,
+      'speed_stage': _chunkSpeedStage,
+      'speed': _speedMult,
+      'wait_mode': _waitMode,
+      'loop_start_bar': _loopStartBar,
+      'loop_end_bar': _loopEndBar,
+      'stitch_active': _stitchActive,
+      'stitch_end_bar': _stitchActive ? _stitchEndBar : -1,
+      'stitch_offer_bar': _stitchOfferBar,
+      'complete': _stepComplete,
+      'target_accuracy': chunkPassTarget,
+      'last_accuracy': _chunkLastAcc,
+      'banner_text': _stepBannerText(),
+      'status_text': _chunkStatusText,
+    };
+  }
+
+  void setStepChunk(int idx) {
+    if (!_stepByStepOn) return;
+    _setState(() {
+      if (_chunkTotal <= 0) _chunkTotal = _computeChunkTotal();
+      _chunkIdx = idx.clamp(0, math.max(0, _chunkTotal - 1));
+      _chunkSpeedStage = 0;
+      _stitchActive = false;
+      _stepComplete = false;
+      _chunkStatusText = '';
+      _applyChunkSettings();
+    });
+  }
+
+  /// Grades a finished chunk pass and ramps speed / advances chunks. Returns
+  /// `repeat` | `speed_up` | `next_chunk` | `stitch_done` | `complete` | `off`.
+  String completeChunkPass(double accuracy) {
+    if (!_stepByStepOn) return 'off';
+    final acc = accuracy.clamp(0.0, 1.0).toDouble();
+    final pct = (acc * 100.0).round();
+    String outcome;
+    _chunkLastAcc = acc;
+    if (acc < chunkPassTarget - 0.0001) {
+      _chunkStatusText = 'Last pass: $pct% — one more time to reach 85%!';
+      outcome = 'repeat';
+    } else if (_stitchActive) {
+      _stitchActive = false;
+      _stitchOfferBar = -1;
+      _chunkStatusText = 'Stitched! $pct% — back to Chunk ${_chunkIdx + 1}.';
+      _applyChunkSettings();
+      outcome = 'stitch_done';
+    } else if (_chunkSpeedStage < chunkSpeedStages.length - 1) {
+      _chunkSpeedStage += 1;
+      _chunkStatusText =
+          'Last pass: $pct% — speeding up to ${(chunkSpeedStages[_chunkSpeedStage] * 100.0).round()}%!';
+      _applyChunkSettings();
+      outcome = 'speed_up';
+    } else if (_chunkIdx + 1 >= _chunkTotal) {
+      _stepComplete = true;
+      _stitchOfferBar = -1;
+      _chunkStatusText = 'Last pass: $pct% — every chunk learned!';
+      _loopStartBar = -1;
+      _loopEndBar = -1;
+      _loopClickStep = 0;
+      _speedMult = 1.0;
+      _setWaitMode(false);
+      outcome = 'complete';
+    } else {
+      final finishedEnd = _chunkBounds(_chunkIdx).$2;
+      _chunkIdx += 1;
+      _chunkSpeedStage = 0;
+      _stitchOfferBar = _chunkIdx >= 2 ? finishedEnd : -1;
+      _chunkStatusText = 'Chunk mastered at $pct%! On to Chunk ${_chunkIdx + 1}.';
+      _applyChunkSettings();
+      outcome = 'next_chunk';
+    }
+    _setState(() {});
+    return outcome;
+  }
+
+  void startStitchPass() {
+    if (!_stepByStepOn || _stitchOfferBar < 1) return;
+    _setState(() {
+      _stitchActive = true;
+      _stitchEndBar = _stitchOfferBar;
+      _stepComplete = false;
+      _chunkStatusText = 'Stitch pass: play Bars 1–${_stitchEndBar + 1} in one go!';
+      _applyChunkSettings();
+    });
+  }
+
+  int _computeChunkTotal() => math.max(1, (_totalBars() / chunkBars).ceil());
+
+  (int, int) _chunkBounds(int idx) {
+    final totalBars = math.max(1, _totalBars());
+    final s = (idx * chunkBars).clamp(0, totalBars - 1);
+    final e = math.min(s + chunkBars - 1, totalBars - 1);
+    return (s, e);
+  }
+
+  void _resetStepProgress() {
+    _chunkTotal = _computeChunkTotal();
+    _chunkIdx = 0;
+    _chunkSpeedStage = 0;
+    _stitchActive = false;
+    _stitchOfferBar = -1;
+    _stepComplete = false;
+    _applyChunkSettings();
+  }
+
+  void _applyChunkSettings() {
+    if (!_stepByStepOn || _stepComplete) return;
+    final totalBars = math.max(1, _totalBars());
+    if (_stitchActive) {
+      _loopStartBar = 0;
+      _loopEndBar = _stitchEndBar.clamp(0, totalBars - 1);
+      _speedMult = stitchSpeed;
+      _setWaitMode(false);
+    } else {
+      final b = _chunkBounds(_chunkIdx);
+      _loopStartBar = b.$1;
+      _loopEndBar = b.$2;
+      final stage = _chunkSpeedStage.clamp(0, chunkSpeedStages.length - 1);
+      _speedMult = chunkSpeedStages[stage];
+      _setWaitMode(stage == 0);
+    }
+    _loopClickStep = 2;
+    _syncNotation();
+  }
+
+  double _computeChunkPassAccuracy() {
+    if (!_hasValidLoop) return 0.0;
+    final startBeat = (_loopStartBar * _beatsPerBar).toDouble();
+    final endBeat = ((_loopEndBar + 1) * _beatsPerBar).toDouble();
+    final list = _isLhOnlyFocus ? _lhEvents : _events;
+    int notes = 0, hits = 0;
+    for (final ev in list) {
+      if (NotationKit.isRestEvent(ev)) continue;
+      final eb = NotationKit.eventBeat(ev);
+      if (eb < startBeat - 0.02 || eb >= endBeat - 0.02) continue;
+      notes++;
+      if (ev['hit'] == true) hits++;
+    }
+    if (notes <= 0) return 1.0;
+    return (hits / (notes + _chunkPassWrong)).clamp(0.0, 1.0).toDouble();
+  }
+
+  void _onLoopPassComplete() {
+    if (!_stepByStepOn) {
+      _wrapToLoopStart();
+      return;
+    }
+    final outcome = completeChunkPass(_computeChunkPassAccuracy());
+    _chunkPassWrong = 0;
+    if (outcome == 'complete') {
+      stopSong();
+      AudioEngine.instance.playSfx('fanfare');
+      widget.onCelebrate?.call();
+      return;
+    }
+    if (outcome != 'repeat') AudioEngine.instance.playSfx('tap');
+    _wrapToLoopStart();
+    if (!_waitMode && _hasValidLoop) {
+      // Gentle 1-bar count-in before every Tempo pass.
+      _currentBeat = (_loopStartBar * _beatsPerBar).toDouble() - (_countInOn ? _beatsPerBar : 0);
+      _lastTick = _currentBeat.floor() - 1;
+      _syncNotation();
+    }
+    _syncTicker();
+  }
+
+  void _stepGoChunk(int delta) {
+    if (!_stepByStepOn) return;
+    var target = _chunkIdx + delta;
+    if (_stepComplete) target = delta < 0 ? _chunkTotal - 1 : 0;
+    setStepChunk(target);
+    AudioEngine.instance.playSfx('tap');
+    if (_isPlaying) startSong();
+  }
+
+  String _stepBannerText() {
+    if (!_stepByStepOn) return '';
+    if (_stepComplete) return 'Step-by-Step · All $_chunkTotal chunks learned! · Tap PLAY for the full song';
+    final pct = (_speedMult * 100.0).round();
+    if (_stitchActive) return 'Step-by-Step · Stitch Bars 1–${_stitchEndBar + 1} · $pct% Speed · Target ≥85%';
+    final b = _chunkBounds(_chunkIdx);
+    final barsTxt = b.$1 == b.$2 ? 'Bar ${b.$1 + 1}' : 'Bars ${b.$1 + 1}–${b.$2 + 1}';
+    return 'Step-by-Step · Chunk ${_chunkIdx + 1}/${math.max(1, _chunkTotal)} ($barsTxt) · $pct% Speed · Target ≥85%';
+  }
+
+  void _setWaitMode(bool enabled) {
+    _waitMode = enabled;
+    _syncNotation();
+  }
+
+  // --- Rhythm timing grading -----------------------------------------------------------
+
+  void _resetTimingStats() {
+    _timingOnBeat = 0;
+    _timingEarly = 0;
+    _timingLate = 0;
+    _timingErrSum = 0.0;
+  }
+
+  /// |err| <= 0.18 beat = ON BEAT!, negative = EARLY, positive = LATE.
+  String gradeHitTiming(double targetBeat) {
+    double beatErr = _currentBeat - targetBeat;
+    if (_hitFromMic) {
+      final song = SongbookCatalog.getSong(_songId);
+      final bpm = math.max(45.0, _num(song['bpm'], 96) * _speedMult);
+      beatErr -= micLatencyCompSec * (bpm / 60.0);
+    }
+    _timingErrSum += beatErr;
+    String label = 'ON BEAT!';
+    Color col = UITheme.green;
+    if (beatErr.abs() <= timingOnBeatWindow) {
+      _timingOnBeat++;
+    } else if (beatErr < 0.0) {
+      _timingEarly++;
+      label = 'EARLY';
+      col = UITheme.yellowShadow;
+    } else {
+      _timingLate++;
+      label = 'LATE';
+      col = UITheme.orange;
+    }
+    _lane.triggerTimingFeedback(label, col);
+    return label;
+  }
+
+  Map<String, dynamic> getTimingSummary() {
+    final total = _timingOnBeat + _timingEarly + _timingLate;
+    final pct = total > 0 ? _timingOnBeat * 100.0 / total : 0.0;
+    final avg = total > 0 ? _timingErrSum / total : 0.0;
+    String tip = 'Switch to Tempo mode to measure your rhythm precision!';
+    if (total > 0) {
+      if (pct >= 80.0) {
+        tip = 'Great groove! Rock-steady timing!';
+      } else if (_timingEarly > _timingLate || (_timingEarly == _timingLate && avg < 0.0)) {
+        tip = 'Slightly early — relax into the snare beat!';
+      } else {
+        tip = 'Slightly late — anticipate the barline!';
+      }
+    }
+    return {
+      'total': total,
+      'on_beat': _timingOnBeat,
+      'early': _timingEarly,
+      'late': _timingLate,
+      'on_beat_pct': pct,
+      'avg_offset_beats': avg,
+      'tip': tip,
+    };
+  }
+
+  // ===================================================================================
+  // Song loading & notation sync
+  // ===================================================================================
+
+  static double _num(dynamic v, num fallback) => v is num ? v.toDouble() : fallback.toDouble();
+
+  bool get _hasValidLoop => _loopStartBar >= 0 && _loopEndBar >= _loopStartBar;
+
+  bool get _isLhOnlyFocus =>
+      InstrumentRegistry.getModule(_inst).supportsTwoHand && _handMode == 'lh' && _lhEvents.isNotEmpty;
+
+  int _totalBars() {
+    final bpb = math.max(2, _beatsPerBar);
+    double maxEnd = 0.0;
+    for (final ev in _events) {
+      maxEnd = math.max(maxEnd, NotationKit.eventBeat(ev) + NotationKit.eventDur(ev));
+    }
+    for (final ev in _lhEvents) {
+      maxEnd = math.max(maxEnd, NotationKit.eventBeat(ev) + NotationKit.eventDur(ev));
+    }
+    return math.max(1, (math.max(0.001, maxEnd - 0.001) / bpb).ceil());
+  }
+
+  int _skipRestsFrom(List<Map<String, dynamic>> list, int start) {
+    var idx = math.max(0, start);
+    while (idx < list.length && NotationKit.isRestEvent(list[idx])) {
+      idx++;
+    }
+    return idx;
+  }
+
+  int _firstPlayableIndexAtBeat(List<Map<String, dynamic>> list, double target) {
+    for (var i = 0; i < list.length; i++) {
+      final ev = list[i];
+      if (NotationKit.isRestEvent(ev)) continue;
+      if (NotationKit.eventBeat(ev) >= target - 0.02) return i;
+    }
+    return list.length;
+  }
+
+  void _selectSong(String id) {
+    stopSong();
+    _songId = id;
+    _result = null;
+    _loopStartBar = -1;
+    _loopEndBar = -1;
+    _loopClickStep = 0;
+    _troubleBars = [];
+    _barErrors.clear();
+    _reloadSongEvents();
+    if (_stepByStepOn) _resetStepProgress();
+  }
+
+  void _reloadSongEvents() {
+    final inst = _inst;
+    final mod = InstrumentRegistry.getModule(inst);
+    final song = SongbookCatalog.getSong(_songId);
+    var rh = SongbookCatalog.buildPlayableEvents(_songId, inst);
+    var lh = mod.supportsTwoHand ? SongbookCatalog.buildLhEvents(_songId, inst) : <Map<String, dynamic>>[];
+
+    _keyShift = 0;
+    if (mod.notationMode == MusicTheory.notationPitchBarOnly && _keyAuto) {
+      final range = AppState.instance.getPersonalVocalRange();
+      final midis = <int>[
+        for (final ev in rh)
+          if (!NotationKit.isRestEvent(ev)) NotationKit.eventMidi(ev),
+      ];
+      _keyShift = VocalCoachAnalyzer.computeOptimalTranspose(
+          midis, (range['low'] as num).toInt(), (range['high'] as num).toInt());
+      if (_keyShift != 0) rh = _transpose(rh, _keyShift);
+    }
+
+    _keySignature = '${song['key_signature'] ?? 'C'}';
+    _timeSignature = '${song['time_signature'] ?? '4/4'}';
+    _beatsPerBar = math.max(2, _num(song['beats_per_bar'], 4).toInt());
+    final ks = MusicTheory.getKeySignatureInfo(_keySignature);
+    _preferFlats = song['prefer_flats'] == true || ks['prefer_flats'] == true;
+
+    _activeInstBuilt = inst;
+    _meter.setTargetMidi(-1, instrumentId: inst);
+    _meter.toleranceCents = mod.notationMode == MusicTheory.notationPitchBarOnly ? 30 : 22;
+    _tone.reset();
+    _lane.setInstrument(inst);
+    _lane.setSong(
+      events: rh,
+      lhEvents: lh,
+      keySignature: _keySignature,
+      timeSignature: _timeSignature,
+      beatsPerBar: _beatsPerBar,
+      preferFlats: _preferFlats,
+      levelNum: _num(song['level'], 1).toInt(),
+      cultureText: '${song['culture'] ?? ''}'.split(' /').first,
+    );
+    _events = _lane.events;
+    _lhEvents = _lane.lhEvents;
+    for (final ev in [..._events, ..._lhEvents]) {
+      ev['hit'] = false;
+      ev['missed'] = false;
+      ev['guide_played'] = false;
+    }
+    _activeIdx = _skipRestsFrom(_events, 0);
+    _lhActiveIdx = _skipRestsFrom(_lhEvents, 0);
+    _hits = 0;
+    _combo = 0;
+    _currentBeat = 0.0;
+    _syncNotation();
+    _syncActiveNoteGuides();
+  }
+
+  static List<Map<String, dynamic>> _transpose(List<Map<String, dynamic>> list, int shift) {
+    return [
+      for (final ev in list)
+        () {
+          final c = Map<String, dynamic>.from(ev);
+          if (!NotationKit.isRestEvent(c)) {
+            c['midi'] = NotationKit.eventMidi(c) + shift;
+            final ms = c['midis'];
+            if (ms is List) c['midis'] = [for (final m in ms) m is num && m >= 0 ? m.toInt() + shift : m];
+          }
+          return c;
+        }(),
+    ];
+  }
+
+  void _syncNotation() {
+    final c = _lane;
+    c.setCueStage(_cueStage);
+    c.colorNotes = _cueStage == AppState.cueStageGuided && AppState.instance.colorKeysEnabled;
+    c.keySignature = _keySignature;
+    c.timeSignature = _timeSignature;
+    c.preferFlats = _preferFlats;
+    c.beatsPerBar = _beatsPerBar;
+    c.handFocus = _handMode;
+    c.isRunning = _isPlaying || _demoPlaying;
+    c.waitMode = _waitMode && !_demoPlaying && !_isLhOnlyFocus;
+    c.setStats(hits: _hits, combo: _combo);
+    if (_hasValidLoop) {
+      c.setLoopBars(_loopStartBar, _loopEndBar);
+    } else {
+      c.clearLoop();
+    }
+    c.setPlayhead(_currentBeat, activeIdx: _activeIdx);
+  }
+
+  int _currentTargetMidi() {
+    if (_isLhOnlyFocus) {
+      final l = _skipRestsFrom(_lhEvents, _lhActiveIdx);
+      return l < _lhEvents.length ? NotationKit.eventMidi(_lhEvents[l], -1) : -1;
+    }
+    final r = _skipRestsFrom(_events, _activeIdx);
+    return r < _events.length ? NotationKit.eventMidi(_events[r], -1) : -1;
+  }
+
+  Map<String, dynamic>? _currentEvent() {
+    final idx = _skipRestsFrom(_events, _activeIdx);
+    return idx < _events.length ? _events[idx] : null;
+  }
+
+  List<int> _pianoGuides() {
+    if (_cueStage != AppState.cueStageGuided) return const [];
+    if (_isLhOnlyFocus) {
+      final l = _skipRestsFrom(_lhEvents, _lhActiveIdx);
+      return l < _lhEvents.length ? NotationKit.eventMidis(_lhEvents[l]) : const [];
+    }
+    final cur = _currentEvent();
+    if (cur == null) return const [];
+    final guides = [...NotationKit.eventMidis(cur)];
+    final tb = NotationKit.eventBeat(cur);
+    if (_handMode == 'both' && _lhEvents.isNotEmpty) {
+      for (final lh in _lhEvents) {
+        if (NotationKit.isRestEvent(lh)) continue;
+        if ((NotationKit.eventBeat(lh) - tb).abs() < 0.12) {
+          for (final m in NotationKit.eventMidis(lh)) {
+            if (!guides.contains(m)) guides.add(m);
+          }
+          break;
+        }
+      }
+    }
+    return guides;
+  }
+
+  void _syncActiveNoteGuides() {
+    final tm = _currentTargetMidi();
+    _meter.setTargetMidi(tm, instrumentId: _inst);
+    _bumpGuides();
+  }
+
+  (int, int) _pianoRange() {
+    final wide = _lastWidth >= 760.0;
+    if (_handMode == 'lh' && _lhEvents.isNotEmpty) return (36, wide ? 64 : 60);
+    if (wide) {
+      int maxRh = 76;
+      for (final ev in _events) {
+        if (!NotationKit.isRestEvent(ev)) maxRh = math.max(maxRh, NotationKit.eventMidi(ev));
+      }
+      final lo = (_handMode == 'both' && _lhEvents.isNotEmpty) ? 43 : 48;
+      return (lo, math.min(81, math.max(76, maxRh)));
+    }
+    return (48, 76);
+  }
+
+  // ===================================================================================
+  // Transport
+  // ===================================================================================
+
+  void _togglePlay() => _isPlaying ? stopSong() : startSong();
+
+  void startSong() {
+    _setState(() {
+      _demoPlaying = false;
+      _result = null;
+      _barErrors.clear();
+      _reloadSongEvents();
+      _isPlaying = true;
+      _hits = 0;
+      _combo = 0;
+      _resetTimingStats();
+      if (_stepByStepOn && !_stepComplete) {
+        if (_chunkTotal <= 0) _chunkTotal = _computeChunkTotal();
+        _applyChunkSettings();
+      }
+      _chunkPassWrong = 0;
+      final playStart = _hasValidLoop ? (_loopStartBar * _beatsPerBar).toDouble() : 0.0;
+      _activeIdx = _firstPlayableIndexAtBeat(_events, playStart);
+      _lhActiveIdx = _firstPlayableIndexAtBeat(_lhEvents, playStart);
+      final useCountIn = !_waitMode && _countInOn;
+      _currentBeat = _waitMode ? _waitTargetBeat(playStart) : playStart - (useCountIn ? 4.0 : 0.0);
+      _lastTick = _currentBeat.floor() - 1;
+      _lane.countInNum = useCountIn ? 4 : 0;
+      _syncNotation();
+      _tone.reset();
+    });
+    final mod = InstrumentRegistry.getModule(_inst);
+    if (_hideCues || mod.usesMicByDefault || isMicStandMode) {
+      MicPitchEngine.instance.startListening(instrumentId: _inst);
+    }
+    _syncActiveNoteGuides();
+    _syncTicker();
+  }
+
+  void stopSong() {
+    final wasActive = _isPlaying || _demoPlaying;
+    _isPlaying = false;
+    _demoPlaying = false;
+    _lane.isRunning = false;
+    _lane.countInNum = 0;
+    _tone.reset();
+    if (MicPitchEngine.instance.isListening) MicPitchEngine.instance.stopListening();
+    if (wasActive) AudioEngine.instance.stopAll();
+    _syncTicker();
+    if (mounted && wasActive) setState(() {});
+  }
+
+  void _syncTicker() {
+    final need = _demoPlaying || (_isPlaying && !_waitMode);
+    if (need && !_ticker.isActive) {
+      _lastElapsed = Duration.zero;
+      _ticker.start();
+    } else if (!need && _ticker.isActive) {
+      _ticker.stop();
+    }
+  }
+
+  double _waitTargetBeat(double fallback) {
+    if (_isLhOnlyFocus) {
+      if (_lhActiveIdx < _lhEvents.length) return NotationKit.eventBeat(_lhEvents[_lhActiveIdx]);
+    } else if (_activeIdx < _events.length) {
+      return NotationKit.eventBeat(_events[_activeIdx]);
+    }
+    return fallback;
+  }
+
+  void _wrapToLoopStart() {
+    if (!_hasValidLoop) return;
+    final startBeat = (_loopStartBar * _beatsPerBar).toDouble();
+    final endBeat = ((_loopEndBar + 1) * _beatsPerBar).toDouble();
+    for (final ev in [..._events, ..._lhEvents]) {
+      final eb = NotationKit.eventBeat(ev);
+      if (eb >= startBeat - 0.02 && eb < endBeat + 0.02) {
+        ev['hit'] = false;
+        ev['missed'] = false;
+        ev['guide_played'] = false;
+      }
+    }
+    _activeIdx = _firstPlayableIndexAtBeat(_events, startBeat);
+    _lhActiveIdx = _firstPlayableIndexAtBeat(_lhEvents, startBeat);
+    _currentBeat = _waitMode ? _waitTargetBeat(startBeat) : startBeat;
+    _lastTick = _currentBeat.floor() - 1;
+    _syncNotation();
+    _syncActiveNoteGuides();
+  }
+
+  void _playDemo() {
+    stopSong();
+    if (_events.isEmpty && _lhEvents.isEmpty) return;
+    final startB = _hasValidLoop ? (_loopStartBar * _beatsPerBar).toDouble() : 0.0;
+    final span = _hasValidLoop
+        ? ((_loopEndBar - _loopStartBar + 1) * _beatsPerBar).toDouble()
+        : (_beatsPerBar * 4).toDouble();
+    _setState(() {
+      _demoPlaying = true;
+      _demoBeat = startB;
+      _demoEndBeat = startB + span;
+      _demoRhTriggered.clear();
+      _demoLhTriggered.clear();
+      _currentBeat = startB;
+      _syncNotation();
+    });
+    _fireDemoEventsAt(_demoBeat);
+    _syncTicker();
+  }
+
+  void _fireDemoEventsAt(double beatNow) {
+    final mod = InstrumentRegistry.getModule(_inst);
+    final tim = mod.timbre;
+    final song = SongbookCatalog.getSong(_songId);
+    final secPerBeat = 60.0 / math.max(45.0, _num(song['bpm'], 96) * _speedMult);
+    final audio = AudioEngine.instance;
+    if (_handMode != 'lh' || _lhEvents.isEmpty) {
+      for (var i = 0; i < _events.length; i++) {
+        if (_demoRhTriggered.contains(i)) continue;
+        final ev = _events[i];
+        final eb = NotationKit.eventBeat(ev);
+        if (eb < _demoBeat - 0.5) {
+          _demoRhTriggered.add(i);
+          continue;
+        }
+        if (eb <= beatNow + 0.02) {
+          _demoRhTriggered.add(i);
+          _activeIdx = i;
+          if (!NotationKit.isRestEvent(ev)) {
+            final dur = (NotationKit.eventDur(ev) * secPerBeat * 0.92).clamp(0.16, 2.2).toDouble();
+            final ms = NotationKit.eventMidis(ev);
+            if (ms.length >= 2) {
+              audio.playChord(ms, duration: dur, timbre: tim, strumStep: 0.01);
+            } else if (ms.length == 1) {
+              audio.playNote(ms.first, duration: dur, timbre: tim, volume: 0.82);
+            }
+          }
+        }
+      }
+    }
+    if (mod.supportsTwoHand && _lhEvents.isNotEmpty && _handMode != 'rh') {
+      for (var j = 0; j < _lhEvents.length; j++) {
+        if (_demoLhTriggered.contains(j)) continue;
+        final ev = _lhEvents[j];
+        final lb = NotationKit.eventBeat(ev);
+        if (lb < _demoBeat - 0.5) {
+          _demoLhTriggered.add(j);
+          continue;
+        }
+        if (lb <= beatNow + 0.02) {
+          _demoLhTriggered.add(j);
+          if (!NotationKit.isRestEvent(ev)) {
+            final dur = (NotationKit.eventDur(ev) * secPerBeat * 0.92).clamp(0.18, 2.4).toDouble();
+            final ms = NotationKit.eventMidis(ev);
+            if (ms.length >= 2) {
+              audio.playChord(ms, duration: dur, timbre: tim, strumStep: 0.012);
+            } else if (ms.length == 1) {
+              audio.playNote(ms.first, duration: dur, timbre: tim, volume: 0.62);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  void _strumCurrentChord() {
+    final cur = _currentEvent();
+    if (cur == null) return;
+    final ch = '${cur['chord'] ?? 'C'}';
+    final inst = _inst;
+    final audio = AudioEngine.instance;
+    if (inst == MusicTheory.instrumentUkulele) {
+      audio.playUkuleleChord(ch, duration: 1.0);
+    } else if (inst == MusicTheory.instrumentGuitar) {
+      audio.playGuitarChord(ch, duration: 1.0);
+    } else {
+      audio.playChord(MusicTheory.chordSymbolToMidis(ch, 4),
+          duration: 1.0, timbre: InstrumentRegistry.getModule(inst).timbre, strumStep: 0.02);
+    }
+    _handlePlayedMidi(NotationKit.eventMidi(cur));
+  }
+
+  // --- Frame loop (Tempo mode + demo only; Wait mode never ticks) ----------------------
+
+  void _onTick(Duration elapsed) {
+    final dt = ((elapsed - _lastElapsed).inMicroseconds / 1e6).clamp(0.0, 0.1).toDouble();
+    _lastElapsed = elapsed;
+    _process(dt);
+    _syncTicker();
+  }
+
+  void _process(double delta) {
+    final audio = AudioEngine.instance;
+    if (_demoPlaying) {
+      final song = SongbookCatalog.getSong(_songId);
+      final bpm = _num(song['bpm'], 96) * _speedMult;
+      _demoBeat += delta * (bpm / 60.0);
+      _currentBeat = _demoBeat;
+      _fireDemoEventsAt(_demoBeat);
+      _lane.setPlayhead(_currentBeat, activeIdx: _activeIdx);
+      double maxSong = 0.0;
+      for (final ev in _events) {
+        maxSong = math.max(maxSong, NotationKit.eventBeat(ev) + NotationKit.eventDur(ev));
+      }
+      if (_demoBeat >= math.min(_demoEndBeat, maxSong + 0.4)) {
+        _setState(() {
+          _demoPlaying = false;
+          _syncNotation();
+        });
+      }
+      return;
+    }
+    if (!_isPlaying || _waitMode) return;
+
+    final song = SongbookCatalog.getSong(_songId);
+    final bpm = _num(song['bpm'], 96) * _speedMult;
+    final bpb = _beatsPerBar;
+    final playStart = _hasValidLoop ? (_loopStartBar * bpb).toDouble() : 0.0;
+    _currentBeat += delta * (bpm / 60.0);
+
+    if (_hasValidLoop) {
+      final loopEnd = ((_loopEndBar + 1) * bpb).toDouble();
+      if (_currentBeat >= loopEnd) {
+        _onLoopPassComplete();
+        return;
+      }
+    }
+
+    final tick = _currentBeat.floor();
+    if (tick > _lastTick) {
+      _lastTick = tick;
+      if (_currentBeat < playStart) {
+        final rem = math.max(1, (playStart - _currentBeat).ceil());
+        audio.playClick(accent: rem == 4);
+        _lane.countInNum = rem;
+      } else {
+        _lane.countInNum = 0;
+        if (_bandOn) {
+          final beatInBar = MusicTheory.posMod(tick, math.max(1, bpb));
+          if (beatInBar == 0) {
+            audio.playDrum('kick', velocity: 0.72);
+            final int refIdx = _activeIdx.clamp(0, math.max(0, _events.length - 1)).toInt();
+            if (refIdx < _events.length) {
+              final ch = MusicTheory.chordSymbolToMidis('${_events[refIdx]['chord'] ?? 'C'}', 3);
+              if (ch.isNotEmpty) audio.playNote(ch.first - 12, duration: 0.9, timbre: 'bass', volume: 0.58);
+            }
+          } else if (beatInBar == 2 || (bpb == 3 && beatInBar == 1)) {
+            audio.playDrum('snare', velocity: 0.5);
+          } else {
+            audio.playDrum('hihat', velocity: 0.42);
+          }
+        }
+      }
+    }
+    _lane.currentBeat = _currentBeat;
+    if (_currentBeat < playStart) return;
+
+    final mod = InstrumentRegistry.getModule(_inst);
+    final tim = mod.timbre;
+    final secPerBeat = 60.0 / math.max(45.0, bpm);
+    final lhOnly = _isLhOnlyFocus;
+    bool guidesChanged = false;
+
+    if (mod.supportsTwoHand && _lhEvents.isNotEmpty) {
+      for (var j = 0; j < _lhEvents.length; j++) {
+        final ev = _lhEvents[j];
+        final lb = NotationKit.eventBeat(ev);
+        if (lb < playStart - 0.02 || NotationKit.isRestEvent(ev)) continue;
+        if (ev['guide_played'] != true && _currentBeat >= lb) {
+          ev['guide_played'] = true;
+          if (ev['hit'] != true && (_handMode == 'both' || _handMode == 'lh' || _bandOn)) {
+            final ms = NotationKit.eventMidis(ev);
+            final d = (NotationKit.eventDur(ev) * secPerBeat * 0.85).clamp(0.2, 2.0).toDouble();
+            if (ms.length >= 2) {
+              audio.playChord(ms, duration: d, timbre: tim, strumStep: 0.01);
+            } else if (ms.length == 1) {
+              audio.playNote(ms.first, duration: d, timbre: tim, volume: 0.4);
+            }
+          }
+        }
+        if (lhOnly && ev['hit'] != true && ev['missed'] != true && _currentBeat > lb + 0.65) {
+          ev['missed'] = true;
+          _combo = 0;
+          final bar = _num(ev['bar'], 0).toInt();
+          _barErrors[bar] = (_barErrors[bar] ?? 0) + 1;
+          AppState.instance.recordNoteAttempt(NotationKit.eventMidi(ev, 48), false);
+          if (j == _lhActiveIdx) {
+            _lhActiveIdx = _skipRestsFrom(_lhEvents, _lhActiveIdx + 1);
+            guidesChanged = true;
+          }
+        }
+      }
+    }
+
+    for (var i = 0; i < _events.length; i++) {
+      final ev = _events[i];
+      final eb = NotationKit.eventBeat(ev);
+      if (eb < playStart - 0.02) continue;
+      if (NotationKit.isRestEvent(ev)) {
+        if (!lhOnly && i == _activeIdx) {
+          _activeIdx = _skipRestsFrom(_events, _activeIdx + 1);
+          guidesChanged = true;
+        }
+        continue;
+      }
+      if (ev['guide_played'] != true && _currentBeat >= eb) {
+        ev['guide_played'] = true;
+        if (ev['hit'] != true && (!lhOnly || _bandOn)) {
+          audio.playNote(NotationKit.eventMidi(ev), duration: 0.35, timbre: tim, volume: lhOnly ? 0.36 : 0.32);
+        }
+      }
+      if (!lhOnly && ev['hit'] != true && ev['missed'] != true && _currentBeat > eb + 0.65) {
+        ev['missed'] = true;
+        _combo = 0;
+        final bar = _num(ev['bar'], 0).toInt();
+        _barErrors[bar] = (_barErrors[bar] ?? 0) + 1;
+        AppState.instance.recordNoteAttempt(NotationKit.eventMidi(ev), false);
+        if (i == _activeIdx) {
+          _activeIdx = _skipRestsFrom(_events, _activeIdx + 1);
+          guidesChanged = true;
+        }
+      }
+    }
+
+    if (guidesChanged) {
+      _lane.setStats(combo: _combo);
+      _lane.activeIdx = _activeIdx;
+      _syncActiveNoteGuides();
+    }
+
+    if (_events.isNotEmpty && !(_stepByStepOn && _hasValidLoop)) {
+      final last = _events.last;
+      if (_currentBeat >= NotationKit.eventBeat(last) + NotationKit.eventDur(last) + 0.8) {
+        _finishSong();
+      }
+    }
+  }
+
+  // ===================================================================================
+  // Input handling
+  // ===================================================================================
+
+  void _onMidiNote(MidiNoteEvent e) {
+    if (!mounted || !_visible || !e.isNoteOn) return;
+    final tim = InstrumentRegistry.getModule(_inst).timbre;
+    AudioEngine.instance.playNote(e.midi, duration: 0.75, timbre: tim, volume: e.normalizedVelocity.clamp(0.35, 1.0));
+    if (_isPlaying) _handlePlayedMidi(e.midi);
+  }
+
+  void _onMicPitch(Map<String, dynamic> info) {
+    if (!mounted || !_visible) return;
+    if (!_isPlaying && !MicPitchEngine.instance.isListening) return;
+    final tm = _currentTargetMidi();
+    _lane.feedLivePitch(info);
+    _meter.feedPitch(info);
+    if (tm < 0 || !_isPlaying) return;
+    if (!_isVoice) {
+      _tone.feedAdvice(ToneCoachAdvice.fromMap(AcousticCoach.evaluate(_inst, tm, info)));
+    }
+    if (info['detected'] != true || _clock.elapsedMilliseconds < _micCooldownUntilMs) return;
+    final mf = (info['midi_float'] as num?)?.toDouble() ?? -1.0;
+    if (MusicTheory.pitchMatchesTarget(mf, tm, toleranceCents: 38.0, allowOctaveEquiv: true)) {
+      _micCooldownUntilMs = _clock.elapsedMilliseconds + 240;
+      _hitFromMic = true;
+      _handlePlayedMidi(tm);
+      _hitFromMic = false;
+    }
+  }
+
+  void _handlePlayedMidi(int midi) {
+    if (!_isPlaying) return;
+    final app = AppState.instance;
+    final audio = AudioEngine.instance;
+
+    if (_isLhOnlyFocus) {
+      _lhActiveIdx = _skipRestsFrom(_lhEvents, _lhActiveIdx);
+      if (_lhActiveIdx >= _lhEvents.length) {
+        _finishSong();
+        return;
+      }
+      final lhEv = _lhEvents[_lhActiveIdx];
+      final targets = NotationKit.eventMidis(lhEv);
+      final ok = targets.any((t) => midi == t || MusicTheory.posMod(midi, 12) == MusicTheory.posMod(t, 12));
+      final primary = targets.isNotEmpty ? targets.first : 48;
+      if (!ok) {
+        _combo = 0;
+        _lane.combo = 0;
+        _chunkPassWrong++;
+        final bar = _num(lhEv['bar'], 0).toInt();
+        _barErrors[bar] = (_barErrors[bar] ?? 0) + 1;
+        app.recordNoteAttempt(primary, false);
+        return;
+      }
+      lhEv['hit'] = true;
+      _hits++;
+      _combo++;
+      app.recordNoteAttempt(primary, true);
+      final lhBeat = NotationKit.eventBeat(lhEv);
+      if (!_waitMode) gradeHitTiming(lhBeat);
+      if (targets.length >= 2) audio.playChord(targets, duration: 0.65, timbre: 'piano', strumStep: 0.01);
+      if (_waitMode && _bandOn) {
+        for (final r in _events) {
+          if (!NotationKit.isRestEvent(r) && (NotationKit.eventBeat(r) - lhBeat).abs() < 0.12) {
+            audio.playNote(NotationKit.eventMidi(r), duration: 0.55, timbre: 'piano', volume: 0.5);
+            break;
+          }
+        }
+      }
+      _lhActiveIdx = _skipRestsFrom(_lhEvents, _lhActiveIdx + 1);
+      final nextLhBeat =
+          _lhActiveIdx < _lhEvents.length ? NotationKit.eventBeat(_lhEvents[_lhActiveIdx]) : lhBeat + 1.0;
+      if (_hasValidLoop) {
+        final loopEnd = ((_loopEndBar + 1) * _beatsPerBar).toDouble();
+        if (_lhActiveIdx >= _lhEvents.length || nextLhBeat >= loopEnd - 0.02) {
+          _lane.triggerHit();
+          _onLoopPassComplete();
+          return;
+        }
+      }
+      if (_waitMode) _currentBeat = nextLhBeat;
+      _activeIdx = _firstPlayableIndexAtBeat(_events, _currentBeat);
+      _lane.setStats(hits: _hits, combo: _combo);
+      _lane.setPlayhead(_currentBeat, activeIdx: _activeIdx);
+      _lane.triggerHit();
+      if (_lhActiveIdx >= _lhEvents.length) {
+        _finishSong();
+      } else {
+        _syncActiveNoteGuides();
+      }
+      return;
+    }
+
+    _activeIdx = _skipRestsFrom(_events, _activeIdx);
+    if (_events.isEmpty || _activeIdx >= _events.length) return;
+    final target = _events[_activeIdx];
+    final targetM = NotationKit.eventMidi(target);
+    final targetBeat = NotationKit.eventBeat(target);
+    bool ok = midi == targetM || MusicTheory.posMod(midi, 12) == MusicTheory.posMod(targetM, 12);
+    final mod = InstrumentRegistry.getModule(_inst);
+    final timbre = mod.timbre;
+
+    if (!ok && mod.supportsTwoHand && _handMode == 'both' && _lhEvents.isNotEmpty) {
+      for (final lh in _lhEvents) {
+        if (NotationKit.isRestEvent(lh) || lh['hit'] == true) continue;
+        if ((NotationKit.eventBeat(lh) - targetBeat).abs() < 0.20) {
+          for (final lm in NotationKit.eventMidis(lh)) {
+            if (midi == lm || MusicTheory.posMod(midi, 12) == MusicTheory.posMod(lm, 12)) {
+              lh['hit'] = true;
+              app.recordNoteAttempt(lm, true);
+              _lane.triggerHit();
+              return;
+            }
+          }
+        }
+      }
+    }
+
+    if (!ok) {
+      _combo = 0;
+      _lane.combo = 0;
+      _chunkPassWrong++;
+      final bar = _num(target['bar'], 0).toInt();
+      _barErrors[bar] = (_barErrors[bar] ?? 0) + 1;
+      app.recordNoteAttempt(targetM, false);
+      return;
+    }
+
+    target['hit'] = true;
+    _hits++;
+    _combo++;
+    app.recordNoteAttempt(targetM, true);
+    if (!_waitMode) gradeHitTiming(targetBeat);
+
+    if (_waitMode) {
+      bool soundedLh = false;
+      if (mod.supportsTwoHand && _handMode == 'both' && _lhEvents.isNotEmpty) {
+        for (final lh in _lhEvents) {
+          if (NotationKit.isRestEvent(lh)) continue;
+          if ((NotationKit.eventBeat(lh) - targetBeat).abs() < 0.12) {
+            if (lh['hit'] != true) {
+              lh['hit'] = true;
+              final ms = NotationKit.eventMidis(lh);
+              if (ms.length >= 2) {
+                audio.playChord(ms, duration: 0.65, timbre: timbre, strumStep: 0.012);
+              } else if (ms.length == 1) {
+                audio.playNote(ms.first, duration: 0.65, timbre: timbre, volume: 0.55);
+              }
+            }
+            soundedLh = true;
+            break;
+          }
+        }
+      }
+      if (!soundedLh && _bandOn) {
+        audio.playChord(MusicTheory.chordSymbolToMidis('${target['chord'] ?? 'C'}', 3),
+            duration: 0.55, timbre: 'piano', strumStep: 0.015);
+      }
+    }
+
+    _activeIdx = _skipRestsFrom(_events, _activeIdx + 1);
+
+    if (_waitMode && _hasValidLoop) {
+      final loopEnd = ((_loopEndBar + 1) * _beatsPerBar).toDouble();
+      if (_activeIdx >= _events.length || NotationKit.eventBeat(_events[_activeIdx]) >= loopEnd - 0.02) {
+        _lane.setStats(hits: _hits, combo: _combo);
+        _lane.triggerHit();
+        _onLoopPassComplete();
+        return;
+      }
+    }
+    if (_waitMode && _activeIdx < _events.length) _currentBeat = NotationKit.eventBeat(_events[_activeIdx]);
+
+    _lane.setStats(hits: _hits, combo: _combo);
+    _lane.setPlayhead(_currentBeat, activeIdx: _activeIdx);
+    _lane.triggerHit();
+
+    if (_activeIdx >= _events.length && !(_stepByStepOn && _hasValidLoop)) {
+      _finishSong();
+    } else {
+      _syncActiveNoteGuides();
+    }
+  }
+
+  // ===================================================================================
+  // Song complete + Trouble-Bars Coach
+  // ===================================================================================
+
+  List<int> _computeTroubleBars() {
+    final entries = _barErrors.entries.where((e) => e.value > 0).toList()
+      ..sort((a, b) => a.value != b.value ? b.value.compareTo(a.value) : a.key.compareTo(b.key));
+    final out = [for (final e in entries.take(2)) e.key]..sort();
+    return out;
+  }
+
+  int _countPlayable(List<Map<String, dynamic>> list) =>
+      math.max(1, list.where((e) => !NotationKit.isRestEvent(e)).length);
+
+  void _finishSong() {
+    stopSong();
+    AudioEngine.instance.playSfx('fanfare');
+    widget.onCelebrate?.call();
+    final playable = _countPlayable(_isLhOnlyFocus ? _lhEvents : _events);
+    final acc = (_hits / playable).clamp(0.0, 1.0).toDouble();
+    final outcome = AppState.instance.recordSessionComplete(
+      sessionId: 'songbook_$_songId',
+      isDailyPitch: false,
+      accuracy: acc,
+      xpEarned: 50,
+      gemsEarned: 20,
+      instrumentUsed: _inst,
+    );
+    final trouble = _computeTroubleBars();
+    int drillStart = -1, drillEnd = -1;
+    if (trouble.isNotEmpty && !_isVoice) {
+      final total = _totalBars();
+      drillStart = trouble.first;
+      drillEnd = trouble.last;
+      if (drillStart == drillEnd && total > 1) {
+        if (drillStart + 1 < total) {
+          drillEnd = drillStart + 1;
+        } else {
+          drillStart = math.max(0, drillEnd - 1);
+        }
+      } else if (drillEnd - drillStart > 3) {
+        drillEnd = math.min(total - 1, drillStart + 1);
+      }
+    }
+    final song = SongbookCatalog.getSong(_songId);
+    _setState(() {
+      _troubleBars = trouble;
+      _result = {
+        'stars': _num(outcome['stars'], 1).toInt(),
+        'title': '${song['title']}',
+        'culture': '${song['culture']}',
+        'hits': math.min(_hits, playable),
+        'total': playable,
+        'acc_pct': (acc * 100.0).round(),
+        'timing': getTimingSummary(),
+        'drill_start': drillStart,
+        'drill_end': drillEnd,
+      };
+    });
+  }
+
+  void _pickNextSong() {
+    var list = SongbookCatalog.filterSongs(_levelFilter, _regionFilter);
+    if (list.isEmpty) list = SongbookCatalog.getAllSongs();
+    var idx = 0;
+    for (var i = 0; i < list.length; i++) {
+      if ('${list[i]['id']}' == _songId) {
+        idx = (i + 1) % list.length;
+        break;
+      }
+    }
+    selectSong('${list[idx]['id']}');
+  }
+
+  // ===================================================================================
+  // Dialogs & toolbar actions
+  // ===================================================================================
+
+  Future<void> _openSongPicker() async {
+    stopSong();
+    final res = await SongPickerDialog.showSongbook(context, _songId);
+    if (!mounted) return;
+    if (res is String && res.isNotEmpty) {
+      selectSong(res);
+    } else if (res is Map && res['action'] == 'import') {
+      await _openImporter(SheetMusicImportDialog.tabPhoto);
+    }
+  }
+
+  Future<void> _openImporter(String tab) async {
+    stopSong();
+    final song = await SheetMusicImportDialog.show(context, initialTab: tab);
+    if (!mounted || song == null) return;
+    final id = '${song['id'] ?? ''}';
+    if (id.isNotEmpty && SongbookCatalog.getAllSongs().any((s) => '${s['id']}' == id)) {
+      selectSong(id);
+    } else {
+      setState(() {});
+    }
+  }
+
+  void _onPageBarTapped(int barIdx) {
+    final total = _totalBars();
+    if (total <= 0) return;
+    final b = barIdx.clamp(0, total - 1);
+    if (!_isPlaying) playBarPreview(b);
+    _setState(() {
+      if (_loopStartBar < 0 || _loopClickStep == 0) {
+        _loopStartBar = b;
+        _loopEndBar = b;
+        _loopClickStep = 1;
+      } else if (_loopClickStep == 1) {
+        if (b < _loopStartBar) {
+          _loopEndBar = _loopStartBar;
+          _loopStartBar = b;
+        } else {
+          _loopEndBar = b;
+        }
+        _loopClickStep = 2;
+      } else {
+        _loopStartBar = -1;
+        _loopEndBar = -1;
+        _loopClickStep = 0;
+      }
+      _syncNotation();
+    });
+    if (_isPlaying && _hasValidLoop) {
+      final ls = (_loopStartBar * _beatsPerBar).toDouble();
+      final le = ((_loopEndBar + 1) * _beatsPerBar).toDouble();
+      if (_currentBeat < ls || _currentBeat >= le) _wrapToLoopStart();
+    }
+  }
+
+  void _onLoopBtn() {
+    if (_stepByStepOn) {
+      setStepByStepMode(false);
+      AudioEngine.instance.playSfx('tap');
+      return;
+    }
+    if (_hasValidLoop) {
+      clearLoop();
+    } else {
+      final total = _totalBars();
+      final int cur = (math.max(0.0, _currentBeat) / math.max(2, _beatsPerBar)).floor().clamp(0, math.max(0, total - 1)).toInt();
+      setLoopBars(cur, math.min(math.max(0, total - 1), cur + 1));
+    }
+    AudioEngine.instance.playSfx('tap');
+  }
+
+  void _onModeBtn() {
+    if (_stepByStepOn) {
+      setStepByStepMode(false);
+    } else if (_waitMode) {
+      setWaitMode(false);
+    } else {
+      setStepByStepMode(true);
+    }
+    AudioEngine.instance.playSfx('tap');
+    if (_isPlaying) startSong();
+    _syncTicker();
+  }
+
+  void _onSpeedBtn() {
+    const steps = SongbookScreen.speedSteps;
+    var idx = steps.indexWhere((s) => (s - _speedMult).abs() < 0.01);
+    if (idx < 0) idx = steps.indexWhere((s) => s > _speedMult) - 1;
+    setSpeed(steps[(idx + 1) % steps.length]);
+  }
+
+  void _onCueBtn() {
+    final next = (AppState.instance.cueStage + 1) % 3;
+    _setState(() {
+      _cueStage = next;
+      _hideCues = next >= AppState.cueStageSightRead;
+      _syncNotation();
+    });
+    AppState.instance.setCueStage(next);
+    _syncActiveNoteGuides();
+  }
+
+  // ===================================================================================
+  // Build
+  // ===================================================================================
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(builder: (context, constraints) {
+      final w = constraints.hasBoundedWidth ? constraints.maxWidth : 1280.0;
+      _lastWidth = w;
+      final narrow = w < SongbookScreen.smallMobileBreakpoint;
+      if (narrow != _wasNarrow) {
+        _wasNarrow = narrow;
+        if (narrow) _optionsExpanded = false;
+      }
+      final gap = narrow ? 5.0 : 10.0;
+      final children = <Widget>[
+        _buildHeader(w, narrow),
+        if (!narrow || _optionsExpanded) _buildOptions(narrow),
+        if (_stepByStepOn) _buildStepBanner(w, narrow),
+        _buildNotation(w, narrow),
+        ToneCoachPill(controller: _tone, autoHideWhenGood: true, compact: narrow),
+        if (_result != null) _buildResultCard(w),
+        if (isMicStandMode) _buildMicStandRow(narrow),
+        if (!isMicStandMode || _showVirtualInst)
+          ValueListenableBuilder<int>(
+            valueListenable: _guideTick,
+            builder: (context, _, __) => _buildInstrumentStage(w, narrow),
+          ),
+      ];
+      return SingleChildScrollView(
+        key: const Key('songbook_scroll'),
+        padding: EdgeInsets.only(bottom: narrow ? 8 : 12),
+        child: StorybookCard(
+          radius: narrow ? 18 : 20,
+          padding: narrow
+              ? const EdgeInsets.fromLTRB(10, 6, 10, 8)
+              : const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (var i = 0; i < children.length; i++) ...[
+                if (i > 0) SizedBox(height: gap),
+                children[i],
+              ],
+            ],
+          ),
+        ),
+      );
+    });
+  }
+
+  // --- Header ----------------------------------------------------------------------------
+
+  Widget _buildHeader(double w, bool narrow) {
+    final song = SongbookCatalog.getSong(_songId);
+    final recName = InstrumentRegistry.getModule('${song['recommended_inst'] ?? MusicTheory.instrumentPiano}').displayName;
+    final count = SongbookCatalog.getAllSongs().length;
+    final title = narrow
+        ? '${song['title']} · Lv ${_num(song['level'], 1).toInt()}'
+        : '${song['title']}  —  ${song['culture']} (Lv ${_num(song['level'], 1).toInt()})';
+    final meta = narrow
+        ? '${song['scale_tag'] ?? ''} · Great on $recName'
+        : '${song['scale_tag'] ?? ''}  |  Great on $recName (playable on all '
+            '${InstrumentRegistry.getAllIds().length} instruments) — ${song['story'] ?? ''}';
+    final showMeta = !(narrow && _isVoice);
+    final titleCol = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(title,
+            key: const Key('songbook_title'),
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: UITheme.displayStyle(size: narrow ? 20 : 19)),
+        if (showMeta) ...[
+          const SizedBox(height: 2),
+          Text(meta,
+              maxLines: narrow ? 2 : 3,
+              overflow: TextOverflow.ellipsis,
+              style: UITheme.bodyStyle(size: narrow ? 14 : 13, color: UITheme.textMuted, height: 1.35)),
+        ],
+      ],
+    );
+
+    final btnH = narrow ? 48.0 : 42.0;
+    final choose = StorybookButton(
+      key: const Key('songbook_choose'),
+      label: narrow ? 'Songs ($count) ▾' : 'Choose Song ($count) ▾',
+      onPressed: _openSongPicker,
+      fillColor: UITheme.blue,
+      shadowColor: UITheme.blueShadow,
+      fontSize: narrow ? 16 : 14,
+      height: btnH,
+      expand: narrow,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+    );
+    final import = StorybookSoftButton(
+      key: const Key('songbook_import'),
+      label: '+ Import Sheet',
+      onPressed: () => _openImporter(SheetMusicImportDialog.tabPhoto),
+      tintBg: UITheme.purpleTint,
+      textColor: UITheme.purpleShadow,
+      fontSize: 13,
+      height: btnH,
+    );
+    final record = StorybookSoftButton(
+      key: const Key('songbook_record'),
+      label: '● Record',
+      onPressed: () => _openImporter(SheetMusicImportDialog.tabRecord),
+      tintBg: UITheme.roseTint,
+      textColor: UITheme.roseShadow,
+      fontSize: narrow ? 15 : 13,
+      height: btnH,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+    );
+    final play = StorybookButton(
+      key: const Key('songbook_play'),
+      label: _isPlaying ? '■ STOP' : (narrow ? '▶ PLAY' : '▶ PLAY SONG'),
+      onPressed: _togglePlay,
+      fillColor: _isPlaying ? UITheme.red : UITheme.green,
+      shadowColor: _isPlaying ? UITheme.redShadow : UITheme.greenShadow,
+      fontSize: narrow ? 17 : 14,
+      height: narrow ? 52 : 42,
+      expand: narrow,
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
+    );
+
+    if (narrow) {
+      final options = StorybookSoftButton(
+        key: const Key('songbook_options'),
+        label: _optionsExpanded ? '⚙ Options ▴' : '⚙ Options ▾',
+        onPressed: () {
+          setOptionsExpanded(!_optionsExpanded);
+          AudioEngine.instance.playSfx('tap');
+        },
+        tintBg: _optionsExpanded ? UITheme.skyTint : UITheme.bgSubtle,
+        textColor: _optionsExpanded ? UITheme.blueShadow : UITheme.textDark,
+        fontSize: 15,
+        height: 48,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      );
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          titleCol,
+          const SizedBox(height: 6),
+          Row(children: [Expanded(child: choose), const SizedBox(width: 8), record]),
+          const SizedBox(height: 6),
+          Row(children: [Expanded(child: play), const SizedBox(width: 8), options]),
+        ],
+      );
+    }
+
+    final actions = Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [choose, import, record, SizedBox(width: 142, child: play)],
+    );
+    if (w < 820.0) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [titleCol, const SizedBox(height: 8), actions],
+      );
+    }
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        Expanded(child: titleCol),
+        const SizedBox(width: 10),
+        ConstrainedBox(constraints: BoxConstraints(maxWidth: w * 0.55), child: actions),
+      ],
+    );
+  }
+
+  // --- Secondary options strip -----------------------------------------------------------
+
+  Widget _soft(String key, String label, VoidCallback onTap, Color tint, Color fg, bool narrow) {
+    return StorybookSoftButton(
+      key: Key(key),
+      label: label,
+      onPressed: onTap,
+      tintBg: tint,
+      textColor: fg,
+      fontSize: narrow ? 15 : 13,
+      height: narrow ? 46 : 38,
+      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 6),
+    );
+  }
+
+  Widget _buildOptions(bool narrow) {
+    final mod = InstrumentRegistry.getModule(_inst);
+    final isVoice = _isVoice;
+    final btns = <Widget>[];
+    if (narrow) {
+      btns.add(_soft('songbook_import_drawer', '+ Import Sheet', () => _openImporter(SheetMusicImportDialog.tabPhoto),
+          UITheme.purpleTint, UITheme.purpleShadow, narrow));
+    }
+    btns.add(_soft('songbook_demo', 'Hear Demo', _playDemo, UITheme.bgSubtle, UITheme.textDark, narrow));
+    if (!isVoice) {
+      final page = viewMode == 'page';
+      btns.add(_soft('songbook_view', page ? 'View: Page' : 'View: Scroll',
+          () => setViewMode(page ? 'scroll' : 'page'),
+          page ? UITheme.skyTint : UITheme.bgSubtle, page ? UITheme.blueShadow : UITheme.textDark, narrow));
+    }
+    if (mod.supportsTwoHand && _lhEvents.isNotEmpty) {
+      final label = _handMode == 'rh' ? 'Hands: RH' : (_handMode == 'lh' ? 'Hands: LH' : 'Hands: Both');
+      final tint = _handMode == 'rh' ? UITheme.skyTint : (_handMode == 'lh' ? UITheme.sageTint : UITheme.purpleTint);
+      final fg = _handMode == 'rh'
+          ? UITheme.blueShadow
+          : (_handMode == 'lh' ? UITheme.greenShadow : UITheme.purpleShadow);
+      btns.add(_soft('songbook_hands', label,
+          () => setHandMode(_handMode == 'both' ? 'rh' : (_handMode == 'rh' ? 'lh' : 'both')), tint, fg, narrow));
+    }
+    final modeLabel = _stepByStepOn ? 'Mode: Step-by-Step' : (_waitMode ? 'Mode: Wait For Me' : 'Mode: Tempo');
+    btns.add(_soft(
+        'songbook_mode',
+        modeLabel,
+        _onModeBtn,
+        _stepByStepOn ? UITheme.goldTint : (_waitMode ? UITheme.skyTint : UITheme.sageTint),
+        _stepByStepOn ? UITheme.orangeShadow : (_waitMode ? UITheme.tealShadow : UITheme.greenShadow),
+        narrow));
+    btns.add(_soft('songbook_countin', _countInOn ? 'Count-In: ON' : 'Count-In: OFF',
+        () => setCountInEnabled(!_countInOn),
+        _countInOn ? UITheme.sageTint : UITheme.bgSubtle, _countInOn ? UITheme.greenShadow : UITheme.textMuted, narrow));
+    final slow = (_speedMult - 1.0).abs() > 0.04;
+    btns.add(_soft('songbook_speed', 'Speed: ${(_speedMult * 100).round()}%', _onSpeedBtn,
+        slow ? UITheme.goldTint : UITheme.bgSubtle, slow ? UITheme.orangeShadow : UITheme.textDark, narrow));
+    if (!isVoice) {
+      String loopLabel = 'Loop: Off';
+      if (_hasValidLoop) {
+        loopLabel = _loopStartBar == _loopEndBar
+            ? 'Loop: Bar ${_loopStartBar + 1} ✕'
+            : 'Loop: Bars ${_loopStartBar + 1}–${_loopEndBar + 1} ✕';
+      }
+      btns.add(_soft('songbook_loop', loopLabel, _onLoopBtn, _hasValidLoop ? const Color(0xFFEAF4F3) : UITheme.bgSubtle,
+          _hasValidLoop ? UITheme.tealShadow : UITheme.textDark, narrow));
+    }
+    btns.add(_soft('songbook_band', _bandOn ? 'Band: ON' : 'Band: OFF', () => _setState(() => _bandOn = !_bandOn),
+        _bandOn ? UITheme.goldTint : UITheme.bgSubtle, _bandOn ? UITheme.orangeShadow : UITheme.textMuted, narrow));
+    if (_cueStage >= AppState.cueStageSightRead) {
+      btns.add(StorybookButton(
+        key: const Key('songbook_cues'),
+        label: 'Sight-Read',
+        onPressed: _onCueBtn,
+        fillColor: UITheme.purple,
+        shadowColor: UITheme.purpleShadow,
+        fontSize: narrow ? 15 : 13,
+        radius: 12,
+        height: narrow ? 46 : 38,
+        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 5),
+      ));
+    } else {
+      final bridge = _cueStage == AppState.cueStageBridge;
+      btns.add(_soft('songbook_cues', bridge ? 'Cues: Bridge' : 'Cues: Guided', _onCueBtn,
+          bridge ? UITheme.goldTint : UITheme.sageTint, bridge ? UITheme.orangeShadow : UITheme.greenShadow, narrow));
+    }
+    if (isVoice) {
+      final label = _keyAuto
+          ? (_keyShift == 0 ? 'Key: Auto' : 'Key: Auto (${_keyShift > 0 ? '+' : ''}$_keyShift)')
+          : 'Key: Orig';
+      btns.add(_soft('songbook_key', label, () => setKeyAuto(!_keyAuto), _keyAuto ? UITheme.roseTint : UITheme.bgSubtle,
+          _keyAuto ? UITheme.roseShadow : UITheme.textDark, narrow));
+    }
+    if (mod.notationMode == MusicTheory.notationStaffOnly && !_hideCues) {
+      btns.add(_soft('songbook_micstand', _micStandOn ? 'Mic Stand: ON' : 'Mic Stand: OFF',
+          () => setMicStandMode(!_micStandOn),
+          _micStandOn ? UITheme.roseTint : UITheme.bgSubtle, _micStandOn ? UITheme.roseShadow : UITheme.textMuted, narrow));
+    }
+    return Wrap(
+      key: const Key('songbook_options_strip'),
+      spacing: 8,
+      runSpacing: 6,
+      children: btns,
+    );
+  }
+
+  Widget _buildStepBanner(double w, bool narrow) {
+    final compact = w < 760.0;
+    final bh = narrow ? 44.0 : 36.0;
+    final fs = narrow ? 14.0 : 13.0;
+    final prevDisabled = !_stepComplete && _chunkIdx <= 0 && !_stitchActive;
+    final nextDisabled = _stepComplete || _chunkIdx >= _chunkTotal - 1;
+    final showStitch = !_stitchActive && !_stepComplete && _stitchOfferBar >= 1;
+    final info = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(_stepBannerText(), style: UITheme.bodyBoldStyle(size: narrow ? 15 : 14)),
+        if (_chunkStatusText.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: Text(_chunkStatusText,
+                style: UITheme.bodyStyle(size: narrow ? 14 : 13, color: UITheme.orangeShadow)),
+          ),
+      ],
+    );
+    Widget navBtn(String label, VoidCallback? onTap) => StorybookSoftButton(
+          label: label,
+          onPressed: onTap,
+          tintBg: UITheme.bgSurface,
+          textColor: UITheme.orangeShadow,
+          fontSize: fs,
+          radius: 12,
+          height: bh,
+        );
+    final ctrls = Row(
+      mainAxisSize: compact ? MainAxisSize.max : MainAxisSize.min,
+      children: [
+        Flexible(child: navBtn(narrow ? '◀ Prev' : '◀ Prev Chunk', prevDisabled ? null : () => _stepGoChunk(-1))),
+        const SizedBox(width: 6),
+        Flexible(child: navBtn(narrow ? 'Next ▶' : 'Next Chunk ▶', nextDisabled ? null : () => _stepGoChunk(1))),
+        if (showStitch) ...[
+          const SizedBox(width: 6),
+          Flexible(
+            child: StorybookSoftButton(
+              label: 'Stitch Bars 1–${_stitchOfferBar + 1}',
+              onPressed: () {
+                startStitchPass();
+                AudioEngine.instance.playSfx('tap');
+                if (_isPlaying) startSong();
+              },
+              tintBg: UITheme.sageTint,
+              textColor: UITheme.greenShadow,
+              fontSize: fs,
+              radius: 12,
+              height: bh,
+            ),
+          ),
+        ],
+      ],
+    );
+    return Container(
+      key: const Key('songbook_step_banner'),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: UITheme.goldTint,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: Color.lerp(UITheme.yellow, UITheme.borderSoft, 0.35)!),
+      ),
+      child: compact
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [info, const SizedBox(height: 6), ctrls],
+            )
+          : Row(children: [Expanded(child: info), const SizedBox(width: 10), ctrls]),
+    );
+  }
+
+  // --- Notation (strict 3-tier policy) ---------------------------------------------------
+
+  double _laneHeight(bool narrow) {
+    if (_isVoice) return narrow ? 220.0 : 176.0;
+    final clef = _lane.activeClef;
+    var h = clef == 'grand' ? (narrow ? 206.0 : 190.0) : (narrow ? 184.0 : 166.0);
+    if (isVirtualInstrumentCollapsed) h += narrow ? 76.0 : 96.0;
+    return h;
+  }
+
+  Widget _buildNotation(double w, bool narrow) {
+    final showPage = !_isVoice && _viewMode == 'page';
+    if (showPage) {
+      return SheetPageWidget(
+        key: const Key('songbook_page_view'),
+        controller: _lane,
+        troubleBars: _troubleBars.toSet(),
+        onBarTapped: _onPageBarTapped,
+      );
+    }
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(_isVoice ? 12 : 6),
+      child: SongPlayAlongWidget(
+        key: const Key('songbook_lane'),
+        controller: _lane,
+        height: _laneHeight(narrow),
+      ),
+    );
+  }
+
+  Widget _buildMicStandRow(bool narrow) {
+    final inst = _inst;
+    var noun = 'Fingering';
+    if (inst == MusicTheory.instrumentPiano) {
+      noun = 'Keys';
+    } else if (inst == MusicTheory.instrumentGuitar || inst == MusicTheory.instrumentUkulele) {
+      noun = 'Fretboard';
+    } else if (inst == MusicTheory.instrumentTrumpet) {
+      noun = 'Valves';
+    }
+    return Row(
+      key: const Key('songbook_mic_stand_row'),
+      children: [
+        Expanded(
+          child: Text(
+            narrow
+                ? 'Real Instrument Mic · Play from the sheet!'
+                : 'Real Instrument Mic: listening — play straight from the sheet music!',
+            style: UITheme.bodyBoldStyle(size: narrow ? 14 : 13, color: UITheme.roseShadow),
+          ),
+        ),
+        const SizedBox(width: 8),
+        StorybookSoftButton(
+          key: const Key('songbook_inst_toggle'),
+          label: _showVirtualInst ? 'Hide $noun' : 'Show $noun',
+          onPressed: () {
+            setVirtualInstrumentVisible(!_showVirtualInst);
+            AudioEngine.instance.playSfx('tap');
+          },
+          tintBg: _showVirtualInst ? UITheme.bgSubtle : UITheme.roseTint,
+          textColor: _showVirtualInst ? UITheme.textDark : UITheme.roseShadow,
+          fontSize: narrow ? 14 : 13,
+          radius: 12,
+          height: narrow ? 44 : 36,
+        ),
+      ],
+    );
+  }
+
+  Widget _centerNote(String text, bool narrow) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Text(text,
+            textAlign: TextAlign.center,
+            style: UITheme.bodyBoldStyle(size: narrow ? 14 : 13, color: UITheme.purpleShadow)),
+      );
+
+  Widget _buildInstrumentStage(double w, bool narrow) {
+    final inst = _inst;
+    final nmode = MusicTheory.getNotationMode(inst);
+    final guided = _cueStage == AppState.cueStageGuided;
+    final tm = _currentTargetMidi();
+    final cur = _currentEvent();
+    final sep = narrow ? 5.0 : 8.0;
+
+    if (_hideCues) {
+      if (nmode == MusicTheory.notationPitchBarOnly) {
+        return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          PitchMeterWidget(key: const Key('songbook_meter'), controller: _meter, thinMode: true),
+          SizedBox(height: sep),
+          _centerNote('Sing into your mic and match the glowing pitch bar above!', narrow),
+        ]);
+      }
+      if (nmode == MusicTheory.notationStaffAndThinPitch) {
+        return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          PitchMeterWidget(key: const Key('songbook_meter'), controller: _meter, thinMode: true),
+          SizedBox(height: sep),
+          _centerNote('Sight-Reading Mode: Read the black-ink sheet music above & watch the thin intonation bar!', narrow),
+        ]);
+      }
+      return _centerNote(
+          'Sight-Reading Mode: Read the black-ink sheet music above and play on your real instrument (Mic), MIDI keyboard, or keys!',
+          narrow);
+    }
+
+    switch (inst) {
+      case MusicTheory.instrumentVoice:
+        final thin = narrow;
+        final hear = StorybookSoftButton(
+          key: const Key('songbook_hear_target'),
+          label: 'Hear Target Note',
+          onPressed: () {
+            final t = _currentTargetMidi();
+            if (t >= 0) AudioEngine.instance.playNote(t, duration: 0.9, timbre: 'voice', volume: 0.9);
+          },
+          tintBg: UITheme.purpleTint,
+          textColor: UITheme.purpleShadow,
+          fontSize: narrow ? 15 : 13,
+          height: narrow ? 48 : 44,
+          expand: narrow,
+        );
+        final quiet = StorybookSoftButton(
+          key: const Key('songbook_quiet_room'),
+          label: 'Quiet Room: Advance Note',
+          onPressed: () {
+            final t = _currentTargetMidi();
+            if (t >= 0) {
+              AudioEngine.instance.playNote(t, duration: 0.65, timbre: 'voice', volume: 0.85);
+              _handlePlayedMidi(t);
+            }
+          },
+          tintBg: UITheme.bgSubtle,
+          textColor: narrow ? UITheme.textDark : UITheme.textMuted,
+          fontSize: narrow ? 15 : 13,
+          height: narrow ? 48 : 44,
+          expand: narrow,
+        );
+        return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          PitchMeterWidget(key: const Key('songbook_meter'), controller: _meter, thinMode: thin),
+          SizedBox(height: sep),
+          if (narrow) ...[hear, SizedBox(height: sep), quiet] else
+            Wrap(alignment: WrapAlignment.center, spacing: 10, runSpacing: 8, children: [hear, quiet]),
+        ]);
+      case MusicTheory.instrumentViolin:
+      case MusicTheory.instrumentCello:
+        return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          PitchMeterWidget(key: const Key('songbook_meter'), controller: _meter, thinMode: true),
+          SizedBox(height: sep),
+          BowedStringWidget(
+            key: const Key('songbook_bowed'),
+            instrumentId: inst,
+            targetMidi: tm,
+            showFingerTapes: guided,
+            onNoteTapped: _handlePlayedMidi,
+            height: 172,
+          ),
+        ]);
+      case MusicTheory.instrumentGuitar:
+      case MusicTheory.instrumentUkulele:
+        final chord = '${cur?['chord'] ?? 'C'}';
+        final label = '${cur?['label'] ?? (tm >= 0 ? MusicTheory.midiToFullName(tm) : '')}';
+        final title = guided ? 'Next: $label (Chord: $chord)' : 'Chord: $chord';
+        final board = inst == MusicTheory.instrumentGuitar
+            ? GuitarFretboardWidget(
+                key: const Key('songbook_guitar'),
+                title: title,
+                showStringNames: guided,
+                startFret: 1,
+                numFrets: 5,
+                onStringFretTapped: (s, f, midi) => _handlePlayedMidi(midi),
+                onStrummed: (_) => _strumCurrentChord(),
+                autoPlayAudio: true,
+                height: 195,
+              )
+            : UkuleleFretboardWidget(
+                key: const Key('songbook_ukulele'),
+                title: title,
+                showStringNames: guided,
+                startFret: 1,
+                numFrets: 5,
+                onStringFretTapped: (s, f, midi) => _handlePlayedMidi(midi),
+                onStrummed: (_) => _strumCurrentChord(),
+                autoPlayAudio: true,
+                height: 195,
+              );
+        final side = Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text('Read the sheet music above — pluck any fret or strum the chord!',
+                textAlign: TextAlign.center, style: UITheme.bodyStyle(size: 13, color: UITheme.textMuted)),
+            const SizedBox(height: 10),
+            StorybookButton(
+              key: const Key('songbook_strum'),
+              label: 'STRUM CURRENT CHORD / ADVANCE',
+              onPressed: _strumCurrentChord,
+              fillColor: UITheme.orange,
+              shadowColor: UITheme.orangeShadow,
+              fontSize: 14,
+              height: 50,
+              expand: true,
+            ),
+          ],
+        );
+        if (w < 720.0) {
+          return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            board,
+            SizedBox(height: sep),
+            side,
+          ]);
+        }
+        return Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
+          Expanded(child: board),
+          const SizedBox(width: 12),
+          SizedBox(width: 250, child: side),
+        ]);
+      case MusicTheory.instrumentFlute:
+      case MusicTheory.instrumentDizi:
+        return Center(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: math.max(240.0, math.min(w, 560.0))),
+            child: WindFingeringWidget(
+              key: const Key('songbook_wind'),
+              instrumentId: inst,
+              targetMidi: tm >= 0 ? tm : 74,
+              showFingering: guided,
+              onNotePlayed: _handlePlayedMidi,
+              height: 158,
+            ),
+          ),
+        );
+      case MusicTheory.instrumentTrumpet:
+        return Center(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: math.max(240.0, math.min(w, 560.0))),
+            child: TrumpetValveWidget(
+              key: const Key('songbook_trumpet'),
+              targetMidi: tm >= 0 ? tm : 65,
+              showGuide: guided,
+              onNoteBlown: (midi, _) => _handlePlayedMidi(midi),
+              height: 162,
+            ),
+          ),
+        );
+      default:
+        final r = _pianoRange();
+        return PianoWidget(
+          key: const Key('songbook_piano'),
+          startMidi: r.$1,
+          endMidi: r.$2,
+          colorKeys: guided && AppState.instance.colorKeysEnabled,
+          showLabels: guided,
+          guideMidis: _pianoGuides(),
+          keyboardInputEnabled: true,
+          onNotePressed: _handlePlayedMidi,
+          height: narrow ? null : 168,
+        );
+    }
+  }
+
+  // --- Result card -----------------------------------------------------------------------
+
+  Widget _buildResultCard(double w) {
+    final r = _result!;
+    final stars = (r['stars'] as int).clamp(0, 3);
+    final starStr = List.generate(3, (i) => i < stars ? '★' : '☆').join(' ');
+    final timing = r['timing'] as Map<String, dynamic>;
+    final drillStart = r['drill_start'] as int;
+    final drillEnd = r['drill_end'] as int;
+    final tPct = (timing['on_beat_pct'] as double).round();
+    final tCol = tPct >= 80 ? UITheme.green : (tPct >= 55 ? UITheme.yellowShadow : UITheme.orange);
+    final info = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text('Song Complete!  $starStr', style: UITheme.displayStyle(size: 19, color: UITheme.greenShadow)),
+        const SizedBox(height: 3),
+        Text('${r['title']} (${r['culture']})  |  ${r['hits']}/${r['total']} notes (${r['acc_pct']}%)  |  +50 XP',
+            style: UITheme.bodyStyle(size: 13)),
+        if ((timing['total'] as int) >= 3) ...[
+          const SizedBox(height: 4),
+          Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+            StorybookPill(
+                key: const Key('songbook_rhythm_pill'),
+                text: 'Rhythm Precision: $tPct% On Beat',
+                backgroundColor: tCol,
+                fontSize: 13),
+            Text('${timing['tip']}', style: UITheme.bodyStyle(size: 13, color: UITheme.textMuted)),
+          ]),
+        ],
+      ],
+    );
+    final actions = Wrap(spacing: 8, runSpacing: 6, children: [
+      if (drillStart >= 0)
+        StorybookSoftButton(
+          key: const Key('songbook_drill'),
+          label: drillStart == drillEnd
+              ? 'Drill Bar ${drillStart + 1} at 75% Speed'
+              : 'Drill Bars ${drillStart + 1}–${drillEnd + 1} at 75% Speed',
+          onPressed: () => drillBars(drillStart, drillEnd, 0.75),
+          tintBg: UITheme.orangeTint,
+          textColor: UITheme.orangeShadow,
+          fontSize: 13,
+          height: 44,
+        ),
+      StorybookButton(
+        key: const Key('songbook_next_song'),
+        label: 'NEXT SONG ▶',
+        onPressed: _pickNextSong,
+        fillColor: UITheme.green,
+        shadowColor: UITheme.greenShadow,
+        fontSize: 14,
+        height: 44,
+      ),
+    ]);
+    final vertical = w < 640.0;
+    return Container(
+      key: const Key('songbook_result_card'),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFF9EA),
+        borderRadius: BorderRadius.circular(16),
+        border: Border(
+          top: const BorderSide(color: UITheme.yellow, width: 2),
+          left: const BorderSide(color: UITheme.yellow, width: 2),
+          right: const BorderSide(color: UITheme.yellow, width: 2),
+          bottom: BorderSide(color: UITheme.yellow, width: 3),
+        ),
+      ),
+      child: vertical
+          ? Column(mainAxisSize: MainAxisSize.min, children: [
+              const MascotWidget(mood: 'excited', size: 64, tappable: false),
+              const SizedBox(height: 8),
+              info,
+              const SizedBox(height: 8),
+              actions,
+            ])
+          : Row(children: [
+              const MascotWidget(mood: 'excited', size: 64, tappable: false),
+              const SizedBox(width: 12),
+              Expanded(child: info),
+              const SizedBox(width: 12),
+              Flexible(child: actions),
+            ]),
+    );
+  }
+}
