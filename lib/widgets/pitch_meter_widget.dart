@@ -612,6 +612,7 @@ TextPainter _layoutText(String s, double size, Color color, double maxW) {
       text: s,
       style: TextStyle(
         fontFamily: UITheme.fontBody,
+        fontFamilyFallback: UITheme.fontFallbacks,
         fontSize: size,
         fontWeight: FontWeight.w700,
         color: color,

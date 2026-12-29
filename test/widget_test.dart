@@ -1,4 +1,6 @@
+import 'dart:ui';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mulingo/core/bootstrap.dart';
 import 'package:mulingo/core/music_theory.dart';
 import 'package:mulingo/main.dart';
 import 'package:mulingo/services/cloud_sync.dart';
@@ -78,10 +80,20 @@ void main() {
     expect(restored['version'], AppState.saveVersion);
   });
 
-  testWidgets('MulingoApp renders without overflow', (tester) async {
-    AppState.instance.persistenceEnabled = false;
-    AppState.instance.loadStateSync();
-    await tester.pumpWidget(const MulingoApp());
-    expect(find.text('Mulingo Flutter Foundation'), findsOneWidget);
+  testWidgets('MulingoApp renders MainShell without overflow', (tester) async {
+    await MulingoBootstrap.initialize(testMode: true);
+    AppState.instance.setOnboardingCompleted(true);
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(const MulingoApp(suppressAutoOnboarding: true));
+    await tester.pumpAndSettle();
+    expect(find.text('MULINGO'), findsOneWidget);
+    expect(find.text('Learn'), findsOneWidget);
+    expect(find.text('Songs'), findsOneWidget);
+    expect(find.text('Practice'), findsOneWidget);
+    expect(find.text('Create'), findsOneWidget);
+    expect(find.text('Progress'), findsOneWidget);
   });
 }

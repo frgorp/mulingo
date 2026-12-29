@@ -60,6 +60,16 @@ class UITheme {
 
   static const String fontDisplay = 'Quicksand';
   static const String fontBody = 'Lato';
+  static const List<String> fontFallbacks = [
+    'Lato',
+    'Noto Sans Symbols',
+    'Noto Sans Symbols2',
+    'DejaVu Sans',
+    'Noto Sans CJK JP',
+    'Noto Sans Devanagari',
+    'Noto Sans Arabic',
+    'sans-serif',
+  ];
 
   static bool isSmallPhone(double width) => width < breakpointSmallPhone;
   static bool isMobile(double width) => width < breakpointMobile;
@@ -75,6 +85,7 @@ class UITheme {
   }) {
     return TextStyle(
       fontFamily: fontDisplay,
+      fontFamilyFallback: fontFallbacks,
       fontSize: size,
       fontWeight: weight,
       color: color,
@@ -91,6 +102,7 @@ class UITheme {
   }) {
     return TextStyle(
       fontFamily: fontBody,
+      fontFamilyFallback: fontFallbacks,
       fontSize: size,
       fontWeight: weight,
       color: color,
@@ -105,6 +117,7 @@ class UITheme {
   }) {
     return TextStyle(
       fontFamily: fontBody,
+      fontFamilyFallback: fontFallbacks,
       fontSize: size,
       fontWeight: FontWeight.w700,
       color: color,

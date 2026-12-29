@@ -2,7 +2,9 @@
 
 > **Note: AI-Generated Project** — This project (code, procedural audio synthesis, custom UI widgets, curriculum, tests, and documentation) was designed and built with AI assistance.
 
-**Open-source (MIT) gamified music theory, flagship Singing & vocal training, real sheet-music sight-reading, daily pitch training, live acoustic tone coaching, karaoke vocal coaching, and 9-instrument lessons for learners and beginners** — built in **Godot 4** (4.3+, `low_processor_mode` + MIT-licensed multisampled OGG Vorbis audio) with a **responsive tablet-first Left Rail (1280×800), Desktop (1440×900+), and small-phone-optimized Mobile Portrait 5-tab Bottom Bar (`360×740`–`412×915`)** for **Linux, Windows, macOS, and Android** (with turnkey **`make apk`** sideload builds!).
+**Open-source (MIT) gamified music theory, flagship Singing & vocal training, real sheet-music sight-reading, daily pitch training, live acoustic tone coaching, karaoke vocal coaching, and 9-instrument lessons for learners and beginners** — built in **Flutter 3.50+ (Dart + Impeller)** with MIT-licensed multisampled OGG Vorbis audio, native Android edge-to-edge rendering, `< 0.1 ms` background Isolate YIN pitch detection, and a **responsive tablet-first Left Rail (`1280×800`), Desktop (`1440×900+`), and small-phone-optimized Mobile Portrait 5-tab Bottom Bar (`360×740`–`412×915`)** for **Android, Linux, Windows, macOS, and Web** (with turnkey **`make apk`** sideload builds!).
+
+> **Note:** The previous Godot 4.3 implementation is permanently archived under the git tag [`godot-final`](https://github.com/frgorp/mulingo/tree/godot-final).
 
 ## Screenshots
 
@@ -243,143 +245,59 @@ Mulingo runs **100% offline by default** with zero keys required. When you want 
    - At runtime, `LocalSecrets.get_firebase_config()` automatically detects the active platform (`android` / `windows` / `linux` / `macos` / `web`) and overlays platform-specific `FIREBASE_<PLATFORM>_*` values (or `.env.<platform>`) on top of shared `FIREBASE_*` defaults, resolving: **OS env vars → `user://.env.<platform>` → `user://.env` → `res://.env.<platform>` → `res://.env`** (with legacy `secrets.json` fallback).
    - Full variable reference & per-platform pure Firebase walkthrough: [docs/FIREBASE_SETUP.md](docs/FIREBASE_SETUP.md).
 
-## Running Automated Headless Tests
+## Running Automated Tests
 
-Mulingo includes a **2,280-assertion** headless Godot test suite (0 failures, 0 script errors) covering **Karaoke Phrase Looper, 3-Step Guided Vocal Warm-Up, Melody Composer Scale-Lock + Songbook bridge, AudioEngine Tonic Intonation Drone & Studio Metronome, and interactive clickable Teach-First note pills**, **Android non-immersive safe-area overlap guards & swipe-down touch recovery, Guitar/Ukulele Swipe-to-Strum, Songbook & Play-From-Staff Rhythm Timing Grading, embedded `ear_echo_play` curriculum, Singing lesson Key Anchor, post-lesson Skills Strengthened & Progress Memory Strength dashboard**, **multi-touch/auto-framed virtual chords, `1–5` finger hints, Mic Arpeggio Chord Check, validated Pop Band scoring & Smart Chord Pads, `VocalCoachAnalyzer` (onset scoop, sustain drift, optimal range transpose & tonal anchor), Karaoke `Key: Auto`, per-instrument SRS `skill_memory` & Smart Review + `echo_play`, and Step-by-Step 2-bar Songbook chunking**, **Android HiDPI auto-scaling, Safe Area insets, Display & Text Size (`Auto/Large/XL`), and finger-playable 1-octave mobile Piano**, **true 0-draw idle sleep, Early-Exit 2×-decimated YIN + background DSP worker `Thread` lifecycle, WebP mascot & icon asset diet, and the 36-sample `478 KB` MIT-licensed OGG multisample audio bank** (plus procedural fallback for custom 10th instruments), the **Flagship 6-Unit Singing Course** (parabolic Vocal Siren Glide progression, 5 new vocal generators, 8 built-in Karaoke songs, `detect_vocal_range_for_midi()`, and strict 3-tier Singing Teach-First policy), **small-mobile `360×740` progressive disclosure** & extracted `LessonTeachCard`/`LessonSummaryView` widgets, **Gemini Multimodal OMR (`GeminiOmrClient`)** JSON/envelope parser & **Offline Save Backup/Restore**, the pluggable **InstrumentModule / InstrumentRegistry** plugin system, **Modular Firebase Firestore v2** schema & forward-compatible unknown-instrument merges, **100% pure Firebase Auth** REST helpers (zero Google Cloud OAuth) & active `gemini-3.8-flash` model guards, offline **Record Melody → Sheet Music (`MelodyTranscriber`)** & 3-tab import dialog, music theory math (key signatures, flat/natural spelling, 2-octave scales, 9 cultural world scales, compound intervals, pop chords/inversions, key transposition, Capo calculation, Flute/Dizi/Trumpet fingerings, 3rd/4th string positions, and the 3-tier instrument notation policy), procedural sheet-music engraving (`StaffWidget`, `SongPlayAlongWidget`, `SheetPageWidget` Page View, Two-Hand LH bass, A–B loops, trouble bars, syncopated Pop rhythms), live rising/falling vocal pitch contours & dots across all singing modes, real-time **AcousticCoach** DSP waveform analysis, native USB/Bluetooth **MidiInputEngine**, offline **MusicXML/MIDI** `SheetFileImporter`, offline Photo OMR `SheetMusicScanner`, **60-Second Sight-Reading Sprint & Weak-Notes Trainer** (with interactive instruments underneath), **Audio Balance Mix** channels, literacy-first Teach-First & Play-From-Staff curriculum, unified gitignored `.env` (`LocalSecrets`), design system widgets, guided progression, responsive 5-tab shell, YIN pitch accuracy, YouTube VTT/LRC/pitch merging, melody composition evaluation, all 22+ Global Songbook songs, Pop Song Workshop, Duet Mode, multi-profile persistence, and MIT `LICENSE` verification:
+Mulingo includes **309 automated Flutter unit, widget, and visual parity tests** (`0` analyzer warnings, `0` RenderFlex overflows across `360×740` mobile & `1280×800` tablet) covering **Early-Exit YIN pitch detection (`0.07 ms/frame`)**, real-time **AcousticCoach** & **VocalCoachAnalyzer**, offline **MelodyTranscriber**, hybrid multisampled OGG + procedural WAV **AudioEngine**, Isolate **MicPitchEngine** & **MidiInputEngine**, all **9 pluggable `InstrumentModule`s**, full **Curriculum** (including the 6-unit Flagship Singing Course + `ear_echo_play`), **22+ Songbook songs + Two-Hand LH**, **5 Pop songs**, **7 Duets**, **8 Karaoke songs**, offline **Photo OMR / MusicXML / `.mxl` / MIDI / Gemini AI Scan / YouTube LRC-VTT**, true multi-touch **PianoWidget**, Swipe-to-Strum **Guitar/Ukulele**, **Strings/Winds/Trumpet** technique cues, **Scroll ↔ Page View**, **5-tab `MainShell`**, **3-Tier Notation Policy**, **SM-2 SRS `Smart Review`**, and **Firebase Firestore v2** conflict-free merge:
 
 ```bash
 make test
 # or directly:
-godot --headless --path . res://tests/test_runner.tscn
+flutter analyze && flutter test
 ```
 
 ## Exporting & One-Command Android Sideload (`make apk`)
 
 ### Instant Sideloadable Android APK (`make apk`)
-Build a signed, verified, immediately sideloadable Android APK (`builds/android/Mulingo.apk`) with a single command — no manual Godot Editor or Android Studio setup required:
+Build a signed, immediately sideloadable Android APK (`builds/android/Mulingo.apk`) with a single command (auto-bootstraps Flutter `3.50.4` into `~/.cache/mulingo-toolchain/flutter` if `flutter` is not already on `PATH`, and forwards gitignored `.env` / `.env.android` keys via `--dart-define`):
 
 ```bash
 make apk
 adb install -r builds/android/Mulingo.apk
 ```
 
-- Automatically downloads & caches Godot 4.3, official export templates, Android `build-tools` (`apksigner` / `zipalign`), and a local debug keystore in `~/.cache/mulingo-toolchain` (keeping the repo clean).
-- Also includes `make apk-release` (supports `KEYSTORE`, `KEYSTORE_USER`, `KEYSTORE_PASS` env vars), **`make distribute` / `make distribute-release`** (build & upload Android APK to **Firebase App Distribution**; run `make firebase-login` once — see [docs/FIREBASE_SETUP.md](docs/FIREBASE_SETUP.md)), `make win64` (native Windows x86_64 `.exe`), `make linux`, `make test`, `make clean`, and `make help`.
-
-### Other Targets (`export_presets.cfg`)
-
-- **Windows 64-bit (`win64` Native Executable):** Run `make win64` (outputs self-contained `builds/windows/Mulingo.exe` with embedded `.pck` — cross-builds cleanly from Linux/macOS or natively on Windows Git Bash/MSYS2, and bundles `secrets.json` automatically when present!), or from Godot: **Project → Export → Windows Desktop → Export Project**.
-- **Linux/X11 (Native Binary):** Run `make linux` (outputs `builds/linux/Mulingo.x86_64`), or from Godot: **Project → Export → Linux/X11 → Export Project**.
-- **macOS:** Includes `NSMicrophoneUsageDescription` in `export_presets.cfg` → **Project → Export → macOS → Export Project** (`builds/macos/Mulingo.dmg`).
-- **Android (via Godot Editor):** Includes `RECORD_AUDIO`, `MODIFY_AUDIO_SETTINGS`, and `INTERNET` permissions in `export_presets.cfg`.
+- Also includes `make apk-release`, **`make distribute` / `make distribute-release`** (build & upload Android APK to **Firebase App Distribution**; run `make firebase-login` once — see [docs/FIREBASE_SETUP.md](docs/FIREBASE_SETUP.md)), `make linux`, `make win64`, `make web`, `make run`, `make test`, `make clean`, and `make help`.
 
 ## Project Layout
 
 ```text
 mulingo/
 ├── LICENSE                               # MIT License
-├── Makefile                              # Turnkey make initenv, make apk, make apk-release, make distribute, make win64, make linux, make test, make clean
+├── Makefile                              # Turnkey make initenv, make test, make apk, make distribute, make linux, make win64, make web, make run
+├── pubspec.yaml                          # Flutter 3.50+ dependencies, bundled Quicksand/Lato fonts & shared audio/mascot assets
 ├── .env.example                          # Unified .env secret template (`make initenv` -> gitignored .env)
-├── secrets.example.json                  # Legacy JSON secret template (optional fallback)
-├── project.godot
-├── default_bus_layout.tres               # Master + Record bus (AudioEffectCapture + silent pass)
-├── export_presets.cfg                    # Linux/X11, Windows, macOS, and Android export presets
-├── scenes/
-│   └── main.tscn                         # Main entry scene
-├── scripts/
-│   ├── instruments/                      # Pluggable Instrument Modules (1 file per instrument + central registry!)
-│   │   ├── instrument_module.gd          # Base plugin contract (metadata, DSP, coaching, curriculum, badges, UI stages)
-│   │   ├── instrument_registry.gd        # Central registry (add new instruments in 1 line!)
-│   │   ├── piano_module.gd               # Piano module (hammer synth, 2-oct keys, chords, Two-Hand Grand Staff)
-│   │   ├── guitar_module.gd              # Guitar module (Karplus-Strong synth, 6-str fretboard, Capo, fret buzz coach)
-│   │   ├── ukulele_module.gd             # Ukulele module (Koa Karplus-Strong synth, 4-str fretboard, Capo, fret buzz coach)
-│   │   ├── violin_module.gd              # Violin module (bowed synth, Treble + 44px thin pitch, Suzuki tapes, bow coach)
-│   │   ├── cello_module.gd               # Cello module (deep bowed synth, Bass + 44px thin pitch, Suzuki tapes, bow coach)
-│   │   ├── flute_module.gd               # Concert Flute module (breath-chiff synth, silver keys, overblow coach)
-│   │   ├── dizi_module.gd                # Bamboo Dizi module (dimo membrane synth, 6-hole Jianpu, overblow coach)
-│   │   ├── trumpet_module.gd             # 3-Valve Trumpet module (brass bloom synth, piston valves, partial coach)
-│   │   └── voice_module.gd               # Singing module (vocal synth, pitch-bar-only rising/falling curve & dot)
-│   ├── autoload/
-│   │   ├── app_state.gd                  # SAVE_VERSION=2 multi-profile save, modular instrument_progress & badges
-│   │   ├── audio_engine.gd               # Polyphonic synth delegating instrument timbres to InstrumentRegistry + drums/bass
-│   │   ├── cloud_sync.gd                 # Offline-first 100% Pure Firebase Auth + Modular Firestore v2 REST sync
-│   │   ├── mic_pitch_engine.gd           # Live mic capture + background DSP worker Thread (YIN + AcousticCoach) + idle sleep
-│   │   └── midi_input_engine.gd          # Native USB/Bluetooth MIDI keyboard input (InputEventMIDI)
-│   ├── core/
-│   │   ├── local_secrets.gd              # Single-file gitignored secrets.json + env var loader (Gemini + Firebase)
-│   │   ├── melody_transcriber.gd         # Offline mic/MIDI pitch-to-sheet-music transcriber (keys, rhythms, rests, chords)
-│   │   ├── music_theory.gd               # Notes, key signatures, flats/naturals, scales, chords & registry facade
-│   │   ├── yin_detector.gd               # Early-Exit + 2x-decimated YIN fundamental frequency estimator (<3 ms Singing E4)
-│   │   ├── vocal_coach_analyzer.gd       # Vocal onset scoop/drift/overshoot diagnostics, tonal anchor & range transposer
-│   │   ├── acoustic_coach.gd             # Real-time DSP tone & technique coach (bow/breath/buzz/strain)
-│   │   ├── youtube_importer.gd           # YouTube URL (yt-dlp), VTT/LRC & WAV pitch contour importer
-│   │   ├── composition_evaluator.gd      # Happy/Sad/Festive/Spooky melody evaluator & local song save
-│   │   ├── duet_catalog.gd               # 2-player duet songs & Easy/Medium/Hard per-instrument parts
-│   │   ├── pop_song_catalog.gd           # Multi-section pop song charts & syncopated melodies
-│   │   ├── songbook_catalog.gd           # 22+ songs across 4 levels, cultures, Two-Hand LH & imported sheets
-│   │   ├── sheet_music_scanner.gd        # Pure GDScript offline OMR sheet-music photo scanner & persistence
-│   │   ├── gemini_omr_client.gd          # Optional Gemini Multimodal Sheet Photo OMR REST client (.env GEMINI_API_KEY)
-│   │   ├── sheet_file_importer.gd        # Pure GDScript offline MusicXML (.musicxml/.mxl) & MIDI (.mid) parser
-│   │   ├── curriculum.gd                 # Literacy-first units (Staff & Rhythm in Units 3-4) + Song Milestones
-│   │   ├── exercise_generator.gd         # Teach-First cards, Play-From-Staff, Keys/Rests, Sprint & Daily Pitch
-│   │   └── ui_theme.gd                   # Warm Studio Ghibli storybook theme helpers
-│   ├── widgets/
-│   │   ├── piano_widget.gd               # Interactive 2-octave Piano keyboard
-│   │   ├── guitar_fretboard_widget.gd    # Interactive 6-string Guitar fretboard & chord diagrams
-│   │   ├── ukulele_fretboard_widget.gd   # Interactive 4-string Ukulele fretboard & chord diagrams
-│   │   ├── bowed_string_widget.gd        # Violin & Cello fingerboard with Suzuki tapes & live pitch dot
-│   │   ├── wind_fingering_widget.gd      # Concert Silver Flute & 6-Hole Chinese Bamboo Dizi fingerings
-│   │   ├── trumpet_valve_widget.gd       # Interactive 3-Valve Brass Bb Trumpet & lip-partial trainer
-│   │   ├── pitch_meter_widget.gd         # Precision cents pitch meter + 44px thin mode + live acoustic tips
-│   │   ├── tone_coach_pill.gd            # Calm warm-parchment live acoustic technique coaching pill
-│   │   ├── vocal_pitch_lane_widget.gd    # Smooth 60fps rising/falling voice pitch line, glowing dot & target bars
-│   │   ├── duet_timeline_widget.gd       # Synchronized 2-lane Duet Mode scrolling note/harmony canvas
-│   │   ├── pop_band_stage_widget.gd      # Live Pop chord chart, Nashville numbers & 8-slot groove strip
-│   │   ├── song_play_along_widget.gd     # Scrolling Sheet Music (keys/rests/beams/2-hand) OR Vocal Pitch Curve
-│   │   ├── sheet_page_widget.gd          # Printed multi-system Page View (Two-Hand, A-B loop, trouble bars)
-│   │   ├── song_picker_dialog.gd         # Clean full-screen modal picker (22+ songs, Key/2-Hand hints)
-│   │   ├── sheet_music_import_dialog.gd  # 3-tab importer: Photo OMR (+ optional Gemini AI Scan) + MusicXML/MIDI + Record Mic
-│   │   ├── lesson_teach_card.gd          # Extracted responsive Teach-First card (strict 3-tier Singing vocal journey)
-│   │   ├── lesson_summary_view.gd        # Extracted responsive post-lesson celebration & Next Lesson summary overlay
-│   │   ├── staff_widget.gd               # Treble/Bass/Grand staff, keys, flats/naturals, rests, ties, beams
-│   │   ├── rhythm_pad_widget.gd          # Count-in & tap-the-beat drum pad
-│   │   ├── mascot_widget.gd              # 6 original Ghibli-inspired companions (Pip, Bramble, Sootie, Ember, Mochi, Koda)
-│   │   ├── nav_icon_widget.gd            # 14 procedural antialiased vector icons (nav, HUD, badges)
-│   │   ├── avatar_badge_widget.gd        # Circular illustrated mascot portraits & storybook emblems
-│   │   ├── onboarding_overlay.gd         # Skippable 2-step first-run instrument, companion & goal modal
-│   │   ├── melody_composer_widget.gd     # Interactive rainbow piano-roll + live staff melody composer
-│   │   ├── instrument_icon_widget.gd     # Compact Duolingo-style miniature instrument flag icons
-│   │   └── celebration_particles.gd      # Procedural confetti bursts
-│   └── screens/
-│       ├── main.gd                       # Responsive 5-tab shell, milestone routing & live MIDI HUD pill
-│       ├── learn_path_screen.gd          # Continue Hero, Daily Goal, Reading Mode pill, Milestones & path
-│       ├── songs_hub_screen.gd           # Unified 4-mode Songs Hub (Songbook, Pop Band, Karaoke, Duet)
-│       ├── practice_hub_screen.gd        # Unified 3-mode Practice Hub (Daily Pitch, Sight-Read, Free Studio)
-│       ├── sight_reading_sprint_screen.gd # 60s Sight-Reading Sprint & Weak-Notes Trainer (Note Pad, Piano, Mic, MIDI)
-│       ├── songbook_screen.gd            # 22+ Songbook: Scroll/Page View, Two-Hand Both/RH/LH, A-B Loop, Trouble Bars
-│       ├── pop_stage_screen.gd           # Pop Song Workshop, Syncopated Staff, Backing Band, Capo & Voice Lane
-│       ├── daily_pitch_screen.gd         # Daily Pitch Training hub & live rising/falling vocal mic tester
-│       ├── theory_screen.gd              # Create Hub: Melody Composer, World Cultural Scales & Theory Path
-│       ├── duet_screen.gd                # Standalone 2-player split-screen Duet Mode (incl. Voice Pitch Lane)
-│       ├── karaoke_screen.gd             # Singing Karaoke with glowing pitch line/dot, Coach & YouTube import
-│       ├── practice_studio_screen.gd     # 9-instrument free-play & tuner studio (compact dropdown)
-│       ├── lesson_session_screen.gd      # Teach-First cards, Play-From-Staff, Mistake Re-Queue & Next Lesson
-│       ├── badges_screen.gd              # Progress & Trophies Hub (7-day calendar, instrument mastery, badges)
-│       └── profile_screen.gd             # Profiles, Daily Goal, 6 Companions, 3-Stage Cues, Audio Mix, MIDI & Sync
+├── android/                              # Native Android edge-to-edge (shortEdges, #F7F1E3 launch bg, RECORD_AUDIO)
+├── lib/
+│   ├── main.dart                         # Edge-to-edge SystemChrome entry point & MulingoApp
+│   ├── core/                             # ui_theme.dart, music_theory.dart, bootstrap.dart
+│   ├── state/                            # app_state.dart (SAVE_VERSION=2, strict per-instrument progress & SM-2 SRS)
+│   ├── dsp/                              # yin_detector.dart (0.07 ms), acoustic_coach.dart, vocal_coach_analyzer.dart, melody_transcriber.dart
+│   ├── instruments/                      # instrument_module.dart, instrument_registry.dart + 9 modular instrument plugins
+│   ├── data/                             # curriculum.dart, exercise_generator.dart, songbook/pop/duet catalogs, composition_evaluator.dart
+│   ├── services/                         # audio_engine.dart, mic_pitch_engine.dart, midi_input_engine.dart, cloud_sync.dart, local_secrets.dart, sheet_music_scanner.dart, sheet_file_importer.dart, gemini_omr_client.dart, youtube_importer.dart
+│   ├── widgets/                          # 26 Koriko storybook widgets (StaffWidget, VocalPitchLane, PitchMeter, multi-touch Piano, Swipe-to-Strum Guitar/Uke, SheetPage, SongPlayAlong, MelodyComposer, dialogs, Mascot, NavIcon, etc.)
+│   └── screens/                          # main_shell.dart + all 5 hubs (Learn, Songs, Practice, Create, Progress), LessonSessionScreen, ProfileScreen
 ├── assets/
 │   ├── audio/samples/                    # 36 MIT-licensed studio 64k mono OGG Vorbis multisamples (478 KB) + manifest.json
-│   ├── fonts/                            # Bundled OFL Quicksand & Lato fonts + LICENSES.txt
-│   └── mascot/                           # 6 original storybook companions x 4 moods (24 Lossy WebP-imported sprites)
+│   ├── fonts/                            # Bundled SIL OFL 1.1 Quicksand & Lato fonts + LICENSES.txt
+│   ├── icons/                            # App icons (PNG, ICO, Android adaptive layers)
+│   └── mascot/                           # 6 original storybook companions x 4 moods (24 PNG sprites)
+├── test/                                 # 309 unit, widget, overflow & visual parity tests across 360x740 & 1280x800
 ├── docs/FIREBASE_SETUP.md                # Unified .env (Gemini AI Scan + Pure Firebase) + Modular Firestore v2 guide
-├── tools/
-│   ├── build_apk.sh                      # Turnkey sideloadable Android APK & Win64/Linux builder (~/.cache/mulingo-toolchain)
-│   ├── generate_instrument_samples.py    # Deterministic MIT-licensed Python+NumPy+ffmpeg OGG multisample bank generator
-│   ├── capture_screenshots.tscn          # Automated multi-device screenshot & layout audit scene
-│   ├── capture_screenshots.gd            # Tablet / Desktop / Mobile capture & overflow auditor
-│   └── import_youtube_song.py            # Companion CLI helper for YouTube -> Karaoke JSON charts
-└── tests/
-    ├── test_runner.tscn
-    └── run_tests.gd
+└── tools/
+    ├── build_apk.sh                      # Turnkey Flutter Android APK builder (auto-bootstraps Flutter 3.50.4)
+    ├── distribute_firebase.sh            # Build & upload Android APK to Firebase App Distribution (`make distribute`)
+    ├── generate_instrument_samples.py    # Deterministic MIT-licensed Python+NumPy+ffmpeg OGG multisample bank generator
+    └── import_youtube_song.py            # Companion CLI helper for YouTube -> Karaoke JSON charts
 ```
 
 ## License

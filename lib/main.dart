@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'core/bootstrap.dart';
 import 'core/ui_theme.dart';
+import 'screens/main_shell.dart';
 import 'state/app_state.dart';
 
 Future<void> main() async {
@@ -23,7 +24,14 @@ Future<void> main() async {
 }
 
 class MulingoApp extends StatelessWidget {
-  const MulingoApp({super.key});
+  const MulingoApp({
+    super.key,
+    this.initialTab = 0,
+    this.suppressAutoOnboarding = false,
+  });
+
+  final int initialTab;
+  final bool suppressAutoOnboarding;
 
   @override
   Widget build(BuildContext context) {
@@ -44,13 +52,9 @@ class MulingoApp extends StatelessWidget {
               child: child ?? const SizedBox.shrink(),
             );
           },
-          home: const Scaffold(
-            backgroundColor: UITheme.bgMain,
-            body: SafeArea(
-              child: Center(
-                child: Text('Mulingo Flutter Foundation'),
-              ),
-            ),
+          home: MainShell(
+            initialTab: initialTab,
+            suppressAutoOnboarding: suppressAutoOnboarding,
           ),
         );
       },

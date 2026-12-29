@@ -168,8 +168,8 @@ COMMIT_COUNT="1"
 if command -v git >/dev/null 2>&1 && git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   COMMIT_COUNT="$(git rev-list --count HEAD 2>/dev/null || echo 1)"
 fi
-BASE_VER="$(sed -n 's/^version\/name="\([0-9]*\.[0-9]*\).*/\1/p' "${ROOT_DIR}/export_presets.cfg" 2>/dev/null | head -n 1 || true)"
-BASE_VER="${BASE_VER:-0.1}"
+BASE_VER="$(sed -n 's/^version:[[:space:]]*\([0-9]*\.[0-9]*\).*/\1/p' "${ROOT_DIR}/pubspec.yaml" 2>/dev/null | head -n 1 || true)"
+BASE_VER="${BASE_VER:-2.0}"
 DIST_VER_CODE="${VERSION_CODE:-${COMMIT_COUNT}}"
 DIST_VER_NAME="${VERSION_NAME:-${BASE_VER}.${DIST_VER_CODE}}"
 
