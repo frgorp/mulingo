@@ -1927,7 +1927,8 @@ func _test_local_secrets_config() -> void:
 	if FileAccess.file_exists("res://.env.example"):
 		var env_txt: String = FileAccess.get_file_as_string("res://.env.example")
 		_assert(env_txt.contains("GEMINI_API_KEY=") and env_txt.contains("GEMINI_MODEL=gemini-3.8-flash"), ".env.example includes GEMINI_API_KEY & active GEMINI_MODEL")
-		_assert(env_txt.contains("FIREBASE_API_KEY=") and env_txt.contains("FIREBASE_PROJECT_ID="), ".env.example includes pure Firebase keys")
+		_assert(env_txt.contains("FIREBASE_API_KEY=") and env_txt.contains("FIREBASE_PROJECT_ID="), ".env.example includes shared pure Firebase keys")
+		_assert(env_txt.contains("FIREBASE_ANDROID_API_KEY=") and env_txt.contains("FIREBASE_WINDOWS_API_KEY=") and env_txt.contains("FIREBASE_LINUX_API_KEY=") and env_txt.contains("FIREBASE_MACOS_API_KEY=") and env_txt.contains("FIREBASE_WEB_API_KEY="), ".env.example includes per-platform Firebase setups for Android, Windows, Linux, macOS & Web")
 		_assert(not env_txt.contains("GOOGLE_CLIENT_ID") and not env_txt.contains("GOOGLE_CLIENT_SECRET"), ".env.example requires zero Google Cloud OAuth keys")
 
 	_assert(FileAccess.file_exists("res://secrets.example.json"), "secrets.example.json legacy template exists")
@@ -1948,13 +1949,16 @@ func _test_local_secrets_config() -> void:
 	_assert(FileAccess.file_exists("res://.gitignore"), ".gitignore exists")
 	if FileAccess.file_exists("res://.gitignore"):
 		var gi: String = FileAccess.get_file_as_string("res://.gitignore")
-		_assert(gi.contains(".env") and gi.contains(".env*.local") and gi.contains("secrets.json"), ".gitignore excludes .env, .env*.local & secrets.json")
+		_assert(gi.contains(".env") and gi.contains(".env.*") and gi.contains("!.env.example") and gi.contains("secrets.json"), ".gitignore excludes .env, per-platform .env.* & secrets.json while tracking .env.example")
 
-	# 3. Verify export_presets.cfg bundles .env on builds & Makefile exposes initenv + win64 targets
+	# 3. Verify export_presets.cfg bundles per-platform .env.<platform> & Makefile exposes initenv + win64 targets
 	_assert(FileAccess.file_exists("res://export_presets.cfg"), "export_presets.cfg exists")
 	if FileAccess.file_exists("res://export_presets.cfg"):
 		var ep: String = FileAccess.get_file_as_string("res://export_presets.cfg")
-		_assert(ep.contains("include_filter=\".env,secrets.json\""), "export_presets.cfg bundles .env (and legacy secrets.json) into builds when present")
+		_assert(ep.contains("include_filter=\".env,.env.windows,secrets.json\""), "Windows preset bundles .env and .env.windows")
+		_assert(ep.contains("include_filter=\".env,.env.android,secrets.json\""), "Android preset bundles .env and .env.android")
+		_assert(ep.contains("include_filter=\".env,.env.linux,secrets.json\""), "Linux preset bundles .env and .env.linux")
+		_assert(ep.contains("include_filter=\".env,.env.macos,secrets.json\""), "macOS preset bundles .env and .env.macos")
 		_assert(ep.contains("name=\"Windows Desktop\"") and ep.contains("binary_format/architecture=\"x86_64\"") and ep.contains("binary_format/embed_pck=true"), "export_presets.cfg defines self-contained native Win64 (x86_64) target")
 	_assert(FileAccess.file_exists("res://Makefile"), "Makefile exists")
 	if FileAccess.file_exists("res://Makefile"):
@@ -1975,6 +1979,29 @@ func _test_local_secrets_config() -> void:
 	_assert(str(merged_env["gemini_model"]) == "gemini-3.5-flash-lite", "LocalSecrets.merge_dotenv_text auto-upgrades deprecated GEMINI_MODEL")
 	var mfb_env: Dictionary = merged_env["firebase"] as Dictionary
 	_assert(str(mfb_env["api_key"]) == "fb-key-999" and str(mfb_env["project_id"]) == "mulingo-family", "LocalSecrets.merge_dotenv_text maps pure Firebase keys")
+
+	# 4b. Verify per-platform Firebase resolution (shared fallback + platform-specific overrides + .env.<platform> scope)
+	var multi_plat_dotenv := (
+		"FIREBASE_API_KEY=shared-key\n"
+		+ "FIREBASE_PROJECT_ID=mulingo-shared\n"
+		+ "FIREBASE_ANDROID_API_KEY=android-key-1\n"
+		+ "FIREBASE_ANDROID_PROJECT_ID=mulingo-android\n"
+		+ "FIREBASE_ANDROID_APP_ID=1:111:android:aaa\n"
+		+ "FIREBASE_WINDOWS_API_KEY=win64-key-2\n"
+		+ "FIREBASE_MACOS_PROJECT_ID=mulingo-mac\n"
+	)
+	var multi_cfg: Dictionary = LocalSecrets.merge_dotenv_text({}, multi_plat_dotenv)
+	multi_cfg = LocalSecrets.merge_dotenv_text(multi_cfg, "FIREBASE_API_KEY=linux-file-key\nFIREBASE_PROJECT_ID=mulingo-linux\n", "linux")
+	var fb_android: Dictionary = LocalSecrets.resolve_firebase_for_platform(multi_cfg, "android")
+	var fb_win: Dictionary = LocalSecrets.resolve_firebase_for_platform(multi_cfg, "win64")
+	var fb_linux: Dictionary = LocalSecrets.resolve_firebase_for_platform(multi_cfg, "linux")
+	var fb_mac: Dictionary = LocalSecrets.resolve_firebase_for_platform(multi_cfg, "macos")
+	var fb_web: Dictionary = LocalSecrets.resolve_firebase_for_platform(multi_cfg, "web")
+	_assert(str(fb_android["api_key"]) == "android-key-1" and str(fb_android["project_id"]) == "mulingo-android" and str(fb_android["app_id"]) == "1:111:android:aaa", "Android resolves its dedicated Firebase project, API key & App ID")
+	_assert(str(fb_win["platform"]) == "windows" and str(fb_win["api_key"]) == "win64-key-2" and str(fb_win["project_id"]) == "mulingo-shared", "Windows overrides API key while cleanly inheriting shared project_id")
+	_assert(str(fb_linux["api_key"]) == "linux-file-key" and str(fb_linux["project_id"]) == "mulingo-linux", "Platform-scoped .env.linux overrides Linux Firebase config without affecting other platforms")
+	_assert(str(fb_mac["api_key"]) == "shared-key" and str(fb_mac["project_id"]) == "mulingo-mac", "macOS overrides project_id while inheriting shared API key")
+	_assert(str(fb_web["api_key"]) == "shared-key" and str(fb_web["project_id"]) == "mulingo-shared" and not bool(fb_web["has_platform_override"]), "Web falls back cleanly to shared Firebase defaults when no web override is set")
 
 	# 5. Verify LocalSecrets active Gemini model defaults & automatic upgrade of deprecated models
 	_assert(LocalSecrets.DEFAULT_GEMINI_MODEL == "gemini-3.8-flash", "Default Gemini model is active stable gemini-3.8-flash")

@@ -204,21 +204,26 @@ Mulingo runs **100% offline by default** with zero keys required. When you want 
    ```bash
    make initenv
    ```
-2. Fill in any variables you need in `.env` (**pure Firebase** — only `FIREBASE_API_KEY` and `FIREBASE_PROJECT_ID`, no Google Cloud OAuth client needed!):
+2. Fill in any variables you need in `.env` (**pure Firebase** — shared defaults plus optional per-platform `FIREBASE_<PLATFORM>_*` overrides for `ANDROID`, `WINDOWS`, `LINUX`, `MACOS`, `WEB`, or optional separate gitignored `.env.<platform>` files!):
    ```dotenv
    GEMINI_API_KEY=
    GEMINI_MODEL=gemini-3.8-flash
    FIREBASE_API_KEY=
    FIREBASE_PROJECT_ID=
+   # Optional per-platform Firebase overrides (ANDROID, WINDOWS, LINUX, MACOS, WEB):
+   FIREBASE_ANDROID_API_KEY=
+   FIREBASE_ANDROID_PROJECT_ID=
+   FIREBASE_WINDOWS_API_KEY=
+   FIREBASE_WINDOWS_PROJECT_ID=
    ```
 3. **Automatic Build Bundling & Precedence (`scripts/core/local_secrets.gd`):**
-   - Running `make apk`, `make win64`, or `make linux` automatically packages your local `.env` into `res://.env` via `export_presets.cfg` (`include_filter=".env,secrets.json"`) and prints **redacted** status lines (raw secret values are never logged), while building a clean offline-default binary if `.env` is absent.
-   - At runtime, `LocalSecrets.get_gemini_api_key()`, `LocalSecrets.get_gemini_model()` (defaults to `gemini-3.8-flash` and automatically upgrades deprecated `1.x`/`2.0`/`2.5` model strings), and `LocalSecrets.get_firebase_config()` (used by `CloudSync`) resolve in priority order: **OS environment variables** (`GEMINI_API_KEY` / `GOOGLE_API_KEY`, `GEMINI_MODEL`, `FIREBASE_API_KEY`, `FIREBASE_PROJECT_ID`) → **`user://.env`** (on-device override) → **`res://.env`** (bundled local build file, with legacy `secrets.json` fallback).
-   - Full variable reference & pure Firebase walkthrough: [docs/FIREBASE_SETUP.md](docs/FIREBASE_SETUP.md).
+   - Running `make apk`, `make win64`, or `make linux` automatically packages `.env` plus only that target's optional `.env.<platform>` (e.g., `.env.android` for APK, `.env.windows` for Win64, `.env.linux` for Linux) via `export_presets.cfg` and prints **redacted** per-platform status lines (raw secret values are never logged).
+   - At runtime, `LocalSecrets.get_firebase_config()` automatically detects the active platform (`android` / `windows` / `linux` / `macos` / `web`) and overlays platform-specific `FIREBASE_<PLATFORM>_*` values (or `.env.<platform>`) on top of shared `FIREBASE_*` defaults, resolving: **OS env vars → `user://.env.<platform>` → `user://.env` → `res://.env.<platform>` → `res://.env`** (with legacy `secrets.json` fallback).
+   - Full variable reference & per-platform pure Firebase walkthrough: [docs/FIREBASE_SETUP.md](docs/FIREBASE_SETUP.md).
 
 ## Running Automated Headless Tests
 
-Mulingo includes a **2,758-assertion** headless Godot test suite covering the pluggable **InstrumentModule / InstrumentRegistry** plugin system (including dynamic runtime registration of a 10th custom `Alto Sax` module across all engines & UI screens), **Modular Firebase Firestore v2** schema & forward-compatible unknown-instrument merges, **100% pure Firebase Auth** REST helpers (zero Google Cloud OAuth) & active `gemini-3.8-flash` model guards, offline **Record Melody → Sheet Music (`MelodyTranscriber`)** & 3-tab import dialog, music theory math (key signatures, flat/natural spelling, 2-octave scales, 9 cultural world scales, compound intervals, pop chords/inversions, key transposition, Capo calculation, Flute/Dizi/Trumpet fingerings, 3rd/4th string positions, and the 3-tier instrument notation policy), procedural sheet-music engraving (`StaffWidget`, `SongPlayAlongWidget`, `SheetPageWidget` Page View, Two-Hand LH bass, A–B loops, trouble bars, syncopated Pop rhythms), live rising/falling vocal pitch contours & dots across all singing modes, real-time **AcousticCoach** DSP waveform analysis, native USB/Bluetooth **MidiInputEngine**, offline **MusicXML/MIDI** `SheetFileImporter`, offline Photo OMR `SheetMusicScanner`, **60-Second Sight-Reading Sprint & Weak-Notes Trainer**, **Audio Balance Mix** channels, literacy-first Teach-First & Play-From-Staff curriculum, unified gitignored `secrets.json` (`LocalSecrets`), design system widgets, guided progression, responsive 5-tab shell, YIN pitch accuracy, YouTube VTT/LRC/pitch merging, melody composition evaluation, all 22+ Global Songbook songs, Pop Song Workshop, Duet Mode, multi-profile persistence, and MIT `LICENSE` verification:
+Mulingo includes a **2,767-assertion** headless Godot test suite covering the pluggable **InstrumentModule / InstrumentRegistry** plugin system (including dynamic runtime registration of a 10th custom `Alto Sax` module across all engines & UI screens), **Modular Firebase Firestore v2** schema & forward-compatible unknown-instrument merges, **100% pure Firebase Auth** REST helpers (zero Google Cloud OAuth) & active `gemini-3.8-flash` model guards, offline **Record Melody → Sheet Music (`MelodyTranscriber`)** & 3-tab import dialog, music theory math (key signatures, flat/natural spelling, 2-octave scales, 9 cultural world scales, compound intervals, pop chords/inversions, key transposition, Capo calculation, Flute/Dizi/Trumpet fingerings, 3rd/4th string positions, and the 3-tier instrument notation policy), procedural sheet-music engraving (`StaffWidget`, `SongPlayAlongWidget`, `SheetPageWidget` Page View, Two-Hand LH bass, A–B loops, trouble bars, syncopated Pop rhythms), live rising/falling vocal pitch contours & dots across all singing modes, real-time **AcousticCoach** DSP waveform analysis, native USB/Bluetooth **MidiInputEngine**, offline **MusicXML/MIDI** `SheetFileImporter`, offline Photo OMR `SheetMusicScanner`, **60-Second Sight-Reading Sprint & Weak-Notes Trainer**, **Audio Balance Mix** channels, literacy-first Teach-First & Play-From-Staff curriculum, unified gitignored `secrets.json` (`LocalSecrets`), design system widgets, guided progression, responsive 5-tab shell, YIN pitch accuracy, YouTube VTT/LRC/pitch merging, melody composition evaluation, all 22+ Global Songbook songs, Pop Song Workshop, Duet Mode, multi-profile persistence, and MIT `LICENSE` verification:
 
 ```bash
 make test

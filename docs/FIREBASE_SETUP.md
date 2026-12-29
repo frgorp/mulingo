@@ -19,8 +19,31 @@ make initenv
 GEMINI_API_KEY=YOUR_GEMINI_API_KEY
 GEMINI_MODEL=gemini-3.8-flash
 
-FIREBASE_API_KEY=YOUR_FIREBASE_WEB_API_KEY
-FIREBASE_PROJECT_ID=YOUR_FIREBASE_PROJECT_ID
+# Shared Firebase defaults (fallback for any platform without an override below)
+FIREBASE_API_KEY=YOUR_SHARED_FIREBASE_WEB_API_KEY
+FIREBASE_PROJECT_ID=YOUR_SHARED_FIREBASE_PROJECT_ID
+FIREBASE_APP_ID=
+
+# Optional per-platform Firebase setups (override any subset or use separate Firebase apps/projects!)
+FIREBASE_ANDROID_API_KEY=
+FIREBASE_ANDROID_PROJECT_ID=
+FIREBASE_ANDROID_APP_ID=
+
+FIREBASE_WINDOWS_API_KEY=
+FIREBASE_WINDOWS_PROJECT_ID=
+FIREBASE_WINDOWS_APP_ID=
+
+FIREBASE_LINUX_API_KEY=
+FIREBASE_LINUX_PROJECT_ID=
+FIREBASE_LINUX_APP_ID=
+
+FIREBASE_MACOS_API_KEY=
+FIREBASE_MACOS_PROJECT_ID=
+FIREBASE_MACOS_APP_ID=
+
+FIREBASE_WEB_API_KEY=
+FIREBASE_WEB_PROJECT_ID=
+FIREBASE_WEB_APP_ID=
 ```
 
 ### Variable Reference (`.env`)
@@ -28,17 +51,19 @@ FIREBASE_PROJECT_ID=YOUR_FIREBASE_PROJECT_ID
 | :--- | :---: | :--- |
 | `GEMINI_API_KEY` | Optional | Google AI Studio / Gemini API key, read at runtime via `LocalSecrets.get_gemini_api_key()`. |
 | `GEMINI_MODEL` | Optional | Active Gemini API model identifier (defaults to **`gemini-3.8-flash`**; `gemini-3.5-flash-lite` is also supported. Deprecated `1.x`/`2.0`/`2.5` model IDs are automatically upgraded via `LocalSecrets.normalize_gemini_model()`). |
-| `FIREBASE_API_KEY` | Optional | Firebase **Project Settings → Web API Key** (all that's needed for Firebase Auth REST API!). |
-| `FIREBASE_PROJECT_ID` | Optional | Your Firebase Project ID (e.g., `mulingo-family`). |
+| `FIREBASE_API_KEY` / `FIREBASE_PROJECT_ID` / `FIREBASE_APP_ID` | Optional | Shared Firebase **Web API Key**, **Project ID**, and optional **App ID** used as fallback across all platforms. |
+| `FIREBASE_<PLATFORM>_API_KEY` / `FIREBASE_<PLATFORM>_PROJECT_ID` / `FIREBASE_<PLATFORM>_APP_ID` | Optional | Per-platform Firebase overrides for `ANDROID`, `WINDOWS`, `LINUX`, `MACOS`, `WEB`, or `IOS` — override just the API key/App ID or point a platform to a completely separate Firebase project (e.g., staging vs. production)! |
+
+> **Optional Separate Per-Platform Files (`.env.<platform>`):** If you prefer separate files per platform instead of keeping all platform keys in `.env`, create gitignored `.env.android`, `.env.windows`, `.env.linux`, `.env.macos`, or `.env.web` files with standard `FIREBASE_API_KEY`, `FIREBASE_PROJECT_ID`, and `FIREBASE_APP_ID`. Each export preset in `export_presets.cfg` bundles **only its own** `.env.<platform>` file (for example, `make apk` bundles `.env,.env.android`, while `make win64` bundles `.env,.env.windows`).
 
 > **Zero Google Cloud Console Required:** Mulingo authenticates **100% directly through Firebase Authentication REST API** (Email & Password + optional Anonymous Guest Backup). You do **not** need a Google Cloud OAuth Consent Screen, `google_client_id`, `google_client_secret`, or desktop localhost redirects — the exact same pure Firebase flow works on **Android, Linux, Windows, macOS, and Web**!
 
 ### How Builds & Runtime Read `.env`
-- **APK, Win64 & Linux Builds (`make apk`, `make win64`, `make linux`):** `export_presets.cfg` includes `include_filter=".env,secrets.json"`, so whenever `.env` exists in your local repo root, builds automatically bundle it into `res://.env` and print **redacted** status lines (raw secret values are never echoed). When `.env` is absent, builds produce a clean offline-default binary.
+- **APK, Win64 & Linux Builds (`make apk`, `make win64`, `make linux`):** `export_presets.cfg` bundles `.env` + the target platform's `.env.<platform>` (plus legacy `secrets.json`) and prints **redacted** per-platform status lines (raw secret values are never echoed). When absent, builds produce a clean offline-default binary.
 - **Precedence (`scripts/core/local_secrets.gd`):**
-  1. **OS environment variables** (`GEMINI_API_KEY` / `GOOGLE_API_KEY`, `GEMINI_MODEL`, `FIREBASE_API_KEY`, `FIREBASE_PROJECT_ID`) — highest priority, ideal for CI or shell overrides without overwriting exported values.
-  2. **On-device override (`user://.env`**, with legacy `user://secrets.json` fallback) — lets you update keys on a tablet/desktop without rebuilding.
-  3. **Bundled local file (`res://.env`**, with legacy `res://secrets.json` fallback) — read directly in Godot Editor or from a locally built APK/EXE/binary.
+  1. **OS environment variables** (`FIREBASE_<PLATFORM>_*` → `FIREBASE_*`, `GEMINI_*`) — highest priority, ideal for CI or shell overrides.
+  2. **On-device override (`user://.env.<platform>` → `user://.env`** → legacy `user://secrets.json`) — lets you update keys on a tablet/desktop without rebuilding.
+  3. **Bundled local file (`res://.env.<platform>` → `res://.env`** → legacy `res://secrets.json`) — read directly in Godot Editor or from a locally built APK/EXE/binary.
 
 ---
 

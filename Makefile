@@ -57,7 +57,7 @@ linux: ## Export standalone Linux/X11 binary
 	chmod +x $(BUILD_SCRIPT); \
 	GODOT_BIN="$$($(BUILD_SCRIPT) --print-godot)"; \
 	$(BUILD_SCRIPT) --ensure-templates linux; \
-	$(BUILD_SCRIPT) --env-status; \
+	$(BUILD_SCRIPT) --env-status linux; \
 	mkdir -p "$$(dirname "$(LINUX_OUT)")"; \
 	"$$GODOT_BIN" --headless --path . --import --quit; \
 	"$$GODOT_BIN" --headless --path . --export-release "Linux/X11" "$(LINUX_OUT)"; \
@@ -69,7 +69,7 @@ win64: ## Export standalone native Windows x86_64 executable (with embedded PCK)
 	chmod +x $(BUILD_SCRIPT); \
 	GODOT_BIN="$$($(BUILD_SCRIPT) --print-godot)"; \
 	$(BUILD_SCRIPT) --ensure-templates win64; \
-	$(BUILD_SCRIPT) --env-status; \
+	$(BUILD_SCRIPT) --env-status windows; \
 	mkdir -p "$$(dirname "$(WIN64_OUT)")"; \
 	"$$GODOT_BIN" --headless --path . --import --quit; \
 	"$$GODOT_BIN" --headless --path . --export-release "Windows Desktop" "$(WIN64_OUT)"; \

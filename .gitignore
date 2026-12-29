@@ -7,7 +7,8 @@ docs/screenshots/*.import
 
 # Local secrets & API keys (NEVER commit! Run `make initenv` to create .env from .env.example)
 .env
-.env*.local
+.env.*
+!.env.example
 secrets.json
 gemini_config.json
 firebase_config.json

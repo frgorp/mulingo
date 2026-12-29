@@ -2,15 +2,19 @@ class_name LocalSecrets
 extends RefCounted
 
 # Centralized, gitignored `.env`-based secret & configuration loader for Mulingo.
-# Keeps ALL optional API keys (Gemini API key + Pure Firebase Cloud Sync config) in ONE file:
+# Keeps ALL optional API keys (Gemini API key + Per-Platform Pure Firebase Cloud Sync) in `.env`:
 #
 #   make initenv                           # creates gitignored .env from .env.example
-#   make apk / make win64 / make linux     # automatically bundles .env if present on disk!
+#   make apk / make win64 / make linux     # automatically bundles .env + optional .env.<platform>!
 #
 # Resolution precedence (highest -> lowest):
-#   1. OS Environment variables (GEMINI_API_KEY / GOOGLE_API_KEY, GEMINI_MODEL, FIREBASE_API_KEY, FIREBASE_PROJECT_ID)
-#   2. On-device user override (user://.env, with legacy user://secrets.json fallback)
-#   3. Build-time bundled gitignored file (res://.env, with legacy res://secrets.json fallback)
+#   1. OS Environment variables (GEMINI_*, FIREBASE_*, FIREBASE_<PLATFORM>_*)
+#   2. On-device user overrides (user://.env.<platform> -> user://.env -> legacy user://secrets.json)
+#   3. Build-time bundled files (res://.env.<platform> -> res://.env -> legacy res://secrets.json)
+#
+# Within Firebase config, platform-specific keys (`FIREBASE_ANDROID_*`, `FIREBASE_WINDOWS_*`,
+# `FIREBASE_LINUX_*`, `FIREBASE_MACOS_*`, `FIREBASE_WEB_*`, `FIREBASE_IOS_*`) override shared
+# defaults (`FIREBASE_API_KEY`, `FIREBASE_PROJECT_ID`, `FIREBASE_APP_ID`) on that platform.
 
 # Current GA / Stable Gemini API model (avoid deprecated 1.x / 2.0 / 2.5 model IDs!)
 const DEFAULT_GEMINI_MODEL := "gemini-3.8-flash"
@@ -33,18 +37,59 @@ const DEPRECATED_GEMINI_MODEL_UPGRADES := {
 	"gemini-2.5-pro": "gemini-3.8-flash",
 }
 
+const FIREBASE_PLATFORMS := ["android", "windows", "linux", "macos", "web", "ios"]
+const FIREBASE_FIELDS := ["api_key", "project_id", "app_id"]
+
 const ENV_RES_PATH := "res://.env"
 const ENV_USER_PATH := "user://.env"
 const CONFIG_RES_PATH := "res://secrets.json"
 const CONFIG_USER_PATH := "user://secrets.json"
 
 static var _cached_loaded: bool = false
+static var _cached_platform: String = ""
 static var _cached_data: Dictionary = {}
 
 
 static func clear_cache() -> void:
 	_cached_loaded = false
+	_cached_platform = ""
 	_cached_data = {}
+
+
+static func normalize_platform_key(raw: String) -> String:
+	var low: String = raw.strip_edges().to_lower()
+	match low:
+		"android":
+			return "android"
+		"windows", "win", "win64", "win32":
+			return "windows"
+		"linux", "linuxbsd", "x11":
+			return "linux"
+		"macos", "osx", "darwin", "mac":
+			return "macos"
+		"web", "html5", "javascript":
+			return "web"
+		"ios":
+			return "ios"
+		_:
+			return ""
+
+
+static func detect_platform_key() -> String:
+	if OS.has_feature("android"):
+		return "android"
+	if OS.has_feature("ios"):
+		return "ios"
+	if OS.has_feature("web"):
+		return "web"
+	if OS.has_feature("windows"):
+		return "windows"
+	if OS.has_feature("macos"):
+		return "macos"
+	if OS.has_feature("linux") or OS.has_feature("linuxbsd"):
+		return "linux"
+	var by_name: String = normalize_platform_key(OS.get_name())
+	return by_name if not by_name.is_empty() else "linux"
 
 
 static func is_deprecated_gemini_model(model_id: String) -> bool:
@@ -118,27 +163,37 @@ static func parse_dotenv(text: String) -> Dictionary:
 	return out
 
 
-static func load_all(force_reload: bool = false) -> Dictionary:
-	if _cached_loaded and not force_reload:
+static func load_all(force_reload: bool = false, platform_override: String = "") -> Dictionary:
+	var plat: String = normalize_platform_key(platform_override)
+	if plat.is_empty():
+		plat = detect_platform_key()
+
+	if _cached_loaded and not force_reload and _cached_platform == plat:
 		return _cached_data.duplicate(true)
 
 	var merged: Dictionary = _empty_schema()
 
-	# 1. Build-time bundled gitignored files (legacy res://secrets.json, then primary res://.env)
+	# 1. Build-time bundled gitignored files (legacy res://secrets.json -> res://.env -> res://.env.<platform>)
 	var res_json: Dictionary = _read_json_dict(CONFIG_RES_PATH)
 	if not res_json.is_empty():
 		_apply_secrets_dict(merged, res_json)
 	var res_env: Dictionary = _read_dotenv_dict(ENV_RES_PATH)
 	if not res_env.is_empty():
 		_apply_env_dict(merged, res_env)
+	var res_plat_env: Dictionary = _read_dotenv_dict("res://.env." + plat)
+	if not res_plat_env.is_empty():
+		_apply_platform_scoped_env(merged, res_plat_env, plat)
 
-	# 2. On-device user overrides (legacy user://secrets.json, then primary user://.env)
+	# 2. On-device user overrides (legacy user://secrets.json -> user://.env -> user://.env.<platform>)
 	var user_json: Dictionary = _read_json_dict(CONFIG_USER_PATH)
 	if not user_json.is_empty():
 		_apply_secrets_dict(merged, user_json)
 	var user_env: Dictionary = _read_dotenv_dict(ENV_USER_PATH)
 	if not user_env.is_empty():
 		_apply_env_dict(merged, user_env)
+	var user_plat_env: Dictionary = _read_dotenv_dict("user://.env." + plat)
+	if not user_plat_env.is_empty():
+		_apply_platform_scoped_env(merged, user_plat_env, plat)
 
 	# 3. OS Environment variable overrides (CI / local desktop shell — highest priority)
 	var os_env: Dictionary = {
@@ -147,12 +202,19 @@ static func load_all(force_reload: bool = false) -> Dictionary:
 		"GEMINI_MODEL": OS.get_environment("GEMINI_MODEL"),
 		"FIREBASE_API_KEY": OS.get_environment("FIREBASE_API_KEY"),
 		"FIREBASE_PROJECT_ID": OS.get_environment("FIREBASE_PROJECT_ID"),
+		"FIREBASE_APP_ID": OS.get_environment("FIREBASE_APP_ID"),
 	}
+	for p in FIREBASE_PLATFORMS:
+		var up: String = str(p).to_upper()
+		os_env["FIREBASE_%s_API_KEY" % up] = OS.get_environment("FIREBASE_%s_API_KEY" % up)
+		os_env["FIREBASE_%s_PROJECT_ID" % up] = OS.get_environment("FIREBASE_%s_PROJECT_ID" % up)
+		os_env["FIREBASE_%s_APP_ID" % up] = OS.get_environment("FIREBASE_%s_APP_ID" % up)
 	_apply_env_dict(merged, os_env)
 
 	merged["gemini_model"] = normalize_gemini_model(str(merged.get("gemini_model", DEFAULT_GEMINI_MODEL)))
 
 	_cached_data = merged
+	_cached_platform = plat
 	_cached_loaded = true
 	return _cached_data.duplicate(true)
 
@@ -170,15 +232,43 @@ static func has_gemini_api_key(force_reload: bool = false) -> bool:
 	return not get_gemini_api_key(force_reload).is_empty()
 
 
-static func get_firebase_config(force_reload: bool = false) -> Dictionary:
-	var fb_raw: Variant = load_all(force_reload).get("firebase", {})
-	if fb_raw is Dictionary:
-		return (fb_raw as Dictionary).duplicate(true)
-	return {}
+# Pure resolver: overlays platform-specific Firebase settings on top of shared defaults.
+static func resolve_firebase_for_platform(secrets_dict: Dictionary, platform_override: String = "") -> Dictionary:
+	var plat: String = normalize_platform_key(platform_override)
+	if plat.is_empty():
+		plat = detect_platform_key()
+
+	var fb_raw: Variant = secrets_dict.get("firebase", {})
+	var fb: Dictionary = fb_raw as Dictionary if typeof(fb_raw) == TYPE_DICTIONARY else {}
+
+	var resolved: Dictionary = {
+		"platform": plat,
+		"api_key": str(fb.get("api_key", "")).strip_edges(),
+		"project_id": str(fb.get("project_id", "")).strip_edges(),
+		"app_id": str(fb.get("app_id", "")).strip_edges(),
+		"has_platform_override": false,
+	}
+
+	var plats_raw: Variant = fb.get("platforms", {})
+	if typeof(plats_raw) == TYPE_DICTIONARY:
+		var plat_entry_raw: Variant = (plats_raw as Dictionary).get(plat, {})
+		if typeof(plat_entry_raw) == TYPE_DICTIONARY:
+			var plat_entry: Dictionary = plat_entry_raw as Dictionary
+			for field in FIREBASE_FIELDS:
+				var pv: String = str(plat_entry.get(field, "")).strip_edges()
+				if not pv.is_empty():
+					resolved[field] = pv
+					resolved["has_platform_override"] = true
+
+	return resolved
 
 
-static func has_firebase_config(force_reload: bool = false) -> bool:
-	var fb: Dictionary = get_firebase_config(force_reload)
+static func get_firebase_config(force_reload: bool = false, platform_override: String = "") -> Dictionary:
+	return resolve_firebase_for_platform(load_all(force_reload, platform_override), platform_override)
+
+
+static func has_firebase_config(force_reload: bool = false, platform_override: String = "") -> bool:
+	var fb: Dictionary = get_firebase_config(force_reload, platform_override)
 	return (
 		not str(fb.get("api_key", "")).strip_edges().is_empty()
 		and not str(fb.get("project_id", "")).strip_edges().is_empty()
@@ -188,8 +278,7 @@ static func has_firebase_config(force_reload: bool = false) -> bool:
 # Pure helper for tests & custom merging: merges a parsed secrets dict (JSON or flat .env map) into a base config.
 static func merge_secrets_dict(base: Dictionary, incoming: Dictionary) -> Dictionary:
 	var out: Dictionary = _empty_schema() if base.is_empty() else base.duplicate(true)
-	if not out.has("firebase") or typeof(out["firebase"]) != TYPE_DICTIONARY:
-		out["firebase"] = _empty_schema()["firebase"]
+	_ensure_firebase_schema(out)
 	_apply_secrets_dict(out, incoming)
 	_apply_env_dict(out, incoming)
 	out["gemini_model"] = normalize_gemini_model(str(out.get("gemini_model", DEFAULT_GEMINI_MODEL)))
@@ -197,19 +286,64 @@ static func merge_secrets_dict(base: Dictionary, incoming: Dictionary) -> Dictio
 
 
 # Pure helper: parses raw `.env` text and merges it into a base config dictionary.
-static func merge_dotenv_text(base: Dictionary, dotenv_text: String) -> Dictionary:
-	return merge_secrets_dict(base, parse_dotenv(dotenv_text))
+static func merge_dotenv_text(base: Dictionary, dotenv_text: String, platform_scope: String = "") -> Dictionary:
+	var out: Dictionary = _empty_schema() if base.is_empty() else base.duplicate(true)
+	_ensure_firebase_schema(out)
+	var parsed: Dictionary = parse_dotenv(dotenv_text)
+	var plat: String = normalize_platform_key(platform_scope)
+	if plat.is_empty():
+		_apply_env_dict(out, parsed)
+	else:
+		_apply_platform_scoped_env(out, parsed, plat)
+	out["gemini_model"] = normalize_gemini_model(str(out.get("gemini_model", DEFAULT_GEMINI_MODEL)))
+	return out
+
+
+static func _empty_platform_entry() -> Dictionary:
+	return {
+		"api_key": "",
+		"project_id": "",
+		"app_id": "",
+	}
 
 
 static func _empty_schema() -> Dictionary:
+	var plats: Dictionary = {}
+	for p in FIREBASE_PLATFORMS:
+		plats[p] = _empty_platform_entry()
 	return {
 		"gemini_api_key": "",
 		"gemini_model": DEFAULT_GEMINI_MODEL,
 		"firebase": {
 			"api_key": "",
 			"project_id": "",
+			"app_id": "",
+			"platforms": plats,
 		},
 	}
+
+
+static func _ensure_firebase_schema(target: Dictionary) -> void:
+	if not target.has("firebase") or typeof(target["firebase"]) != TYPE_DICTIONARY:
+		target["firebase"] = _empty_schema()["firebase"]
+	var fb: Dictionary = target["firebase"] as Dictionary
+	for field in FIREBASE_FIELDS:
+		if not fb.has(field):
+			fb[field] = ""
+	if not fb.has("platforms") or typeof(fb["platforms"]) != TYPE_DICTIONARY:
+		fb["platforms"] = {}
+	var plats: Dictionary = fb["platforms"] as Dictionary
+	for p in FIREBASE_PLATFORMS:
+		if not plats.has(p) or typeof(plats[p]) != TYPE_DICTIONARY:
+			plats[p] = _empty_platform_entry()
+		else:
+			var pe: Dictionary = plats[p] as Dictionary
+			for field in FIREBASE_FIELDS:
+				if not pe.has(field):
+					pe[field] = ""
+			plats[p] = pe
+	fb["platforms"] = plats
+	target["firebase"] = fb
 
 
 static func _read_json_dict(path: String) -> Dictionary:
@@ -238,6 +372,7 @@ static func _read_dotenv_dict(path: String) -> Dictionary:
 
 
 static func _apply_secrets_dict(target: Dictionary, src: Dictionary) -> void:
+	_ensure_firebase_schema(target)
 	for gkey in ["gemini_api_key", "GEMINI_API_KEY", "google_api_key"]:
 		var val: String = str(src.get(gkey, "")).strip_edges()
 		if not val.is_empty():
@@ -250,15 +385,33 @@ static func _apply_secrets_dict(target: Dictionary, src: Dictionary) -> void:
 
 	if src.has("firebase") and typeof(src["firebase"]) == TYPE_DICTIONARY:
 		var fb_src: Dictionary = src["firebase"] as Dictionary
-		var fb_dst: Dictionary = target.get("firebase", {}) as Dictionary
-		for field in ["api_key", "project_id"]:
+		var fb_dst: Dictionary = target["firebase"] as Dictionary
+		for field in FIREBASE_FIELDS:
 			var fv: String = str(fb_src.get(field, "")).strip_edges()
 			if not fv.is_empty():
 				fb_dst[field] = fv
+
+		if fb_src.has("platforms") and typeof(fb_src["platforms"]) == TYPE_DICTIONARY:
+			var src_plats: Dictionary = fb_src["platforms"] as Dictionary
+			var dst_plats: Dictionary = fb_dst["platforms"] as Dictionary
+			for raw_pk in src_plats.keys():
+				var pk: String = normalize_platform_key(str(raw_pk))
+				if pk.is_empty() or typeof(src_plats[raw_pk]) != TYPE_DICTIONARY:
+					continue
+				var sp: Dictionary = src_plats[raw_pk] as Dictionary
+				var dp: Dictionary = dst_plats.get(pk, _empty_platform_entry()) as Dictionary
+				for field in FIREBASE_FIELDS:
+					var pv: String = str(sp.get(field, "")).strip_edges()
+					if not pv.is_empty():
+						dp[field] = pv
+				dst_plats[pk] = dp
+			fb_dst["platforms"] = dst_plats
+
 		target["firebase"] = fb_dst
 
 
 static func _apply_env_dict(target: Dictionary, env_map: Dictionary) -> void:
+	_ensure_firebase_schema(target)
 	var gkey: String = str(env_map.get("GEMINI_API_KEY", "")).strip_edges()
 	if gkey.is_empty():
 		gkey = str(env_map.get("GOOGLE_API_KEY", "")).strip_edges()
@@ -269,13 +422,58 @@ static func _apply_env_dict(target: Dictionary, env_map: Dictionary) -> void:
 	if not gmod.is_empty():
 		target["gemini_model"] = normalize_gemini_model(gmod)
 
-	var fb: Dictionary = target.get("firebase", {}) as Dictionary
+	var fb: Dictionary = target["firebase"] as Dictionary
 	var env_fb := {
 		"api_key": "FIREBASE_API_KEY",
 		"project_id": "FIREBASE_PROJECT_ID",
+		"app_id": "FIREBASE_APP_ID",
 	}
 	for dst_k in env_fb.keys():
 		var v: String = str(env_map.get(str(env_fb[dst_k]), "")).strip_edges()
 		if not v.is_empty():
 			fb[dst_k] = v
+
+	var plats: Dictionary = fb["platforms"] as Dictionary
+	for p in FIREBASE_PLATFORMS:
+		var up: String = str(p).to_upper()
+		var dp: Dictionary = plats.get(p, _empty_platform_entry()) as Dictionary
+		var k_map := {
+			"api_key": "FIREBASE_%s_API_KEY" % up,
+			"project_id": "FIREBASE_%s_PROJECT_ID" % up,
+			"app_id": "FIREBASE_%s_APP_ID" % up,
+		}
+		for dst_k in k_map.keys():
+			var pv: String = str(env_map.get(str(k_map[dst_k]), "")).strip_edges()
+			if not pv.is_empty():
+				dp[dst_k] = pv
+		plats[p] = dp
+	fb["platforms"] = plats
+	target["firebase"] = fb
+
+
+# Applies a platform-specific `.env.<platform>` file: unprefixed FIREBASE_API_KEY/PROJECT_ID/APP_ID
+# inside `.env.<platform>` target ONLY that platform's override slot (never clobbering shared defaults)!
+static func _apply_platform_scoped_env(target: Dictionary, env_map: Dictionary, plat: String) -> void:
+	_ensure_firebase_schema(target)
+	# Apply non-shared keys (Gemini + any explicit FIREBASE_<PLAT>_* overrides) without touching shared FIREBASE_* defaults
+	var filtered: Dictionary = env_map.duplicate()
+	filtered.erase("FIREBASE_API_KEY")
+	filtered.erase("FIREBASE_PROJECT_ID")
+	filtered.erase("FIREBASE_APP_ID")
+	_apply_env_dict(target, filtered)
+
+	var fb: Dictionary = target["firebase"] as Dictionary
+	var plats: Dictionary = fb["platforms"] as Dictionary
+	var dp: Dictionary = plats.get(plat, _empty_platform_entry()) as Dictionary
+	var scoped_map := {
+		"api_key": "FIREBASE_API_KEY",
+		"project_id": "FIREBASE_PROJECT_ID",
+		"app_id": "FIREBASE_APP_ID",
+	}
+	for dst_k in scoped_map.keys():
+		var v: String = str(env_map.get(str(scoped_map[dst_k]), "")).strip_edges()
+		if not v.is_empty():
+			dp[dst_k] = v
+	plats[plat] = dp
+	fb["platforms"] = plats
 	target["firebase"] = fb

@@ -7,7 +7,7 @@
 #     KEYSTORE_PASS=... ./tools/build_apk.sh    # Build signed release APK
 #   ./tools/build_apk.sh --print-godot          # Bootstrap/locate Godot 4.3 and print path
 #   ./tools/build_apk.sh --ensure-templates [android|linux|win64|all]
-#   ./tools/build_apk.sh --env-status           # Print redacted .env / secrets status
+#   ./tools/build_apk.sh --env-status [platform] # Print redacted .env status for target platform (android|windows|linux|macos|web)
 #
 # Environment overrides:
 #   GODOT                  Path to a Godot 4.3 executable
@@ -31,6 +31,7 @@ ANDROID_BUILD_TOOLS_VERSION="34.0.0"
 
 MODE="apk"
 TEMPLATE_KIND="android"
+ENV_TARGET_PLATFORM="android"
 LOG_FD=1
 
 while [[ $# -gt 0 ]]; do
@@ -52,7 +53,13 @@ while [[ $# -gt 0 ]]; do
 			;;
 		--env-status)
 			MODE="env-status"
-			shift
+			if [[ $# -gt 1 && "$2" != --* ]]; then
+				ENV_TARGET_PLATFORM="$2"
+				shift 2
+			else
+				ENV_TARGET_PLATFORM="android"
+				shift
+			fi
 			;;
 		-h|--help)
 			cat <<'EOF'
@@ -62,7 +69,7 @@ Options:
   (default)                        Bootstrap toolchain, export & verify Android APK
   --print-godot                    Locate or download Godot 4.3 and print executable path
   --ensure-templates [kind]        Ensure Godot 4.3 export templates (android|linux|win64|all)
-  --env-status                     Print redacted .env / secrets configuration status
+  --env-status [platform]          Print redacted .env status for platform (android|windows|linux|macos|web)
   -h, --help                       Show this help message
 
 Environment variables:
@@ -561,14 +568,18 @@ verify_apk() {
 }
 
 # ---------------------------------------------------------------------------
-# Gitignored .env loader & redacted status printer (never echoes secret values)
+# Gitignored .env loader & per-platform redacted status printer (never echoes secret values)
 # Precedence (highest to lowest):
 #   1. Already-exported non-empty shell environment variables
-#   2. .env (single unified local config file — created via `make initenv`)
+#   2. Platform-specific .env.<platform> (optional, e.g. .env.android, .env.windows)
+#   3. Shared .env (created via `make initenv`, supports FIREBASE_<PLATFORM>_* overrides)
 # ---------------------------------------------------------------------------
 GEMINI_KEY_SOURCE=""
-FIREBASE_PROJECT_SOURCE=""
-FIREBASE_API_KEY_SET="0"
+FIREBASE_KEY_SOURCE=""
+FIREBASE_PROJ_SOURCE=""
+FIREBASE_RESOLVED_API_KEY=""
+FIREBASE_RESOLVED_PROJECT_ID=""
+FIREBASE_RESOLVED_APP_ID=""
 
 trim_ws() {
 	local s="$1"
@@ -577,28 +588,24 @@ trim_ws() {
 	printf '%s' "$s"
 }
 
-load_local_env_file() {
-	GEMINI_KEY_SOURCE=""
-	FIREBASE_PROJECT_SOURCE=""
-	FIREBASE_API_KEY_SET="0"
+normalize_env_platform() {
+	case "$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')" in
+		android) echo "android" ;;
+		win|win64|windows) echo "windows" ;;
+		linux|x11) echo "linux" ;;
+		mac|macos|osx|darwin) echo "macos" ;;
+		web|html5) echo "web" ;;
+		*) echo "android" ;;
+	esac
+}
 
-	local shell_set=" "
-	local k=""
-	for k in GEMINI_API_KEY GOOGLE_API_KEY GEMINI_MODEL FIREBASE_API_KEY FIREBASE_PROJECT_ID; do
-		if [[ -n "${!k:-}" ]]; then
-			shell_set="${shell_set}${k} "
-			if [[ "$k" == "GEMINI_API_KEY" || "$k" == "GOOGLE_API_KEY" ]]; then
-				GEMINI_KEY_SOURCE="shell env"
-			elif [[ "$k" == "FIREBASE_PROJECT_ID" ]]; then
-				FIREBASE_PROJECT_SOURCE="shell env"
-			elif [[ "$k" == "FIREBASE_API_KEY" ]]; then
-				FIREBASE_API_KEY_SET="1"
-			fi
-		fi
-	done
-
-	local env_file="$REPO_ROOT/.env"
-	[[ -f "$env_file" ]] || return 0
+parse_dotenv_for_platform() {
+	local file_path="$1"
+	local source_label="$2"
+	local scoped_plat="$3"
+	local plat_up="$4"
+	local shell_set="$5"
+	[[ -f "$file_path" ]] || return 0
 
 	local line="" raw_key="" key="" val=""
 	while IFS= read -r line || [[ -n "$line" ]]; do
@@ -612,10 +619,6 @@ load_local_env_file() {
 		raw_key="${line%%=*}"
 		val="${line#*=}"
 		key="$(trim_ws "$raw_key")"
-		case "$key" in
-			GEMINI_API_KEY|GOOGLE_API_KEY|GEMINI_MODEL|FIREBASE_API_KEY|FIREBASE_PROJECT_ID) ;;
-			*) continue ;;
-		esac
 		val="$(trim_ws "$val")"
 		if [[ "$val" == \"*\" && ${#val} -ge 2 ]]; then
 			val="${val:1:${#val}-2}"
@@ -629,41 +632,131 @@ load_local_env_file() {
 		[[ -z "$val" ]] && continue
 		[[ "$shell_set" == *" $key "* ]] && continue
 
-		export "$key=$val"
-		if [[ "$key" == "GEMINI_API_KEY" || "$key" == "GOOGLE_API_KEY" ]]; then
-			GEMINI_KEY_SOURCE=".env"
-		elif [[ "$key" == "FIREBASE_PROJECT_ID" ]]; then
-			FIREBASE_PROJECT_SOURCE=".env"
-		elif [[ "$key" == "FIREBASE_API_KEY" ]]; then
-			FIREBASE_API_KEY_SET="1"
+		case "$key" in
+			GEMINI_API_KEY|GOOGLE_API_KEY)
+				export "$key=$val"
+				GEMINI_KEY_SOURCE="$source_label"
+				;;
+			GEMINI_MODEL)
+				export "$key=$val"
+				;;
+			FIREBASE_API_KEY)
+				if [[ -n "$scoped_plat" || -z "$FIREBASE_RESOLVED_API_KEY" || "$FIREBASE_KEY_SOURCE" == ".env (shared)" ]]; then
+					FIREBASE_RESOLVED_API_KEY="$val"
+					FIREBASE_KEY_SOURCE="$source_label"
+				fi
+				;;
+			FIREBASE_PROJECT_ID)
+				if [[ -n "$scoped_plat" || -z "$FIREBASE_RESOLVED_PROJECT_ID" || "$FIREBASE_PROJ_SOURCE" == ".env (shared)" ]]; then
+					FIREBASE_RESOLVED_PROJECT_ID="$val"
+					FIREBASE_PROJ_SOURCE="$source_label"
+				fi
+				;;
+			FIREBASE_APP_ID)
+				if [[ -n "$scoped_plat" || -z "$FIREBASE_RESOLVED_APP_ID" ]]; then
+					FIREBASE_RESOLVED_APP_ID="$val"
+				fi
+				;;
+			*)
+				if [[ "$key" == "FIREBASE_${plat_up}_API_KEY" ]]; then
+					FIREBASE_RESOLVED_API_KEY="$val"
+					FIREBASE_KEY_SOURCE="${source_label} (${plat_up})"
+				elif [[ "$key" == "FIREBASE_${plat_up}_PROJECT_ID" ]]; then
+					FIREBASE_RESOLVED_PROJECT_ID="$val"
+					FIREBASE_PROJ_SOURCE="${source_label} (${plat_up})"
+				elif [[ "$key" == "FIREBASE_${plat_up}_APP_ID" ]]; then
+					FIREBASE_RESOLVED_APP_ID="$val"
+				fi
+				;;
+		esac
+	done < "$file_path"
+}
+
+load_local_env_file() {
+	local target_plat
+	target_plat="$(normalize_env_platform "${1:-android}")"
+	local plat_up
+	plat_up="$(printf '%s' "$target_plat" | tr '[:lower:]' '[:upper:]')"
+
+	GEMINI_KEY_SOURCE=""
+	FIREBASE_KEY_SOURCE=""
+	FIREBASE_PROJ_SOURCE=""
+	FIREBASE_RESOLVED_API_KEY=""
+	FIREBASE_RESOLVED_PROJECT_ID=""
+	FIREBASE_RESOLVED_APP_ID=""
+
+	local shell_set=" "
+	local k=""
+	for k in \
+		GEMINI_API_KEY GOOGLE_API_KEY GEMINI_MODEL \
+		FIREBASE_API_KEY FIREBASE_PROJECT_ID FIREBASE_APP_ID \
+		"FIREBASE_${plat_up}_API_KEY" "FIREBASE_${plat_up}_PROJECT_ID" "FIREBASE_${plat_up}_APP_ID"; do
+		if [[ -n "${!k:-}" ]]; then
+			shell_set="${shell_set}${k} "
+			if [[ "$k" == "GEMINI_API_KEY" || "$k" == "GOOGLE_API_KEY" ]]; then
+				GEMINI_KEY_SOURCE="shell env"
+			fi
 		fi
-	done < "$env_file"
+	done
+
+	parse_dotenv_for_platform "$REPO_ROOT/.env" ".env (shared)" "" "$plat_up" "$shell_set"
+	parse_dotenv_for_platform "$REPO_ROOT/.env.${target_plat}" ".env.${target_plat}" "$target_plat" "$plat_up" "$shell_set"
+
+	if [[ -n "${FIREBASE_API_KEY:-}" ]]; then
+		FIREBASE_RESOLVED_API_KEY="$FIREBASE_API_KEY"
+		FIREBASE_KEY_SOURCE="shell env (shared)"
+	fi
+	if [[ -n "${FIREBASE_PROJECT_ID:-}" ]]; then
+		FIREBASE_RESOLVED_PROJECT_ID="$FIREBASE_PROJECT_ID"
+		FIREBASE_PROJ_SOURCE="shell env (shared)"
+	fi
+	if [[ -n "${FIREBASE_APP_ID:-}" ]]; then
+		FIREBASE_RESOLVED_APP_ID="$FIREBASE_APP_ID"
+	fi
+	local p_api_var="FIREBASE_${plat_up}_API_KEY"
+	local p_proj_var="FIREBASE_${plat_up}_PROJECT_ID"
+	local p_app_var="FIREBASE_${plat_up}_APP_ID"
+	if [[ -n "${!p_api_var:-}" ]]; then
+		FIREBASE_RESOLVED_API_KEY="${!p_api_var}"
+		FIREBASE_KEY_SOURCE="shell env (${plat_up})"
+	fi
+	if [[ -n "${!p_proj_var:-}" ]]; then
+		FIREBASE_RESOLVED_PROJECT_ID="${!p_proj_var}"
+		FIREBASE_PROJ_SOURCE="shell env (${plat_up})"
+	fi
+	if [[ -n "${!p_app_var:-}" ]]; then
+		FIREBASE_RESOLVED_APP_ID="${!p_app_var}"
+	fi
 }
 
 print_env_config_status() {
-	load_local_env_file
-	if [[ -f "$REPO_ROOT/.env" ]]; then
-		log "Bundling gitignored .env (values never logged)"
-	elif [[ -f "$REPO_ROOT/secrets.json" ]]; then
-		log "Bundling legacy gitignored secrets.json (tip: run 'make initenv' to migrate to .env)"
+	local target_plat
+	target_plat="$(normalize_env_platform "${1:-android}")"
+	load_local_env_file "$target_plat"
+
+	local bundled=()
+	[[ -f "$REPO_ROOT/.env" ]] && bundled+=(".env")
+	[[ -f "$REPO_ROOT/.env.${target_plat}" ]] && bundled+=(".env.${target_plat}")
+	[[ -f "$REPO_ROOT/secrets.json" ]] && bundled+=("secrets.json")
+
+	if [[ ${#bundled[@]} -gt 0 ]]; then
+		log "Bundling gitignored config for ${target_plat}: ${bundled[*]} (values never logged)"
 	else
-		log "No local .env found — building offline-default package (run 'make initenv' to configure keys)"
+		log "No local .env or .env.${target_plat} found — building offline-default ${target_plat} package (run 'make initenv' to configure keys)"
 	fi
 
 	if [[ -n "${GEMINI_API_KEY:-${GOOGLE_API_KEY:-}}" ]]; then
-		log "[OK]   Gemini key: configured (source: ${GEMINI_KEY_SOURCE:-env}, model: ${GEMINI_MODEL:-gemini-3.8-flash})"
+		log "[OK]   Gemini key:            configured (source: ${GEMINI_KEY_SOURCE:-env}, model: ${GEMINI_MODEL:-gemini-3.8-flash})"
 	else
-		log "[INFO] Gemini key: not set in .env (optional; run 'make initenv')"
+		log "[INFO] Gemini key:            not set in .env (optional; run 'make initenv')"
 	fi
 
-	if [[ -n "${FIREBASE_PROJECT_ID:-}" ]]; then
-		if [[ "$FIREBASE_API_KEY_SET" == "1" || -n "${FIREBASE_API_KEY:-}" ]]; then
-			log "[OK]   Firebase:   configured (project ID & Web API key set, source: ${FIREBASE_PROJECT_SOURCE:-env})"
-		else
-			log "[WARN] Firebase:   FIREBASE_PROJECT_ID set (source: ${FIREBASE_PROJECT_SOURCE:-env}), but FIREBASE_API_KEY is missing"
-		fi
+	if [[ -n "$FIREBASE_RESOLVED_PROJECT_ID" && -n "$FIREBASE_RESOLVED_API_KEY" ]]; then
+		log "[OK]   Firebase (${target_plat}): configured (API key: ${FIREBASE_KEY_SOURCE}, project: ${FIREBASE_PROJ_SOURCE})"
+	elif [[ -n "$FIREBASE_RESOLVED_PROJECT_ID" || -n "$FIREBASE_RESOLVED_API_KEY" ]]; then
+		log "[WARN] Firebase (${target_plat}): partially configured — both API key and project ID are required"
 	else
-		log "[INFO] Firebase:   not set in .env (optional — offline save active)"
+		log "[INFO] Firebase (${target_plat}): not set (optional — offline save active)"
 	fi
 }
 
@@ -682,7 +775,7 @@ main() {
 			return 0
 			;;
 		env-status)
-			print_env_config_status
+			print_env_config_status "$ENV_TARGET_PLATFORM"
 			return 0
 			;;
 	esac
@@ -717,7 +810,7 @@ main() {
 	log "Importing project resources..."
 	"$GODOT_BIN" --headless --path "$REPO_ROOT" --import --quit
 
-	print_env_config_status
+	print_env_config_status android
 
 	if [[ "$RELEASE" == "1" ]]; then
 		log "Exporting release Android APK -> $OUT_APK"

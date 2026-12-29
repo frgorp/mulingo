@@ -20,6 +20,7 @@ const FIREBASE_AUTH_BASE := "https://identitytoolkit.googleapis.com/v1"
 const FIREBASE_TOKEN_URL := "https://securetoken.googleapis.com/v1/token"
 
 var config: Dictionary = {}
+var active_platform: String = ""
 var is_configured: bool = false
 var is_signed_in: bool = false
 var is_anonymous: bool = false
@@ -41,21 +42,24 @@ func _ready() -> void:
 	_load_cached_auth()
 
 
-func load_config() -> void:
-	config = LocalSecrets.get_firebase_config(true)
+func load_config(platform_override: String = "") -> void:
+	config = LocalSecrets.get_firebase_config(true, platform_override)
+	active_platform = str(config.get("platform", LocalSecrets.detect_platform_key()))
 	is_configured = (
 		not str(config.get("api_key", "")).strip_edges().is_empty()
 		and not str(config.get("project_id", "")).strip_edges().is_empty()
 	)
 	if not is_configured:
-		last_sync_status = "Offline Only (Run `make initenv` and add Firebase keys to .env)"
+		last_sync_status = "Offline Only (Run `make initenv` and add Firebase keys for %s in .env)" % active_platform
 	elif not is_signed_in:
-		last_sync_status = "Firebase Ready — sign in with Email or Guest Backup to sync across devices."
+		last_sync_status = "Firebase Ready (%s) — sign in with Email or Guest Backup to sync across devices." % active_platform
 
 
 func get_status() -> Dictionary:
 	return {
 		"configured": is_configured,
+		"platform": active_platform,
+		"app_id": str(config.get("app_id", "")),
 		"signed_in": is_signed_in,
 		"anonymous": is_anonymous,
 		"uid": user_uid,
