@@ -1,6 +1,6 @@
 # Local Configuration (`.env`) — Gemini API Key & Pure Firebase Cloud Sync
 
-Mulingo is **100% offline-first**: all learner profiles, daily streaks, XP, gems, badges, imported songs, and composed melodies are saved locally to `user://mulingo_save.json` and work with zero internet or API keys.
+Mulingo is **100% offline-first**: all learner profiles, daily streaks, XP, gems, badges, imported songs, and composed melodies are saved locally (`mulingo_save.json` in app support storage) and work with zero internet or API keys.
 
 When you want to configure a **Gemini API key** (unlocking optional **`✨ AI Scan (Gemini)`** multimodal Sheet Music Photo OMR alongside the always-working offline OMR scanner) and/or **Pure Firebase Family Cloud Sync** (free Spark plan — **zero Google Cloud Console setup required!**), **all local secrets live in ONE gitignored `.env` file** at the repo root (just like Penpal). Mulingo also includes 1-tap **Offline Save Backup & Restore** (clipboard JSON export + conflict-free merge) right inside **Profile → Cloud Sync** so you can move progress between devices even without Firebase.
 
@@ -49,21 +49,21 @@ FIREBASE_WEB_APP_ID=
 ### Variable Reference (`.env`)
 | Variable | Required? | Purpose |
 | :--- | :---: | :--- |
-| `GEMINI_API_KEY` | Optional | Google AI Studio / Gemini API key, read at runtime via `LocalSecrets.get_gemini_api_key()`. Unlocks **`✨ AI Scan (Gemini)`** multimodal sheet-music photo scanning in `SheetMusicImportDialog`. |
-| `GEMINI_MODEL` | Optional | Active Gemini API model identifier (defaults to **`gemini-3.8-flash`**; `gemini-3.5-flash-lite` is also supported. Deprecated `1.x`/`2.0`/`2.5` model IDs are automatically upgraded via `LocalSecrets.normalize_gemini_model()`). |
+| `GEMINI_API_KEY` | Optional | Google AI Studio / Gemini API key, read at runtime via `LocalSecrets.getGeminiApiKey()`. Unlocks **`✨ AI Scan (Gemini)`** multimodal sheet-music photo scanning in `SheetMusicImportDialog`. |
+| `GEMINI_MODEL` | Optional | Active Gemini API model identifier (defaults to **`gemini-3.8-flash`**; `gemini-3.5-flash-lite` is also supported. Deprecated `1.x`/`2.0`/`2.5` model IDs are automatically upgraded via `LocalSecrets.normalizeGeminiModel()`). |
 | `FIREBASE_API_KEY` / `FIREBASE_PROJECT_ID` / `FIREBASE_APP_ID` | Optional | Shared Firebase **Web API Key**, **Project ID**, and optional **App ID** used as fallback across all platforms. |
 | `FIREBASE_<PLATFORM>_API_KEY` / `FIREBASE_<PLATFORM>_PROJECT_ID` / `FIREBASE_<PLATFORM>_APP_ID` | Optional | Per-platform Firebase overrides for `ANDROID`, `WINDOWS`, `LINUX`, `MACOS`, `WEB`, or `IOS` — override just the API key/App ID or point a platform to a completely separate Firebase project (e.g., staging vs. production)! |
 
-> **Optional Separate Per-Platform Files (`.env.<platform>`):** If you prefer separate files per platform instead of keeping all platform keys in `.env`, create gitignored `.env.android`, `.env.windows`, `.env.linux`, `.env.macos`, or `.env.web` files with standard `FIREBASE_API_KEY`, `FIREBASE_PROJECT_ID`, and `FIREBASE_APP_ID`. Each export preset in `export_presets.cfg` bundles **only its own** `.env.<platform>` file (for example, `make apk` bundles `.env,.env.android`, while `make win64` bundles `.env,.env.windows`).
+> **Optional Separate Per-Platform Files (`.env.<platform>`):** If you prefer separate files per platform instead of keeping all platform keys in `.env`, create gitignored `.env.android`, `.env.windows`, `.env.linux`, `.env.macos`, or `.env.web` files with standard `FIREBASE_API_KEY`, `FIREBASE_PROJECT_ID`, and `FIREBASE_APP_ID`. `tools/build_apk.sh` reads `.env` + `.env.android` and passes keys via `--dart-define`.
 
 > **Google Sign-In Only — Zero Google Cloud Console OAuth Setup Required:** Mulingo authenticates **exclusively with Google Sign-In** directly through the **Firebase Authentication REST API** (`accounts:createAuthUri` → `accounts:signInWithIdp`). There is **no Email/Password** or Anonymous sign-in, and you do **not** need to manually configure a Google Cloud OAuth client, `google_client_id`, or `google_client_secret` — Firebase handles Google OAuth internally using only your Firebase `FIREBASE_API_KEY` and `FIREBASE_PROJECT_ID`!
 
 ### How Builds & Runtime Read `.env`
-- **APK, Win64 & Linux Builds (`make apk`, `make win64`, `make linux`):** `export_presets.cfg` bundles `.env` + the target platform's `.env.<platform>` (plus legacy `secrets.json`) and prints **redacted** per-platform status lines (raw secret values are never echoed). When absent, builds produce a clean offline-default binary.
-- **Precedence (`scripts/core/local_secrets.gd`):**
-  1. **OS environment variables** (`FIREBASE_<PLATFORM>_*` → `FIREBASE_*`, `GEMINI_*`) — highest priority, ideal for CI or shell overrides.
-  2. **On-device override (`user://.env.<platform>` → `user://.env`** → legacy `user://secrets.json`) — lets you update keys on a tablet/desktop without rebuilding.
-  3. **Bundled local file (`res://.env.<platform>` → `res://.env`** → legacy `res://secrets.json`) — read directly in Godot Editor or from a locally built APK/EXE/binary.
+- **APK Builds (`make apk` / `make apk-release`):** `tools/build_apk.sh` reads `.env` + `.env.android` and forwards configured keys via `--dart-define` without echoing raw secret values. When absent, builds produce a clean offline-default binary.
+- **Precedence (`lib/services/local_secrets.dart`):**
+  1. **OS environment variables** (`Platform.environment`: `FIREBASE_<PLATFORM>_*` → `FIREBASE_*`, `GEMINI_*`) — highest priority, ideal for CI or shell overrides.
+  2. **Local / app-support `.env.<platform>` → `.env`** (plus legacy `secrets.json`) — lets you update keys locally without rebuilding.
+  3. **Compile-time `--dart-define`** — injected automatically when building Android APKs with `make apk`.
 
 ---
 
@@ -86,16 +86,12 @@ FIREBASE_WEB_APP_ID=
 4. Run `make initenv` and copy **Web API Key** (`FIREBASE_API_KEY`) and **Project ID** (`FIREBASE_PROJECT_ID`) from **Project Settings → General** into your gitignored `.env` (or per-platform `FIREBASE_ANDROID_*` / `FIREBASE_WINDOWS_*` / `FIREBASE_LINUX_*` / `FIREBASE_MACOS_*` overrides).
 5. Open Mulingo → tap your profile button → **Family Cloud Sync (Google via Firebase)** → tap **Sign in with Google**. Mulingo opens a local `http://localhost:<port>/login` bridge page running Firebase's own Web Auth SDK (`signInWithPopup` → Firebase's auto-authorized `https://<project_id>.firebaseapp.com/__/auth/handler` URI, with automatic redirect fallback), so there is **zero `redirect_uri_mismatch`** and **zero Google Cloud Console OAuth setup**. All learner profiles merge conflict-free across devices!
 
-### Native Android Google Sign-In (No Browser Callback!)
-On Android, Mulingo bundles a native Godot 4.3 Android plugin (`MulingoAndroidAuth` via AndroidX Credential Manager) that opens Android's native Google Account bottom-sheet directly inside the app — zero browser tabs and zero `localhost` callbacks!
-
-To enable Native Android Google Sign-In on your Android build (`make apk` / `make distribute`):
+### Android Google Sign-In Configuration
+To enable Google Sign-In on your Android build (`make apk` / `make distribute`):
 1. **Add your APK's SHA-1 fingerprint in Firebase Console:**
-   - Run `make apk` — it prints your keystore's exact **`SHA-1`** at the bottom of the build summary.
-   - In **Firebase Console → Project Settings → Your apps → Android (`com.mulingo.app`) → Add fingerprint**, paste that `SHA-1` and save.
-2. **Provide the Firebase Web Client ID (pick either option — zero Google Cloud Console needed!):**
-   - **Option A (Easiest):** Click **Download `google-services.json`** in Firebase Console (after adding SHA-1) and place it at the repo root (`google-services.json`, already gitignored!). `make apk` automatically extracts the Web Client ID (`client_type: 3`) into the APK.
-   - **Option B (`.env`):** Copy the **Web client ID** (`*.apps.googleusercontent.com`) from **Firebase Console → Authentication → Sign-in method → Google → Web SDK configuration** into `FIREBASE_GOOGLE_WEB_CLIENT_ID=` in your `.env`.
+   - In **Firebase Console → Project Settings → Your apps → Android (`com.mulingo.app`) → Add fingerprint**, paste your keystore's `SHA-1` and save.
+2. **Provide the Firebase Web Client ID in `.env` (or `google-services.json`):**
+   - Copy the **Web client ID** (`*.apps.googleusercontent.com`) from **Firebase Console → Authentication → Sign-in method → Google → Web SDK configuration** into `FIREBASE_GOOGLE_WEB_CLIENT_ID=` in your `.env`.
 3. Rebuild & deploy with `make apk` (or `make distribute`)!
 
 ---
@@ -110,14 +106,14 @@ users/{uid}/mulingo/save_v1
 
 Keeping the `save_v1` document path ensures existing v1 family accounts upgrade seamlessly to schema v2 on their next sync with **zero data loss** and **zero Firestore Security Rules changes** (the `match /users/{uid}/mulingo/{docId}` rule above already covers every future schema update).
 
-### Top-Level Firestore REST Fields (`CloudSync.build_firestore_document`)
+### Top-Level Firestore REST Fields (`CloudSync.buildFirestoreDocument`)
 | Field | Firestore Type | Purpose |
 | :--- | :--- | :--- |
-| `schema_version` | `integerValue` | Local & cloud save version (`"2"`, matching `AppState.SAVE_VERSION`). |
+| `schema_version` | `integerValue` | Local & cloud save version (`"2"`, matching `AppState.saveVersion`). |
 | `updated_at` | `integerValue` | Unix timestamp (seconds) of the latest sync write. |
 | `registered_instruments` | `arrayValue` (`stringValue[]`) | Union of all instrument IDs currently registered in `InstrumentRegistry` plus every instrument ID found across saved profiles (including custom/future modules). |
 | `instrument_summaries` | `mapValue` | Dynamic map keyed by arbitrary `<instrument_id>` (zero hardcoded columns), aggregating `{ xp, sessions, lessons }` (`integerValue`) across all family profiles for quick console inspection or dashboards. |
-| `payload_json` | `stringValue` | Full lossless JSON snapshot of `AppState.data`, parsed cleanly by `CloudSync.parse_firestore_document()` for both v1 and v2 documents. |
+| `payload_json` | `stringValue` | Full lossless JSON snapshot of `AppState.data`, parsed cleanly by `CloudSync.parseFirestoreDocument()` for both v1 and v2 documents. |
 
 Example Firestore document layout:
 
@@ -165,7 +161,7 @@ Example Firestore document layout:
 ```
 
 ### Per-Profile `instrument_progress.<instrument_id>` Structure
-Inside `user://mulingo_save.json` (and `payload_json`), every profile stores a dynamic `instrument_progress` map keyed by any `instrument_id: String` (alongside legacy flat fields for 100% backward compatibility with v1 clients):
+Inside local `mulingo_save.json` (and `payload_json`), every profile stores a dynamic `instrument_progress` map keyed by any `instrument_id: String` (alongside legacy flat fields for 100% backward compatibility with v1 clients):
 
 ```json
 "instrument_progress": {
@@ -191,9 +187,9 @@ Inside `user://mulingo_save.json` (and `payload_json`), every profile stores a d
 ```
 
 ### How Newly Added Instruments Sync Automatically
-- **Automatic v1 → v2 Backfill:** When `AppState._migrate_profiles()` loads a v1 save, it sets `version = 2`, creates `instrument_progress`, and idempotently backfills legacy `instruments_played`, `completed_lessons`, `xp`, and `note_mastery` without deleting or breaking any legacy fields.
+- **Automatic v1 → v2 Backfill:** When `AppState` migrates a v1 save, it sets `version = 2`, creates `instrument_progress`, and idempotently backfills legacy `instruments_played`, `completed_lessons`, `xp`, and `note_mastery` without deleting or breaking any legacy fields.
 - **Zero Migrations or Rule Changes:** Adding a new `InstrumentModule` (e.g., Saxophone, Erhu, Harp, Banjo) requires no database migration, no hardcoded column list in `CloudSync`, and no updates to Firestore Security Rules — its `instrument_id` automatically appears under `registered_instruments`, `instrument_summaries.<instrument_id>`, and each profile's `instrument_progress.<instrument_id>`.
-- **Forward-Compatible Conflict-Free Merge:** `CloudSync.merge_save_data()` merges `instrument_progress` across the **union** of all local and remote instrument IDs — including unknown or future instrument IDs not yet installed on an older device — preserving every entry with max `xp` and `sessions`, latest `last_played_date`, per-lesson best `stars`/`best_accuracy`/`completions`, per-MIDI max `hits`/`misses`, and newest-date-wins `custom_settings` merging.
+- **Forward-Compatible Conflict-Free Merge:** `CloudSync.mergeSaveData()` merges `instrument_progress` across the **union** of all local and remote instrument IDs — including unknown or future instrument IDs not yet installed on an older device — preserving every entry with max `xp` and `sessions`, latest `last_played_date`, per-lesson best `stars`/`best_accuracy`/`completions`, per-MIDI max `hits`/`misses`, and newest-date-wins `custom_settings` merging.
 
 ---
 
@@ -204,7 +200,7 @@ You can build and push Mulingo's Android APK directly to testers' phones/tablets
 ### One-Time Setup
 1. **Register the Android App in Firebase Console:**
    - Open **Project Settings → General → Your apps → Add app → Android**.
-   - Enter Android package name: **`com.mulingo.app`** (matches `export_presets.cfg`).
+   - Enter Android package name: **`com.mulingo.app`** (matches `android/app/build.gradle.kts`).
    - Copy the generated **App ID** (looks like `1:123456789012:android:abcdef1234567890`).
 2. **Add the Android App ID to your gitignored `.env`:**
    ```dotenv
@@ -241,5 +237,5 @@ SKIP_BUILD=1 make distribute
 DRY_RUN=1 make distribute
 ```
 
-> **Automatic Monotonic Versioning:** `make apk` and `make distribute` automatically set Android `versionCode` to the monotonic git commit count (`git rev-list --count HEAD`, e.g. `88`) and `versionName` to `<major>.<minor>.<commit_count>` (e.g. `0.1.88`) inside the generated Gradle build — so every new commit uploads as a strictly newer build in Firebase App Distribution without dirtying `export_presets.cfg`! You can still override either value anytime via `VERSION_CODE=...` or `VERSION_NAME=...`.
+> **Automatic Monotonic Versioning:** `make apk` and `make distribute` pass `--build-number` from the monotonic git commit count (`git rev-list --count HEAD`) and `--build-name` as `<major>.<minor>.<commit_count>` to `flutter build apk` — so every new commit uploads as a strictly newer build in Firebase App Distribution without dirtying tracked build files! You can still override either value anytime via `VERSION_CODE=...` or `VERSION_NAME=...`.
 

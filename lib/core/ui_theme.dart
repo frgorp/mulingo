@@ -211,7 +211,7 @@ class UITheme {
   }
 }
 
-/// Warm ivory storybook card matching Godot's `UITheme.make_card_style`.
+/// Warm ivory storybook card with sandstone border and soft warm shadow.
 class StorybookCard extends StatelessWidget {
   const StorybookCard({
     super.key,
@@ -428,7 +428,7 @@ class _StorybookButtonState extends State<StorybookButton> {
   }
 }
 
-/// Crisp ivory outline button matching Godot `UITheme.style_outline_button`.
+/// Crisp ivory outline button with accent border and pressed tint.
 class StorybookOutlineButton extends StatelessWidget {
   const StorybookOutlineButton({
     super.key,
@@ -525,7 +525,7 @@ class StorybookOutlineButton extends StatelessWidget {
   }
 }
 
-/// Soft pastel tinted button matching Godot `UITheme.style_soft_button`.
+/// Soft pastel tinted button for secondary actions.
 class StorybookSoftButton extends StatelessWidget {
   const StorybookSoftButton({
     super.key,
@@ -608,7 +608,7 @@ class StorybookSoftButton extends StatelessWidget {
   }
 }
 
-/// Segmented pill toggle matching Godot `UITheme.style_segmented_button`.
+/// Segmented pill toggle button for mode/filter bars.
 class StorybookSegmentedButton extends StatelessWidget {
   const StorybookSegmentedButton({
     super.key,
@@ -696,7 +696,7 @@ class StorybookSegmentedButton extends StatelessWidget {
   }
 }
 
-/// Rounded status pill badge matching Godot `UITheme.make_pill`.
+/// Rounded status pill badge for XP, streaks, keys, and tags.
 class StorybookPill extends StatelessWidget {
   const StorybookPill({
     super.key,
@@ -747,7 +747,7 @@ class StorybookPill extends StatelessWidget {
   }
 }
 
-/// Warm rounded progress bar matching Godot `UITheme.style_progress_bar`.
+/// Warm rounded progress bar with sandstone track.
 class StorybookProgressBar extends StatelessWidget {
   const StorybookProgressBar({
     super.key,
@@ -800,7 +800,7 @@ class StorybookProgressBar extends StatelessWidget {
   }
 }
 
-/// Warm parchment dropdown selector matching Godot `UITheme.style_option_button`.
+/// Warm parchment dropdown selector with sandstone border.
 class StorybookDropdown<T> extends StatelessWidget {
   const StorybookDropdown({
     super.key,

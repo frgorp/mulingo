@@ -262,7 +262,7 @@ void main() {
   });
 
   group('MascotWidget', () {
-    test('asset fallbacks match Godot mood mapping', () {
+    test('asset fallbacks resolve mood and companion defaults cleanly', () {
       expect(MascotWidget.assetFor('pip', 'oops'), 'assets/mascot/pip_thinking.png');
       expect(MascotWidget.assetFor('mochi', 'happy'), 'assets/mascot/mochi_idle.png');
       expect(MascotWidget.assetFor('ghost', 'singing'), 'assets/mascot/pip_singing.png');
