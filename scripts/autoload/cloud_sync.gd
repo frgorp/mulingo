@@ -6,6 +6,7 @@ extends Node
 #   (zero native C++ plugins, ZERO Google Cloud Console / OAuth client setup!).
 # - Works identically on Linux, Windows, macOS, Android, iOS, and Web using just Firebase
 #   api_key + project_id from your Firebase Console Project Settings:
+#     * Firebase Passwordless Email Sign-In (one-time email link / OTP code — no password needed!)
 #     * Firebase Email & Password Sign-In / Sign-Up / Password Reset
 #     * Firebase Anonymous Sign-In (1-tap instant cloud backup, upgradeable to Email/Password!)
 
@@ -27,6 +28,7 @@ var is_anonymous: bool = false
 var user_uid: String = ""
 var user_email: String = ""
 var user_name: String = ""
+var pending_email_link: String = ""
 var _id_token: String = ""
 var _refresh_token: String = ""
 var _token_expiry_unix: int = 0
@@ -52,7 +54,7 @@ func load_config(platform_override: String = "") -> void:
 	if not is_configured:
 		last_sync_status = "Offline Only (Run `make initenv` and add Firebase keys for %s in .env)" % active_platform
 	elif not is_signed_in:
-		last_sync_status = "Firebase Ready (%s) — sign in with Email or Guest Backup to sync across devices." % active_platform
+		last_sync_status = "Firebase Ready (%s) — sign in with a one-time Email Link (no password) or Email/Password." % active_platform
 
 
 func get_status() -> Dictionary:
@@ -65,6 +67,7 @@ func get_status() -> Dictionary:
 		"uid": user_uid,
 		"email": user_email,
 		"name": user_name,
+		"pending_email_link": pending_email_link,
 		"message": last_sync_status,
 	}
 
@@ -77,6 +80,8 @@ func _load_cached_auth() -> void:
 		return
 	var parsed = JSON.parse_string(f.get_as_text())
 	f.close()
+	if typeof(parsed) == TYPE_DICTIONARY:
+		pending_email_link = str((parsed as Dictionary).get("pending_email_link", ""))
 	if typeof(parsed) == TYPE_DICTIONARY and not str(parsed.get("refresh_token", "")).is_empty():
 		user_uid = str(parsed.get("uid", ""))
 		user_email = str(parsed.get("email", ""))
@@ -99,6 +104,7 @@ func _save_cached_auth() -> void:
 		"email": user_email,
 		"name": user_name,
 		"anonymous": is_anonymous,
+		"pending_email_link": pending_email_link,
 		"refresh_token": _refresh_token,
 	}, "\t"))
 	f.close()
@@ -110,6 +116,7 @@ func sign_out() -> void:
 	user_uid = ""
 	user_email = ""
 	user_name = ""
+	pending_email_link = ""
 	_id_token = ""
 	_refresh_token = ""
 	_token_expiry_unix = 0
@@ -159,6 +166,60 @@ static func build_password_reset_payload(email: String) -> Dictionary:
 	}
 
 
+# Builds the Firebase-authorized continueUrl for passwordless Email Link sign-in.
+# Defaults cleanly to https://<project_id>.firebaseapp.com (pre-authorized by Firebase!).
+static func get_email_link_continue_url(cfg: Dictionary) -> String:
+	var domain := str(cfg.get("auth_domain", "")).strip_edges()
+	if domain.is_empty():
+		var proj := str(cfg.get("project_id", "")).strip_edges()
+		if not proj.is_empty():
+			domain = "%s.firebaseapp.com" % proj
+	if domain.is_empty():
+		return "https://localhost"
+	if domain.begins_with("https://") or domain.begins_with("http://"):
+		return domain
+	return "https://%s" % domain
+
+
+static func build_email_link_send_payload(email: String, continue_url: String) -> Dictionary:
+	return {
+		"requestType": "EMAIL_SIGNIN",
+		"email": email.strip_edges(),
+		"continueUrl": continue_url.strip_edges(),
+		"canHandleCodeInApp": false,
+	}
+
+
+# Extracts the one-time `oobCode` from EITHER a pasted Firebase sign-in link URL
+# (including HTML-escaped `&amp;` or nested `continueUrl` query strings) OR a raw code string!
+static func extract_oob_code(raw_input: String) -> String:
+	var clean := raw_input.strip_edges().replace("&amp;", "&")
+	if clean.is_empty():
+		return ""
+	var re := RegEx.new()
+	re.compile("(?:[?&]|^)oobCode=([^&#\\s]+)")
+	var m := re.search(clean)
+	if m != null:
+		return m.get_string(1).uri_decode().strip_edges()
+	# Also handle URL-encoded nested link (e.g. oobCode%3D...)
+	var decoded := clean.uri_decode()
+	if decoded != clean:
+		var m2 := re.search(decoded)
+		if m2 != null:
+			return m2.get_string(1).uri_decode().strip_edges()
+	# If user pasted a URL with no oobCode parameter, don't treat the whole URL as a raw code
+	if clean.begins_with("http://") or clean.begins_with("https://"):
+		return ""
+	return clean
+
+
+static func build_email_link_verify_payload(email: String, oob_code_or_url: String) -> Dictionary:
+	return {
+		"email": email.strip_edges(),
+		"oobCode": extract_oob_code(oob_code_or_url),
+	}
+
+
 static func format_firebase_auth_error(raw_code: String) -> String:
 	var code := raw_code.strip_edges().to_upper()
 	if code.contains(":"):
@@ -172,8 +233,12 @@ static func format_firebase_auth_error(raw_code: String) -> String:
 			return "Please enter a valid email address."
 		"WEAK_PASSWORD":
 			return "Password must be at least 6 characters."
+		"INVALID_OOB_CODE", "EXPIRED_OOB_CODE", "INVALID_ACTION_CODE", "MISSING_OOB_CODE":
+			return "That sign-in link/code is invalid or expired — tap Send Sign-In Link for a fresh one."
+		"INVALID_CONTINUE_URI", "UNAUTHORIZED_DOMAIN":
+			return "Check FIREBASE_AUTH_DOMAIN (or Authorized Domains in Firebase Console → Authentication → Settings)."
 		"OPERATION_NOT_ALLOWED":
-			return "Enable this sign-in method in Firebase Console → Authentication → Sign-in method."
+			return "Enable Email link (passwordless sign-in) in Firebase Console → Authentication → Sign-in method → Email/Password."
 		"USER_DISABLED":
 			return "This Firebase account has been disabled."
 		"TOO_MANY_ATTEMPTS_TRY_LATER":
@@ -202,6 +267,86 @@ func _apply_auth_response(parsed: Dictionary, anonymous_flag: bool) -> void:
 	_token_expiry_unix = int(Time.get_unix_time_from_system()) + int(parsed.get("expiresIn", 3500)) - 60
 	is_signed_in = not user_uid.is_empty() and not _id_token.is_empty()
 	_save_cached_auth()
+
+
+# Step 1 of Pure Firebase Passwordless Email Sign-In: sends a one-time sign-in link/code to email!
+func send_email_sign_in_link(email: String) -> void:
+	if not is_configured:
+		last_sync_status = "Configure FIREBASE_API_KEY & FIREBASE_PROJECT_ID in .env first (run `make initenv`, see docs/FIREBASE_SETUP.md)."
+		sync_finished.emit(false, last_sync_status)
+		auth_changed.emit(get_status())
+		return
+	if not is_valid_email(email):
+		last_sync_status = format_firebase_auth_error("INVALID_EMAIL")
+		sync_finished.emit(false, last_sync_status)
+		auth_changed.emit(get_status())
+		return
+
+	var clean_email := email.strip_edges()
+	var api_key := str(config.get("api_key", "")).strip_edges()
+	var continue_url := get_email_link_continue_url(config)
+	var url := "%s/accounts:sendOobCode?key=%s" % [FIREBASE_AUTH_BASE, api_key.uri_encode()]
+	last_sync_status = "Sending one-time sign-in link to %s..." % clean_email
+	auth_changed.emit(get_status())
+
+	_http.request(url, ["Content-Type: application/json"], HTTPClient.METHOD_POST, JSON.stringify(build_email_link_send_payload(clean_email, continue_url)))
+	var resp: Array = await _http.request_completed
+	var status: int = int(resp[1])
+	var parsed: Variant = JSON.parse_string((resp[3] as PackedByteArray).get_string_from_utf8())
+	if status == 200:
+		pending_email_link = clean_email
+		_save_cached_auth()
+		last_sync_status = "Sign-in link sent to %s! Copy the link (or oobCode) from your email and paste it below." % clean_email
+		sync_finished.emit(true, last_sync_status)
+	else:
+		var code := _extract_firebase_error_code(parsed)
+		last_sync_status = format_firebase_auth_error(code) if not code.is_empty() else ("Could not send sign-in link (HTTP %d)." % status)
+		sync_finished.emit(false, last_sync_status)
+	auth_changed.emit(get_status())
+
+
+# Step 2 of Pure Firebase Passwordless Email Sign-In: verifies the pasted link or one-time oobCode!
+func sign_in_with_email_link(email: String, oob_code_or_url: String) -> void:
+	if not is_configured:
+		last_sync_status = "Configure FIREBASE_API_KEY & FIREBASE_PROJECT_ID in .env first (run `make initenv`, see docs/FIREBASE_SETUP.md)."
+		sync_finished.emit(false, last_sync_status)
+		auth_changed.emit(get_status())
+		return
+	var target_email := email.strip_edges()
+	if target_email.is_empty():
+		target_email = pending_email_link
+	if not is_valid_email(target_email):
+		last_sync_status = format_firebase_auth_error("INVALID_EMAIL")
+		sync_finished.emit(false, last_sync_status)
+		auth_changed.emit(get_status())
+		return
+	var oob := extract_oob_code(oob_code_or_url)
+	if oob.is_empty():
+		last_sync_status = "Paste the full sign-in link (or oobCode) from your email first."
+		sync_finished.emit(false, last_sync_status)
+		auth_changed.emit(get_status())
+		return
+
+	var api_key := str(config.get("api_key", "")).strip_edges()
+	var url := "%s/accounts:signInWithEmailLink?key=%s" % [FIREBASE_AUTH_BASE, api_key.uri_encode()]
+	last_sync_status = "Verifying one-time sign-in link..."
+	auth_changed.emit(get_status())
+
+	_http.request(url, ["Content-Type: application/json"], HTTPClient.METHOD_POST, JSON.stringify(build_email_link_verify_payload(target_email, oob)))
+	var resp: Array = await _http.request_completed
+	var status: int = int(resp[1])
+	var parsed: Variant = JSON.parse_string((resp[3] as PackedByteArray).get_string_from_utf8())
+	if status == 200 and typeof(parsed) == TYPE_DICTIONARY and (parsed as Dictionary).has("idToken"):
+		pending_email_link = ""
+		_apply_auth_response(parsed as Dictionary, false)
+		last_sync_status = "Signed in via Firebase Email Link as %s" % user_email
+		auth_changed.emit(get_status())
+		await sync_now()
+	else:
+		var code := _extract_firebase_error_code(parsed)
+		last_sync_status = format_firebase_auth_error(code) if not code.is_empty() else ("Email link sign-in failed (HTTP %d)." % status)
+		sync_finished.emit(false, last_sync_status)
+		auth_changed.emit(get_status())
 
 
 # Pure Firebase Email & Password Sign-In (works on Desktop, Android, iOS & Web!)

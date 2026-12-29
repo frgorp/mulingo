@@ -56,7 +56,7 @@ FIREBASE_WEB_APP_ID=
 
 > **Optional Separate Per-Platform Files (`.env.<platform>`):** If you prefer separate files per platform instead of keeping all platform keys in `.env`, create gitignored `.env.android`, `.env.windows`, `.env.linux`, `.env.macos`, or `.env.web` files with standard `FIREBASE_API_KEY`, `FIREBASE_PROJECT_ID`, and `FIREBASE_APP_ID`. Each export preset in `export_presets.cfg` bundles **only its own** `.env.<platform>` file (for example, `make apk` bundles `.env,.env.android`, while `make win64` bundles `.env,.env.windows`).
 
-> **Zero Google Cloud Console Required:** Mulingo authenticates **100% directly through Firebase Authentication REST API** (Email & Password + optional Anonymous Guest Backup). You do **not** need a Google Cloud OAuth Consent Screen, `google_client_id`, `google_client_secret`, or desktop localhost redirects — the exact same pure Firebase flow works on **Android, Linux, Windows, macOS, and Web**!
+> **Zero Google Cloud Console Required:** Mulingo authenticates **100% directly through Firebase Authentication REST API** (**Passwordless Email Link / One-Time Code** by default, plus optional Email & Password and Anonymous Guest Backup). You do **not** need a Google Cloud OAuth Consent Screen, `google_client_id`, `google_client_secret`, or desktop localhost redirects — the exact same pure Firebase flow works on **Android, Linux, Windows, macOS, and Web**!
 
 ### How Builds & Runtime Read `.env`
 - **APK, Win64 & Linux Builds (`make apk`, `make win64`, `make linux`):** `export_presets.cfg` bundles `.env` + the target platform's `.env.<platform>` (plus legacy `secrets.json`) and prints **redacted** per-platform status lines (raw secret values are never echoed). When absent, builds produce a clean offline-default binary.
@@ -70,7 +70,7 @@ FIREBASE_WEB_APP_ID=
 ## 2. Optional: Set Up a Free Firebase Project for Family Cloud Sync (Pure Firebase!)
 1. Go to [console.firebase.google.com](https://console.firebase.google.com/) and create a project (e.g., `mulingo-family`).
 2. Under **Build → Authentication → Sign-in method**, enable:
-   - **Email/Password** (primary cross-device family account — Sign In, Create Account, Password Reset)
+   - **Email/Password** AND toggle **Email link (passwordless sign-in)** ON *(default 2-step OTP sign-in: enter email → paste the one-time sign-in link/code from your inbox — no password needed!)*
    - **Anonymous** *(optional — enables 1-tap "Guest Backup" that can later be linked to Email/Password without losing progress)*
 3. Under **Build → Firestore Database**, create a database in production mode and add this rule so each Firebase user can only read/write their own family save:
    ```
@@ -83,8 +83,8 @@ FIREBASE_WEB_APP_ID=
      }
    }
    ```
-4. Run `make initenv` and copy **Web API Key** (`FIREBASE_API_KEY`) and **Project ID** (`FIREBASE_PROJECT_ID`) from **Project Settings → General** into your gitignored `.env`.
-5. Open Mulingo → tap your profile button → **Family Cloud Sync (Firebase)** → enter a parent email & password to **Create Account** or **Sign In** (or tap **Guest Backup**). Works identically on Android tablets, Windows, and Linux — all kid profiles merge conflict-free across devices!
+4. Run `make initenv` and copy **Web API Key** (`FIREBASE_API_KEY`) and **Project ID** (`FIREBASE_PROJECT_ID`) from **Project Settings → General** into your gitignored `.env` (or per-platform `FIREBASE_ANDROID_*` / `FIREBASE_WINDOWS_*` / `FIREBASE_LINUX_*` overrides). `FIREBASE_AUTH_DOMAIN` defaults automatically to `<project_id>.firebaseapp.com`, which is already pre-authorized in Firebase!
+5. Open Mulingo → tap your profile button → **Family Cloud Sync (Firebase)** → enter a parent email → tap **Send Sign-In Link** → copy the link (or `oobCode`) from your inbox and paste it into the verification box → **Verify & Sign In**! Works identically on Android tablets, Windows, and Linux — all kid profiles merge conflict-free across devices!
 
 ---
 

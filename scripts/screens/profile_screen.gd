@@ -86,10 +86,18 @@ var _inst_btns: Dictionary = {}
 var _range_btns: Dictionary = {}
 
 var _cloud_status_lbl: Label
+var _cloud_mode: String = "otp" # "otp" = Passwordless Email Link (default), "password" = Email & Password
+var _cloud_mode_row: HBoxContainer
+var _cloud_mode_otp_btn: Button
+var _cloud_mode_pass_btn: Button
 var _cloud_auth_box: VBoxContainer
 var _cloud_inputs_box: BoxContainer
 var _cloud_email_input: LineEdit
 var _cloud_pass_input: LineEdit
+var _cloud_otp_row: BoxContainer
+var _cloud_otp_input: LineEdit
+var _cloud_send_link_btn: Button
+var _cloud_verify_link_btn: Button
 var _cloud_signin_btn: Button
 var _cloud_signup_btn: Button
 var _cloud_anon_btn: Button
@@ -540,6 +548,31 @@ func _build_ui() -> void:
 	_cloud_status_lbl = UITheme.make_label("Offline Only — all kid profiles save locally on this device.", 14, UITheme.TEXT_MUTED)
 	clv.add_child(_cloud_status_lbl)
 
+	# Clean 2-mode auth selector: Passwordless Email Link (OTP) vs Email & Password
+	_cloud_mode_row = HBoxContainer.new()
+	_cloud_mode_row.add_theme_constant_override("separation", 8)
+	clv.add_child(_cloud_mode_row)
+
+	_cloud_mode_otp_btn = Button.new()
+	_cloud_mode_otp_btn.text = "Email Link (No Password)"
+	_cloud_mode_otp_btn.custom_minimum_size = Vector2(0, 36)
+	_cloud_mode_otp_btn.pressed.connect(func():
+		_cloud_mode = "otp"
+		AudioEngine.play_sfx_tap()
+		_refresh_cloud_ui()
+	)
+	_cloud_mode_row.add_child(_cloud_mode_otp_btn)
+
+	_cloud_mode_pass_btn = Button.new()
+	_cloud_mode_pass_btn.text = "Email & Password"
+	_cloud_mode_pass_btn.custom_minimum_size = Vector2(0, 36)
+	_cloud_mode_pass_btn.pressed.connect(func():
+		_cloud_mode = "password"
+		AudioEngine.play_sfx_tap()
+		_refresh_cloud_ui()
+	)
+	_cloud_mode_row.add_child(_cloud_mode_pass_btn)
+
 	_cloud_auth_box = VBoxContainer.new()
 	_cloud_auth_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_cloud_auth_box.add_theme_constant_override("separation", 8)
@@ -576,10 +609,47 @@ func _build_ui() -> void:
 	_cloud_pass_input.add_theme_stylebox_override("focus", UITheme.make_panel_style(UITheme.BG_SURFACE, UITheme.BLUE, 12, 2, 0))
 	_cloud_inputs_box.add_child(_cloud_pass_input)
 
+	# Step 2 input for Passwordless Email Link / One-Time Code verification
+	_cloud_otp_row = BoxContainer.new()
+	_cloud_otp_row.vertical = false
+	_cloud_otp_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_cloud_otp_row.add_theme_constant_override("separation", 8)
+	_cloud_auth_box.add_child(_cloud_otp_row)
+
+	_cloud_otp_input = LineEdit.new()
+	_cloud_otp_input.placeholder_text = "Paste sign-in link or one-time code from your email..."
+	_cloud_otp_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_cloud_otp_input.custom_minimum_size = Vector2(200, 42)
+	_cloud_otp_input.add_theme_font_override("font", UITheme.get_body_font())
+	_cloud_otp_input.add_theme_font_size_override("font_size", 14)
+	_cloud_otp_input.add_theme_color_override("font_color", UITheme.TEXT_DARK)
+	_cloud_otp_input.add_theme_color_override("font_placeholder_color", UITheme.TEXT_MUTED)
+	_cloud_otp_input.add_theme_stylebox_override("normal", UITheme.make_panel_style(UITheme.BG_SURFACE, UITheme.BORDER_SOFT, 12, 1, 0))
+	_cloud_otp_input.add_theme_stylebox_override("focus", UITheme.make_panel_style(UITheme.BG_SURFACE, UITheme.GREEN, 12, 2, 0))
+	_cloud_otp_row.add_child(_cloud_otp_input)
+
+	_cloud_verify_link_btn = Button.new()
+	_cloud_verify_link_btn.text = "Verify & Sign In"
+	_cloud_verify_link_btn.custom_minimum_size = Vector2(146, 42)
+	UITheme.style_button(_cloud_verify_link_btn, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, 14)
+	_cloud_verify_link_btn.pressed.connect(func():
+		CloudSync.sign_in_with_email_link(_cloud_email_input.text, _cloud_otp_input.text)
+	)
+	_cloud_otp_row.add_child(_cloud_verify_link_btn)
+
 	var cl_row := HFlowContainer.new()
 	cl_row.add_theme_constant_override("h_separation", 8)
 	cl_row.add_theme_constant_override("v_separation", 8)
 	clv.add_child(cl_row)
+
+	_cloud_send_link_btn = Button.new()
+	_cloud_send_link_btn.text = "Send Sign-In Link"
+	_cloud_send_link_btn.custom_minimum_size = Vector2(0, 40)
+	UITheme.style_button(_cloud_send_link_btn, UITheme.BLUE, UITheme.BLUE_SHADOW, Color.WHITE, 14)
+	_cloud_send_link_btn.pressed.connect(func():
+		CloudSync.send_email_sign_in_link(_cloud_email_input.text)
+	)
+	cl_row.add_child(_cloud_send_link_btn)
 
 	_cloud_signin_btn = Button.new()
 	_cloud_signin_btn.text = "Sign In"
@@ -819,6 +889,8 @@ func _update_responsive_layout() -> void:
 		_midi_refresh_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL if vp_w < 540.0 else Control.SIZE_SHRINK_END
 	if _cloud_inputs_box != null:
 		_cloud_inputs_box.vertical = (vp_w < 560.0)
+	if _cloud_otp_row != null:
+		_cloud_otp_row.vertical = (vp_w < 560.0)
 
 
 func _rebuild_instrument_picker() -> void:
@@ -1109,21 +1181,44 @@ func _refresh_cloud_ui() -> void:
 	_cloud_status_lbl.text = str(st["message"])
 	var signed := bool(st["signed_in"])
 	var is_anon := bool(st.get("anonymous", false))
+	var pending_email := str(st.get("pending_email_link", ""))
+	var is_otp_mode := (_cloud_mode == "otp")
+
+	if _cloud_mode_row != null:
+		_cloud_mode_row.visible = not signed
+	if _cloud_mode_otp_btn != null:
+		UITheme.style_segmented_button(_cloud_mode_otp_btn, is_otp_mode, UITheme.BLUE, 13)
+	if _cloud_mode_pass_btn != null:
+		UITheme.style_segmented_button(_cloud_mode_pass_btn, not is_otp_mode, UITheme.TEAL, 13)
+
+	if _cloud_email_input != null and _cloud_email_input.text.strip_edges().is_empty() and not pending_email.is_empty():
+		_cloud_email_input.text = pending_email
+
 	if _cloud_auth_box != null:
 		_cloud_auth_box.visible = (not signed) or is_anon
-	_cloud_signin_btn.visible = not signed
+	if _cloud_pass_input != null:
+		_cloud_pass_input.visible = (not signed and not is_otp_mode) or (signed and is_anon)
+	if _cloud_otp_row != null:
+		_cloud_otp_row.visible = (not signed and is_otp_mode)
+
+	if _cloud_send_link_btn != null:
+		_cloud_send_link_btn.visible = (not signed and is_otp_mode)
+	_cloud_signin_btn.visible = (not signed and not is_otp_mode)
 	if _cloud_signup_btn != null:
-		_cloud_signup_btn.visible = not signed
+		_cloud_signup_btn.visible = (not signed and not is_otp_mode)
 	if _cloud_anon_btn != null:
 		_cloud_anon_btn.visible = not signed
 	if _cloud_reset_btn != null:
-		_cloud_reset_btn.visible = not signed
+		_cloud_reset_btn.visible = (not signed and not is_otp_mode)
 	if _cloud_link_btn != null:
 		_cloud_link_btn.visible = signed and is_anon
 	_cloud_sync_btn.visible = signed
 	_cloud_signout_btn.visible = signed
-	if signed and not is_anon and _cloud_pass_input != null:
-		_cloud_pass_input.text = ""
+	if signed and not is_anon:
+		if _cloud_pass_input != null:
+			_cloud_pass_input.text = ""
+		if _cloud_otp_input != null:
+			_cloud_otp_input.text = ""
 
 
 func _refresh_picker_styles() -> void:

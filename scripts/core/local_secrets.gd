@@ -38,7 +38,7 @@ const DEPRECATED_GEMINI_MODEL_UPGRADES := {
 }
 
 const FIREBASE_PLATFORMS := ["android", "windows", "linux", "macos", "web", "ios"]
-const FIREBASE_FIELDS := ["api_key", "project_id", "app_id"]
+const FIREBASE_FIELDS := ["api_key", "project_id", "app_id", "auth_domain"]
 
 const ENV_RES_PATH := "res://.env"
 const ENV_USER_PATH := "user://.env"
@@ -203,12 +203,14 @@ static func load_all(force_reload: bool = false, platform_override: String = "")
 		"FIREBASE_API_KEY": OS.get_environment("FIREBASE_API_KEY"),
 		"FIREBASE_PROJECT_ID": OS.get_environment("FIREBASE_PROJECT_ID"),
 		"FIREBASE_APP_ID": OS.get_environment("FIREBASE_APP_ID"),
+		"FIREBASE_AUTH_DOMAIN": OS.get_environment("FIREBASE_AUTH_DOMAIN"),
 	}
 	for p in FIREBASE_PLATFORMS:
 		var up: String = str(p).to_upper()
 		os_env["FIREBASE_%s_API_KEY" % up] = OS.get_environment("FIREBASE_%s_API_KEY" % up)
 		os_env["FIREBASE_%s_PROJECT_ID" % up] = OS.get_environment("FIREBASE_%s_PROJECT_ID" % up)
 		os_env["FIREBASE_%s_APP_ID" % up] = OS.get_environment("FIREBASE_%s_APP_ID" % up)
+		os_env["FIREBASE_%s_AUTH_DOMAIN" % up] = OS.get_environment("FIREBASE_%s_AUTH_DOMAIN" % up)
 	_apply_env_dict(merged, os_env)
 
 	merged["gemini_model"] = normalize_gemini_model(str(merged.get("gemini_model", DEFAULT_GEMINI_MODEL)))
@@ -246,6 +248,7 @@ static func resolve_firebase_for_platform(secrets_dict: Dictionary, platform_ove
 		"api_key": str(fb.get("api_key", "")).strip_edges(),
 		"project_id": str(fb.get("project_id", "")).strip_edges(),
 		"app_id": str(fb.get("app_id", "")).strip_edges(),
+		"auth_domain": str(fb.get("auth_domain", "")).strip_edges(),
 		"has_platform_override": false,
 	}
 
@@ -259,6 +262,9 @@ static func resolve_firebase_for_platform(secrets_dict: Dictionary, platform_ove
 				if not pv.is_empty():
 					resolved[field] = pv
 					resolved["has_platform_override"] = true
+
+	if str(resolved["auth_domain"]).is_empty() and not str(resolved["project_id"]).is_empty():
+		resolved["auth_domain"] = "%s.firebaseapp.com" % str(resolved["project_id"])
 
 	return resolved
 
@@ -304,6 +310,7 @@ static func _empty_platform_entry() -> Dictionary:
 		"api_key": "",
 		"project_id": "",
 		"app_id": "",
+		"auth_domain": "",
 	}
 
 
@@ -318,6 +325,7 @@ static func _empty_schema() -> Dictionary:
 			"api_key": "",
 			"project_id": "",
 			"app_id": "",
+			"auth_domain": "",
 			"platforms": plats,
 		},
 	}
@@ -427,6 +435,7 @@ static func _apply_env_dict(target: Dictionary, env_map: Dictionary) -> void:
 		"api_key": "FIREBASE_API_KEY",
 		"project_id": "FIREBASE_PROJECT_ID",
 		"app_id": "FIREBASE_APP_ID",
+		"auth_domain": "FIREBASE_AUTH_DOMAIN",
 	}
 	for dst_k in env_fb.keys():
 		var v: String = str(env_map.get(str(env_fb[dst_k]), "")).strip_edges()
@@ -441,6 +450,7 @@ static func _apply_env_dict(target: Dictionary, env_map: Dictionary) -> void:
 			"api_key": "FIREBASE_%s_API_KEY" % up,
 			"project_id": "FIREBASE_%s_PROJECT_ID" % up,
 			"app_id": "FIREBASE_%s_APP_ID" % up,
+			"auth_domain": "FIREBASE_%s_AUTH_DOMAIN" % up,
 		}
 		for dst_k in k_map.keys():
 			var pv: String = str(env_map.get(str(k_map[dst_k]), "")).strip_edges()
@@ -460,6 +470,7 @@ static func _apply_platform_scoped_env(target: Dictionary, env_map: Dictionary, 
 	filtered.erase("FIREBASE_API_KEY")
 	filtered.erase("FIREBASE_PROJECT_ID")
 	filtered.erase("FIREBASE_APP_ID")
+	filtered.erase("FIREBASE_AUTH_DOMAIN")
 	_apply_env_dict(target, filtered)
 
 	var fb: Dictionary = target["firebase"] as Dictionary
@@ -469,6 +480,7 @@ static func _apply_platform_scoped_env(target: Dictionary, env_map: Dictionary, 
 		"api_key": "FIREBASE_API_KEY",
 		"project_id": "FIREBASE_PROJECT_ID",
 		"app_id": "FIREBASE_APP_ID",
+		"auth_domain": "FIREBASE_AUTH_DOMAIN",
 	}
 	for dst_k in scoped_map.keys():
 		var v: String = str(env_map.get(str(scoped_map[dst_k]), "")).strip_edges()
