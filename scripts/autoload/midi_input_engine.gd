@@ -20,8 +20,12 @@ var _midi_opened: bool = false
 var _poll_accum: float = 0.0
 
 
+func _can_use_os_midi() -> bool:
+	return DisplayServer.get_name() != "headless" and AudioServer.get_driver_name() != "Dummy"
+
+
 func _ready() -> void:
-	if DisplayServer.get_name() != "headless":
+	if _can_use_os_midi():
 		OS.open_midi_inputs()
 		_midi_opened = true
 		connected_devices = OS.get_connected_midi_inputs()
@@ -77,7 +81,7 @@ func get_note_velocity(midi: int) -> float:
 
 func refresh_devices() -> PackedStringArray:
 	var updated := PackedStringArray()
-	if DisplayServer.get_name() != "headless":
+	if _can_use_os_midi():
 		OS.open_midi_inputs()
 		_midi_opened = true
 		updated = OS.get_connected_midi_inputs()
