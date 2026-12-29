@@ -1,0 +1,1716 @@
+// Dynamic Instrument Free-Play Practice Studio (1:1 port of
+// `scripts/screens/practice_studio_screen.gd` + every instrument module's
+// `build_studio_pane`).
+//
+// - Calm single header bar with a warm compact "Instrument: X" dropdown populated
+//   dynamically from `InstrumentRegistry.getAllModules()` (zero instrument walls!).
+// - Per-instrument studio panes strictly obeying the 3-Tier Notation Policy:
+//     * Piano / Guitar / Ukulele / Flute / Dizi / Trumpet -> staff only (NO pitch bar)
+//     * Violin / Cello -> staff + THIN PitchMeterWidget
+//     * Singing (voice) -> VocalPitchLaneWidget + PitchMeterWidget (NO staff)
+// - Compact warm-parchment Practice Tools Bar: Studio Metronome (toggle, -/+ BPM,
+//   Tap Tempo, beat dot) + Tonic Intonation Drone picker
+//   (`AudioEngine.startDrone` / `stopDrone`). Both stop whenever the Practice hub
+//   switches modes (`stopAllMics`) or the screen is disposed.
+
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
+
+import '../core/music_theory.dart';
+import '../core/ui_theme.dart';
+import '../dsp/acoustic_coach.dart';
+import '../dsp/vocal_coach_analyzer.dart';
+import '../instruments/instrument_module.dart';
+import '../instruments/instrument_registry.dart';
+import '../instruments/piano_module.dart';
+import '../services/audio_engine.dart';
+import '../services/mic_pitch_engine.dart';
+import '../state/app_state.dart';
+import '../widgets/bowed_string_widget.dart';
+import '../widgets/guitar_fretboard_widget.dart';
+import '../widgets/piano_widget.dart';
+import '../widgets/pitch_meter_widget.dart';
+import '../widgets/staff_widget.dart';
+import '../widgets/tone_coach_pill.dart';
+import '../widgets/trumpet_valve_widget.dart';
+import '../widgets/ukulele_fretboard_widget.dart';
+import '../widgets/vocal_pitch_lane_widget.dart';
+import '../widgets/wind_fingering_widget.dart';
+import 'navigation_callbacks.dart';
+
+typedef _ToggleMic = void Function(String instrumentId, bool enabled);
+
+String _capitalize(String s) => s.isEmpty ? s : '${s[0].toUpperCase()}${s.substring(1)}';
+
+/// Rebuilds safely even when a notification arrives mid-frame.
+void _safeSetState(State state, VoidCallback setter) {
+  if (!state.mounted) return;
+  if (SchedulerBinding.instance.schedulerPhase == SchedulerPhase.persistentCallbacks) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (state.mounted) {
+        // ignore: invalid_use_of_protected_member
+        state.setState(setter);
+      }
+    });
+  } else {
+    // ignore: invalid_use_of_protected_member
+    state.setState(setter);
+  }
+}
+
+/// Fixed-width wrapper around [StorybookDropdown] so long labels ellipsize
+/// instead of overflowing on narrow phones.
+Widget _studioDropdown<T>({
+  required double width,
+  required T value,
+  required List<(T, String)> entries,
+  required ValueChanged<T?> onChanged,
+  Color borderColor = UITheme.borderSoft,
+  double height = 44,
+  Key? key,
+}) {
+  final innerW = (width - 60).clamp(40.0, 2000.0);
+  return SizedBox(
+    key: key,
+    width: width,
+    child: StorybookDropdown<T>(
+      value: value,
+      height: height,
+      borderColor: borderColor,
+      onChanged: onChanged,
+      items: [
+        for (final e in entries)
+          DropdownMenuItem<T>(
+            value: e.$1,
+            child: SizedBox(
+              width: innerW,
+              child: Text(e.$2, maxLines: 1, overflow: TextOverflow.ellipsis),
+            ),
+          ),
+      ],
+    ),
+  );
+}
+
+class PracticeStudioScreen extends StatefulWidget {
+  const PracticeStudioScreen({
+    super.key,
+    this.router = const MulingoRouter(),
+    this.initialInstrument,
+  });
+
+  final MulingoRouter router;
+
+  /// Optional starting instrument (defaults to `AppState.activeInstrument`).
+  final String? initialInstrument;
+
+  @override
+  State<PracticeStudioScreen> createState() => PracticeStudioScreenState();
+}
+
+class PracticeStudioScreenState extends State<PracticeStudioScreen> {
+  static const int metroMinBpm = 40;
+  static const int metroMaxBpm = 208;
+  static const int metroBpmStep = 4;
+  static const int metroDefaultBpm = 84;
+  static const int tapResetUsec = 2000000;
+  static const double droneVolume = 0.24;
+
+  /// Tonic drone choices (-1 = off): C3, D3, G3, A3, C4.
+  static const List<int> droneChoices = [-1, 48, 50, 55, 57, 60];
+
+  String _activeTab = MusicTheory.instrumentPiano;
+  String _micActiveInst = '';
+  String _lastSeenInstrument = '';
+  final Map<String, GlobalKey<_StudioPaneState>> _paneKeys = {};
+  StreamSubscription<Map<String, dynamic>>? _pitchSub;
+
+  // Practice Tools Bar state
+  bool _metroOn = false;
+  int _metroBpm = metroDefaultBpm;
+  int _metroBeat = 0;
+  Timer? _metroTimer;
+  Timer? _dotTimer;
+  Color _dotColor = UITheme.borderSoft;
+  final List<int> _tapTimes = [];
+  int _droneMidi = -1;
+  final Stopwatch _clock = Stopwatch()..start();
+
+  // ---------------------------------------------------------------------------
+  // Public API (PracticeHubScreen + tests)
+  // ---------------------------------------------------------------------------
+
+  String get activeTab => _activeTab;
+  bool get isStudioMetronomeOn => _metroOn;
+  int get studioBpm => _metroBpm;
+  int get studioDroneMidi => _droneMidi;
+  int get metronomeBeat => _metroBeat;
+  String get micActiveInstrument => _micActiveInst;
+
+  @override
+  void initState() {
+    super.initState();
+    final start = widget.initialInstrument ?? AppState.instance.activeInstrument;
+    _lastSeenInstrument = AppState.instance.activeInstrument;
+    _activeTab = InstrumentRegistry.getModule(start).id;
+    _pitchSub = MicPitchEngine.instance.pitchStream.listen(_onPitchUpdated);
+    AudioEngine.instance.addListener(_onEngineChanged);
+    AppState.instance.addListener(_onAppStateChanged);
+  }
+
+  @override
+  void dispose() {
+    AudioEngine.instance.removeListener(_onEngineChanged);
+    AppState.instance.removeListener(_onAppStateChanged);
+    _pitchSub?.cancel();
+    _metroTimer?.cancel();
+    _dotTimer?.cancel();
+    _metroOn = false;
+    if (_droneMidi >= 0) {
+      _droneMidi = -1;
+      AudioEngine.instance.stopDrone();
+    }
+    if (_micActiveInst.isNotEmpty) {
+      _micActiveInst = '';
+      unawaited(MicPitchEngine.instance.stopListening());
+    }
+    super.dispose();
+  }
+
+  void _onAppStateChanged() {
+    final cur = AppState.instance.activeInstrument;
+    if (cur != _lastSeenInstrument) {
+      _lastSeenInstrument = cur;
+      if (SchedulerBinding.instance.schedulerPhase == SchedulerPhase.persistentCallbacks) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) selectStudioTab(cur);
+        });
+      } else {
+        selectStudioTab(cur);
+      }
+      return;
+    }
+    // Colour-key / vocal-range settings changed: panes re-read AppState on build.
+    _safeSetState(this, () {});
+  }
+
+  void _onEngineChanged() {
+    // Keep the picker honest if something else (stopAll / mute) stops the drone.
+    if (_droneMidi >= 0 && !AudioEngine.instance.isDroneActive) {
+      _safeSetState(this, () => _droneMidi = -1);
+    }
+  }
+
+  // --- Studio Metronome ------------------------------------------------------
+
+  int get _beatUsec => (60000000.0 / _metroBpm.clamp(1, 1000)).round();
+
+  void setStudioMetronome(bool enabled, {int? bpm}) {
+    final wasOn = _metroOn;
+    setState(() {
+      _metroBpm = (bpm ?? _metroBpm).clamp(metroMinBpm, metroMaxBpm);
+      _metroOn = enabled;
+    });
+    if (enabled) {
+      if (!wasOn) {
+        _metroBeat = 0;
+        _metroTickNow();
+      }
+      _scheduleNextBeat();
+    } else {
+      _metroTimer?.cancel();
+      _metroTimer = null;
+      _metroBeat = 0;
+      _tapTimes.clear();
+      _dotTimer?.cancel();
+      setState(() => _dotColor = UITheme.borderSoft);
+    }
+  }
+
+  void _scheduleNextBeat() {
+    _metroTimer?.cancel();
+    _metroTimer = Timer(Duration(microseconds: _beatUsec), () {
+      if (!mounted || !_metroOn) return;
+      _metroTickNow();
+      _scheduleNextBeat();
+    });
+  }
+
+  void _metroTickNow() {
+    final accent = _metroBeat % 4 == 0;
+    AudioEngine.instance.playClick(accent: accent);
+    _flashBeatDot(accent);
+    _metroBeat = (_metroBeat + 1) % 4;
+  }
+
+  void _flashBeatDot(bool accent) {
+    if (!mounted) return;
+    _dotTimer?.cancel();
+    setState(() => _dotColor = accent ? UITheme.yellow : UITheme.green);
+    _dotTimer = Timer(const Duration(milliseconds: 240), () {
+      if (mounted) setState(() => _dotColor = UITheme.borderSoft);
+    });
+  }
+
+  void setStudioBpm(int bpm) {
+    setState(() => _metroBpm = bpm.clamp(metroMinBpm, metroMaxBpm));
+    // Re-anchor so the next click lands one new-tempo beat from now.
+    if (_metroOn) _scheduleNextBeat();
+  }
+
+  /// Tap Tempo: tap 2+ times in rhythm to set the BPM ([nowUsec] for tests).
+  void tapTempo({int? nowUsec}) {
+    final now = nowUsec ?? _clock.elapsedMicroseconds;
+    if (_tapTimes.isNotEmpty && now - _tapTimes.last > tapResetUsec) _tapTimes.clear();
+    _tapTimes.add(now);
+    while (_tapTimes.length > 5) {
+      _tapTimes.removeAt(0);
+    }
+    _flashBeatDot(true);
+    if (_tapTimes.length < 2) return;
+    final span = (_tapTimes.last - _tapTimes.first).toDouble();
+    final avg = span / (_tapTimes.length - 1);
+    if (avg <= 0.0) return;
+    setStudioBpm((60000000.0 / avg).round());
+  }
+
+  // --- Tonic Drone -------------------------------------------------------------
+
+  void setStudioDrone(int midi) {
+    final engine = AudioEngine.instance;
+    if (midi < 0) {
+      final had = _droneMidi >= 0;
+      _droneMidi = -1;
+      if (had || engine.isDroneActive) engine.stopDrone();
+    } else {
+      _droneMidi = midi;
+      engine.startDrone(midi, volume: droneVolume);
+      // Muted engine: keep the picker honest.
+      if (!engine.isDroneActive) _droneMidi = -1;
+    }
+    if (mounted) setState(() {});
+  }
+
+  /// Stops the Studio metronome and tonic drone (hub mode switch, hide & exit).
+  void stopPracticeTools() {
+    if (_metroOn) setStudioMetronome(false);
+    if (_droneMidi >= 0) setStudioDrone(-1);
+  }
+
+  // --- Instrument panes & mic ------------------------------------------------
+
+  void selectStudioTab(String instrumentId) {
+    // Only pane mics stop here: switching instruments keeps metronome / drone running.
+    _stopPaneMics();
+    final resolved = InstrumentRegistry.getModule(instrumentId).id;
+    if (resolved == _activeTab) {
+      _paneKeys[resolved]?.currentState?.paneActivate();
+      if (mounted) setState(() {});
+      return;
+    }
+    if (mounted) {
+      setState(() => _activeTab = resolved);
+    } else {
+      _activeTab = resolved;
+    }
+  }
+
+  void refresh() {
+    if (!InstrumentRegistry.hasModule(_activeTab)) {
+      selectStudioTab(AppState.instance.activeInstrument);
+      return;
+    }
+    _paneKeys[_activeTab]?.currentState?.paneActivate();
+    if (mounted) setState(() {});
+  }
+
+  /// Called by `PracticeHubScreen` on every hub mode / main tab switch.
+  void stopAllMics() {
+    _stopPaneMics();
+    stopPracticeTools();
+  }
+
+  void stopAll() => stopAllMics();
+
+  void _stopPaneMics() {
+    if (_micActiveInst.isNotEmpty) {
+      _micActiveInst = '';
+      unawaited(MicPitchEngine.instance.stopListening());
+    }
+    for (final k in _paneKeys.values) {
+      k.currentState?.paneDeactivate();
+    }
+  }
+
+  void _onPaneToggleMic(String instId, bool enabled) {
+    if (enabled) {
+      if (_micActiveInst.isNotEmpty && _micActiveInst != instId) {
+        _paneKeys[_micActiveInst]?.currentState?.paneDeactivate();
+      }
+      _micActiveInst = instId;
+      unawaited(MicPitchEngine.instance.startListening(instrumentId: instId));
+    } else {
+      if (_micActiveInst == instId) _micActiveInst = '';
+      unawaited(MicPitchEngine.instance.stopListening());
+    }
+  }
+
+  void _onPitchUpdated(Map<String, dynamic> info) {
+    if (!mounted) return;
+    _paneKeys[_activeTab]?.currentState?.onMicPitch(info);
+  }
+
+  GlobalKey<_StudioPaneState> _keyFor(String id) =>
+      _paneKeys.putIfAbsent(id, () => GlobalKey<_StudioPaneState>(debugLabel: 'studio_pane_$id'));
+
+  // ---------------------------------------------------------------------------
+  // Build
+  // ---------------------------------------------------------------------------
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final w = constraints.maxWidth.isFinite ? constraints.maxWidth : MediaQuery.sizeOf(context).width;
+        final mods = InstrumentRegistry.getAllModules();
+        final mod = InstrumentRegistry.getModule(_activeTab);
+        return SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(0, 4, 0, 16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _buildHeader(w, mods, mod),
+              const SizedBox(height: 12),
+              _buildToolsBar(w),
+              const SizedBox(height: 12),
+              _buildPane(mod, w),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildHeader(double w, List<InstrumentModule> mods, InstrumentModule mod) {
+    final compact = w < 600.0;
+    final titleCol = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text('Free-Play Studio', style: UITheme.displayStyle(size: 22)),
+        const SizedBox(height: 2),
+        Text(
+          'Explore chords, scales, fingerings, and live intonation across all ${mods.length} instruments.',
+          style: UITheme.bodyStyle(size: 13, color: UITheme.textMuted),
+        ),
+      ],
+    );
+    Widget dropdown(double width) => _studioDropdown<String>(
+          key: const ValueKey('studio_instrument_dropdown'),
+          width: width,
+          value: mod.id,
+          borderColor: mod.color,
+          entries: [for (final m in mods) (m.id, 'Instrument: ${m.displayName}')],
+          onChanged: (v) {
+            if (v != null) selectStudioTab(v);
+          },
+        );
+    if (compact) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [titleCol, const SizedBox(height: 10), dropdown(w)],
+      );
+    }
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        Expanded(child: titleCol),
+        const SizedBox(width: 12),
+        dropdown(188),
+      ],
+    );
+  }
+
+  String _droneLabel(int dm, bool compact) {
+    if (dm < 0) return 'Drone: Off';
+    if (compact) return 'Drone: ${MusicTheory.midiToFullName(dm)}';
+    return 'Drone: ${MusicTheory.midiToFullName(dm)} · ${MusicTheory.midiToSolfege(dm)}';
+  }
+
+  Widget _buildToolsBar(double w) {
+    final compact = w < 720.0;
+
+    final dot = AnimatedContainer(
+      key: const ValueKey('studio_metro_dot'),
+      duration: const Duration(milliseconds: 90),
+      width: 14,
+      height: 14,
+      decoration: BoxDecoration(color: _dotColor, shape: BoxShape.circle),
+    );
+
+    final metroBtn = _metroOn
+        ? StorybookButton(
+            key: const ValueKey('studio_metro_btn'),
+            label: 'Metronome: ON',
+            fontSize: 15,
+            radius: 12,
+            height: 44,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            fillColor: UITheme.green,
+            shadowColor: UITheme.greenShadow,
+            expand: compact,
+            onPressed: () => setStudioMetronome(false),
+          )
+        : StorybookSoftButton(
+            key: const ValueKey('studio_metro_btn'),
+            label: 'Metronome: OFF',
+            fontSize: 15,
+            radius: 12,
+            height: 44,
+            tintBg: UITheme.sageTint,
+            textColor: UITheme.greenShadow,
+            expand: compact,
+            onPressed: () => setStudioMetronome(true),
+          );
+
+    final tapBtn = ConstrainedBox(
+      constraints: const BoxConstraints(minWidth: 64),
+      child: StorybookSoftButton(
+        key: const ValueKey('studio_tap_btn'),
+        label: 'Tap',
+        fontSize: 15,
+        radius: 12,
+        height: 44,
+        tintBg: UITheme.goldTint,
+        textColor: UITheme.orangeShadow,
+        onPressed: () => tapTempo(),
+      ),
+    );
+
+    Widget stepBtn(String label, String keyName, VoidCallback? onTap) => SizedBox(
+          width: 44,
+          child: StorybookSoftButton(
+            key: ValueKey(keyName),
+            label: label,
+            fontSize: 18,
+            radius: 12,
+            height: 44,
+            padding: EdgeInsets.zero,
+            tintBg: UITheme.bgSubtle,
+            textColor: UITheme.textDark,
+            onPressed: onTap,
+          ),
+        );
+
+    final bpmBox = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        stepBtn('−', 'studio_bpm_minus',
+            _metroBpm <= metroMinBpm ? null : () => setStudioBpm(_metroBpm - metroBpmStep)),
+        const SizedBox(width: 6),
+        SizedBox(
+          width: 62,
+          height: 44,
+          child: Center(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                '$_metroBpm BPM',
+                key: const ValueKey('studio_bpm_label'),
+                style: UITheme.bodyBoldStyle(size: 15),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(width: 6),
+        stepBtn('+', 'studio_bpm_plus',
+            _metroBpm >= metroMaxBpm ? null : () => setStudioBpm(_metroBpm + metroBpmStep)),
+      ],
+    );
+
+    Widget droneDropdown(double width) => _studioDropdown<int>(
+          key: const ValueKey('studio_drone_dropdown'),
+          width: width,
+          value: _droneMidi,
+          borderColor: _droneMidi >= 0 ? UITheme.purple : UITheme.borderSoft,
+          entries: [for (final d in droneChoices) (d, _droneLabel(d, compact))],
+          onChanged: (v) {
+            if (v != null) setStudioDrone(v);
+          },
+        );
+
+    final Widget body;
+    if (compact) {
+      body = Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(children: [
+            dot,
+            const SizedBox(width: 8),
+            Expanded(child: metroBtn),
+            const SizedBox(width: 10),
+            tapBtn,
+          ]),
+          const SizedBox(height: 8),
+          Row(children: [
+            bpmBox,
+            const SizedBox(width: 10),
+            Expanded(
+              child: LayoutBuilder(
+                builder: (context, c) => droneDropdown(c.maxWidth.isFinite ? c.maxWidth : 140),
+              ),
+            ),
+          ]),
+        ],
+      );
+    } else {
+      body = Wrap(
+        spacing: 14,
+        runSpacing: 8,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Row(mainAxisSize: MainAxisSize.min, children: [
+            dot,
+            const SizedBox(width: 8),
+            metroBtn,
+            const SizedBox(width: 10),
+            tapBtn,
+          ]),
+          Row(mainAxisSize: MainAxisSize.min, children: [
+            bpmBox,
+            const SizedBox(width: 10),
+            droneDropdown(170),
+          ]),
+        ],
+      );
+    }
+
+    return StorybookCard(
+      key: const ValueKey('practice_tools_bar'),
+      color: UITheme.bgCard,
+      borderColor: UITheme.borderHairline,
+      radius: 14,
+      elevated: false,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      child: body,
+    );
+  }
+
+  Widget _buildPane(InstrumentModule mod, double w) {
+    final key = _keyFor(mod.id);
+    switch (mod.id) {
+      case MusicTheory.instrumentPiano:
+        return _PianoPane(key: key, module: mod, width: w, onToggleMic: _onPaneToggleMic);
+      case MusicTheory.instrumentGuitar:
+      case MusicTheory.instrumentUkulele:
+        return _FrettedPane(key: key, module: mod, width: w, onToggleMic: _onPaneToggleMic);
+      case MusicTheory.instrumentViolin:
+      case MusicTheory.instrumentCello:
+        return _BowedPane(key: key, module: mod, width: w, onToggleMic: _onPaneToggleMic);
+      case MusicTheory.instrumentFlute:
+      case MusicTheory.instrumentDizi:
+      case MusicTheory.instrumentTrumpet:
+        return _WindPane(key: key, module: mod, width: w, onToggleMic: _onPaneToggleMic);
+      case MusicTheory.instrumentVoice:
+        return _VoicePane(key: key, module: mod, width: w, onToggleMic: _onPaneToggleMic);
+      default:
+        return _GenericPane(key: key, module: mod, width: w, onToggleMic: _onPaneToggleMic);
+    }
+  }
+}
+
+// =============================================================================
+// Studio pane contract (Godot handle dict: on_activate / on_deactivate /
+// on_mic_pitch / on_resize -> width prop)
+// =============================================================================
+
+abstract class _StudioPane extends StatefulWidget {
+  const _StudioPane({
+    super.key,
+    required this.module,
+    required this.width,
+    required this.onToggleMic,
+  });
+
+  final InstrumentModule module;
+  final double width;
+  final _ToggleMic onToggleMic;
+}
+
+abstract class _StudioPaneState<T extends _StudioPane> extends State<T> {
+  String get instId => widget.module.id;
+  bool get compact => widget.width < 560.0;
+
+  void paneActivate() {}
+  void paneDeactivate() {}
+  void onMicPitch(Map<String, dynamic> info) {}
+
+  Widget paneCard(List<Widget> children) {
+    final pad = compact ? 12.0 : 18.0;
+    return StorybookCard(
+      key: ValueKey('studio_pane_$instId'),
+      radius: compact ? 18 : 20,
+      padding: EdgeInsets.symmetric(horizontal: pad, vertical: compact ? 12 : 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (var i = 0; i < children.length; i++) ...[
+            if (i > 0) const SizedBox(height: 10),
+            children[i],
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget infoLabel(String text) => Text(
+        text,
+        key: ValueKey('studio_info_$instId'),
+        style: UITheme.bodyStyle(size: 14, color: UITheme.textMuted),
+      );
+
+  Widget heading(String text, [double size = 15]) => Text(text, style: UITheme.displayStyle(size: size));
+
+  Widget flow(List<Widget> children, {WrapAlignment alignment = WrapAlignment.start}) => Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        alignment: alignment,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: children,
+      );
+
+  /// Two-column split (stacked below 720 dp, Godot `on_resize` parity).
+  Widget split(Widget left, Widget right, {double gap = 16}) {
+    if (widget.width < 720.0) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [left, const SizedBox(height: 10), right],
+      );
+    }
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [Expanded(child: left), SizedBox(width: gap), Expanded(child: right)],
+    );
+  }
+
+}
+
+// =============================================================================
+// Piano: 2-octave PianoWidget + live Grand Staff + Chord Library
+// =============================================================================
+
+class _PianoPane extends _StudioPane {
+  const _PianoPane({super.key, required super.module, required super.width, required super.onToggleMic});
+
+  @override
+  State<_PianoPane> createState() => _PianoPaneState();
+}
+
+class _PianoPaneState extends _StudioPaneState<_PianoPane> {
+  static const List<String> chordSyms = ['C', 'F', 'G', 'Am', 'Dm', 'Em', 'D', 'A'];
+
+  String _info = '2-Octave Piano Studio (C3–C5) — shift octaves to explore C2–C7, or tap a chord below!';
+  int _start = 48;
+  List<int> _selected = const [];
+  Map<int, Object> _hints = const {};
+  List<int> _staffMidis = const [60];
+  String _staffClef = 'grand';
+
+  String get _rangeText =>
+      'Range: ${MusicTheory.midiToFullName(_start)} – ${MusicTheory.midiToFullName(_start + 24)} (2 Octaves)';
+
+  void _shift(int dir) {
+    setState(() {
+      _start = dir < 0 ? (_start - 12).clamp(36, 200) : (_start + 12).clamp(0, 72);
+    });
+  }
+
+  void _onNote(int midi) {
+    setState(() {
+      _selected = const [];
+      _hints = const {};
+      _staffMidis = [midi];
+      _staffClef = 'grand';
+      _info = 'Note: ${MusicTheory.midiToFullName(midi)} (${MusicTheory.midiToSolfege(midi)}) — '
+          '${MusicTheory.midiToFreq(midi).toStringAsFixed(1)} Hz';
+    });
+  }
+
+  void _playChord(String sym) {
+    final cdata = MusicTheory.pianoChords[sym];
+    if (cdata == null) return;
+    final midis = (cdata['midis'] as List).cast<int>();
+    AudioEngine.instance.playChord(midis, duration: 1.5, timbre: 'piano', strumStep: 0.03);
+    setState(() {
+      _selected = List<int>.of(midis);
+      _hints = PianoModule.chordFingerHints(midis);
+      _staffMidis = List<int>.of(midis);
+      _staffClef = 'treble';
+      _info = '${cdata['name']}: ${cdata['hint']}';
+    });
+  }
+
+  @override
+  void paneActivate() => setState(() {});
+
+  @override
+  Widget build(BuildContext context) {
+    final useColor = AppState.instance.colorKeysEnabled;
+    return paneCard([
+      infoLabel(_info),
+      flow([
+        StorybookSoftButton(
+          key: const ValueKey('studio_piano_oct_down'),
+          label: '◀ Lower Octave',
+          fontSize: 13,
+          height: 40,
+          tintBg: UITheme.bgSubtle,
+          textColor: UITheme.textDark,
+          onPressed: () => _shift(-1),
+        ),
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          child: StorybookPill(
+            key: const ValueKey('studio_piano_range'),
+            text: _rangeText,
+            backgroundColor: UITheme.bgSubtle,
+            textColor: UITheme.textDark,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          ),
+        ),
+        StorybookSoftButton(
+          key: const ValueKey('studio_piano_oct_up'),
+          label: 'Higher Octave ▶',
+          fontSize: 13,
+          height: 40,
+          tintBg: UITheme.bgSubtle,
+          textColor: UITheme.textDark,
+          onPressed: () => _shift(1),
+        ),
+      ]),
+      StaffWidget(midis: _staffMidis, clef: _staffClef, colorNotes: useColor, height: 148),
+      PianoWidget(
+        startMidi: _start,
+        endMidi: _start + 24,
+        colorKeys: useColor,
+        keyboardInputEnabled: true,
+        selectedMidis: _selected,
+        fingerHints: _hints,
+        onNotePressed: _onNote,
+        height: 174,
+      ),
+      heading('Piano Chord Library (tap to hear & see keys)'),
+      flow([
+        for (final sym in chordSyms)
+          if (MusicTheory.pianoChords[sym] != null)
+            Builder(builder: (_) {
+              final quality = MusicTheory.pianoChords[sym]!['quality'].toString();
+              final isMaj = quality == 'major';
+              return StorybookSoftButton(
+                key: ValueKey('studio_piano_chord_$sym'),
+                label: '$sym (${_capitalize(quality)})',
+                height: 42,
+                tintBg: isMaj ? UITheme.skyTint : UITheme.purpleTint,
+                textColor: isMaj ? UITheme.blueShadow : UITheme.purpleShadow,
+                onPressed: () => _playChord(sym),
+              );
+            }),
+      ]),
+    ]);
+  }
+}
+
+// =============================================================================
+// Guitar & Ukulele: fretboard + Swipe-to-Strum + Open Chord Library
+// =============================================================================
+
+class _FrettedPane extends _StudioPane {
+  const _FrettedPane({super.key, required super.module, required super.width, required super.onToggleMic});
+
+  @override
+  State<_FrettedPane> createState() => _FrettedPaneState();
+}
+
+class _FrettedPaneState extends _StudioPaneState<_FrettedPane> {
+  final GlobalKey<FrettedBoardState> _boardKey = GlobalKey<FrettedBoardState>();
+  String? _chord;
+  String? _title;
+  int _startFret = 1;
+  int _numFrets = 4;
+  late String _info;
+
+  bool get _isUke => instId == MusicTheory.instrumentUkulele;
+  Map<String, Map<String, dynamic>> get _table => _isUke ? MusicTheory.ukuleleChords : MusicTheory.guitarChords;
+  List<String> get _stringNames => _isUke ? MusicTheory.ukuleleStringNames : MusicTheory.guitarStringNames;
+  List<String> get _chordSyms => _isUke
+      ? const ['C', 'Am', 'F', 'G', 'G7', 'Dm', 'Em', 'A', 'D']
+      : const ['Em', 'C', 'G', 'D', 'Am', 'E', 'A', 'Dm', 'F'];
+
+  @override
+  void initState() {
+    super.initState();
+    _info = _isUke
+        ? 'Tap any string/fret to pluck, or pick a Ukulele Chord & hit STRUM!'
+        : 'Tap any string/fret to pluck, or pick a Guitar Open Chord & hit STRUM!';
+  }
+
+  void _afterFrame(void Function(FrettedBoardState s) fn) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final s = _boardKey.currentState;
+      if (mounted && s != null) fn(s);
+    });
+  }
+
+  void strum() => _boardKey.currentState?.strumCurrent();
+
+  void _loadChord(String sym) {
+    final cdata = _table[sym];
+    if (cdata == null) return;
+    setState(() {
+      _chord = sym;
+      _title = null;
+      _info = '${cdata['name']} ($sym): ${cdata['hint']}';
+    });
+    _afterFrame((s) => s.strumCurrent());
+  }
+
+  void _openStrings() {
+    setState(() {
+      _chord = null;
+      _title = _isUke ? 'Open Strings (G C E A)' : 'Open Strings (E A D G B e)';
+      _startFret = 1;
+      _numFrets = 4;
+    });
+    _afterFrame((s) {
+      s.clearFrets();
+      s.strumCurrent();
+    });
+  }
+
+  void _toggleNeck() {
+    setState(() {
+      if (_startFret == 1) {
+        _startFret = 5;
+        _numFrets = 7;
+        _title = 'Upper Neck (Frets 5–11)';
+      } else {
+        _startFret = 1;
+        _numFrets = 4;
+        _title = 'Open Position (Frets 1–4)';
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    void onTapped(int s, int f, int midi) => setState(() {
+          final sName = s >= 0 && s < _stringNames.length ? _stringNames[s] : '$s';
+          _info = 'String $sName Fret $f → ${MusicTheory.midiToFullName(midi)} (${MusicTheory.midiToSolfege(midi)})';
+        });
+    final Widget board = _isUke
+        ? UkuleleFretboardWidget(
+            key: _boardKey,
+            mode: FretboardMode.freePlay,
+            targetChord: _chord,
+            title: _title,
+            startFret: _startFret,
+            numFrets: _numFrets,
+            height: 260,
+            onStringFretTapped: onTapped,
+          )
+        : GuitarFretboardWidget(
+            key: _boardKey,
+            mode: FretboardMode.freePlay,
+            targetChord: _chord,
+            title: _title,
+            startFret: _startFret,
+            numFrets: _numFrets,
+            height: 260,
+            onStringFretTapped: onTapped,
+          );
+    final strumColor = _isUke ? UITheme.teal : UITheme.orange;
+    final left = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        board,
+        const SizedBox(height: 10),
+        flow(alignment: WrapAlignment.center, [
+          StorybookButton(
+            key: ValueKey('studio_${instId}_strum'),
+            label: _isUke ? 'STRUM UKULELE!' : 'STRUM GUITAR!',
+            fontSize: 15,
+            height: 46,
+            fillColor: strumColor,
+            shadowColor: _isUke ? UITheme.tealShadow : UITheme.orangeShadow,
+            onPressed: strum,
+          ),
+          StorybookSoftButton(
+            key: ValueKey('studio_${instId}_open'),
+            label: 'Open',
+            height: 44,
+            tintBg: UITheme.bgSubtle,
+            textColor: UITheme.textDark,
+            onPressed: _openStrings,
+          ),
+          StorybookSoftButton(
+            key: ValueKey('studio_${instId}_neck'),
+            label: _startFret == 1 ? 'Frets 5–11' : 'Frets 1–4',
+            height: 44,
+            tintBg: UITheme.purpleTint,
+            textColor: UITheme.purpleShadow,
+            onPressed: _toggleNeck,
+          ),
+        ]),
+      ],
+    );
+    final right = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        heading(_isUke
+            ? 'Ukulele Chord Library (tap to load & strum)'
+            : 'Guitar Open Chord Library (tap to load & strum)', 16),
+        const SizedBox(height: 10),
+        flow([
+          for (final sym in _chordSyms)
+            if (_table[sym] != null)
+              Builder(builder: (_) {
+                final quality = _table[sym]!['quality'].toString();
+                final isMaj = quality == 'major';
+                final Color fill;
+                final Color shadow;
+                if (_isUke) {
+                  fill = isMaj ? UITheme.teal : UITheme.blue;
+                  shadow = isMaj ? UITheme.tealShadow : UITheme.blueShadow;
+                } else {
+                  fill = isMaj ? UITheme.orange : UITheme.teal;
+                  shadow = isMaj ? UITheme.orangeShadow : UITheme.tealShadow;
+                }
+                return ConstrainedBox(
+                  constraints: const BoxConstraints(minWidth: 96),
+                  child: StorybookButton(
+                    key: ValueKey('studio_${instId}_chord_$sym'),
+                    label: '$sym\n(${_capitalize(quality)})',
+                    fontSize: 14,
+                    height: 56,
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                    fillColor: fill,
+                    shadowColor: shadow,
+                    onPressed: () => _loadChord(sym),
+                  ),
+                );
+              }),
+        ]),
+      ],
+    );
+    return paneCard([
+      infoLabel(_info),
+      split(left, right),
+    ]);
+  }
+}
+
+// =============================================================================
+// Violin & Cello: Staff + THIN PitchMeter + BowedStringWidget
+// =============================================================================
+
+class _BowedPane extends _StudioPane {
+  const _BowedPane({super.key, required super.module, required super.width, required super.onToggleMic});
+
+  @override
+  State<_BowedPane> createState() => _BowedPaneState();
+}
+
+class _BowedPaneState extends _StudioPaneState<_BowedPane> {
+  late final PitchMeterController _meter;
+  late List<int> _openMidis;
+  late String _clef;
+  late int _midi;
+  bool _micOn = false;
+  double _liveMidi = -1.0;
+  bool _liveDetected = false;
+  late List<int> _staffMidis;
+  late String _info;
+
+  bool get _isCello => instId == MusicTheory.instrumentCello;
+  Color get _col => _isCello ? UITheme.purple : UITheme.red;
+  Color get _shadow => _isCello ? UITheme.purpleShadow : UITheme.redShadow;
+  String get _micIdleText => 'Start Live Intonation Mic';
+
+  @override
+  void initState() {
+    super.initState();
+    _openMidis = _isCello ? const [36, 43, 50, 57] : const [55, 62, 69, 76];
+    _clef = widget.module.defaultClef;
+    _midi = _openMidis[1];
+    _staffMidis = [_midi];
+    _info = 'Turn on Live Tuner Mic to check ${widget.module.displayName} intonation, '
+        'or tap any finger tape to hear the reference pitch!';
+    _meter = PitchMeterController(instrumentId: instId, toleranceCents: 20)..setTargetMidi(_midi, instrumentId: instId);
+  }
+
+  @override
+  void dispose() {
+    _meter.dispose();
+    super.dispose();
+  }
+
+  void _setTarget(int m, String info) {
+    setState(() {
+      _midi = m;
+      _staffMidis = [m];
+      _info = info;
+    });
+    _meter.setTargetMidi(m, instrumentId: instId);
+  }
+
+  @override
+  void paneActivate() {
+    _meter.setTargetMidi(_midi, instrumentId: instId);
+    setState(() {
+      if (_midi >= 0) _staffMidis = [_midi];
+    });
+  }
+
+  @override
+  void paneDeactivate() {
+    if (!_micOn && _liveMidi < 0) return;
+    setState(() {
+      _micOn = false;
+      _liveMidi = -1.0;
+      _liveDetected = false;
+    });
+  }
+
+  @override
+  void onMicPitch(Map<String, dynamic> info) {
+    if (!_micOn) return;
+    _meter.feedPitch(info);
+    final det = info['detected'] == true;
+    setState(() {
+      _liveDetected = det;
+      _liveMidi = det ? ((info['midi_float'] as num?)?.toDouble() ?? -1.0) : -1.0;
+    });
+  }
+
+  void _toggleMic() {
+    setState(() => _micOn = !_micOn);
+    widget.onToggleMic(instId, _micOn);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final boardMidi = _midi >= 0 ? _midi : _openMidis[1];
+    final board = BowedStringWidget(
+      instrumentId: instId,
+      targetMidi: boardMidi,
+      liveMidiFloat: _liveMidi,
+      liveDetected: _liveDetected,
+      height: 200,
+      onNoteTapped: (m) {
+        final fp = MusicTheory.bowedFingerPosition(instId, m);
+        _setTarget(m, 'Target: ${MusicTheory.midiToFullName(m)} — ${fp['label']}');
+      },
+    );
+    final right = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        heading('Open String & Scale Reference Notes'),
+        const SizedBox(height: 8),
+        flow([
+          for (final m in _openMidis)
+            StorybookButton(
+              key: ValueKey('studio_${instId}_open_$m'),
+              label: 'Open ${MusicTheory.midiToFullName(m)}',
+              fontSize: 14,
+              height: 42,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              fillColor: _col,
+              shadowColor: _shadow,
+              onPressed: () {
+                AudioEngine.instance.playNote(m, duration: 1.3, timbre: instId, volume: 0.85);
+                _setTarget(
+                  m,
+                  'Tuning target: Open ${MusicTheory.midiToFullName(m)} '
+                  '(${MusicTheory.midiToFreq(m).toStringAsFixed(1)} Hz)',
+                );
+              },
+            ),
+          StorybookSoftButton(
+            key: ValueKey('studio_${instId}_scale'),
+            label: 'Hear Major Scale',
+            height: 42,
+            tintBg: UITheme.sageTint,
+            textColor: UITheme.greenShadow,
+            onPressed: () {
+              final sc = MusicTheory.getScaleMidis(_isCello ? 48 : 62, scaleId: 'major');
+              setState(() => _staffMidis = sc);
+              AudioEngine.instance.playMelody(sc, stepSec: 0.42, timbre: instId, noteDuration: 0.38);
+            },
+          ),
+        ]),
+      ],
+    );
+    return paneCard([
+      infoLabel(_info),
+      flow([
+        StorybookButton(
+          key: ValueKey('studio_${instId}_mic'),
+          label: _micOn ? 'Stop Mic' : _micIdleText,
+          fontSize: 14,
+          height: 44,
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          fillColor: _col,
+          shadowColor: _shadow,
+          onPressed: _toggleMic,
+        ),
+        StorybookSoftButton(
+          key: ValueKey('studio_${instId}_free_tuner'),
+          label: 'Chromatic Free Tuner',
+          height: 44,
+          tintBg: UITheme.skyTint,
+          textColor: UITheme.blueShadow,
+          onPressed: () {
+            setState(() {
+              _midi = -1;
+              _info = 'Chromatic Tuner — play any string or note to see exact cents sharp/flat!';
+            });
+            _meter.setTargetMidi(-1, instrumentId: instId);
+          },
+        ),
+      ]),
+      // Variable bowed string: classic staff + sleek THIN pitch bar.
+      StaffWidget(
+        midis: _staffMidis,
+        clef: _clef,
+        colorNotes: AppState.instance.colorKeysEnabled,
+        height: 114,
+      ),
+      PitchMeterWidget(controller: _meter, thinMode: true),
+      split(board, right, gap: 12),
+    ]);
+  }
+}
+
+// =============================================================================
+// Flute, Dizi & Trumpet: Staff + fingering diagram + ToneCoachPill (NO pitch bar)
+// =============================================================================
+
+class _WindPane extends _StudioPane {
+  const _WindPane({super.key, required super.module, required super.width, required super.onToggleMic});
+
+  @override
+  State<_WindPane> createState() => _WindPaneState();
+}
+
+class _WindPaneState extends _StudioPaneState<_WindPane> {
+  final ToneCoachController _tone = ToneCoachController();
+  late int _target;
+  bool _micOn = false;
+  late List<int> _staffMidis;
+  late String _info;
+
+  bool get _isTrumpet => instId == MusicTheory.instrumentTrumpet;
+  bool get _isDizi => instId == MusicTheory.instrumentDizi;
+  List<int> get _demoNotes => widget.module.studioDemoNotes;
+
+  ToneCoachController get toneController => _tone;
+
+  @override
+  void initState() {
+    super.initState();
+    _target = _isTrumpet ? 65 : (_demoNotes.isEmpty ? 72 : _demoNotes.first);
+    _staffMidis = [_target];
+    if (_isTrumpet) {
+      _info = 'Tap any concert note below to read it on the staff and see exact 3-Valve Bb Trumpet fingerings!';
+    } else if (_isDizi) {
+      _info = 'Tap any note below to read it on the staff, see 6-hole Bamboo Dizi fingerings, and hear the tone!';
+    } else {
+      _info = 'Tap any note below to read it on the staff, see Concert Flute fingerings, and hear the tone!';
+    }
+    _tone.setIdle();
+  }
+
+  @override
+  void dispose() {
+    _tone.dispose();
+    super.dispose();
+  }
+
+  @override
+  void paneActivate() => setState(() => _staffMidis = [_target]);
+
+  @override
+  void paneDeactivate() {
+    if (!_micOn) return;
+    _tone.reset();
+    setState(() => _micOn = false);
+  }
+
+  @override
+  void onMicPitch(Map<String, dynamic> info) {
+    if (!_micOn) return;
+    final hist = info['acoustic_history'];
+    final res = AcousticCoach.evaluateTechnique(instId, _target, info, hist is List ? hist : const []);
+    _tone.feedAdvice(ToneCoachAdvice.fromMap(res));
+    if (info['detected'] == true) {
+      final heard = ((info['midi_float'] as num?)?.toDouble() ?? 60.0).round();
+      final freq = ((info['frequency'] ?? info['freq'] ?? 0.0) as num).toDouble();
+      setState(() {
+        _staffMidis = [heard];
+        _info = 'Mic heard: ${info['full_name'] ?? '--'} (${MusicTheory.midiToSolfege(heard)}) — '
+            '${freq.toStringAsFixed(1)} Hz';
+      });
+    }
+  }
+
+  void _toggleMic() {
+    final next = !_micOn;
+    _tone.reset();
+    setState(() => _micOn = next);
+    widget.onToggleMic(instId, next);
+  }
+
+  void _hearScale() {
+    final List<int> sc;
+    if (_isTrumpet) {
+      sc = MusicTheory.getWorldScaleMidis('blues_scale', rootOverride: 60, includeDescending: true);
+    } else if (_isDizi) {
+      sc = MusicTheory.getWorldScaleMidis('chinese_gong', rootOverride: 74, includeDescending: true);
+    } else {
+      sc = MusicTheory.getWorldScaleMidis('celtic_dorian', rootOverride: 62, includeDescending: true);
+    }
+    setState(() => _staffMidis = sc);
+    AudioEngine.instance.playMelody(sc, stepSec: 0.36, timbre: instId, noteDuration: 0.34);
+  }
+
+  void _tapNote(int m) {
+    AudioEngine.instance.playNote(m, duration: _isTrumpet ? 0.95 : 1.0, timbre: instId, volume: 0.9);
+    setState(() {
+      _target = m;
+      _staffMidis = [m];
+      _info = '${_isTrumpet ? 'Concert' : 'Note:'} ${MusicTheory.midiToFullName(m)} '
+          '(${MusicTheory.midiToSolfege(m)}) — ${MusicTheory.midiToFreq(m).toStringAsFixed(1)} Hz';
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final mod = widget.module;
+    final Color micCol;
+    final Color micShadow;
+    if (_isTrumpet) {
+      micCol = UITheme.orange;
+      micShadow = UITheme.orangeShadow;
+    } else if (_isDizi) {
+      micCol = mod.color;
+      micShadow = mod.accentColor;
+    } else {
+      micCol = UITheme.blue;
+      micShadow = UITheme.blueShadow;
+    }
+    final noteCol = mod.color;
+    final noteShadow = _isTrumpet ? mod.accentColor : UITheme.darken(mod.color, 0.22);
+    return paneCard([
+      infoLabel(_info),
+      flow([
+        StorybookButton(
+          key: ValueKey('studio_${instId}_mic'),
+          label: _micOn ? 'Stop Mic' : 'Start Live Note Mic',
+          fontSize: 14,
+          height: 44,
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          fillColor: micCol,
+          shadowColor: micShadow,
+          onPressed: _toggleMic,
+        ),
+        StorybookSoftButton(
+          key: ValueKey('studio_${instId}_scale'),
+          label: _isTrumpet ? 'Hear Blues Scale on Trumpet' : 'Hear Signature Scale',
+          height: 44,
+          tintBg: _isTrumpet ? UITheme.skyTint : UITheme.sageTint,
+          textColor: _isTrumpet ? UITheme.blueShadow : UITheme.greenShadow,
+          onPressed: _hearScale,
+        ),
+      ]),
+      if (_micOn) ToneCoachPill(controller: _tone, autoHideWhenGood: false, compact: compact),
+      StaffWidget(
+        midis: _staffMidis,
+        clef: 'treble',
+        colorNotes: AppState.instance.colorKeysEnabled,
+        height: 120,
+      ),
+      if (_isTrumpet)
+        TrumpetValveWidget(targetMidi: _target, mode: TrumpetValveWidget.modeDiagram, height: 162)
+      else
+        WindFingeringWidget(instrumentId: instId, targetMidi: _target, height: 158),
+      flow([
+        for (final m in _demoNotes)
+          ConstrainedBox(
+            constraints: const BoxConstraints(minWidth: 54),
+            child: StorybookButton(
+              key: ValueKey('studio_${instId}_note_$m'),
+              label: MusicTheory.midiToFullName(m),
+              fontSize: 14,
+              height: 42,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              fillColor: noteCol,
+              shadowColor: noteShadow,
+              onPressed: () => _tapNote(m),
+            ),
+          ),
+      ]),
+    ]);
+  }
+}
+
+// =============================================================================
+// Singing (Voice): VocalPitchLaneWidget + PitchMeterWidget (NO staff!)
+// =============================================================================
+
+class _VoicePane extends _StudioPane {
+  const _VoicePane({super.key, required super.module, required super.width, required super.onToggleMic});
+
+  @override
+  State<_VoicePane> createState() => _VoicePaneState();
+}
+
+class _VoicePaneState extends _StudioPaneState<_VoicePane> {
+  static const List<int> scaleSteps = [0, 2, 4, 5, 7, 9, 11, 12];
+  static const List<String> solfLabels = ['Do', 'Re', 'Mi', 'Fa', 'Sol', 'La', 'Ti', 'High Do'];
+
+  final VocalPitchLaneController _lane = VocalPitchLaneController();
+  late final PitchMeterController _meter;
+  final VocalCoachAnalyzer _coach = VocalCoachAnalyzer();
+  final Stopwatch _clock = Stopwatch()..start();
+  int _lastUs = 0;
+  double _coachTick = 0.0;
+  bool _micOn = false;
+  bool _freeTuner = false;
+  bool _sirenMode = false;
+  int _sirenSpanIdx = 0;
+  String _label = 'Turn on the mic, pick a Solfège target note, or tap Siren Glide Warm-Up to warm up your voice!';
+
+  Map<String, dynamic> get _vr => MusicTheory.getVocalRange(AppState.instance.vocalRangeId);
+  int get _home => (_vr['home_midi'] as num).toInt();
+
+  VocalPitchLaneController get laneController => _lane;
+  PitchMeterController get meterController => _meter;
+
+  @override
+  void initState() {
+    super.initState();
+    _meter = PitchMeterController(instrumentId: instId, toleranceCents: 28);
+    _lane.onTargetLocked = (step) {
+      final t = _lane.targetMidis;
+      if (_lane.isSirenMode && step + 1 < t.length) {
+        _meter.setTargetMidi(t[step + 1], instrumentId: instId);
+      }
+    };
+    _lane.onAllCompleted = () {
+      AudioEngine.instance.playSfx('correct');
+      _safeSetState(this, () {
+        _label = _lane.isSirenMode
+            ? 'SMOOTH SIREN! Voice warmed up — tap Siren Glide Warm-Up again for the next span!'
+            : 'AWESOME! You held that note right in tune! Pick another note below!';
+      });
+    };
+    _lane.configureTargets([_home], holdSec: 0.8);
+    _meter.setTargetMidi(_home, instrumentId: instId);
+  }
+
+  @override
+  void dispose() {
+    _lane.onTargetLocked = null;
+    _lane.onAllCompleted = null;
+    _lane.dispose();
+    _meter.dispose();
+    super.dispose();
+  }
+
+  void _resetCoach() {
+    _coach.reset();
+    _lane.clearCoachHint();
+  }
+
+  @override
+  void paneActivate() {
+    _freeTuner = false;
+    _sirenMode = false;
+    _resetCoach();
+    _lane.configureTargets([_home], holdSec: 0.8);
+    _meter.setTargetMidi(_home, instrumentId: instId);
+    setState(() {});
+  }
+
+  @override
+  void paneDeactivate() {
+    _resetCoach();
+    if (_micOn) setState(() => _micOn = false);
+  }
+
+  @override
+  void onMicPitch(Map<String, dynamic> info) {
+    if (!_micOn) return;
+    _lane.feedPitch(info, 0.05);
+    _meter.feedPitch(info);
+    final nowUs = _clock.elapsedMicroseconds;
+    final dt = _lastUs > 0 ? ((nowUs - _lastUs) / 1000000.0).clamp(0.01, 0.12) : 0.05;
+    _lastUs = nowUs;
+    if (_sirenMode) return;
+    final det = info['detected'] == true;
+    final mf = det ? ((info['midi_float'] as num?)?.toDouble() ?? -1.0) : -1.0;
+    final rms = (info['rms'] as num?)?.toDouble() ?? -1.0;
+    if (_freeTuner || _lane.freeTunerMode) {
+      _coach.feedFreeSample(mf, rms, dt);
+    } else if (_lane.currentStep < _lane.targetMidis.length) {
+      final tgt = _lane.targetMidis[_lane.currentStep];
+      final cents = det ? MusicTheory.signedCentsError(mf, tgt) : 0.0;
+      _coach.feedSample(tgt, mf, cents, rms, dt, _lane.currentStep);
+    }
+    _coachTick += dt;
+    if (_coachTick >= 0.5) {
+      _coachTick = 0.0;
+      final hint = _coach.getLiveHint();
+      final badge = (hint['badge'] ?? '').toString();
+      if (badge.isEmpty) {
+        _lane.clearCoachHint();
+      } else {
+        final col = hint['color'];
+        _lane.setCoachHint(badge, col is Color ? col : Colors.white);
+      }
+    }
+  }
+
+  void _toggleMic() {
+    _resetCoach();
+    setState(() => _micOn = !_micOn);
+    widget.onToggleMic(instId, _micOn);
+  }
+
+  void _freeTunerMode() {
+    _freeTuner = true;
+    _sirenMode = false;
+    _resetCoach();
+    _lane.configureTargets(
+      [(_vr['min_midi'] as num).toInt(), (_vr['max_midi'] as num).toInt()],
+      holdSec: 0.6,
+      freeTuner: true,
+    );
+    _meter.setTargetMidi(-1, instrumentId: instId);
+    setState(() => _label = 'Free Vocal Tuner — sing any note or try a vocal siren glide up and down!');
+  }
+
+  void _siren() {
+    _freeTuner = false;
+    _sirenMode = true;
+    _resetCoach();
+    final hm = _home;
+    const spans = [4, 7, 12];
+    final idx = _sirenSpanIdx % spans.length;
+    final span = spans[idx];
+    _sirenSpanIdx = idx + 1;
+    _lane.configureSiren(hm, hm + span, hm);
+    _meter.setTargetMidi(hm, instrumentId: instId);
+    AudioEngine.instance.playMelody([hm, hm + span, hm], stepSec: 0.24, timbre: 'voice', noteDuration: 0.22);
+    setState(() {
+      _label = 'Siren Glide Warm-Up (${MusicTheory.midiToFullName(hm)} → '
+          '${MusicTheory.midiToFullName(hm + span)} → ${MusicTheory.midiToFullName(hm)}) — '
+          'hum smoothly along the glowing curve!';
+    });
+  }
+
+  void _anchor() {
+    final root = _home;
+    VocalCoachAnalyzer.playTonalAnchor(root);
+    setState(() {
+      _label = 'Key Anchor: ${MusicTheory.midiToFullName(root)} home key (Do–Mi–Sol–Do) — now sing your home Do!';
+    });
+  }
+
+  void _solfege(int stepSemi) {
+    _freeTuner = false;
+    _sirenMode = false;
+    _resetCoach();
+    final target = _home + stepSemi;
+    AudioEngine.instance.playNote(target, duration: 1.1, timbre: 'voice', volume: 0.85);
+    _lane.configureTargets([target], holdSec: 0.8);
+    _meter.setTargetMidi(target, instrumentId: instId);
+    setState(() {
+      _label = 'Target: ${MusicTheory.midiToFullName(target)} (${MusicTheory.midiToSolfege(target)}) — '
+          'sing and center the Pitch Meter!';
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return paneCard([
+      Text(
+        _label,
+        key: ValueKey('studio_info_$instId'),
+        style: UITheme.bodyStyle(size: 14, color: UITheme.textMuted),
+      ),
+      flow([
+        StorybookButton(
+          key: const ValueKey('studio_voice_mic'),
+          label: _micOn ? 'Stop Mic' : 'Start Live Singing Mic',
+          fontSize: 14,
+          height: 44,
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          fillColor: UITheme.purple,
+          shadowColor: UITheme.purpleShadow,
+          onPressed: _toggleMic,
+        ),
+        StorybookSoftButton(
+          key: const ValueKey('studio_voice_free_tuner'),
+          label: 'Free Tuner Mode',
+          height: 44,
+          tintBg: UITheme.skyTint,
+          textColor: UITheme.blueShadow,
+          onPressed: _freeTunerMode,
+        ),
+        StorybookSoftButton(
+          key: const ValueKey('studio_voice_siren'),
+          label: 'Siren Glide Warm-Up',
+          height: 44,
+          tintBg: const Color(0xFFF9EEF2),
+          textColor: UITheme.roseShadow,
+          onPressed: _siren,
+        ),
+        StorybookSoftButton(
+          key: const ValueKey('studio_voice_anchor'),
+          label: 'Key Anchor (Do-Mi-Sol-Do)',
+          height: 44,
+          tintBg: UITheme.goldTint,
+          textColor: UITheme.yellowShadow,
+          onPressed: _anchor,
+        ),
+      ]),
+      // Singing ONLY: live rising/falling pitch lane + pitch meter (NO staff!).
+      VocalPitchLaneWidget(controller: _lane, height: 172),
+      PitchMeterWidget(controller: _meter, thinMode: compact),
+      flow([
+        for (var i = 0; i < scaleSteps.length; i++)
+          ConstrainedBox(
+            constraints: const BoxConstraints(minWidth: 64),
+            child: StorybookButton(
+              key: ValueKey('studio_voice_solf_${solfLabels[i]}'),
+              label: solfLabels[i],
+              fontSize: 14,
+              height: 44,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              fillColor: MusicTheory.midiToColor(60 + scaleSteps[i]),
+              shadowColor: UITheme.darken(MusicTheory.midiToColor(60 + scaleSteps[i]), 0.2),
+              onPressed: () => _solfege(scaleSteps[i]),
+            ),
+          ),
+      ]),
+    ]);
+  }
+}
+
+// =============================================================================
+// Generic pane for any custom registered module (obeys its notation mode)
+// =============================================================================
+
+class _GenericPane extends _StudioPane {
+  const _GenericPane({super.key, required super.module, required super.width, required super.onToggleMic});
+
+  @override
+  State<_GenericPane> createState() => _GenericPaneState();
+}
+
+class _GenericPaneState extends _StudioPaneState<_GenericPane> {
+  final VocalPitchLaneController _lane = VocalPitchLaneController();
+  late final PitchMeterController _meter;
+  late int _midi;
+  bool _micOn = false;
+  late List<int> _staffMidis;
+
+  String get _mode => MusicTheory.getNotationMode(instId);
+
+  @override
+  void initState() {
+    super.initState();
+    final demo = widget.module.studioDemoNotes;
+    _midi = demo.isEmpty ? 60 : demo.first;
+    _staffMidis = [_midi];
+    _meter = PitchMeterController(instrumentId: instId)..setTargetMidi(_midi, instrumentId: instId);
+    _lane.configureTargets([_midi], holdSec: 0.8);
+  }
+
+  @override
+  void dispose() {
+    _lane.dispose();
+    _meter.dispose();
+    super.dispose();
+  }
+
+  @override
+  void paneDeactivate() {
+    if (_micOn) setState(() => _micOn = false);
+  }
+
+  @override
+  void onMicPitch(Map<String, dynamic> info) {
+    if (!_micOn) return;
+    if (_mode == MusicTheory.notationPitchBarOnly) _lane.feedPitch(info, 0.05);
+    if (_mode != MusicTheory.notationStaffOnly) _meter.feedPitch(info);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final mod = widget.module;
+    return paneCard([
+      infoLabel('${mod.displayName} Studio — tap notes below to hear & see '
+          '${_capitalize(mod.defaultClef)} notation, or turn on your mic!'),
+      flow([
+        StorybookButton(
+          key: ValueKey('studio_${instId}_mic'),
+          label: _micOn ? 'Stop Mic' : 'Start Live Mic',
+          fontSize: 14,
+          height: 44,
+          fillColor: mod.color,
+          shadowColor: mod.accentColor,
+          onPressed: () {
+            setState(() => _micOn = !_micOn);
+            widget.onToggleMic(instId, _micOn);
+          },
+        ),
+      ]),
+      if (_mode == MusicTheory.notationPitchBarOnly) ...[
+        VocalPitchLaneWidget(controller: _lane, height: 172),
+        PitchMeterWidget(controller: _meter, thinMode: compact),
+      ] else ...[
+        StaffWidget(
+          midis: _staffMidis,
+          clef: mod.defaultClef,
+          colorNotes: AppState.instance.colorKeysEnabled,
+          height: 120,
+        ),
+        if (_mode == MusicTheory.notationStaffAndThinPitch) PitchMeterWidget(controller: _meter, thinMode: true),
+      ],
+      flow([
+        for (final m in mod.studioDemoNotes)
+          StorybookButton(
+            key: ValueKey('studio_${instId}_note_$m'),
+            label: MusicTheory.midiToFullName(m),
+            fontSize: 14,
+            height: 42,
+            fillColor: mod.color,
+            shadowColor: mod.accentColor,
+            onPressed: () {
+              AudioEngine.instance.playNote(m, duration: 1.0, timbre: mod.timbre, volume: 0.9);
+              _meter.setTargetMidi(m, instrumentId: instId);
+              _lane.configureTargets([m], holdSec: 0.8);
+              setState(() {
+                _midi = m;
+                _staffMidis = [m];
+              });
+            },
+          ),
+      ]),
+    ]);
+  }
+}
