@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import 'ui_theme.dart';
 
 /// Pure musical theory, 3-Tier Instrument Notation Policy, fingerings, chords,
-/// world scales, pop grooves, and built-in Karaoke songs — 1:1 port of Godot `MusicTheory`.
+/// world scales, pop grooves, and built-in Karaoke songs.
 class MusicTheory {
   MusicTheory._();
 
@@ -983,6 +983,12 @@ class MusicTheory {
     };
   }
 
+  static const Map<String, int> _noteNameToPc = {
+    'C': 0, 'C#': 1, 'Db': 1, 'D': 2, 'D#': 3, 'Eb': 3, 'E': 4,
+    'F': 5, 'F#': 6, 'Gb': 6, 'G': 7, 'G#': 8, 'Ab': 8, 'A': 9,
+    'A#': 10, 'Bb': 10, 'B': 11,
+  };
+
   static String transposeChordSymbol(String symbol, int semitones) {
     if (symbol.isEmpty) return '';
     const flatNames = [
@@ -992,12 +998,7 @@ class MusicTheory {
         (symbol.length >= 2 && (symbol[1] == '#' || symbol[1] == 'b')) ? 2 : 1;
     final rootStr = symbol.substring(0, rootLen);
     final suffix = symbol.substring(rootLen);
-    const map = {
-      'C': 0, 'C#': 1, 'Db': 1, 'D': 2, 'D#': 3, 'Eb': 3, 'E': 4,
-      'F': 5, 'F#': 6, 'Gb': 6, 'G': 7, 'G#': 8, 'Ab': 8, 'A': 9,
-      'A#': 10, 'Bb': 10, 'B': 11,
-    };
-    final pc = map[rootStr];
+    final pc = _noteNameToPc[rootStr];
     if (pc == null) return symbol;
     return '${flatNames[posMod(pc + semitones, 12)]}$suffix';
   }
@@ -1051,12 +1052,7 @@ class MusicTheory {
         (symbol.length >= 2 && (symbol[1] == '#' || symbol[1] == 'b')) ? 2 : 1;
     final rootStr = symbol.substring(0, rootLen);
     final suffix = symbol.substring(rootLen);
-    const map = {
-      'C': 0, 'C#': 1, 'Db': 1, 'D': 2, 'D#': 3, 'Eb': 3, 'E': 4,
-      'F': 5, 'F#': 6, 'Gb': 6, 'G': 7, 'G#': 8, 'Ab': 8, 'A': 9,
-      'A#': 10, 'Bb': 10, 'B': 11,
-    };
-    final pc = map[rootStr] ?? 0;
+    final pc = _noteNameToPc[rootStr] ?? 0;
     final root = (baseOctave + 1) * 12 + pc;
     if (suffix.startsWith('m7')) return [root, root + 3, root + 7, root + 10];
     if (suffix.startsWith('maj7')) return [root, root + 4, root + 7, root + 11];

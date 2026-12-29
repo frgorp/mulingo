@@ -6,7 +6,7 @@ import 'package:flutter/material.dart';
 class UITheme {
   UITheme._();
 
-  // --- Core Storybook Palette (1:1 parity with Godot UITheme) ---
+  // --- Core Storybook Palette ---
   static const Color bgMain = Color(0xFFF7F1E3); // Warm sunlit parchment
   static const Color bgCard = Color(0xFFFFFDF7); // Soft cream ivory paper
   static const Color bgSurface = Color(0xFFFFFDF9); // Crisp warm surface
