@@ -47,6 +47,7 @@ func _run_all() -> void:
 	_test_gemini_omr_and_offline_backup()
 	_test_mobile_hidpi_scaling_and_redesign()
 	_test_learning_upgrades_chords_singing_srs()
+	_test_android_stability_and_wave2_learning()
 
 	AudioEngine.stop_all()
 	MicPitchEngine.stop_listening()
@@ -3070,6 +3071,198 @@ func _test_learning_upgrades_chords_singing_srs() -> void:
 	sb.free()
 
 	# Restore clean state
+	MicPitchEngine.stop_listening()
+	AudioEngine.stop_all()
+	AudioEngine.set_muted(saved_muted)
+	AppState.data = saved_data
+	AppState.save_state()
+
+
+func _test_android_stability_and_wave2_learning() -> void:
+	print("-- Testing Android Swipe-Down/Safe-Area Fixes & Wave 2 (Swipe Strum, Timing Grade, Echo Path & SRS Insights) --")
+	var saved_data: Dictionary = AppState.data.duplicate(true)
+	var saved_muted: bool = AudioEngine.is_muted()
+	AudioEngine.set_muted(true)
+
+	# 1. Android non-immersive safe-area double-counting guard (eliminates top white spot!)
+	var non_imm: Dictionary = UITheme.compute_safe_area_insets(
+		Vector2i(1080, 2204), Rect2i(0, 128, 1080, 2204), 2.8, Vector2i(1080, 2400)
+	)
+	_assert_near(float(non_imm["top"]), 0.0, 0.001, "Non-immersive Android window (below status bar) returns 0.0 top inset (no white spot!)")
+	_assert_near(float(non_imm["bottom"]), 0.0, 0.001, "Non-immersive Android window (above nav bar) returns 0.0 bottom inset")
+	var edge_to_edge: Dictionary = UITheme.compute_safe_area_insets(
+		Vector2i(1080, 2400), Rect2i(0, 112, 1080, 2204), 2.8, Vector2i(1080, 2400)
+	)
+	_assert_near(float(edge_to_edge["top"]), 40.0, 0.2, "Edge-to-edge Android window (window == screen) preserves exact 40dp top inset")
+	var extreme_cap: Dictionary = UITheme.compute_safe_area_insets(
+		Vector2i(1080, 2400), Rect2i(0, 400, 1080, 1900), 2.8, Vector2i(1080, 2400)
+	)
+	_assert(float(extreme_cap["top"]) <= 56.1, "Safe-area top inset clamps safely <= 56dp even on buggy ROMs")
+
+	var test_sc := ScrollContainer.new()
+	UITheme.configure_touch_scroll(test_sc)
+	_assert(test_sc.scroll_deadzone >= 14, "UITheme.configure_touch_scroll sets Android-safe scroll_deadzone >= 14")
+	test_sc.free()
+
+	# Verify native Android Java plugin exposes exact window inset overlap & warm system-bar tinting
+	var java_src: String = FileAccess.get_file_as_string("res://android/mulingo_auth/src/com/mulingo/auth/MulingoAndroidAuthPlugin.java")
+	_assert(java_src.contains("get_window_safe_insets") and java_src.contains("style_system_bars"), "MulingoAndroidAuthPlugin.java includes exact window overlap insets & warm system-bar styling")
+
+	# Verify Main shell configures scroll_deadzone, handles Android ACTION_CANCEL touch recovery & wires Badges Smart Review
+	var main_scene: PackedScene = load("res://scenes/main.tscn")
+	var main_node: Control = main_scene.instantiate() as Control
+	add_child(main_node)
+	_assert(main_node._content_scroll.scroll_deadzone >= 14, "Main _content_scroll sets Android-safe scroll_deadzone >= 14")
+	var cancel_ev := InputEventScreenTouch.new()
+	cancel_ev.index = 0
+	cancel_ev.pressed = false
+	cancel_ev.canceled = true
+	main_node._input(cancel_ev)
+	main_node._recover_android_touch_state(true)
+	_assert(main_node._badges_screen.is_connected("smart_review_requested", main_node._launch_smart_review), "Main wires BadgesScreen.smart_review_requested to Smart Review launcher")
+	remove_child(main_node)
+	main_node.free()
+
+	# 2. Guitar & Ukulele Swipe-to-Strum + Pop Band groove integration
+	var gf := GuitarFretboardWidget.new()
+	gf.mode = "diagram_view"
+	gf.load_chord_diagram("C", false)
+	add_child(gf)
+	var g_dirs: Array[String] = []
+	gf.strummed.connect(func(d: String): g_dirs.append(d))
+	gf.simulate_swipe_strum("D")
+	gf.simulate_swipe_strum("U")
+	_assert(g_dirs == ["D", "U"], "GuitarFretboardWidget swipe-to-strum emits directional D and U signals")
+	remove_child(gf)
+	gf.free()
+
+	var uf := UkuleleFretboardWidget.new()
+	uf.mode = "diagram_view"
+	uf.load_chord_diagram("C", false)
+	add_child(uf)
+	var u_dirs: Array[String] = []
+	uf.strummed.connect(func(d: String): u_dirs.append(d))
+	uf.simulate_swipe_strum("D")
+	uf.simulate_swipe_strum("U")
+	_assert(u_dirs == ["D", "U"], "UkuleleFretboardWidget swipe-to-strum emits directional D and U signals")
+	remove_child(uf)
+	uf.free()
+
+	AppState.set_active_instrument(MusicTheory.INSTRUMENT_GUITAR)
+	var pop := PopStageScreen.new()
+	add_child(pop)
+	pop.refresh()
+	pop.start_pop_jam()
+	pop._count_in_beats = 0.0
+	var pop_hits0: int = pop._hits
+	if pop._guitar != null:
+		pop._guitar.simulate_swipe_strum("D")
+	_assert(pop._hits == pop_hits0 + 1, "Swiping Guitar fretboard in Pop Band scores a groove hit cleanly")
+	pop.stop_pop_jam()
+	remove_child(pop)
+	pop.free()
+
+	# 3. Songbook Combined Pitch + Rhythm Timing Grading
+	AppState.set_active_instrument(MusicTheory.INSTRUMENT_PIANO)
+	AppState.set_practice_input_mode(AppState.PRACTICE_MODE_TOUCH)
+	var sb := SongbookScreen.new()
+	add_child(sb)
+	sb.refresh()
+	sb._wait_mode = false
+	sb.start_song()
+	var ev0: Dictionary = sb._events[0]
+	sb._current_beat = float(ev0["beat"]) + 0.05 # Within +-0.18 -> ON BEAT
+	sb._handle_played_midi(int(ev0["midi"]))
+	if sb._events.size() > 1:
+		var ev1: Dictionary = sb._events[1]
+		sb._current_beat = float(ev1["beat"]) - 0.30 # Early
+		sb._handle_played_midi(int(ev1["midi"]))
+	var tsum: Dictionary = sb.get_timing_summary()
+	_assert(int(tsum.get("total", 0)) >= 2 and int(tsum.get("on_beat", 0)) >= 1 and int(tsum.get("early", 0)) >= 1, "Songbook Tempo mode grades ON BEAT vs EARLY/LATE timing accurately")
+	sb.stop_song()
+	remove_child(sb)
+	sb.free()
+
+	# 4. Embedded Ear-to-Instrument Echo Curriculum + Singing Lesson Key Anchor + Play-From-Staff Beat Guide
+	for iid in [MusicTheory.INSTRUMENT_PIANO, MusicTheory.INSTRUMENT_GUITAR, MusicTheory.INSTRUMENT_VOICE]:
+		var echo_lesson: Dictionary = Curriculum.find_lesson("ear_echo_play", iid)
+		_assert(not echo_lesson.is_empty(), "Curriculum embeds 'ear_echo_play' lesson for %s" % iid)
+		var echo_exs: Array[Dictionary] = ExerciseGenerator.generate_for_lesson(echo_lesson, iid, "soprano")
+		_assert(echo_exs.size() == 4 and str(echo_exs[0].get("type", "")) == "echo_play", "ear_echo_play generates 4 progressive echo_play cards for %s" % iid)
+		if iid == MusicTheory.INSTRUMENT_VOICE and echo_exs[0].has("teach_card"):
+			_assert(not (echo_exs[0]["teach_card"] as Dictionary).has("clef"), "Voice ear_echo_play Teach-First card obeys 3-tier policy (no clef)")
+
+	AppState.set_active_instrument(MusicTheory.INSTRUMENT_VOICE)
+	var lss := LessonSessionScreen.new()
+	add_child(lss)
+	var sing_ex: Array[Dictionary] = [{
+		"type": "mic_pitch_match",
+		"prompt": "Sing C4!",
+		"target_midi": 60,
+		"home_midi": 60,
+		"timbre": "voice",
+	}]
+	lss.start_session("test_anchor", "Anchor Test", sing_ex, false, 20, 5, MusicTheory.INSTRUMENT_VOICE)
+	_assert(lss.is_key_anchor_visible() and lss.get_key_anchor_root() == 60, "Singing lesson exposes Key Anchor button anchored at C4")
+	lss.play_key_anchor()
+	MicPitchEngine.stop_listening()
+
+	AppState.set_active_instrument(MusicTheory.INSTRUMENT_PIANO)
+	var phrase_ex: Array[Dictionary] = [{
+		"type": "staff_play_phrase",
+		"prompt": "Read & Play!",
+		"target_midis": [60, 62, 64],
+		"durations": [1.0, 1.0, 1.0],
+		"clef": "treble",
+		"timbre": "piano",
+	}]
+	lss.start_session("test_beat_guide", "Beat Guide Test", phrase_ex, false, 20, 5, MusicTheory.INSTRUMENT_PIANO)
+	lss.set_phrase_beat_guide(true)
+	_assert(lss.is_phrase_beat_guide_on(), "staff_play_phrase enables optional Beat Guide cleanly")
+	_assert(LessonSessionScreen.classify_beat_timing(1.05) == "on_beat" and LessonSessionScreen.classify_beat_timing(0.65) == "early", "Play-From-Staff Beat Guide classifies on_beat vs early timing cleanly")
+	remove_child(lss)
+	lss.free()
+
+	# 5. LessonSummaryView Skills Strengthened, BadgesScreen Memory Card & Sprint SRS Sync
+	AppState.set_active_instrument(MusicTheory.INSTRUMENT_PIANO)
+	AppState.record_skill_attempt("chord_C", "chord", "C Major", true, {"chord": "C"}, MusicTheory.INSTRUMENT_PIANO)
+	AppState.record_skill_attempt("note_67", "note", "G4", false, {"midi": 67}, MusicTheory.INSTRUMENT_PIANO)
+
+	var lsv := LessonSummaryView.new()
+	add_child(lsv)
+	lsv.show_summary({
+		"outcome": {"stars": 3, "streak": 2, "new_badges": []},
+		"accuracy": 0.95,
+		"total_xp": 40,
+		"base_gems": 15,
+		"session_title": "Chords",
+		"session_id": "piano_chords_major",
+		"instrument_id": MusicTheory.INSTRUMENT_PIANO,
+		"viewport_width": 360.0,
+		"session_skills": [
+			{"concept_id": "chord_C", "kind": "chord", "label": "C Major", "correct": true, "strength": 0.84},
+			{"concept_id": "note_67", "kind": "note", "label": "G4", "correct": false, "strength": 0.32},
+		],
+	})
+	_assert(lsv.get_skills_card() != null and lsv.get_skills_shown().size() == 2, "LessonSummaryView renders Skills Strengthened sub-card with practiced skills")
+	remove_child(lsv)
+	lsv.free()
+
+	var bs := BadgesScreen.new()
+	add_child(bs)
+	bs.refresh()
+	var msum: Dictionary = bs.get_memory_summary()
+	_assert(int(msum.get("total", 0)) >= 2 and int(msum.get("due", 0)) >= 1, "BadgesScreen Memory Strength card summarizes tracked & due SRS skills")
+	remove_child(bs)
+	bs.free()
+
+	var srs := SightReadingSprintScreen.new()
+	add_child(srs)
+	srs.refresh()
+	_assert(srs.get_mastered_pill_text().begins_with("Mastered:"), "SightReadingSprintScreen displays live Mastered Notes HUD pill")
+	remove_child(srs)
+	srs.free()
+
 	MicPitchEngine.stop_listening()
 	AudioEngine.stop_all()
 	AudioEngine.set_muted(saved_muted)

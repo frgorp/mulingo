@@ -46,6 +46,7 @@ var _inst_popover_list: GridContainer
 var _connected_window: Window = null
 var _safe_insets: Dictionary = {"top": 0.0, "bottom": 0.0, "left": 0.0, "right": 0.0}
 var _lesson_safe_bg: ColorRect
+var _recovering_touch: bool = false
 
 var _midi_pill: PanelContainer
 var _midi_lbl: Label
@@ -142,10 +143,12 @@ func _notification(what: int) -> void:
 func _input(event: InputEvent) -> void:
 	# Android ACTION_CANCEL fires when the OS intercepts a downward swipe (notification shade /
 	# system gesture). Immediately reset stuck focus & ScrollContainer drag state so input never locks!
+	if _recovering_touch:
+		return
 	if event is InputEventScreenTouch:
 		var tev := event as InputEventScreenTouch
 		if tev.canceled:
-			_recover_android_touch_state(false)
+			_recover_android_touch_state(false, false)
 
 
 func _style_android_system_bars() -> void:
@@ -178,16 +181,10 @@ func _cancel_all_scroll_drags(root_node: Node) -> void:
 	if root_node is ScrollContainer:
 		var sc := root_node as ScrollContainer
 		if sc.is_inside_tree():
-			# Synthesize a canceled touch-up directly to ScrollContainer::_gui_input so C++
-			# unconditionally runs _cancel_drag() and clears drag_touching / drag_touching_deaccel.
-			var cancel_ev := InputEventScreenTouch.new()
-			cancel_ev.index = 0
-			cancel_ev.pressed = false
-			cancel_ev.canceled = true
-			cancel_ev.position = Vector2.ZERO
+			# Halt any stuck C++ ScrollContainer drag/deceleration and force Viewport to drop
+			# stale mouse_focus on sc without invoking non-GDScript _gui_input directly.
+			sc.set_process_internal(false)
 			sc.notification(Control.NOTIFICATION_MOUSE_EXIT)
-			sc._gui_input(cancel_ev)
-			# Briefly toggle mouse_filter to force Viewport to drop any stale gui.mouse_focus on sc
 			var prev_mf := sc.mouse_filter
 			sc.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			sc.mouse_filter = prev_mf
@@ -195,16 +192,27 @@ func _cancel_all_scroll_drags(root_node: Node) -> void:
 		_cancel_all_scroll_drags(child)
 
 
-func _recover_android_touch_state(is_resume: bool) -> void:
-	if not is_inside_tree():
+func _recover_android_touch_state(is_resume: bool, push_cancel_touch: bool = true) -> void:
+	if _recovering_touch or not is_inside_tree():
 		return
+	_recovering_touch = true
 	var vp := get_viewport()
 	if vp != null:
 		vp.gui_release_focus()
+		if push_cancel_touch:
+			# Dispatch a real canceled touch-up through Viewport so C++ ScrollContainer::_cancel_drag()
+			# and Viewport's internal touch tracker unconditionally clear any stuck finger state.
+			var cancel_ev := InputEventScreenTouch.new()
+			cancel_ev.index = 0
+			cancel_ev.pressed = false
+			cancel_ev.canceled = true
+			cancel_ev.position = Vector2.ZERO
+			vp.push_input(cancel_ev)
 	Input.flush_buffered_events()
 	_cancel_all_scroll_drags(self)
 	if not is_resume and _inst_popover != null and _inst_popover.visible:
 		_inst_popover.visible = false
+	_recovering_touch = false
 	if is_resume:
 		call_deferred("_on_window_size_changed")
 		queue_redraw()
