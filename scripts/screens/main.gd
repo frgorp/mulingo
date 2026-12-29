@@ -879,6 +879,10 @@ func _build_content_area(parent: Control) -> void:
 		_picker_target = "world"
 		_song_picker_dialog.open_for_world_scales(cur_id)
 	)
+	if _theory_screen.has_signal("open_composed_song_requested"):
+		_theory_screen.connect("open_composed_song_requested", func(song_id: String):
+			_on_open_song_milestone("songbook", song_id)
+		)
 	_theory_screen.celebration_requested.connect(func(): _confetti.burst())
 	screens_box.add_child(_theory_screen)
 

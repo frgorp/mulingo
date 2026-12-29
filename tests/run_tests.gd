@@ -48,6 +48,7 @@ func _run_all() -> void:
 	_test_mobile_hidpi_scaling_and_redesign()
 	_test_learning_upgrades_chords_singing_srs()
 	_test_android_stability_and_wave2_learning()
+	_test_wave3_karaoke_composer_studio_tools()
 
 	AudioEngine.stop_all()
 	MicPitchEngine.stop_listening()
@@ -3262,6 +3263,115 @@ func _test_android_stability_and_wave2_learning() -> void:
 	_assert(srs.get_mastered_pill_text().begins_with("Mastered:"), "SightReadingSprintScreen displays live Mastered Notes HUD pill")
 	remove_child(srs)
 	srs.free()
+
+	MicPitchEngine.stop_listening()
+	AudioEngine.stop_all()
+	AudioEngine.set_muted(saved_muted)
+	AppState.data = saved_data
+	AppState.save_state()
+
+
+func _test_wave3_karaoke_composer_studio_tools() -> void:
+	print("-- Testing Wave 3 (Karaoke Phrase Looper, 3-Step Vocal Warm-Up, Composer Scale-Lock & Studio Drone/Metronome) --")
+	var saved_data: Dictionary = AppState.data.duplicate(true)
+	var saved_muted: bool = AudioEngine.is_muted()
+	AudioEngine.set_muted(true)
+
+	# 1. Karaoke Phrase Looper
+	AppState.set_active_instrument(MusicTheory.INSTRUMENT_VOICE)
+	var kar := KaraokeScreen.new()
+	add_child(kar)
+	_assert(kar.get_phrase_count() >= 2, "KaraokeScreen splits active chart into >= 2 musical phrases")
+	kar.set_phrase_loop(true, 0)
+	_assert(kar.is_phrase_loop_active() and kar.get_active_phrase_index() == 0, "KaraokeScreen activates Phrase Loop on phrase 0")
+	kar.step_phrase(1)
+	_assert(kar.get_active_phrase_index() == 1, "KaraokeScreen phrase stepper advances cleanly to phrase 1")
+	kar.set_phrase_loop(false)
+	_assert(not kar.is_phrase_loop_active(), "KaraokeScreen turns Phrase Loop OFF cleanly")
+	remove_child(kar)
+	kar.free()
+
+	# 2. Daily Pitch 3-Step Guided Vocal Warm-Up Routine (+25 XP)
+	var dp := DailyPitchScreen.new()
+	add_child(dp)
+	var xp0: int = int(AppState.get_active_profile().get("xp", 0))
+	dp.start_guided_warmup()
+	_assert(dp.is_guided_warmup_active() and dp.get_warmup_stage() == 1, "DailyPitchScreen starts 3-Step Vocal Warm-Up at stage 1")
+	dp.advance_warmup_stage_for_test()
+	_assert(dp.get_warmup_stage() == 2, "Guided Warm-Up advances to stage 2 (5-note solfege)")
+	dp.advance_warmup_stage_for_test()
+	_assert(dp.get_warmup_stage() == 3, "Guided Warm-Up advances to stage 3 (resonance hold)")
+	dp.advance_warmup_stage_for_test()
+	_assert(not dp.is_guided_warmup_active() and int(AppState.get_active_profile().get("xp", 0)) >= xp0 + 25, "Completing 3-Step Vocal Warm-Up awards +25 XP")
+	MicPitchEngine.stop_listening()
+	remove_child(dp)
+	dp.free()
+
+	# 3. Melody Composer Scale-Lock Glow, Snap to Key & CompositionEvaluator -> Songbook bridge
+	var comp := MelodyComposerWidget.new()
+	add_child(comp)
+	comp.set_snap_to_key(true)
+	_assert(comp.is_snap_to_key() and not comp.get_in_scale_pitch_classes().is_empty(), "MelodyComposerWidget enables Snap to Key and exposes in-scale pitch classes")
+	var happy_pcs: Array[int] = CompositionEvaluator.get_scale_pitch_classes("happy")
+	var snapped_cs: int = CompositionEvaluator.snap_to_scale(61, happy_pcs) # C#4 -> C4 or D4 in C Major
+	_assert(snapped_cs == 60 or snapped_cs == 62, "CompositionEvaluator.snap_to_scale snaps C#4 cleanly into C Major (got %d)" % snapped_cs)
+	var sb_song: Dictionary = CompositionEvaluator.build_songbook_song("Test Melody", [60, 64, 67, -1, 65, 64, 62, 60], "happy", 96)
+	_assert(str(sb_song.get("culture", "")) == "My Composition" and (sb_song.get("notes", []) as Array).size() >= 7 and not (sb_song.get("chords", []) as Array).is_empty(), "CompositionEvaluator.build_songbook_song generates playable Songbook chart with chords & rests")
+	comp.steps = [60, 64, 67, -1, 65, 64, 62, 60] as Array[int]
+	var built_dict: Dictionary = comp.build_playable_song_dict()
+	_assert(built_dict.has("notes") and built_dict.has("key_signature"), "MelodyComposerWidget.build_playable_song_dict() produces valid Songbook dict")
+	remove_child(comp)
+	comp.free()
+
+	# Verify main.gd wires TheoryScreen.open_composed_song_requested
+	var main_ps: PackedScene = load("res://scenes/main.tscn")
+	var main_n: Control = main_ps.instantiate() as Control
+	add_child(main_n)
+	_assert(main_n._theory_screen.has_signal("open_composed_song_requested") and main_n._theory_screen.get_signal_connection_list("open_composed_song_requested").size() >= 1, "Main wires TheoryScreen.open_composed_song_requested to Songbook")
+	remove_child(main_n)
+	main_n.free()
+
+	# 4. AudioEngine Warm Tonic Drone & PracticeStudioScreen Metronome + Drone Tools Bar
+	AudioEngine.stop_all()
+	AudioEngine.set_muted(false)
+	AudioEngine.start_drone(60, 0.22)
+	_assert(AudioEngine.is_drone_active() and AudioEngine.get_drone_midi() == 60, "AudioEngine.start_drone activates sustained C4 tonic drone")
+	_assert(AudioEngine.get_active_voice_count() == 0, "AudioEngine tonic drone does not inflate get_active_voice_count()")
+	AudioEngine.stop_all()
+	_assert(not AudioEngine.is_drone_active() and AudioEngine.get_drone_midi() == -1, "AudioEngine.stop_all() silences tonic drone cleanly")
+
+	var studio := PracticeStudioScreen.new()
+	add_child(studio)
+	studio.set_studio_metronome(true, 92)
+	studio.set_studio_drone(55)
+	_assert(studio.is_studio_metronome_on() and studio.get_studio_bpm() == 92 and studio.get_studio_drone_midi() == 55, "PracticeStudioScreen activates metronome (92 BPM) and G3 drone cleanly")
+	studio.stop_all()
+	_assert(not studio.is_studio_metronome_on() and studio.get_studio_drone_midi() == -1 and not AudioEngine.is_drone_active(), "PracticeStudioScreen.stop_all() cleanly stops both metronome & tonic drone")
+	AudioEngine.set_muted(true)
+	remove_child(studio)
+	studio.free()
+
+	# 5. LessonTeachCard Clickable Note Pills (both Instrument & Voice obeying 3-Tier policy!)
+	var tc := LessonTeachCard.new()
+	add_child(tc)
+	AppState.set_active_instrument(MusicTheory.INSTRUMENT_PIANO)
+	tc.configure(
+		{"title": "C Major Triad", "body": "Tap each note to hear it!", "midis": [60, 64, 67], "clef": "treble"},
+		{"instrument_id": MusicTheory.INSTRUMENT_PIANO, "timbre": "piano"},
+		true, false, 1000.0
+	)
+	_assert(tc.get_note_buttons().size() == 3, "LessonTeachCard builds 3 clickable note pill buttons for C-E-G")
+	tc.press_note_pill(1)
+	_assert(tc.is_note_pill_lit(1), "Pressing Teach Card note pill highlights and plays that individual note")
+	AppState.set_active_instrument(MusicTheory.INSTRUMENT_VOICE)
+	tc.configure(
+		{"title": "Vocal Do-Mi-Sol", "body": "Tap to hear!", "midis": [60, 64, 67]},
+		{"instrument_id": MusicTheory.INSTRUMENT_VOICE, "timbre": "voice"},
+		true, true, 360.0
+	)
+	_assert(tc.get_note_buttons().size() == 3, "Voice LessonTeachCard builds 3 clickable solfege note buttons without a StaffWidget")
+	remove_child(tc)
+	tc.free()
 
 	MicPitchEngine.stop_listening()
 	AudioEngine.stop_all()
