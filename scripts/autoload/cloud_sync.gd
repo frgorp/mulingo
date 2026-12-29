@@ -326,6 +326,7 @@ func sync_now() -> void:
 	# Step 2: Conflict-free merge (never loses offline progress from any tablet!)
 	var merged := merge_save_data(AppState.data, remote_data)
 	AppState.data = merged
+	AppState._migrate_profiles()
 	AppState.save_state()
 	AppState.state_changed.emit()
 
@@ -414,6 +415,89 @@ static func _merge_profile(a: Dictionary, b: Dictionary) -> Dictionary:
 			al["completions"] = maxi(int(al.get("completions", 0)), int(bl.get("completions", 0)))
 			lessons[lid] = al
 	out["completed_lessons"] = lessons
+
+	# Merge daily_xp_by_date taking max XP per date key
+	var daily_xp: Dictionary = {}
+	var a_daily = a.get("daily_xp_by_date", {})
+	if typeof(a_daily) == TYPE_DICTIONARY:
+		for dk in (a_daily as Dictionary).keys():
+			var dkey := str(dk)
+			daily_xp[dkey] = maxi(0, int((a_daily as Dictionary)[dk]))
+	var b_daily = b.get("daily_xp_by_date", {})
+	if typeof(b_daily) == TYPE_DICTIONARY:
+		for dk in (b_daily as Dictionary).keys():
+			var dkey := str(dk)
+			var b_val := maxi(0, int((b_daily as Dictionary)[dk]))
+			daily_xp[dkey] = maxi(int(daily_xp.get(dkey, 0)), b_val)
+	out["daily_xp_by_date"] = daily_xp
+
+	# Merge daily_xp_goal preserving non-default / remote preference
+	var default_goal: int = AppState.DEFAULT_DAILY_XP_GOAL
+	var a_has_goal := a.has("daily_xp_goal") and int(a.get("daily_xp_goal", 0)) > 0
+	var b_has_goal := b.has("daily_xp_goal") and int(b.get("daily_xp_goal", 0)) > 0
+	var a_date := str(a.get("last_active_date", ""))
+	var b_date := str(b.get("last_active_date", ""))
+	if a_has_goal and b_has_goal:
+		var a_goal := int(a["daily_xp_goal"])
+		var b_goal := int(b["daily_xp_goal"])
+		if a_goal == default_goal and b_goal != default_goal:
+			out["daily_xp_goal"] = b_goal
+		elif b_goal == default_goal and a_goal != default_goal:
+			out["daily_xp_goal"] = a_goal
+		elif b_date >= a_date:
+			out["daily_xp_goal"] = b_goal
+		else:
+			out["daily_xp_goal"] = a_goal
+	elif b_has_goal:
+		out["daily_xp_goal"] = int(b["daily_xp_goal"])
+	elif a_has_goal:
+		out["daily_xp_goal"] = int(a["daily_xp_goal"])
+	else:
+		out["daily_xp_goal"] = default_goal
+
+	# Merge onboarding_completed via logical OR (never re-prompt an onboarded user)
+	out["onboarding_completed"] = bool(a.get("onboarding_completed", false)) or bool(b.get("onboarding_completed", false))
+
+	# Merge free_explore_mode safely (newer active date wins if both present and differing)
+	var a_has_fe := a.has("free_explore_mode")
+	var b_has_fe := b.has("free_explore_mode")
+	if a_has_fe and b_has_fe:
+		var a_fe := bool(a["free_explore_mode"])
+		var b_fe := bool(b["free_explore_mode"])
+		if a_fe == b_fe:
+			out["free_explore_mode"] = a_fe
+		elif b_date > a_date:
+			out["free_explore_mode"] = b_fe
+		elif a_date > b_date:
+			out["free_explore_mode"] = a_fe
+		else:
+			out["free_explore_mode"] = a_fe or b_fe
+	elif b_has_fe:
+		out["free_explore_mode"] = bool(b["free_explore_mode"])
+	elif a_has_fe:
+		out["free_explore_mode"] = bool(a["free_explore_mode"])
+	else:
+		out["free_explore_mode"] = false
+
+	# Merge companion preference safely ("pip" or "bramble")
+	var a_comp := str(a.get("companion", ""))
+	var b_comp := str(b.get("companion", ""))
+	var a_valid_comp := a_comp == "pip" or a_comp == "bramble"
+	var b_valid_comp := b_comp == "pip" or b_comp == "bramble"
+	if a_valid_comp and b_valid_comp:
+		if a_comp == "pip" and b_comp == "bramble" and b_date >= a_date:
+			out["companion"] = b_comp
+		elif b_date > a_date:
+			out["companion"] = b_comp
+		else:
+			out["companion"] = a_comp
+	elif b_valid_comp:
+		out["companion"] = b_comp
+	elif a_valid_comp:
+		out["companion"] = a_comp
+	else:
+		out["companion"] = "bramble" if str(out.get("avatar", "pip")) == "bramble" else "pip"
+
 	return out
 
 
