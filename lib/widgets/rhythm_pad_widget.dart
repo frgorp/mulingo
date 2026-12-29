@@ -1,13 +1,15 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
+import '../core/canvas_text.dart';
 import '../core/ui_theme.dart';
 
 /// Interactive beat timeline + big learner-friendly tactile Drum/Clap Pad for
-/// rhythm lessons (1:1 port of Godot `RhythmPadWidget`).
+/// rhythm lessons.
 ///
 /// Flow: press START BEAT → 4 count-in clicks → tap the pad on every glowing
 /// target circle. Each tap is judged `PERFECT` (≤ 0.15 beat), `GOOD`
@@ -105,17 +107,9 @@ class RhythmPadWidgetState extends State<RhythmPadWidget>
     super.didUpdateWidget(oldWidget);
     if (oldWidget.bpm != widget.bpm ||
         oldWidget.totalBeats != widget.totalBeats ||
-        !_listEq(oldWidget.beats, widget.beats)) {
+        !listEquals(oldWidget.beats, widget.beats)) {
       _resetPattern();
     }
-  }
-
-  static bool _listEq(List<double> a, List<double> b) {
-    if (a.length != b.length) return false;
-    for (int i = 0; i < a.length; i++) {
-      if (a[i] != b[i]) return false;
-    }
-    return true;
   }
 
   void _resetPattern({bool initial = false}) {
@@ -450,14 +444,13 @@ class _RhythmTimelinePainter extends CustomPainter {
     for (int b = 0; b < totalBeats.toInt(); b++) {
       final bx = pad + (b / tb) * usableW;
       canvas.drawLine(Offset(bx, lineY - 14), Offset(bx, lineY + 14), tickPaint);
-      final tp = TextPainter(
-        text: TextSpan(
-          text: '${b + 1}',
-          style: UITheme.bodyBoldStyle(size: 12, color: UITheme.textMuted),
-        ),
-        textDirection: TextDirection.ltr,
-      )..layout();
-      tp.paint(canvas, Offset(bx - tp.width / 2, size.height - tp.height - 4));
+      CanvasText.paintInRect(
+        canvas,
+        '${b + 1}',
+        Rect.fromLTWH(bx - 16, size.height - 18, 32, 14),
+        size: 12,
+        color: UITheme.textMuted,
+      );
     }
 
     final r = size.height < 74 ? 12.0 : 14.0;

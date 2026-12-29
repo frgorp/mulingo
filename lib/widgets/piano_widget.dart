@@ -1,4 +1,4 @@
-// Interactive custom-painted Piano Keyboard (port of `scripts/widgets/piano_widget.gd`).
+// Interactive custom-painted Piano Keyboard.
 //
 // * TRUE multi-touch: every pointer is tracked independently in
 //   `pointerToMidi`, so 2–5 fingers can press real piano chords at once.
@@ -20,6 +20,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../core/canvas_text.dart';
 import '../core/music_theory.dart';
 import '../core/ui_theme.dart';
 import '../services/audio_engine.dart';
@@ -113,7 +114,7 @@ class PianoWidget extends StatefulWidget {
   static const int chordFrameMinWhite = 8;
   static const int chordFrameMaxWhite = 10;
 
-  /// Desktop PC keyboard → MIDI map (Godot `PC_KEY_MAP` parity).
+  /// Desktop PC keyboard → MIDI note mapping.
   static final Map<LogicalKeyboardKey, int> pcKeyMap = {
     LogicalKeyboardKey.keyA: 60,
     LogicalKeyboardKey.keyW: 61,
@@ -206,8 +207,7 @@ class PianoWidgetState extends State<PianoWidget> {
   @override
   void didUpdateWidget(covariant PianoWidget oldWidget) {
     super.didUpdateWidget(oldWidget);
-    final old = oldWidget;
-    if (old.startMidi != widget.startMidi || old.endMidi != widget.endMidi) {
+    if (oldWidget.startMidi != widget.startMidi || oldWidget.endMidi != widget.endMidi) {
       final minS = _minMobileStart();
       final maxS = _maxMobileStart();
       if (_mobileViewStart < minS || _mobileViewStart > maxS) {
@@ -217,22 +217,22 @@ class PianoWidgetState extends State<PianoWidget> {
       _recenterFromProps();
     }
     if (widget.selectedMidis != null &&
-        !listEquals(old.selectedMidis, widget.selectedMidis)) {
+        !listEquals(oldWidget.selectedMidis, widget.selectedMidis)) {
       _selected
         ..clear()
         ..addAll(widget.selectedMidis!.toSet())
         ..sort();
       if (_selected.isNotEmpty && widget.guideMidis.isEmpty) _centerMobileWindowOn(_selected);
     }
-    if (!listEquals(old.guideMidis, widget.guideMidis)) {
+    if (!listEquals(oldWidget.guideMidis, widget.guideMidis)) {
       _frameManual = false;
       if (widget.guideMidis.isNotEmpty) _centerMobileWindowOn(widget.guideMidis);
     }
-    if (!listEquals(old.highlightCorrect, widget.highlightCorrect) &&
+    if (!listEquals(oldWidget.highlightCorrect, widget.highlightCorrect) &&
         widget.highlightCorrect.isNotEmpty) {
       _centerMobileWindowOn(widget.highlightCorrect);
     }
-    if (!widget.multiSelectMode && old.multiSelectMode) cancelHarmonyRoll();
+    if (!widget.multiSelectMode && oldWidget.multiSelectMode) cancelHarmonyRoll();
   }
 
   @override
@@ -255,7 +255,7 @@ class PianoWidgetState extends State<PianoWidget> {
   }
 
   // ---------------------------------------------------------------------------
-  // Public imperative API (Godot parity)
+  // Public imperative API
   // ---------------------------------------------------------------------------
 
   /// Briefly tints [midi] as pressed (e.g. demo playback) without audio.
@@ -313,7 +313,7 @@ class PianoWidgetState extends State<PianoWidget> {
   }
 
   // ---------------------------------------------------------------------------
-  // Mobile 1-octave framing (1:1 port of the Godot logic)
+  // Mobile 1-octave framing
   // ---------------------------------------------------------------------------
 
   bool _isNarrow(double w) => w > 1.0 && w < PianoWidget.mobileNarrowWidth;
@@ -805,17 +805,17 @@ class _PianoPainter extends CustomPainter {
   static const Color ivory = Color(0xFFFFFDF8);
   static const Color slateInk = Color(0xFF2D3648);
 
+  static Paint _stroke(Color col, double w) => Paint()
+    ..color = col
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = w;
+
   @override
   void paint(Canvas canvas, Size size) {
     final full = Offset.zero & size;
     // Warm dark espresso walnut piano chassis.
     canvas.drawRect(full, Paint()..color = chassis);
-    canvas.drawRect(
-        full.deflate(1.25),
-        Paint()
-          ..color = chassisEdge
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 2.5);
+    canvas.drawRect(full.deflate(1.25), _stroke(chassisEdge, 2.5));
 
     if (geom.oneOct) _paintOctBar(canvas, size);
     for (final wk in geom.whites) {
@@ -845,12 +845,13 @@ class _PianoPainter extends CustomPainter {
     _paintPill(canvas, geom.octNext, 1, geom.canNext, guideRight);
     final midX = geom.octPrev.right + 4;
     final midW = math.max(10.0, geom.octNext.left - midX - 4);
-    _paintText(
+    CanvasText.paintInRect(
       canvas,
       '${MusicTheory.midiToFullName(geom.effStart)} – ${MusicTheory.midiToFullName(geom.effEnd)}',
       Rect.fromLTWH(midX, 4, midW, PianoWidget.mobileOctBarHeight - 8),
-      14,
-      const Color(0xFFF8EFE0),
+      size: 14,
+      color: const Color(0xFFF8EFE0),
+      display: true,
     );
   }
 
@@ -860,17 +861,12 @@ class _PianoPainter extends CustomPainter {
     final bg = enabled ? (guideHint ? UITheme.orange : const Color(0xFF5A463B)) : const Color(0xFF342822);
     final border = enabled ? (guideHint ? UITheme.yellow : const Color(0xFF876D5C)) : const Color(0xFF463730);
     canvas.drawRRect(rr, Paint()..color = bg);
-    canvas.drawRRect(
-        rr,
-        Paint()
-          ..color = border
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 1);
+    canvas.drawRRect(rr, _stroke(border, 1));
     final ink = enabled ? const Color(0xFFFFF7E8) : const Color(0xFF8A7A6E);
     const fs = 13.0;
     const triW = 7.0;
     const gap = 5.0;
-    final tw = _measure('Oct', fs);
+    final tw = CanvasText.measure('Oct', size: fs, display: true).width;
     final total = triW + gap + tw;
     var x = r.center.dx - total / 2;
     final cy = r.center.dy;
@@ -882,9 +878,11 @@ class _PianoPainter extends CustomPainter {
         ..lineTo(x + triW, cy + 5)
         ..close();
       x += triW + gap;
-      _paintText(canvas, 'Oct', Rect.fromLTWH(x, r.top, tw + 1, r.height), fs, ink);
+      CanvasText.paintInRect(canvas, 'Oct', Rect.fromLTWH(x, r.top, tw + 1, r.height),
+          size: fs, color: ink, display: true);
     } else {
-      _paintText(canvas, 'Oct', Rect.fromLTWH(x, r.top, tw + 1, r.height), fs, ink);
+      CanvasText.paintInRect(canvas, 'Oct', Rect.fromLTWH(x, r.top, tw + 1, r.height),
+          size: fs, color: ink, display: true);
       final tx = x + tw + gap;
       tri
         ..moveTo(tx + triW, cy)
@@ -922,19 +920,9 @@ class _PianoPainter extends CustomPainter {
           Rect.fromLTWH(r.left + stripInset, r.bottom - lipH - stripH, math.max(2.0, w - stripInset * 2), stripH),
           Paint()..color = noteCol);
     }
-    canvas.drawRect(
-        r,
-        Paint()
-          ..color = const Color(0xFFCBBDA6)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = w < 22 ? 1.0 : 1.5);
+    canvas.drawRect(r, _stroke(const Color(0xFFCBBDA6), w < 22 ? 1.0 : 1.5));
     if (isSel) {
-      canvas.drawRect(
-          r.deflate(w < 22 ? 1.5 : 2.0),
-          Paint()
-            ..color = noteCol
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = w < 22 ? 2.5 : 3.5);
+      canvas.drawRect(r.deflate(w < 22 ? 1.5 : 2.0), _stroke(noteCol, w < 22 ? 2.5 : 3.5));
     }
 
     final finger = fingerHints[m];
@@ -967,12 +955,18 @@ class _PianoPainter extends CustomPainter {
           fs = 8;
         }
         final maxW = math.max(8.0, w - 4);
-        while (fs > 8 && _measure(lbl, fs) > maxW) {
+        while (fs > 8 && CanvasText.measure(lbl, size: fs, display: true).width > maxW) {
           fs -= 1;
         }
         final baseline = r.bottom - (colorKeys ? lipH + stripH + 6.0 : lipH + 7.0);
-        _paintText(canvas, lbl, Rect.fromLTRB(r.left, baseline - fs * 1.25, r.right, baseline), fs,
-            isC ? UITheme.red : UITheme.textDark);
+        CanvasText.paintInRect(
+          canvas,
+          lbl,
+          Rect.fromLTRB(r.left, baseline - fs * 1.25, r.right, baseline),
+          size: fs,
+          color: isC ? UITheme.red : UITheme.textDark,
+          display: true,
+        );
       }
     }
   }
@@ -996,12 +990,7 @@ class _PianoPainter extends CustomPainter {
     if (r.width > 6 && r.height > 14) {
       canvas.drawRect(Rect.fromLTWH(r.left + 1.5, r.top, r.width - 3, r.height - 8), Paint()..color = fill);
     }
-    canvas.drawRect(
-        r,
-        Paint()
-          ..color = const Color(0xFF111722)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = r.width < 14 ? 1.0 : 1.5);
+    canvas.drawRect(r, _stroke(const Color(0xFF111722), r.width < 14 ? 1.0 : 1.5));
 
     final finger = fingerHints[m];
     if (guides.contains(m) && !isSel) {
@@ -1024,17 +1013,16 @@ class _PianoPainter extends CustomPainter {
 
   void _paintFingerBadge(Canvas canvas, Offset c, double radius, String label, Color? fill, Color ink, Color? ring) {
     if (fill != null) canvas.drawCircle(c, radius, Paint()..color = fill);
-    if (ring != null) {
-      canvas.drawCircle(
-          c,
-          radius,
-          Paint()
-            ..color = ring
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = 1.25);
-    }
+    if (ring != null) canvas.drawCircle(c, radius, _stroke(ring, 1.25));
     final fs = (radius * 1.35).roundToDouble().clamp(9.0, 13.0);
-    _paintText(canvas, label, Rect.fromCenter(center: c, width: radius * 2 + 4, height: radius * 2), fs, ink);
+    CanvasText.paintInRect(
+      canvas,
+      label,
+      Rect.fromCenter(center: c, width: radius * 2 + 4, height: radius * 2),
+      size: fs,
+      color: ink,
+      display: true,
+    );
   }
 
   @override
@@ -1048,32 +1036,4 @@ class _PianoPainter extends CustomPainter {
       !setEquals(old.correct, correct) ||
       !setEquals(old.wrong, wrong) ||
       !mapEquals(old.fingerHints, fingerHints);
-}
-
-// ---------------------------------------------------------------------------
-// Text helpers
-// ---------------------------------------------------------------------------
-
-TextPainter _layout(String s, double size, Color color, double maxW) => TextPainter(
-      text: TextSpan(
-        text: s,
-        style: TextStyle(
-          fontFamily: UITheme.fontDisplay,
-          fontSize: size,
-          fontWeight: FontWeight.w700,
-          color: color,
-          height: 1.1,
-        ),
-      ),
-      textDirection: TextDirection.ltr,
-      maxLines: 1,
-      ellipsis: '…',
-    )..layout(maxWidth: math.max(1.0, maxW));
-
-double _measure(String s, double size) => _layout(s, size, Colors.black, double.infinity).width;
-
-/// Paints [s] centred inside [box] (ellipsized to fit its width).
-void _paintText(Canvas canvas, String s, Rect box, double size, Color color) {
-  final tp = _layout(s, size, color, box.width);
-  tp.paint(canvas, Offset(box.left + (box.width - tp.width) / 2, box.top + (box.height - tp.height) / 2));
 }

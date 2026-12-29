@@ -6,7 +6,7 @@ import 'package:flutter/scheduler.dart';
 import '../core/ui_theme.dart';
 import '../state/app_state.dart';
 
-/// Warm Studio Ghibli-inspired musical companion (1:1 port of Godot `MascotWidget`).
+/// Warm Studio Ghibli-inspired musical companion widget.
 ///
 /// Renders `assets/mascot/<companion>_<mood>.png` for the 6 original storybook
 /// companions (Pip, Bramble, Sootie, Ember, Mochi, Koda). Supported moods:
@@ -41,7 +41,7 @@ class MascotWidget extends StatefulWidget {
     'idle', 'happy', 'excited', 'singing', 'thinking', 'oops',
   ];
 
-  /// Resolves the bundled art asset for a companion + mood with Godot's fallbacks.
+  /// Resolves the bundled art asset for a companion + mood with safe fallbacks.
   static String assetFor(String companion, String mood) {
     final ch = AppState.companionIds.contains(companion) ? companion : 'pip';
     String m;

@@ -25,8 +25,7 @@ class PickedSheetFile {
   final Uint8List bytes;
 }
 
-/// 3-tab storybook Sheet Music importer (1:1 port of Godot
-/// `SheetMusicImportDialog`):
+/// 3-tab storybook Sheet Music importer:
 ///
 /// 1. **Photo Scanner (OMR)** — offline [SheetMusicScanner] + optional
 ///    `✨ AI Scan (Gemini)` ([GeminiOmrClient]), note fine-tuning editor.
@@ -85,8 +84,8 @@ class SheetMusicImportDialog extends StatefulWidget {
     );
   }
 
-  /// Port of `_build_preview_events`: normalizes raw song notes into timed
-  /// preview events (`beat`, `beats`, `dur`, `midi`, `is_rest`, `chord`, `bar`).
+  /// Normalizes raw song notes into timed preview events
+  /// (`beat`, `beats`, `dur`, `midi`, `is_rest`, `chord`, `bar`).
   static List<Map<String, dynamic>> buildPreviewEvents(List<dynamic> raw, int bpb) {
     final out = <Map<String, dynamic>>[];
     double cursor = 0.0;
@@ -141,7 +140,6 @@ class SheetMusicImportDialog extends StatefulWidget {
 class SheetMusicImportDialogState extends State<SheetMusicImportDialog> {
   late String _tab;
   late final bool _geminiAvailable;
-  final List<Timer> _timers = [];
 
   // ---------------- Photo OMR ----------------
   img.Image? _lastImage;
@@ -232,9 +230,6 @@ class SheetMusicImportDialogState extends State<SheetMusicImportDialog> {
     _stopRecordingInternal(stopMic: true);
     _filePreviewTimer?.cancel();
     _recPreviewTimer?.cancel();
-    for (final t in _timers) {
-      t.cancel();
-    }
     _omrTitle.dispose();
     _fileTitle.dispose();
     _recTitle.dispose();
@@ -1051,7 +1046,7 @@ class SheetMusicImportDialogState extends State<SheetMusicImportDialog> {
     Widget footer;
     switch (_tab) {
       case SheetMusicImportDialog.tabFile:
-        body = _buildFileBody(wide, smallMob);
+        body = _buildFileBody(smallMob);
         footer = _buildFileFooter(smallMob);
       case SheetMusicImportDialog.tabRecord:
         body = _buildRecordBody(wide, smallMob);
@@ -1148,18 +1143,32 @@ class SheetMusicImportDialogState extends State<SheetMusicImportDialog> {
         style: UITheme.bodyStyle(size: 13, color: color, height: 1.3),
       );
 
-  Widget _paper({required Widget child, double? height, Key? key}) => Container(
+  Widget _paper({
+    required Widget child,
+    Key? key,
+    EdgeInsetsGeometry padding = const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+  }) =>
+      Container(
         key: key,
-        height: height,
         width: double.infinity,
         decoration: BoxDecoration(
           color: StaffEngraving.paper,
           borderRadius: BorderRadius.circular(6),
           border: Border.all(color: UITheme.borderSoft, width: 1.5),
         ),
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+        padding: padding,
         child: child,
       );
+
+  (List<int>, List<double>) _extractPreviewStaff(List<Map<String, dynamic>> evs, {int maxCount = 16}) {
+    final midis = <int>[];
+    final durs = <double>[];
+    for (final e in evs.take(maxCount)) {
+      midis.add(_isRestNote(e) ? -1 : (e['midi'] as num).toInt());
+      durs.add(((e['dur'] ?? e['beats'] ?? 1.0) as num).toDouble());
+    }
+    return (midis, durs);
+  }
 
   Widget _titleField(TextEditingController ctrl, Key key, bool smallMob) => SizedBox(
         height: smallMob ? 48 : 44,
@@ -1287,13 +1296,7 @@ class SheetMusicImportDialogState extends State<SheetMusicImportDialog> {
       ],
     );
 
-    final previewMidis = <int>[];
-    final previewDurs = <double>[];
-    for (int i = 0; i < _notes.length && i < 14; i++) {
-      final n = _notes[i];
-      previewMidis.add(_isRestNote(n) ? -1 : (n['midi'] as num).toInt());
-      previewDurs.add(((n['beats'] ?? 1.0) as num).toDouble());
-    }
+    final (previewMidis, previewDurs) = _extractPreviewStaff(_notes, maxCount: 14);
     final prefersFlats =
         MusicTheory.getKeySignatureInfo(_keySig)['prefer_flats'] == true;
 
@@ -1497,18 +1500,14 @@ class SheetMusicImportDialogState extends State<SheetMusicImportDialog> {
 
   // ---------------- File UI ----------------
 
-  Widget _buildFileBody(bool wide, bool smallMob) {
+  Widget _buildFileBody(bool smallMob) {
     final has = _fileSong.isNotEmpty;
     final keySig = '${_fileSong['key_signature'] ?? 'C'}';
     final timeSig = '${_fileSong['time_signature'] ?? '4/4'}';
     final bpm = (_fileSong['bpm'] as num?)?.toInt() ?? 96;
     final prefersFlats = MusicTheory.getKeySignatureInfo(keySig)['prefer_flats'] == true;
-
-    List<int> midisOf(List<Map<String, dynamic>> evs) =>
-        [for (final e in evs.take(16)) e['is_rest'] == true ? -1 : (e['midi'] as num).toInt()];
-    List<double> dursOf(List<Map<String, dynamic>> evs) =>
-        [for (final e in evs.take(16)) (e['dur'] as num).toDouble()];
-
+    final (rhMidis, rhDurs) = _extractPreviewStaff(_fileRh);
+    final (lhMidis, lhDurs) = _extractPreviewStaff(_fileLh);
     final keyLabel = MusicTheory.keySignatures[keySig]?['label'] ?? keySig;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1568,13 +1567,9 @@ class SheetMusicImportDialogState extends State<SheetMusicImportDialog> {
         const SizedBox(height: 8),
         _status(_fileStatus, _fileStatusColor, key: const Key('import_file_status')),
         const SizedBox(height: 10),
-        Container(
+        _paper(
           key: const Key('import_file_preview'),
-          decoration: BoxDecoration(
-            color: StaffEngraving.paper,
-            borderRadius: BorderRadius.circular(6),
-            border: Border.all(color: UITheme.borderSoft, width: 1.5),
-          ),
+          padding: EdgeInsets.zero,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -1601,8 +1596,8 @@ class SheetMusicImportDialogState extends State<SheetMusicImportDialog> {
                         children: [
                           StaffWidget(
                             key: const Key('import_file_rh_staff'),
-                            midis: midisOf(_fileRh),
-                            durations: dursOf(_fileRh),
+                            midis: rhMidis,
+                            durations: rhDurs,
                             clef: 'treble',
                             keySignature: keySig,
                             timeSignature: timeSig,
@@ -1613,8 +1608,8 @@ class SheetMusicImportDialogState extends State<SheetMusicImportDialog> {
                           if (_fileLh.isNotEmpty)
                             StaffWidget(
                               key: const Key('import_file_lh_staff'),
-                              midis: midisOf(_fileLh),
-                              durations: dursOf(_fileLh),
+                              midis: lhMidis,
+                              durations: lhDurs,
                               clef: 'bass',
                               keySignature: keySig,
                               timeSignature: timeSig,
@@ -1744,17 +1739,12 @@ class SheetMusicImportDialogState extends State<SheetMusicImportDialog> {
             ? '■ Cancel Count-In'
             : (smallMob ? '■ Stop & Make Sheet' : '■ Stop & Make Sheet Music'));
 
-    final previewMidis = <int>[];
-    final previewDurs = <double>[];
-    for (final e in _recRh.take(16)) {
-      previewMidis.add(e['is_rest'] == true ? -1 : (e['midi'] as num).toInt());
-      previewDurs.add((e['dur'] as num).toDouble());
-    }
+    final (previewMidis, previewDurs) = _extractPreviewStaff(_recRh);
     final recKey = '${_recorded['key_signature'] ?? 'C'}';
     final recTs = '${_recorded['time_signature'] ?? _recTs}';
-    final avgMidi = previewMidis.where((m) => m >= 0).fold<int>(0, (a, b) => a + b) /
-        (previewMidis.where((m) => m >= 0).isEmpty ? 1 : previewMidis.where((m) => m >= 0).length);
-    final recClef = previewMidis.any((m) => m >= 0) && avgMidi < 56 ? 'bass' : 'treble';
+    final pitched = previewMidis.where((m) => m >= 0).toList();
+    final avgMidi = pitched.isEmpty ? 60.0 : pitched.fold<int>(0, (a, b) => a + b) / pitched.length;
+    final recClef = pitched.isNotEmpty && avgMidi < 56 ? 'bass' : 'treble';
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,

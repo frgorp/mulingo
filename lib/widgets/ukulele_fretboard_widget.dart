@@ -1,5 +1,4 @@
-// Interactive custom-painted 4-string Ukulele Fretboard & Chord Diagram
-// (port of `scripts/widgets/ukulele_fretboard_widget.gd`).
+// Interactive custom-painted 4-string Ukulele Fretboard & Chord Diagram.
 //
 // Re-entrant G-C-E-A tuning on a warm Hawaiian koa board with pearl inlays,
 // cream nut, seafoam-teal finger dots/guide rings, Natural Swipe-to-Strum

@@ -5,8 +5,7 @@ import 'package:flutter/material.dart';
 import '../core/music_theory.dart';
 import '../core/ui_theme.dart';
 
-/// Crisp Duolingo-flag-style miniature instrument badge (1:1 port of Godot
-/// `InstrumentIconWidget` + each `InstrumentModule.draw_icon`).
+/// Crisp Duolingo-flag-style miniature instrument badge.
 ///
 /// Draws a colored flag-shaped badge (instrument color fill + darker accent
 /// border) with a tiny procedural vector instrument glyph for all 9 instruments:
@@ -14,7 +13,7 @@ import '../core/ui_theme.dart';
 /// `trumpet`, `voice`. Unknown ids render a clean eighth-note glyph.
 ///
 /// [size] is the badge height basis; the badge is `size * 1.4` wide and
-/// `size` tall (Godot's 34×24 flag proportion).
+/// `size` tall (34×24 flag proportion).
 class InstrumentIconWidget extends StatelessWidget {
   const InstrumentIconWidget(
     this.instrumentId, {
@@ -97,7 +96,7 @@ class InstrumentIconPainter extends CustomPainter {
     canvas.restore();
     canvas.drawRRect(rr, _s(border, math.max(1.6, size.height * 0.085)));
 
-    // Godot glyphs are authored for a 34x24 badge: scale around the center.
+    // Glyphs are authored in a 34x24 coordinate space: scale around the center.
     final k = size.height / 24.0;
     canvas.save();
     canvas.translate(size.width / 2, size.height / 2);

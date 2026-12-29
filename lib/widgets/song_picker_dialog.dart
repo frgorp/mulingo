@@ -46,8 +46,8 @@ class SongPickerItem {
 }
 
 /// Responsive searchable full-screen modal picker for the Global Songbook, Pop
-/// Band songs, Duet pieces and World Cultural Scales (1:1 port of Godot
-/// `SongPickerDialog`). Zero overflow from `360×740` phones to desktop.
+/// Band songs, Duet pieces and World Cultural Scales. Zero overflow from
+/// `360×740` phones to desktop.
 ///
 /// Use [SongPickerDialog.show] to open it: resolves to the selected item ID
 /// (`String`), `{'action': 'import'}` when `+ Import Sheet` is tapped, or
@@ -359,16 +359,14 @@ class SongPickerDialogState extends State<SongPickerDialog> {
             borderColor: UITheme.borderSoft,
             radius: smallMob ? 20 : 22,
             padding: EdgeInsets.all(smallMob ? 12 : 18),
-            child: LayoutBuilder(builder: (context, c) {
-              return _buildBody(c.maxWidth, vp.width, smallMob);
-            }),
+            child: _buildBody(vp.width, smallMob),
           ),
         ),
       ),
     );
   }
 
-  Widget _buildBody(double innerW, double vpW, bool smallMob) {
+  Widget _buildBody(double vpW, bool smallMob) {
     final stackHeader = vpW < 680;
     final isSongbook = widget.mode == SongPickerMode.songbook;
 

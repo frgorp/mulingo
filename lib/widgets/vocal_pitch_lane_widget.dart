@@ -1,6 +1,5 @@
-// Learner-friendly real-time Singing Pitch Lane & Live Voice Contour visualizer.
-// 1:1 port of `scripts/widgets/vocal_pitch_lane_widget.gd` (plus the scrolling
-// karaoke lane from `scripts/screens/karaoke_screen.gd`).
+// Learner-friendly real-time Singing Pitch Lane & Live Voice Contour visualizer
+// (including the scrolling Karaoke pitch lane).
 //
 // Displays (AGENTS.md §4A — Singing is pitch-bar only, never a staff):
 // - Target note bars (single note or multi-note vocal melody) with solfège,
@@ -22,6 +21,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 
+import '../core/canvas_text.dart';
 import '../core/music_theory.dart';
 import '../core/ui_theme.dart';
 
@@ -959,7 +959,7 @@ class _VocalPitchLanePainter extends CustomPainter {
           : ['$full ($solf)', '$full $solf', full, MusicTheory.midiToNoteName(tm)];
       var label = cands.last;
       for (final cand in cands) {
-        if (_measure(cand, fs) <= maxW) {
+        if (CanvasText.measure(cand, size: fs).width <= maxW) {
           label = cand;
           break;
         }
@@ -1062,7 +1062,7 @@ class _VocalPitchLanePainter extends CustomPainter {
       }
       final tag = '${c._lastNoteLabel}$sym';
       final fs = compact ? 12.0 : 14.0;
-      final tagW = (_measure(tag, fs) + 16.0).clamp(44.0, 98.0).toDouble();
+      final tagW = (CanvasText.measure(tag, size: fs).width + 16.0).clamp(44.0, 98.0).toDouble();
       final tagH = compact ? 22.0 : 26.0;
       var tagX = dotX + dotR + 8.0;
       if (tagX + tagW > plot.right - 3.0) {
@@ -1155,7 +1155,7 @@ class _VocalPitchLanePainter extends CustomPainter {
       final lbl = narrow ? note : '$tag $note';
       final fs = compact ? 12.0 : 14.0;
       final pillH = compact ? 20.0 : 23.0;
-      final lw = math.min(_measure(lbl, fs) + 14.0, plot.width - 6.0);
+      final lw = math.min(CanvasText.measure(lbl, size: fs).width + 14.0, plot.width - 6.0);
       final lx = (pos.dx - lw * 0.5).clamp(plot.left + 3.0, math.max(plot.left + 3.0, plot.right - lw - 3.0)).toDouble();
       // Peak outside the arch crest, Start/Home outside the arch feet.
       final preferAbove = upward ? idx == 1 : idx != 1;
@@ -1201,7 +1201,7 @@ class _VocalPitchLanePainter extends CustomPainter {
       final hh = compact ? 17.0 : 18.0;
       final maxW = compact ? math.min(170.0, w * 0.42) : (w - rightPad - meterEnd - 10.0);
       if (maxW >= 56.0) {
-        final hw = math.min(maxW, _measure(c._coachHint, fs) + 14.0);
+        final hw = math.min(maxW, CanvasText.measure(c._coachHint, size: fs).width + 14.0);
         final hx = w - rightPad - hw;
         final hy = compact ? 5.0 : h - hh - 4.0;
         final r = Rect.fromLTWH(hx, hy, hw, hh);
@@ -1221,9 +1221,9 @@ class _VocalPitchLanePainter extends CustomPainter {
       final available = rightEdge - 12.0;
       var label = 'NOTE: $full ($solf)';
       // Keep room for the status line: fall back to the short form when tight.
-      if (_measure(label, fs) + 18.0 > available - 110.0) label = '$full ($solf)';
-      if (_measure(label, fs) + 18.0 > available - 60.0) label = full;
-      final bw = math.min(_measure(label, fs) + 18.0, math.max(0.0, available - 40.0));
+      if (CanvasText.measure(label, size: fs).width + 18.0 > available - 110.0) label = '$full ($solf)';
+      if (CanvasText.measure(label, size: fs).width + 18.0 > available - 60.0) label = full;
+      final bw = math.min(CanvasText.measure(label, size: fs).width + 18.0, math.max(0.0, available - 40.0));
       if (bw >= 30.0) {
         final bx = rightEdge - bw;
         final r = Rect.fromLTWH(bx, headerCy - bh * 0.5, bw, bh);
@@ -1259,34 +1259,7 @@ class _VocalPitchLanePainter extends CustomPainter {
 // Text & pill helpers (single-line, ellipsis-fitted — never overflow).
 // ---------------------------------------------------------------------------
 
-TextPainter _layoutText(String s, double size, Color color, double maxW) {
-  return TextPainter(
-    text: TextSpan(
-      text: s,
-      style: TextStyle(
-        fontFamily: UITheme.fontBody,
-        fontFamilyFallback: UITheme.fontFallbacks,
-        fontSize: size,
-        fontWeight: FontWeight.w700,
-        color: color,
-        height: 1.15,
-      ),
-    ),
-    textDirection: TextDirection.ltr,
-    maxLines: 1,
-    ellipsis: '…',
-  )..layout(maxWidth: maxW);
-}
-
-double _measure(String s, double size) {
-  if (s.isEmpty) return 0.0;
-  final tp = _layoutText(s, size, Colors.white, double.infinity);
-  final w = tp.width;
-  tp.dispose();
-  return w;
-}
-
-double _text(
+void _text(
   Canvas canvas,
   String s, {
   required double x,
@@ -1296,18 +1269,9 @@ double _text(
   Color color = Colors.white,
   TextAlign align = TextAlign.left,
 }) {
-  if (s.isEmpty || maxW < 6.0) return 0.0;
-  final tp = _layoutText(s, size, color, maxW);
-  var dx = x;
-  if (align == TextAlign.center) {
-    dx = x + (maxW - tp.width) * 0.5;
-  } else if (align == TextAlign.right) {
-    dx = x + maxW - tp.width;
-  }
-  tp.paint(canvas, Offset(dx, cy - tp.height * 0.5));
-  final w = tp.width;
-  tp.dispose();
-  return w;
+  if (s.isEmpty || maxW < 6.0) return;
+  CanvasText.paintInRect(canvas, s, Rect.fromLTWH(x, cy, maxW, 0),
+      size: size, color: color, align: align);
 }
 
 void _pill(Canvas canvas, Rect r, Color fill, {Color? border, double borderW = 0}) {

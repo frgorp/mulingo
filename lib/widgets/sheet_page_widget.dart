@@ -9,8 +9,7 @@ import 'song_play_along_widget.dart';
 import 'staff_widget.dart';
 
 // ==============================================================================
-// Printed-Style Multi-System Page View (1:1 port of
-// `scripts/widgets/sheet_page_widget.gd`).
+// Printed-Style Multi-System Page View.
 //
 // Lets learners graduate from the scrolling ribbon to authentic multi-line
 // printed sheet music on warm Koriko parchment (#FFFDF7):
@@ -164,7 +163,10 @@ class _SheetData {
   int get totalBars {
     if (events.isEmpty && lhEvents.isEmpty) return 0;
     double maxEnd = 0.0;
-    for (final ev in [...events, ...lhEvents]) {
+    for (final ev in events) {
+      maxEnd = math.max(maxEnd, NotationKit.eventBeat(ev) + NotationKit.eventDur(ev).abs());
+    }
+    for (final ev in lhEvents) {
       maxEnd = math.max(maxEnd, NotationKit.eventBeat(ev) + NotationKit.eventDur(ev).abs());
     }
     return math.max(1, (math.max(0.001, maxEnd - 0.001) / bpb).ceil());
@@ -835,16 +837,15 @@ class _SheetPagePainter extends CustomPainter {
             ? (i == d.activeIdx || (d.isRunning && (eb - disp).abs() < 0.08 && !isHit))
             : ((eb - disp).abs() < 0.08 && !isHit);
       }
-      Color col = dimmed ? dimInk : _ink;
-      if (!dimmed) {
-        if (isHit) {
-          col = UITheme.greenShadow;
-        } else if (isMissed) {
-          col = NotationKit.missedGray;
-        } else if (!isRest && useColor) {
-          col = UITheme.darken(MusicTheory.midiToColor(primary), 0.12);
-        }
-      }
+      final Color col = NotationKit.eventColor(
+        dimmed: dimmed,
+        dimInk: dimInk,
+        isHit: isHit,
+        isMissed: isMissed,
+        isRest: isRest,
+        useColor: useColor,
+        primaryMidi: primary,
+      );
       int step = 4;
       String name = '';
       double ny = tY + gap * 2.0;
@@ -939,51 +940,18 @@ class _SheetPagePainter extends CustomPainter {
           }
         }
       }
-      if (it.isRest) {
-        if (it.isCur) {
-          canvas.drawCircle(
-              Offset(nx, it.topY + gap * 2.0), gap, NotationKit.fill(UITheme.yellow.withValues(alpha: 0.25)));
-        }
-        StaffEngraving.drawRest(canvas, it.dur, nx, it.topY, gap, it.col);
-        continue;
-      }
-      if (it.midis.length >= 2) {
-        NotationKit.drawStaffChord(canvas,
-            st: EngraveStyle.page,
-            midis: it.midis,
-            dur: it.dur,
-            clef: it.clef,
-            nx: nx,
-            bottomY: it.bottomY,
-            gap: gap,
-            col: it.col,
-            active: it.isCur,
-            keySig: d.keySignature,
-            preferFlats: d.preferFlats,
-            softHalo: isLh,
-            dimmed: dimmed);
-      } else {
-        NotationKit.drawStaffNote(canvas,
-            st: EngraveStyle.page,
-            midi: it.midi,
-            dur: it.dur,
-            clef: it.clef,
-            nx: nx,
-            bottomY: it.bottomY,
-            gap: gap,
-            col: it.col,
-            active: it.isCur,
-            keySig: d.keySignature,
-            preferFlats: d.preferFlats,
-            skipStem: it.beamed,
-            softHalo: isLh,
-            dimmed: dimmed);
-      }
+      NotationKit.drawEventGlyph(canvas, it,
+          st: EngraveStyle.page,
+          gap: gap,
+          keySig: d.keySignature,
+          preferFlats: d.preferFlats,
+          softHalo: isLh,
+          dimmed: dimmed,
+          restHaloScale: 1.0,
+          restHaloAlpha: 0.25);
+      if (it.isRest) continue;
       if (showLabels) {
-        String txt = (ev['label'] ?? '').toString();
-        if (txt.isEmpty || ((keyFlats || d.keySignature != 'C') && txt == MusicTheory.midiToFullName(it.midi))) {
-          txt = it.dispName;
-        }
+        final String txt = NotationKit.guidedNoteLabel(it, keySig: d.keySignature, keyFlats: keyFlats);
         final double lw = math.max(18.0, NotationKit.textWidth(txt, labelFs, bold: false) + 2.0);
         final double lx = (nx - lw * 0.5).clamp(bar.x0 + 1.0, math.max(bar.x0 + 1.0, bar.x1 - lw - 1.0)).toDouble();
         final double prevEnd = lastLabelEndBySys[sys.sysIdx] ?? -9999.0;

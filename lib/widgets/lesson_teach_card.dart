@@ -11,7 +11,7 @@ import 'mascot_widget.dart';
 import 'nav_icon_widget.dart';
 import 'staff_widget.dart';
 
-/// Warm storybook Teach-First micro-card (1:1 port of Godot `LessonTeachCard`).
+/// Warm storybook Teach-First micro-card.
 ///
 /// Introduces a concept visually (mini [StaffWidget] — or, for Singing, a rose
 /// vocal note-journey strip with NO staff) and aurally (`Hear Example` + tactile

@@ -1,5 +1,4 @@
-// Custom-painted interactive 3-valve Bb Trumpet (port of
-// `scripts/widgets/trumpet_valve_widget.gd`).
+// Custom-painted interactive 3-valve Bb Trumpet.
 //
 // Warm brass leadpipe + tuning-slide loop, silver mouthpiece, flaring golden
 // bell, and three tappable `1 - 2 - 3` piston valves with pressed state. A
@@ -15,6 +14,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 
+import '../core/canvas_text.dart';
 import '../core/music_theory.dart';
 import '../core/ui_theme.dart';
 import '../services/audio_engine.dart';
@@ -102,11 +102,10 @@ class TrumpetValveWidgetState extends State<TrumpetValveWidget> with SingleTicke
   @override
   void didUpdateWidget(covariant TrumpetValveWidget oldWidget) {
     super.didUpdateWidget(oldWidget);
-    final old = oldWidget;
-    if (old.targetMidi != widget.targetMidi ||
-        old.mode != widget.mode ||
-        !listEquals(old.pressedValves, widget.pressedValves)) {
-      _syncFromProps(force: old.targetMidi != widget.targetMidi || old.mode != widget.mode);
+    if (oldWidget.targetMidi != widget.targetMidi ||
+        oldWidget.mode != widget.mode ||
+        !listEquals(oldWidget.pressedValves, widget.pressedValves)) {
+      _syncFromProps(force: oldWidget.targetMidi != widget.targetMidi || oldWidget.mode != widget.mode);
     }
   }
 
@@ -309,7 +308,7 @@ class _TrumpetPainter extends CustomPainter {
         (info['combo'] as String, UITheme.red),
       ];
       const fs = 12.0;
-      final widths = [for (final p in pills) _measure(p.$1, fs) + 18];
+      final widths = [for (final p in pills) CanvasText.measure(p.$1, size: fs, display: true).width + 18];
       final gap = 6.0;
       var total = widths.fold<double>(0, (a, b) => a + b) + gap * 2;
       final scale = total > size.width - 16 ? (size.width - 16) / total : 1.0;
@@ -325,14 +324,16 @@ class _TrumpetPainter extends CustomPainter {
               ..color = pills[i].$2.withValues(alpha: 0.6)
               ..style = PaintingStyle.stroke
               ..strokeWidth = 1.2);
-        _text(canvas, pills[i].$1, r.deflate(3), fs, UITheme.darken(pills[i].$2, 0.25));
+        CanvasText.paintInRect(canvas, pills[i].$1, r.deflate(3),
+            size: fs, color: UITheme.darken(pills[i].$2, 0.25), display: true);
         x += (widths[i] + gap) * scale;
       }
     } else {
       final hdr = hideTargetName
           ? 'Bb Trumpet  —  Press Valves 1 / 2 / 3 & Tap Bell to Blow!'
           : 'Sight-Reading Mode  |  Target: ${info['concert_name']}';
-      _text(canvas, hdr, Rect.fromLTWH(10, 8, size.width - 20, 22), 13, UITheme.textDark);
+      CanvasText.paintInRect(canvas, hdr, Rect.fromLTWH(10, 8, size.width - 20, 22),
+          size: 13, color: UITheme.textDark, display: true);
     }
 
     final padX = geo.padX;
@@ -433,14 +434,15 @@ class _TrumpetPainter extends CustomPainter {
             ..color = isDown ? UITheme.redShadow : brassDark
             ..style = PaintingStyle.stroke
             ..strokeWidth = 2.2);
-      _text(canvas, '${i + 1}', Rect.fromLTWH(vx - 10, cy - 2, 20, 18), 14, UITheme.textDark);
+      CanvasText.paintInRect(canvas, '${i + 1}', Rect.fromLTWH(vx - 10, cy - 2, 20, 18),
+          size: 14, color: UITheme.textDark, display: true);
     }
 
     final foot = interactive
         ? 'Tap Valves 1 / 2 / 3 to press pistons!'
         : 'Red Cap = Press Valve Down   |   Tap Trumpet to hear ${info['concert_name']}!';
-    _text(canvas, foot, Rect.fromLTWH(10, size.height - 22, size.width - 20, 18), geo.narrow ? 11 : 12,
-        UITheme.textMuted);
+    CanvasText.paintInRect(canvas, foot, Rect.fromLTWH(10, size.height - 22, size.width - 20, 18),
+        size: geo.narrow ? 11 : 12, color: UITheme.textMuted, display: true);
   }
 
   void _strokeRect(Canvas canvas, Rect r, Color c, double w) => canvas.drawRect(
@@ -452,27 +454,4 @@ class _TrumpetPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _TrumpetPainter o) => true;
-}
-
-TextPainter _tp(String s, double size, Color color, double maxW) => TextPainter(
-      text: TextSpan(
-        text: s,
-        style: TextStyle(
-          fontFamily: UITheme.fontDisplay,
-          fontSize: size,
-          fontWeight: FontWeight.w700,
-          color: color,
-          height: 1.1,
-        ),
-      ),
-      textDirection: TextDirection.ltr,
-      maxLines: 1,
-      ellipsis: '…',
-    )..layout(maxWidth: math.max(1.0, maxW));
-
-double _measure(String s, double size) => _tp(s, size, Colors.black, double.infinity).width;
-
-void _text(Canvas canvas, String s, Rect box, double size, Color color) {
-  final tp = _tp(s, size, color, box.width);
-  tp.paint(canvas, Offset(box.left + (box.width - tp.width) / 2, box.top + (box.height - tp.height) / 2));
 }
