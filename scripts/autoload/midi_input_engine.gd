@@ -21,7 +21,18 @@ var _poll_accum: float = 0.0
 
 
 func _can_use_os_midi() -> bool:
-	return DisplayServer.get_name() != "headless" and AudioServer.get_driver_name() != "Dummy"
+	if DisplayServer.get_name() == "headless":
+		return false
+	# Godot 4.3 Linux skips libasound initialization under --audio-driver Dummy,
+	# which causes OS.open_midi_inputs() to segfault when ALSA MIDI is probed.
+	var args: PackedStringArray = OS.get_cmdline_args()
+	for i in range(args.size()):
+		var a: String = str(args[i]).to_lower()
+		if a == "--audio-driver=dummy":
+			return false
+		if a == "--audio-driver" and i + 1 < args.size() and str(args[i + 1]).to_lower() == "dummy":
+			return false
+	return true
 
 
 func _ready() -> void:
