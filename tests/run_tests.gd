@@ -41,7 +41,13 @@ func _run_all() -> void:
 	_test_modular_instrument_plugins_and_firebase_v2()
 	_test_melody_transcriber_and_record_tab()
 	_test_sight_read_instrument_underneath()
+	_test_audio_multisamples_and_low_processor()
+	_test_flagship_singing_course()
+	_test_small_mobile_ux_and_lesson_widgets()
+	_test_gemini_omr_and_offline_backup()
 
+	AudioEngine.stop_all()
+	MicPitchEngine.stop_listening()
 	print("")
 	print("===================================")
 	print("Tests Passed: %d | Failed: %d" % [_passed, _failed])
@@ -1997,10 +2003,10 @@ func _test_local_secrets_config() -> void:
 	_assert(FileAccess.file_exists("res://export_presets.cfg"), "export_presets.cfg exists")
 	if FileAccess.file_exists("res://export_presets.cfg"):
 		var ep: String = FileAccess.get_file_as_string("res://export_presets.cfg")
-		_assert(ep.contains("include_filter=\".env,.env.windows,secrets.json\""), "Windows preset bundles .env and .env.windows")
-		_assert(ep.contains("include_filter=\".env,.env.android,secrets.json\""), "Android preset bundles .env and .env.android")
-		_assert(ep.contains("include_filter=\".env,.env.linux,secrets.json\""), "Linux preset bundles .env and .env.linux")
-		_assert(ep.contains("include_filter=\".env,.env.macos,secrets.json\""), "macOS preset bundles .env and .env.macos")
+		_assert(ep.contains("include_filter=\".env,.env.windows,secrets.json,assets/audio/samples/manifest.json\""), "Windows preset bundles .env, .env.windows, and audio samples manifest")
+		_assert(ep.contains("include_filter=\".env,.env.android,secrets.json,assets/audio/samples/manifest.json\""), "Android preset bundles .env, .env.android, and audio samples manifest")
+		_assert(ep.contains("include_filter=\".env,.env.linux,secrets.json,assets/audio/samples/manifest.json\""), "Linux preset bundles .env, .env.linux, and audio samples manifest")
+		_assert(ep.contains("include_filter=\".env,.env.macos,secrets.json,assets/audio/samples/manifest.json\""), "macOS preset bundles .env, .env.macos, and audio samples manifest")
 		_assert(ep.contains("name=\"Windows Desktop\"") and ep.contains("binary_format/architecture=\"x86_64\"") and ep.contains("binary_format/embed_pck=true"), "export_presets.cfg defines self-contained native Win64 (x86_64) target")
 	_assert(FileAccess.file_exists("res://Makefile"), "Makefile exists")
 	if FileAccess.file_exists("res://Makefile"):
@@ -2414,5 +2420,308 @@ func _test_sight_read_instrument_underneath() -> void:
 	sprint.set_use_instrument_input(true)
 	_assert(not sprint.is_using_instrument_input(), "Voice keeps Pitch Bar + Note Pad (respects 3-Tier Notation Policy)")
 
-	sprint.queue_free()
+	remove_child(sprint)
+	sprint.free()
 	AppState.set_active_instrument(prev_inst)
+
+
+func _test_audio_multisamples_and_low_processor() -> void:
+	print("-- Testing Low-Processor Mode, Multisampled OGG Audio Bank & Idle Mascot Throttle --")
+	# 1. project.godot enables low_processor_mode for battery savings on tablets/phones
+	var pg: String = FileAccess.get_file_as_string("res://project.godot")
+	_assert(pg.contains("run/low_processor_mode=true"), "project.godot enables run/low_processor_mode=true")
+	_assert(FileAccess.file_exists("res://assets/audio/samples/manifest.json"), "Multisample manifest.json exists")
+
+	# 2. All 9 built-in instruments load native OGG multisamples via AudioEngine
+	_assert(AudioEngine.get_loaded_sample_count() >= 36, "AudioEngine loads all 36 MIT-licensed OGG multisamples")
+	for timbre in ["piano", "guitar", "ukulele", "violin", "cello", "flute", "dizi", "trumpet", "voice"]:
+		_assert(AudioEngine.uses_sampled_audio(timbre), "AudioEngine uses native OGG multisamples for %s" % timbre)
+
+	# 3. Sample voice playback, stop_all() cleanup, and seamless procedural fallback for 10th custom timbre
+	AudioEngine.stop_all()
+	_assert(AudioEngine.get_active_voice_count() == 0, "AudioEngine starts with 0 active voices after stop_all()")
+	AudioEngine.play_note(60, 0.35, "piano", 0.8)
+	_assert(AudioEngine.get_active_voice_count() >= 1, "Playing sampled piano note activates native sample voice")
+	AudioEngine.play_note(64, 0.25, "unregistered_custom_erhu", 0.7)
+	_assert(not AudioEngine.uses_sampled_audio("unregistered_custom_erhu"), "Custom timbre without OGG samples uses procedural fallback")
+	AudioEngine.stop_all()
+	_assert(AudioEngine.get_active_voice_count() == 0, "stop_all() releases both sample and procedural voices cleanly")
+
+	# 4. MascotWidget pauses _process when hidden to keep low_processor_mode asleep
+	var mascot := MascotWidget.new()
+	add_child(mascot)
+	mascot.visible = false
+	_assert(not mascot.is_processing(), "Hidden MascotWidget disables _process completely")
+	mascot.visible = true
+	_assert(mascot.is_processing(), "Visible MascotWidget re-enables _process cleanly")
+	remove_child(mascot)
+	mascot.free()
+
+
+func _test_flagship_singing_course() -> void:
+	print("-- Testing Flagship Singing Course (6-Unit Path, Vocal Sirens, 8 Karaoke Songs & Range Detector) --")
+	# 1. Expanded 8-song KARAOKE_SONGS catalog & vocal range auto-detector
+	_assert(MusicTheory.KARAOKE_SONGS.size() >= 8, "KARAOKE_SONGS expanded to 8+ built-in vocal songs")
+	var k_ids: Array[String] = []
+	for raw_k in MusicTheory.KARAOKE_SONGS:
+		k_ids.append(str((raw_k as Dictionary).get("id", "")))
+	for req_id in ["twinkle", "ode_to_joy", "amazing_grace", "happy_celebration", "sakura_vocal", "starlight_chorus"]:
+		_assert(k_ids.has(req_id), "KARAOKE_SONGS includes '%s'" % req_id)
+	_assert(MusicTheory.detect_vocal_range_for_midi(48.0) == "low", "detect_vocal_range_for_midi(C3=48) -> low")
+	_assert(MusicTheory.detect_vocal_range_for_midi(57.0) == "alto", "detect_vocal_range_for_midi(A3=57) -> alto")
+	_assert(MusicTheory.detect_vocal_range_for_midi(65.0) == "soprano", "detect_vocal_range_for_midi(F4=65) -> soprano")
+
+	# 2. Dedicated vocal-first 6-unit Singing Curriculum (zero Guitar Capo / strumming clutter)
+	var v_units: Array[Dictionary] = Curriculum.get_units_for_instrument(MusicTheory.INSTRUMENT_VOICE)
+	_assert(v_units.size() == 6, "Singing course provides a dedicated 6-unit vocal-first path")
+	var v_lesson_ids: Array[String] = []
+	var has_karaoke_milestone: bool = false
+	var has_capo_or_strum: bool = false
+	for u in v_units:
+		if u.has("song_milestone") and typeof(u["song_milestone"]) == TYPE_DICTIONARY:
+			var sm: Dictionary = u["song_milestone"] as Dictionary
+			if str(sm.get("mode", "")) == "karaoke":
+				has_karaoke_milestone = true
+		for raw_l in (u.get("lessons", []) as Array):
+			var ld: Dictionary = raw_l as Dictionary
+			var lid: String = str(ld.get("id", ""))
+			v_lesson_ids.append(lid)
+			if lid.contains("capo") or lid.contains("strum") or lid.contains("guitar"):
+				has_capo_or_strum = true
+	for req_l in ["sing_sirens", "sing_agility_runs", "sing_pop_hooks", "sing_rhythm_phrasing", "sing_register_bridge"]:
+		_assert(v_lesson_ids.has(req_l), "Singing curriculum includes flagship lesson '%s'" % req_l)
+	_assert(has_karaoke_milestone, "Singing curriculum includes Karaoke song milestones")
+	_assert(not has_capo_or_strum, "Singing curriculum excludes Guitar Capo / strumming lessons")
+
+	# 3. All 5 new VoiceModule generators + strict 3-Tier Notation Policy (zero StaffWidget on Teach-First cards)
+	var voice_mod: InstrumentModule = InstrumentRegistry.get_module(MusicTheory.INSTRUMENT_VOICE)
+	_assert(voice_mod != null, "VoiceModule registered in InstrumentRegistry")
+	var v_badges: Dictionary = voice_mod.get_badge_definitions()
+	_assert(v_badges.has("vocal_glide_pro"), "VoiceModule registers 'vocal_glide_pro' Siren Glider badge")
+	_assert(voice_mod.get_unlocked_badges_for_session("sing_sirens", MusicTheory.INSTRUMENT_VOICE).has("vocal_glide_pro"), "Completing sing_sirens awards vocal_glide_pro badge")
+	for gen_id in ["sing_sirens", "sing_agility_runs", "sing_pop_hooks", "sing_rhythm_phrasing", "sing_register_bridge"]:
+		var exs: Array[Dictionary] = voice_mod.generate_lesson_exercises(gen_id, 60)
+		_assert(exs.size() >= 3, "VoiceModule generator '%s' produces 3+ exercises" % gen_id)
+		for ex in exs:
+			if ex.has("teach_card"):
+				var tc: Dictionary = ex["teach_card"] as Dictionary
+				_assert(not tc.has("clef"), "Voice teach_card for '%s' never specifies a staff clef" % gen_id)
+
+	# 4. VocalPitchLaneWidget parabolic Siren Glide progression & completion signal
+	var lane := VocalPitchLaneWidget.new()
+	add_child(lane)
+	lane.configure_glide(60, 67, 60)
+	_assert(lane.is_glide_mode() and lane.get_glide_stage() == 0, "VocalPitchLaneWidget enters glide mode at stage 0")
+	var glide_done := [false]
+	var locked_steps: Array[int] = []
+	lane.target_note_locked.connect(func(step_idx: int): locked_steps.append(step_idx))
+	lane.all_targets_completed.connect(func(): glide_done[0] = true)
+	# Feed Start (60) -> Peak (67) -> Home (60) smoothly
+	for _i in range(10):
+		lane.feed_pitch({"detected": true, "midi_float": 60.0, "full_name": "C4", "cents": 0.0, "rms": 0.16}, 0.05)
+	_assert(lane.get_glide_stage() >= 1, "Glide advances past Start milestone on steady C4")
+	for _i in range(12):
+		lane.feed_pitch({"detected": true, "midi_float": 67.0, "full_name": "G4", "cents": 0.0, "rms": 0.16}, 0.05)
+	_assert(lane.get_glide_stage() >= 2, "Glide advances past Peak milestone on G4")
+	for _i in range(12):
+		lane.feed_pitch({"detected": true, "midi_float": 60.0, "full_name": "C4", "cents": 0.0, "rms": 0.16}, 0.05)
+	_assert(glide_done[0] and locked_steps.size() >= 3, "Vocal Siren glide completes all 3 milestones and emits all_targets_completed")
+	remove_child(lane)
+	lane.free()
+
+	# 5. DailyPitchScreen Auto-Detect Range & 60s Siren Warm-Up mount cleanly
+	var daily := DailyPitchScreen.new()
+	add_child(daily)
+	daily.refresh()
+	_assert(daily.has_method("_toggle_detect_range") and daily.has_method("_toggle_siren_warmup"), "DailyPitchScreen exposes Auto-Detect Range and 60s Siren Warm-Up")
+	daily.stop_mic_test()
+	remove_child(daily)
+	daily.free()
+
+
+func _test_small_mobile_ux_and_lesson_widgets() -> void:
+	print("-- Testing Small-Mobile 360px UX, Extracted Lesson Widgets & Karaoke Milestone Routing --")
+	var prev_inst: String = AppState.get_active_instrument()
+
+	# 1. SongsHubScreen hides Duet tab on narrow portrait (< 560px) while keeping select_mode("duet") safe
+	var orig_win_sz: Vector2i = get_window().size
+	get_window().size = Vector2i(360, 740)
+	var shub := SongsHubScreen.new()
+	add_child(shub)
+	shub.size = Vector2(360, 740)
+	shub._update_responsive_bar()
+	var duet_entry: Dictionary = shub._mode_btns.get("duet", {}) as Dictionary
+	var kar_entry: Dictionary = shub._mode_btns.get("karaoke", {}) as Dictionary
+	var duet_btn: Button = duet_entry.get("btn", null) as Button
+	var kar_btn: Button = kar_entry.get("btn", null) as Button
+	_assert(duet_btn != null and not duet_btn.visible, "SongsHubScreen hides Duet (2P) tab on 360px narrow phone")
+	_assert(kar_btn != null and kar_btn.visible, "SongsHubScreen keeps Karaoke tab prominent on 360px phone")
+	shub.select_mode("duet")
+	_assert(shub.get_active_mode() == "duet", "Programmatic select_mode('duet') stays functional even on narrow phones")
+	get_window().size = Vector2i(1280, 800)
+	shub.size = Vector2(1280, 800)
+	shub._update_responsive_bar()
+	_assert(duet_btn.visible, "SongsHubScreen restores Duet (2P) tab on 1280px tablet")
+	shub.stop_all()
+	remove_child(shub)
+	shub.free()
+	get_window().size = orig_win_sz
+
+	# 2. SongbookScreen collapses secondary options drawer & uses thin Voice pitch meter on 360px
+	AppState.set_active_instrument(MusicTheory.INSTRUMENT_VOICE)
+	var sb := SongbookScreen.new()
+	add_child(sb)
+	sb.size = Vector2(360, 740)
+	sb._update_responsive_layout()
+	_assert(not sb.is_options_expanded(), "SongbookScreen auto-collapses secondary options drawer on 360px phone")
+	_assert(sb._meter != null and sb._meter.thin_mode, "SongbookScreen switches Voice PitchMeterWidget to 44px thin_mode on 360px phone")
+	sb.set_options_expanded(true)
+	_assert(sb.is_options_expanded(), "SongbookScreen allows expanding Options drawer on demand")
+	sb.stop_song()
+	remove_child(sb)
+	sb.free()
+
+	# 3. KaraokeScreen.select_song_by_id() loads expanded 8-song catalog cleanly
+	var kar := KaraokeScreen.new()
+	add_child(kar)
+	_assert(kar.select_song_by_id("starlight_chorus"), "KaraokeScreen.select_song_by_id('starlight_chorus') succeeds")
+	_assert(not kar.select_song_by_id("nonexistent_karaoke_xyz"), "KaraokeScreen.select_song_by_id rejects unknown IDs")
+	kar.stop_karaoke()
+	remove_child(kar)
+	kar.free()
+
+	# 4. Extracted LessonTeachCard (strict 3-tier Singing check) & LessonSummaryView + mic_vocal_glide runner
+	var tc_card := LessonTeachCard.new()
+	add_child(tc_card)
+	tc_card.configure(
+		{"title": "Breath & Sirens", "body": "Hum gently!", "midis": [60, 67, 60], "timbre": "voice"},
+		{"type": "mic_vocal_glide", "timbre": "voice"},
+		true,
+		true,
+		360.0
+	)
+	_assert(tc_card._staff == null, "LessonTeachCard NEVER instantiates StaffWidget for Singing lessons")
+	remove_child(tc_card)
+	tc_card.free()
+
+	var sum_view := LessonSummaryView.new()
+	add_child(sum_view)
+	sum_view.show_summary({
+		"title": "Vocal Sirens",
+		"stars": 3,
+		"accuracy": 1.0,
+		"xp_earned": 35,
+		"gems_earned": 15,
+		"streak": 3,
+		"new_badges": ["vocal_glide_pro"],
+		"has_next": true,
+		"next_title": "Do - Re - Mi Steps",
+		"vp_w": 360.0,
+	})
+	_assert(sum_view.visible and sum_view.get_summary_card() != null, "LessonSummaryView renders celebration summary cleanly at 360px")
+	remove_child(sum_view)
+	sum_view.free()
+
+	# 5. LessonSessionScreen launches sing_sirens -> Teach Card (no staff!) -> mic_vocal_glide!
+	AppState.set_active_instrument(MusicTheory.INSTRUMENT_VOICE)
+	var siren_lesson: Dictionary = Curriculum.find_lesson("sing_sirens", MusicTheory.INSTRUMENT_VOICE)
+	_assert(not siren_lesson.is_empty(), "Curriculum finds sing_sirens lesson for Voice")
+	var siren_exs: Array[Dictionary] = ExerciseGenerator.generate_for_lesson(siren_lesson, MusicTheory.INSTRUMENT_VOICE)
+	_assert(siren_exs.size() >= 3, "ExerciseGenerator produces 3+ exercises for sing_sirens")
+	var sess := LessonSessionScreen.new()
+	add_child(sess)
+	sess.start_session(
+		str(siren_lesson.get("id", "sing_sirens")),
+		str(siren_lesson.get("title", "Vocal Sirens")),
+		siren_exs,
+		false,
+		35,
+		15,
+		MusicTheory.INSTRUMENT_VOICE
+	)
+	_assert(sess._showing_teach_card, "sing_sirens starts with Teach-First breath & siren card")
+	sess.dismiss_teach_card()
+	_assert(not sess._showing_teach_card and sess._active_vocal_lane != null and sess._active_vocal_lane.is_glide_mode(), "Dismissing sing_sirens teach card mounts VocalPitchLaneWidget in parabolic glide mode")
+	MicPitchEngine.stop_listening()
+	remove_child(sess)
+	sess.free()
+	AppState.set_active_instrument(prev_inst)
+
+
+func _test_gemini_omr_and_offline_backup() -> void:
+	print("-- Testing GeminiOmrClient Multimodal Parser & Offline Save Backup/Restore --")
+	# 1. Endpoint URL + deprecated model normalization
+	var url: String = GeminiOmrClient.build_endpoint_url("gemini-2.0-pro", "MY_SECRET_TEST_KEY")
+	_assert(url.contains("gemini-3.8-flash:generateContent") and url.contains("key=MY_SECRET_TEST_KEY"), "GeminiOmrClient normalizes deprecated model and builds v1beta URL")
+
+	# 2. Request payload structure (base64 inline_data + strict JSON generationConfig)
+	var payload: Dictionary = GeminiOmrClient.build_request_payload(PackedByteArray([137, 80, 78, 71]), "image/png")
+	var contents: Array = payload.get("contents", []) as Array
+	var gen_cfg: Dictionary = payload.get("generationConfig", {}) as Dictionary
+	_assert(contents.size() == 1 and str(gen_cfg.get("responseMimeType", "")) == "application/json", "GeminiOmrClient builds structured JSON generationConfig payload")
+	var parts: Array = (contents[0] as Dictionary).get("parts", []) as Array
+	_assert(parts.size() == 2 and (parts[1] as Dictionary).has("inline_data"), "GeminiOmrClient attaches base64 inline_data image part")
+
+	# 3. Parse Gemini REST envelope with fenced JSON, rests, out-of-range MIDI clamping, duration snapping & LH notes
+	var inner_json := "```json\n{\"title\":\"Moonlight Study\",\"key_signature\":\"G major\",\"time_signature\":\"3/4\",\"bpm\":108,\"notes\":[{\"midi\":67,\"beats\":0.9,\"chord\":\"G\"},{\"midi\":-1,\"beats\":1.0,\"is_rest\":true},{\"midi\":99,\"beats\":2.0}],\"lh_notes\":[{\"beat\":0.0,\"midi\":43,\"beats\":2.0}]}\n```"
+	var envelope: String = JSON.stringify({
+		"candidates": [{
+			"content": {
+				"parts": [{"text": inner_json}]
+			}
+		}]
+	})
+	var parsed: Dictionary = GeminiOmrClient.parse_gemini_response(envelope)
+	_assert(bool(parsed.get("ok", false)), "GeminiOmrClient parses fenced JSON inside Gemini REST envelope")
+	_assert(str(parsed.get("title", "")) == "Moonlight Study", "GeminiOmrClient preserves song title")
+	_assert(str(parsed.get("key_signature", "")) == "G", "GeminiOmrClient normalizes 'G major' -> 'G'")
+	_assert(str(parsed.get("time_signature", "")) == "3/4" and int(parsed.get("bpm", 0)) == 108, "GeminiOmrClient preserves time signature and BPM")
+	var p_notes: Array = parsed.get("notes", []) as Array
+	_assert(p_notes.size() == 3, "GeminiOmrClient parses all 3 melody events (including rest)")
+	_assert_near(float((p_notes[0] as Dictionary).get("beats", 0.0)), 1.0, 0.001, "GeminiOmrClient snaps 0.9 beats -> 1.0 beat")
+	_assert(bool((p_notes[1] as Dictionary).get("is_rest", false)) and int((p_notes[1] as Dictionary).get("midi", 0)) == -1, "GeminiOmrClient preserves rests cleanly")
+	_assert(int((p_notes[2] as Dictionary).get("midi", 0)) == 86, "GeminiOmrClient clamps MIDI > 86 down to 86")
+	_assert((parsed.get("lh_notes", []) as Array).size() == 1, "GeminiOmrClient parses left-hand accompaniment events")
+
+	# 4. Graceful error handling on bad JSON & API errors
+	var bad_parse: Dictionary = GeminiOmrClient.parse_gemini_response("{not valid json")
+	_assert(not bool(bad_parse.get("ok", true)) and not str(bad_parse.get("message", "")).is_empty(), "GeminiOmrClient rejects malformed JSON cleanly")
+
+	# 5. ProfileScreen offline save backup export & conflict-free merge restore
+	var orig_data: Dictionary = AppState.data.duplicate(true)
+	var prof_scr := ProfileScreen.new()
+	add_child(prof_scr)
+	var exported: String = prof_scr.export_backup_json()
+	_assert(exported.contains("\"profiles\""), "ProfileScreen.export_backup_json exports valid JSON containing profiles")
+	var bad_res: Dictionary = prof_scr.merge_backup_json_text("not json")
+	_assert(not bool(bad_res.get("ok", true)), "ProfileScreen rejects corrupt backup JSON safely")
+	var incoming_backup: String = JSON.stringify({
+		"version": AppState.SAVE_VERSION,
+		"active_profile_id": "backup_friend",
+		"profiles": [{
+			"id": "backup_friend",
+			"name": "Backup Singer",
+			"avatar": "sootie",
+			"companion": "sootie",
+			"instrument": MusicTheory.INSTRUMENT_VOICE,
+			"vocal_range": "soprano",
+			"xp": 420,
+			"gems": 90,
+			"streak": 4,
+			"best_streak": 4,
+			"completed_lessons": {"sing_sirens": {"stars": 3, "best_accuracy": 1.0, "completions": 1}},
+			"badges": ["vocal_glide_pro"],
+			"instruments_played": [MusicTheory.INSTRUMENT_VOICE],
+		}],
+	})
+	var merge_res: Dictionary = prof_scr.merge_backup_json_text(incoming_backup)
+	_assert(bool(merge_res.get("ok", false)), "ProfileScreen.merge_backup_json_text merges external backup JSON")
+	var found_backup_prof: bool = false
+	for p in AppState.get_profiles():
+		if str((p as Dictionary).get("id", "")) == "backup_friend":
+			found_backup_prof = true
+	_assert(found_backup_prof, "Merged backup profile is preserved alongside existing local profiles")
+	remove_child(prof_scr)
+	prof_scr.free()
+	AppState.data = orig_data
+	AppState.save_state()

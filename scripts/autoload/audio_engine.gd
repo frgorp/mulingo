@@ -91,6 +91,8 @@ func _ready() -> void:
 
 func _exit_tree() -> void:
 	stop_all()
+	_playback = null
+	_gen_active = false
 	for slot in _sample_slots:
 		var sp: AudioStreamPlayer = slot.get("player", null) as AudioStreamPlayer
 		if sp != null:

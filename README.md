@@ -2,9 +2,17 @@
 
 > **Note: AI-Generated Project** — This project (code, procedural audio synthesis, custom UI widgets, curriculum, tests, and documentation) was designed and built with AI assistance.
 
-**Open-source (MIT) gamified music theory, real sheet-music sight-reading, daily pitch training, live acoustic tone coaching, karaoke vocal coaching, and 9-instrument lessons for learners and beginners** — built in **Godot 4** (4.3+) with a **responsive tablet-first Left Rail (1280×800), Desktop (1440×900+), and Mobile Portrait 5-tab Bottom Bar** for **Linux, Windows, macOS, and Android** (with turnkey **`make apk`** sideload builds!).
+**Open-source (MIT) gamified music theory, flagship Singing & vocal training, real sheet-music sight-reading, daily pitch training, live acoustic tone coaching, karaoke vocal coaching, and 9-instrument lessons for learners and beginners** — built in **Godot 4** (4.3+, `low_processor_mode` + MIT-licensed multisampled OGG Vorbis audio) with a **responsive tablet-first Left Rail (1280×800), Desktop (1440×900+), and small-phone-optimized Mobile Portrait 5-tab Bottom Bar (`360×740`–`412×915`)** for **Linux, Windows, macOS, and Android** (with turnkey **`make apk`** sideload builds!).
 
 ## Screenshots
+
+| Flagship Singing Course (6-Unit Vocal Path & 1-Tap Voice Range Pill) | Parabolic Vocal Siren Glides (`Start → Peak → Home` Live Pitch Trace!) |
+| :---: | :---: |
+| ![Flagship Singing Course](docs/screenshots/42_singing_course_path.png) | ![Vocal Siren Glide Lesson](docs/screenshots/43_vocal_siren_glide_lesson.png) |
+
+| Small-Mobile (`360×740`) Singing Flagship: Siren Glide · Karaoke (3-Tab) · Singing Songbook (`⚙ Options ▾`) |
+| :---: |
+| <img src="docs/screenshots/44_mobile_360_vocal_siren.png" width="240" /> <img src="docs/screenshots/45_mobile_360_karaoke.png" width="240" /> <img src="docs/screenshots/46_mobile_360_singing_songbook.png" width="240" /> |
 
 | Guided Learn Path (Tablet Left Rail, Reading Mode & Milestones) | Printed Page View & Two-Hand Grand Staff (`Minuet in G` · `RH/LH/Both` · A–B Loop) |
 | :---: | :---: |
@@ -89,6 +97,14 @@
 
 ## What's Included
 
+- **Flagship Singing Course (Tailored 6-Unit Vocal Path, Vocal Sirens, 8 Karaoke Songs & Auto-Range Detector):**
+  - **Vocal-First 6-Unit Curriculum:** Tailored exclusively for singers (zero Guitar Capo or staff-reading clutter!) — progressing through *Breath, Sirens & Find Your Voice*, *Solfège & Vocal Leaps*, *Vocal Agility, Scales & Pentatonic Runs*, *Pop Chorus Hooks & Vocal Groove*, *Global Folk Vocals*, and *Chest-to-Head Register Bridges (Passaggio)* with embedded **Karaoke Milestones** (`twinkle`, `ode_to_joy`, `starlight_chorus`).
+  - **Parabolic Vocal Siren Glides (`VocalPitchLaneWidget`):** Trace smooth glowing parabolic glide arcs (`Start → Peak → Home`) with live voice contour feedback, pulsing milestone rings, and a 1-tap **`Quiet Room: Simulate Glide`** fallback — unlocking the **`vocal_glide_pro` (Siren Glider)** badge!
+  - **8 Built-In Karaoke Songs + 1-Tap Auto-Detect Range & 60s Siren Warm-Up:** Sing 8 built-in songs (*Twinkle*, *Ode to Joy*, *Mary Had a Little Lamb*, *Happy Birthday*, *Amazing Grace*, *Happy Celebration*, *Sakura Vocal*, *Starlight Pop Chorus*), auto-detect your comfortable voice range (*Soprano / Alto / Low*) from a relaxed hum in `Daily Pitch`, warm up with a timed **60s Siren Warm-Up**, or switch vocal range in 1 tap directly on the Learn Path header!
+- **Small-Mobile (`360×740`) Optimization & Battery-Friendly Godot Platform Polish:**
+  - **Purpose-Built Small-Phone UX:** Zero horizontal overflow and zero clipped text down to `360×740` — hides 2P Duet on narrow portrait phones for a clean 3-tab `Songbook | Karaoke | Pop` bar, collapses secondary Songbook pills behind `⚙ Options ▾`, switches small-phone Singing/Karaoke/Lesson pitch meters to sleek `44px` thin gauges so live pitch lanes & controls fit 100% above the fold, and hides desktop-only `yt-dlp` rows on mobile.
+  - **Studio Multisampled OGG Audio + Low-Processor Mode:** Ships **36 original MIT-licensed OGG Vorbis multisamples** (`623 KB` total across all 9 instruments, played via a native C++ 16-voice `AudioStreamPlayer` pool with seamless procedural fallback for percussion, SFX, and custom 10th instruments) plus `low_processor_mode=true` and throttled idle mascot redraws for cool, battery-friendly phone & tablet sessions.
+  - **Optional `✨ AI Scan (Gemini)` Multimodal Sheet OMR + Offline Save Backup & Restore:** Add `GEMINI_API_KEY` in `.env` (`make initenv`) to unlock 1-tap multimodal AI sheet-music scanning right beside the always-working offline OMR scanner — and use **Profile → Copy Backup Code / Restore Backup** for 1-tap offline JSON save transfer & conflict-free merging even without Firebase!
 - **Real Sheet-Music Literacy Track, 3-Stage Scaffolding & Authentic Vector Engraving:**
   - **Literacy-First Curriculum:** Reading Sheet Music (Unit 3) and Rhythm, Rests & Ties (Unit 4) come right up front — complete with **Teach-First Micro-Cards** (hear & learn each concept before being quizzed!), interactive **Play-From-Staff** black-ink phrase lessons, **Quick Review** end-of-lesson mistake re-queue, and embedded **Play a Real Song Milestone** cards inside Units 2, 3, and 6.
   - **Graduated 3-Stage Scaffolding:** Smoothly fade out visual crutches as you improve — **Guided** (rainbow note colors & guides) → **Bridge** (classic black-ink sheet music while keeping your instrument visible) → **Sight-Read** (black-ink staff only via mic, USB/Bluetooth MIDI, or blind keys).
@@ -223,7 +239,7 @@ Mulingo runs **100% offline by default** with zero keys required. When you want 
 
 ## Running Automated Headless Tests
 
-Mulingo includes a **2,766-assertion** headless Godot test suite covering the pluggable **InstrumentModule / InstrumentRegistry** plugin system (including dynamic runtime registration of a 10th custom `Alto Sax` module across all engines & UI screens), **Modular Firebase Firestore v2** schema & forward-compatible unknown-instrument merges, **100% pure Firebase Auth** REST helpers (zero Google Cloud OAuth) & active `gemini-3.8-flash` model guards, offline **Record Melody → Sheet Music (`MelodyTranscriber`)** & 3-tab import dialog, music theory math (key signatures, flat/natural spelling, 2-octave scales, 9 cultural world scales, compound intervals, pop chords/inversions, key transposition, Capo calculation, Flute/Dizi/Trumpet fingerings, 3rd/4th string positions, and the 3-tier instrument notation policy), procedural sheet-music engraving (`StaffWidget`, `SongPlayAlongWidget`, `SheetPageWidget` Page View, Two-Hand LH bass, A–B loops, trouble bars, syncopated Pop rhythms), live rising/falling vocal pitch contours & dots across all singing modes, real-time **AcousticCoach** DSP waveform analysis, native USB/Bluetooth **MidiInputEngine**, offline **MusicXML/MIDI** `SheetFileImporter`, offline Photo OMR `SheetMusicScanner`, **60-Second Sight-Reading Sprint & Weak-Notes Trainer**, **Audio Balance Mix** channels, literacy-first Teach-First & Play-From-Staff curriculum, unified gitignored `secrets.json` (`LocalSecrets`), design system widgets, guided progression, responsive 5-tab shell, YIN pitch accuracy, YouTube VTT/LRC/pitch merging, melody composition evaluation, all 22+ Global Songbook songs, Pop Song Workshop, Duet Mode, multi-profile persistence, and MIT `LICENSE` verification:
+Mulingo includes a **2,123-assertion** headless Godot test suite (0 failures, 0 script errors) covering **low-processor mode & the 36-sample MIT-licensed OGG multisample audio bank** (plus procedural fallback for custom 10th instruments), the **Flagship 6-Unit Singing Course** (parabolic Vocal Siren Glide progression, 5 new vocal generators, 8 built-in Karaoke songs, `detect_vocal_range_for_midi()`, and strict 3-tier Singing Teach-First policy), **small-mobile `360×740` progressive disclosure** & extracted `LessonTeachCard`/`LessonSummaryView` widgets, **Gemini Multimodal OMR (`GeminiOmrClient`)** JSON/envelope parser & **Offline Save Backup/Restore**, the pluggable **InstrumentModule / InstrumentRegistry** plugin system, **Modular Firebase Firestore v2** schema & forward-compatible unknown-instrument merges, **100% pure Firebase Auth** REST helpers (zero Google Cloud OAuth) & active `gemini-3.8-flash` model guards, offline **Record Melody → Sheet Music (`MelodyTranscriber`)** & 3-tab import dialog, music theory math (key signatures, flat/natural spelling, 2-octave scales, 9 cultural world scales, compound intervals, pop chords/inversions, key transposition, Capo calculation, Flute/Dizi/Trumpet fingerings, 3rd/4th string positions, and the 3-tier instrument notation policy), procedural sheet-music engraving (`StaffWidget`, `SongPlayAlongWidget`, `SheetPageWidget` Page View, Two-Hand LH bass, A–B loops, trouble bars, syncopated Pop rhythms), live rising/falling vocal pitch contours & dots across all singing modes, real-time **AcousticCoach** DSP waveform analysis, native USB/Bluetooth **MidiInputEngine**, offline **MusicXML/MIDI** `SheetFileImporter`, offline Photo OMR `SheetMusicScanner`, **60-Second Sight-Reading Sprint & Weak-Notes Trainer** (with interactive instruments underneath), **Audio Balance Mix** channels, literacy-first Teach-First & Play-From-Staff curriculum, unified gitignored `.env` (`LocalSecrets`), design system widgets, guided progression, responsive 5-tab shell, YIN pitch accuracy, YouTube VTT/LRC/pitch merging, melody composition evaluation, all 22+ Global Songbook songs, Pop Song Workshop, Duet Mode, multi-profile persistence, and MIT `LICENSE` verification:
 
 ```bash
 make test
@@ -295,6 +311,7 @@ mulingo/
 │   │   ├── pop_song_catalog.gd           # Multi-section pop song charts & syncopated melodies
 │   │   ├── songbook_catalog.gd           # 22+ songs across 4 levels, cultures, Two-Hand LH & imported sheets
 │   │   ├── sheet_music_scanner.gd        # Pure GDScript offline OMR sheet-music photo scanner & persistence
+│   │   ├── gemini_omr_client.gd          # Optional Gemini Multimodal Sheet Photo OMR REST client (.env GEMINI_API_KEY)
 │   │   ├── sheet_file_importer.gd        # Pure GDScript offline MusicXML (.musicxml/.mxl) & MIDI (.mid) parser
 │   │   ├── curriculum.gd                 # Literacy-first units (Staff & Rhythm in Units 3-4) + Song Milestones
 │   │   ├── exercise_generator.gd         # Teach-First cards, Play-From-Staff, Keys/Rests, Sprint & Daily Pitch
@@ -314,7 +331,9 @@ mulingo/
 │   │   ├── song_play_along_widget.gd     # Scrolling Sheet Music (keys/rests/beams/2-hand) OR Vocal Pitch Curve
 │   │   ├── sheet_page_widget.gd          # Printed multi-system Page View (Two-Hand, A-B loop, trouble bars)
 │   │   ├── song_picker_dialog.gd         # Clean full-screen modal picker (22+ songs, Key/2-Hand hints)
-│   │   ├── sheet_music_import_dialog.gd  # 3-tab importer: Photo OMR + MusicXML / MIDI File + Record Melody (Mic)
+│   │   ├── sheet_music_import_dialog.gd  # 3-tab importer: Photo OMR (+ optional Gemini AI Scan) + MusicXML/MIDI + Record Mic
+│   │   ├── lesson_teach_card.gd          # Extracted responsive Teach-First card (strict 3-tier Singing vocal journey)
+│   │   ├── lesson_summary_view.gd        # Extracted responsive post-lesson celebration & Next Lesson summary overlay
 │   │   ├── staff_widget.gd               # Treble/Bass/Grand staff, keys, flats/naturals, rests, ties, beams
 │   │   ├── rhythm_pad_widget.gd          # Count-in & tap-the-beat drum pad
 │   │   ├── mascot_widget.gd              # 6 original Ghibli-inspired companions (Pip, Bramble, Sootie, Ember, Mochi, Koda)
@@ -341,11 +360,13 @@ mulingo/
 │       ├── badges_screen.gd              # Progress & Trophies Hub (7-day calendar, instrument mastery, badges)
 │       └── profile_screen.gd             # Profiles, Daily Goal, 6 Companions, 3-Stage Cues, Audio Mix, MIDI & Sync
 ├── assets/
+│   ├── audio/samples/                    # 36 MIT-licensed studio OGG Vorbis multisamples (623 KB) + manifest.json
 │   ├── fonts/                            # Bundled OFL Quicksand & Lato fonts + LICENSES.txt
 │   └── mascot/                           # 6 original storybook companions x 4 moods (24 RGBA sprites)
-├── docs/FIREBASE_SETUP.md                # Single-file secrets.json (Gemini + Firebase) setup & field reference
+├── docs/FIREBASE_SETUP.md                # Unified .env (Gemini AI Scan + Pure Firebase) + Modular Firestore v2 guide
 ├── tools/
-│   ├── build_apk.sh                      # Turnkey sideloadable Android APK builder (~/.cache/mulingo-toolchain)
+│   ├── build_apk.sh                      # Turnkey sideloadable Android APK & Win64/Linux builder (~/.cache/mulingo-toolchain)
+│   ├── generate_instrument_samples.py    # Deterministic MIT-licensed Python+NumPy+ffmpeg OGG multisample bank generator
 │   ├── capture_screenshots.tscn          # Automated multi-device screenshot & layout audit scene
 │   ├── capture_screenshots.gd            # Tablet / Desktop / Mobile capture & overflow auditor
 │   └── import_youtube_song.py            # Companion CLI helper for YouTube -> Karaoke JSON charts

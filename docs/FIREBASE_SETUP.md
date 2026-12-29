@@ -2,7 +2,7 @@
 
 Mulingo is **100% offline-first**: all learner profiles, daily streaks, XP, gems, badges, imported songs, and composed melodies are saved locally to `user://mulingo_save.json` and work with zero internet or API keys.
 
-When you want to configure a **Gemini API key** (for future AI-powered builds/features) and/or **Pure Firebase Family Cloud Sync** (free Spark plan — **zero Google Cloud Console setup required!**), **all local secrets live in ONE gitignored `.env` file** at the repo root (just like Penpal).
+When you want to configure a **Gemini API key** (unlocking optional **`✨ AI Scan (Gemini)`** multimodal Sheet Music Photo OMR alongside the always-working offline OMR scanner) and/or **Pure Firebase Family Cloud Sync** (free Spark plan — **zero Google Cloud Console setup required!**), **all local secrets live in ONE gitignored `.env` file** at the repo root (just like Penpal). Mulingo also includes 1-tap **Offline Save Backup & Restore** (clipboard JSON export + conflict-free merge) right inside **Profile → Cloud Sync** so you can move progress between devices even without Firebase.
 
 ---
 
@@ -49,7 +49,7 @@ FIREBASE_WEB_APP_ID=
 ### Variable Reference (`.env`)
 | Variable | Required? | Purpose |
 | :--- | :---: | :--- |
-| `GEMINI_API_KEY` | Optional | Google AI Studio / Gemini API key, read at runtime via `LocalSecrets.get_gemini_api_key()`. |
+| `GEMINI_API_KEY` | Optional | Google AI Studio / Gemini API key, read at runtime via `LocalSecrets.get_gemini_api_key()`. Unlocks **`✨ AI Scan (Gemini)`** multimodal sheet-music photo scanning in `SheetMusicImportDialog`. |
 | `GEMINI_MODEL` | Optional | Active Gemini API model identifier (defaults to **`gemini-3.8-flash`**; `gemini-3.5-flash-lite` is also supported. Deprecated `1.x`/`2.0`/`2.5` model IDs are automatically upgraded via `LocalSecrets.normalize_gemini_model()`). |
 | `FIREBASE_API_KEY` / `FIREBASE_PROJECT_ID` / `FIREBASE_APP_ID` | Optional | Shared Firebase **Web API Key**, **Project ID**, and optional **App ID** used as fallback across all platforms. |
 | `FIREBASE_<PLATFORM>_API_KEY` / `FIREBASE_<PLATFORM>_PROJECT_ID` / `FIREBASE_<PLATFORM>_APP_ID` | Optional | Per-platform Firebase overrides for `ANDROID`, `WINDOWS`, `LINUX`, `MACOS`, `WEB`, or `IOS` — override just the API key/App ID or point a platform to a completely separate Firebase project (e.g., staging vs. production)! |

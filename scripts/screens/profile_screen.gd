@@ -883,7 +883,8 @@ func _update_responsive_layout() -> void:
 	if _midi_box != null:
 		_midi_box.vertical = (vp_w < 540.0)
 	if _midi_title_lbl != null:
-		_midi_title_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if is_narrow_mobile else TextServer.AUTOWRAP_OFF
+		_midi_title_lbl.text = "USB / BT MIDI Keyboard" if is_narrow_mobile else "USB / Bluetooth MIDI Keyboard"
+		_midi_title_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
 	if _midi_refresh_btn != null:
 		_midi_refresh_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL if vp_w < 540.0 else Control.SIZE_SHRINK_END
 	if _cloud_callback_row != null:

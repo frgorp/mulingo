@@ -73,12 +73,13 @@ func configure(
 		_body_lbl = UITheme.make_label(tc_body, 14 if is_mobile else 15, UITheme.TEXT_MUTED)
 		add_child(_body_lbl)
 
-	# Respect 3-tier notation policy: Voice-only teach cards without an explicit clef/rhythm
-	# show a warm vocal note-journey strip instead of a sheet music staff!
+	# Respect 3-tier notation policy: Singing (Voice) NEVER shows a sheet music staff —
+	# show a warm vocal note-journey strip instead!
 	var is_voice_only_card: bool = (
-		(_tc_timbre == "voice" or str(ex.get("type", "")).begins_with("mic_"))
+		(_tc_timbre == "voice"
+			or str(ex.get("type", "")).begins_with("mic_")
+			or MusicTheory.get_notation_mode(AppState.get_active_instrument()) == MusicTheory.NOTATION_PITCH_BAR_ONLY)
 		and tc_rhythm.is_empty()
-		and not tc.has("clef")
 	)
 	if is_voice_only_card:
 		var vocal_card := PanelContainer.new()

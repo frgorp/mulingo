@@ -552,6 +552,69 @@ func _capture_all_screens() -> void:
 			if imp_dlg.has_method("_close_dialog"):
 				imp_dlg.call("_close_dialog")
 
+	# 25. Flagship Singing Course -> 6-Unit Learn Path with Voice Range Pill
+	if _should_capture("learn_path_singing"):
+		_dismiss_all_overlays()
+		AppState.set_active_instrument(MusicTheory.INSTRUMENT_VOICE)
+		_select_main_nav(["learn"])
+		_reset_scroll()
+		await _capture("25_learn_path_singing")
+		AppState.set_active_instrument(MusicTheory.INSTRUMENT_PIANO)
+
+	# 26. Flagship Singing Course -> Active Vocal Siren Glide Lesson (Parabolic Glide Curve!)
+	if _should_capture("lesson_vocal_siren_glide"):
+		_dismiss_all_overlays()
+		AppState.set_active_instrument(MusicTheory.INSTRUMENT_VOICE)
+		var siren_lesson := Curriculum.find_lesson("sing_sirens", MusicTheory.INSTRUMENT_VOICE)
+		if not siren_lesson.is_empty() and _main.has_method("_launch_lesson"):
+			_main.call("_launch_lesson", siren_lesson)
+			var lesson_ov = _main.get("_lesson_overlay")
+			if lesson_ov != null and lesson_ov.has_method("dismiss_teach_card"):
+				lesson_ov.call("dismiss_teach_card")
+				await _wait_frames(3)
+				var vlane = lesson_ov.get("_active_vocal_lane")
+				var vmeter = lesson_ov.get("_active_pitch_meter")
+				if vlane != null and vlane.has_method("feed_pitch"):
+					var pts: Array[float] = [60.0, 60.0, 60.2, 60.7, 61.3, 62.0, 62.8, 63.4, 63.9, 64.0, 64.0, 63.5, 62.9, 62.3]
+					for pm in pts:
+						var pinfo: Dictionary = {
+							"detected": true,
+							"midi_float": pm,
+							"full_name": MusicTheory.midi_to_full_name(int(round(pm))),
+							"cents": (pm - round(pm)) * 100.0,
+							"rms": 0.15,
+						}
+						vlane.call("feed_pitch", pinfo, 0.06)
+						if vmeter != null and vmeter.has_method("feed_pitch"):
+							vmeter.call("feed_pitch", pinfo)
+			_reset_scroll()
+			await _capture("26_lesson_vocal_siren_glide")
+			_dismiss_all_overlays()
+		AppState.set_active_instrument(MusicTheory.INSTRUMENT_PIANO)
+
+	# 27. Daily Pitch -> Auto-Detect Range & 60s Siren Warm-Up
+	if _should_capture("daily_pitch_siren_warmup"):
+		_dismiss_all_overlays()
+		AppState.set_active_instrument(MusicTheory.INSTRUMENT_VOICE)
+		_select_main_nav(["practice", "daily"])
+		_select_practice_submode("daily")
+		_reset_scroll()
+		await _capture("27_daily_pitch_siren_warmup")
+		AppState.set_active_instrument(MusicTheory.INSTRUMENT_PIANO)
+
+	# 28. Import Dialog -> Photo OMR + Gemini AI Scan Tab
+	if _should_capture("photo_omr_gemini"):
+		_dismiss_all_overlays()
+		AppState.set_active_instrument(MusicTheory.INSTRUMENT_PIANO)
+		_select_main_nav(["songs", "pop"])
+		_select_songs_submode("songbook")
+		var imp_dlg2 = _main.get("_import_dialog")
+		if imp_dlg2 != null and imp_dlg2.has_method("open_dialog"):
+			imp_dlg2.call("open_dialog", "omr")
+			await _capture("28_photo_omr_gemini")
+			if imp_dlg2.has_method("_close_dialog"):
+				imp_dlg2.call("_close_dialog")
+
 
 func _select_main_nav(candidates: Array[String]) -> void:
 	var nav_btns = _main.get("_nav_btns")

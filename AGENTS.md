@@ -8,16 +8,16 @@ This file provides essential context, product principles, visual design guidelin
 
 ## 1. App Purpose & Product Vision
 
-**Mulingo** is an AI-generated, open-source (**MIT License**, designed with commercial-grade polish & usability), learner-friendly, gamified **"Duolingo for music theory"** built in **Godot 4.3+ (`GL Compatibility`)** using pure GDScript and procedural audio/UI.
+**Mulingo** is an AI-generated, open-source (**MIT License**, designed with commercial-grade polish & usability), learner-friendly, gamified **"Duolingo for music theory"** built in **Godot 4.3+ (`GL Compatibility` + `low_processor_mode`)** using pure GDScript, MIT-licensed multisampled OGG Vorbis audio + procedural fallback DSP, and custom storybook vector UI.
 
 > **Required Attribution:** Always preserve the `> **Note: AI-Generated Project**` callout at the top of `README.md`.
 > **License:** Root [`LICENSE`](LICENSE) is **MIT License** (bundled Quicksand & Lato fonts remain under SIL OFL 1.1 in `assets/fonts/LICENSES.txt`).
 
 ### Core Mission
 Take beginners and self-learners from zero musical background all the way to reading real sheet music and playing popular songs:
-1. **Daily Pitch & Ear Training:** Live microphone pitch matching + quiet-room tap fallbacks so practice works anywhere.
+1. **Flagship Singing Course & Daily Pitch Training:** Dedicated 6-unit vocal-first Singing curriculum (breath & posture Teach-First cards, curved parabolic **Vocal Siren Glides**, **Vocal Agility Runs**, **Pop Chorus Hooks**, **Vocal Groove & Phrasing**, **Chest-to-Head Register Bridges**, and embedded **Karaoke Milestones**), **8 built-in Karaoke songs**, 1-tap **Auto-Detect My Range** + **60s Siren Warm-Up**, quick Voice Range switcher pill, and quiet-room tap fallbacks so vocal & ear practice works anywhere — optimized down to `360×740` phones!
 2. **Reading Real Sheet Music (Literacy-First, Multi-Octave & Sight-Reading):** Teach-First micro-cards, Units 3–4 staff & rhythm literacy, Play-From-Staff black-ink phrases, mistake re-queue, 3-stage cue scaffolding (`Guided → Bridge → Sight-Read`), 60-second **Sight-Reading Sprint & Weak-Notes Focus**, and authentic vector engraving (key/time signatures, flats, naturals, rests, ties, beamed eighths, ledger lines, Grand/Treble/Bass staffs).
-3. **Playing Real Pop Music, Classical Repertoire & Global Songs:** Break up scale drills with a **22+ song Global Songbook** across 4 skill levels and 8+ cultures (Scroll ↔ Printed Multi-System **Page View**, **Two-Hand Piano `Both / RH / LH`**, **A–B Bar Looper**, Post-Song **Trouble-Bars Coach**), a **Pop Song Workshop** (Verse/Pre-Chorus/Chorus lead sheets, syncopated Pop rhythms, live synthesized backing drums/bass, Island Strum & Piano comping grooves, Key Transposer & Capo calculator), native **USB/Bluetooth MIDI keyboard** input, and an offline **Sheet Music Photo OMR + MusicXML/MIDI (`.musicxml`/`.mxl`/`.mid`)** importer.
+3. **Playing Real Pop Music, Classical Repertoire & Global Songs:** Break up scale drills with a **22+ song Global Songbook** across 4 skill levels and 8+ cultures (Scroll ↔ Printed Multi-System **Page View**, **Two-Hand Piano `Both / RH / LH`**, **A–B Bar Looper**, Post-Song **Trouble-Bars Coach**), a **Pop Song Workshop** (Verse/Pre-Chorus/Chorus lead sheets, syncopated Pop rhythms, live synthesized backing drums/bass, Island Strum & Piano comping grooves, Key Transposer & Capo calculator), native **USB/Bluetooth MIDI keyboard** input, and an offline **Sheet Music Photo OMR + optional Gemini Multimodal AI Scan (`✨ AI Scan (Gemini)`) + MusicXML/MIDI (`.musicxml`/`.mxl`/`.mid`) + Record Melody (Mic)** importer.
 4. **Instrument-Specific Mastery (9 Instruments):** Tailored interactive widgets, fingerings, chord combos, live acoustic tone coaching, and synthesized audio for **Piano, Guitar, Ukulele, Violin, Cello, Concert Flute, Chinese Bamboo Dizi, 3-Valve Bb Trumpet, and Singing (Voice)**.
 5. **Music Theory → Composition & 2-Player Duets:** Guided theory lessons leading to hands-on melody composition (*Happy / Sad / Festive / Spooky*), cultural world scales (9 traditions), Singing Karaoke with live rising/falling pitch contour + trouble-note coaching & YouTube/lyrics import, and standalone split-screen 2-player Duet Mode with independent per-player instrument and difficulty.
 6. **Offline-First & Learner-Safe Gamification:** Works 100% offline by default (`user://mulingo_save.json`) with optional **100% pure Firebase Google Sign-In only** (no email/password, zero Google Cloud Console OAuth client setup!) + Firestore REST sync (`cloud_sync.gd`) and unified gitignored `.env` (`LocalSecrets`, defaulting to active `gemini-3.8-flash`), streaks, XP, gems, 1–3 star ratings, friendly hearts, confetti celebrations, and unlockable badges.
@@ -78,7 +78,13 @@ Mulingo's visual identity is inspired by **Studio Ghibli / *Kiki's Delivery Serv
 - **Responsive Multi-Device Breakpoints (`project.godot` uses `window/stretch/mode="disabled"` for true 1:1 logical pixels):**
   - **Tablet Landscape (`1280×800`, primary target, `width >= 880`):** Design every primary screen to fit cleanly **above the fold at `1280×800`** without awkward scrolling or clipped action buttons. Use generous touch targets (`>= 44–48px`).
   - **Desktop (`1440×900+`, `width >= 1240`):** Centered max-width content column (`<= 1160px`) with generous breathing room and keyboard shortcuts.
-  - **Mobile Portrait (`390–430px` wide, `width < 640` / compact `< 880`):** Switch cleanly to single-column stacking (`BoxContainer.vertical = true`, `HFlowContainer` toolbars, fluid `PianoWidget`, responsive modal widths `min(viewport_w - 24, max_w)`). **Zero horizontal overflow** across all screens and dialogs!
+  - **Small Mobile Portrait (`360–430px` wide, `width < 560` / compact `< 880`):** Designed intentionally for small phones with progressive disclosure — **zero horizontal overflow and zero clipped text down to `360×740`**:
+    - Top HUD hides the Gems pill on `< 500px` (kept in Profile/Progress) so Avatar, Instrument Switcher, XP, Streak, and Mute stay spacious on 1 clean row.
+    - `SongsHubScreen` hides the 2-Player **Duet (2P)** tab on `< 560px` (presenting a single-row 3-tab `Songbook | Karaoke | Pop` bar with Karaoke centered; programmatic `select_mode("duet")` still works with a dismissible tablet/landscape tip).
+    - `SongbookScreen` auto-collapses secondary practice controls (`Hear Demo`, `View`, `Hands`, `Wait/Band`, `Speed`, `Loop`, `Band`, `Cues`) behind a 1-tap `⚙ Options ▾` drawer on `< 560px`, and switches Singing `PitchMeterWidget` to 44px `thin_mode = true` so the full live voice lane + controls fit 100% above the fold.
+    - `KaraokeScreen` hides desktop-only `yt-dlp` YouTube URL input on `< 520px`, hides the header mascot/subtitle on `< 560px`, and switches `_pitch_meter` to 44px `thin_mode = true` so lyrics, live pitch contour, thin meter, and transport buttons fit 100% above the fold on `360×740`.
+    - `LessonSessionScreen` switches Singing `PitchMeterWidget` to 44px `thin_mode = true` on `< 560px` and uses responsive `LessonTeachCard` & `LessonSummaryView` widgets (never rendering a `StaffWidget` for Singing lessons).
+    - Single-column stacking (`BoxContainer.vertical = true`, `HFlowContainer` toolbars, fluid `PianoWidget`, responsive modal widths `min(viewport_w - 24, max_w)`).
 - **Progression & Onboarding Principles:**
   - Profiles track `daily_xp_goal` (`30 / 50 / 100 XP`), `daily_xp_by_date` (7-day calendar strip), per-instrument mastery & rank (`Starter → Explorer → Apprentice → Performer → Virtuoso → Maestro`), sequential lesson states (`completed / current / unlocked / locked`) with an optional `free_explore_mode` parent/teacher unlock toggle, and a skippable 2-step first-run `OnboardingOverlay`.
 - **Anti-Clutter Rules:**
@@ -115,13 +121,19 @@ This rule is enforced across `SongbookScreen`, `PopStageScreen`, `DuetScreen`, `
   - `user://compositions/` — user-composed melodies (`CompositionEvaluator`).
   - `user://karaoke_songs/` — imported YouTube/LRC/VTT karaoke charts (`YouTubeImporter`).
 - Optional **100% pure Firebase Google Sign-In ONLY** (`CloudSync` using Firebase Auth REST API `accounts:createAuthUri` → `accounts:signInWithIdp` — **zero email/password, zero anonymous auth, and zero Google Cloud Console OAuth client keys**, supporting both shared defaults and **per-platform Firebase setups** via `FIREBASE_<PLATFORM>_API_KEY` / `FIREBASE_<PLATFORM>_PROJECT_ID` / `FIREBASE_<PLATFORM>_APP_ID` / `FIREBASE_<PLATFORM>_AUTH_DOMAIN` or optional `.env.<platform>` files for `android`, `windows`, `linux`, `macos`, `web`) and any future Gemini API integrations (defaulting to supported `gemini-3.8-flash` with automatic deprecation upgrade from `1.x`/`2.0`/`2.5` model strings) read from gitignored `.env` (`make initenv` copies `.env.example` → `.env`, with legacy `secrets.json` fallback) via `LocalSecrets` (`scripts/core/local_secrets.gd`). Precedence: OS env vars → `user://.env.<platform>` → `user://.env` → `res://.env.<platform>` → `res://.env` (plus legacy `secrets.json`). Each `export_presets.cfg` target bundles `.env` plus only its own `.env.<platform>` (e.g., `.env.android`, `.env.windows`, `.env.linux`, `.env.macos`) and prints redacted per-platform status lines without ever logging or committing credentials. Never require C++ GDExtensions, Google Cloud Console OAuth clients, email/password auth, or mandatory online auth.
-- Built-in Sheet Music Photo OMR (`SheetMusicScanner`) and offline **MusicXML (`.musicxml` / `.mxl`) + Standard MIDI (`.mid`)** parser (`SheetFileImporter`) are 100% pure GDScript with zero external network APIs.
+- Built-in Sheet Music Photo OMR (`SheetMusicScanner`), offline **MusicXML (`.musicxml` / `.mxl`) + Standard MIDI (`.mid`)** parser (`SheetFileImporter`), and **Offline Save Backup & Restore** (`ProfileScreen` 1-tap clipboard JSON export + conflict-free `CloudSync.merge_save_data` merge) are 100% pure GDScript with zero external network APIs. When `GEMINI_API_KEY` is configured in `.env`, `GeminiOmrClient` (`scripts/core/gemini_omr_client.gd`) unlocks an optional **`✨ AI Scan (Gemini)`** multimodal Sheet Photo OMR button right beside the offline scanner (defaulting to `gemini-3.8-flash`, downscaling uploads to `<= 1400px`, returning structured notes/rests/key/time/LH chords, and never logging keys).
 - Native USB/Bluetooth MIDI keyboard input (`MidiInputEngine` autoload via Godot 4 `InputEventMIDI`) provides zero-latency polyphonic note/chord detection safely guarded for headless environments.
 
-### D. Procedural Audio, Mic Pitch Engine & Acoustic Tone Coach
-- All 9 instrument timbres + drum kit (`kick`, `snare`, `hihat`) + pop `bass` + UI SFX are procedurally synthesized in `AudioEngine` (`AudioStreamGenerator`) — zero external audio samples required.
-- Live pitch detection uses the stateless YIN algorithm (`YinDetector`) fed by `MicPitchEngine` via the silent `Record` audio bus (`default_bus_layout.tres`). Every mic exercise must preserve a quiet-room tap/key fallback.
+### D. Hybrid Multisampled OGG Audio, Low-Processor Mode, Mic Pitch Engine & Acoustic Tone Coach
+- **Low-Processor Battery Optimization (`project.godot` + `MascotWidget`):** `application/run/low_processor_mode=true` (`low_processor_mode_sleep_usec=6900`) keeps tablet/phone CPU/GPU idle when nothing animates; `MascotWidget` throttles idle bobbing to ~15fps and pauses `_process` completely when hidden, and `AudioEngine` parks `_process` with zero idle silence-push loops.
+- **Hybrid Multisampled OGG + Procedural Fallback Audio (`AudioEngine`):** Ships **36 original MIT-licensed OGG Vorbis multisamples** (`623 KB` total across all 9 built-in instruments, deterministically generated via `tools/generate_instrument_samples.py`, indexed by `assets/audio/samples/manifest.json` which is explicitly bundled in all 4 `export_presets.cfg` targets) played through a native C++ 16-voice `AudioStreamPlayer` pool with nearest-root pitch shifting and smooth release fades. Percussion (`kick`, `snare`, `hihat`), `bass`, UI SFX, and any dynamically registered 10th custom `InstrumentModule` seamlessly fall back to `AudioStreamGenerator` + `InstrumentModule.sample_voice()`.
+- Live pitch detection uses the stateless YIN algorithm (`YinDetector`) fed by `MicPitchEngine` via the silent `Record` audio bus (`default_bus_layout.tres`). Every mic exercise must preserve a quiet-room tap/key fallback (including `"Quiet Room: Simulate Glide"` for `mic_vocal_glide` Vocal Sirens).
 - **Real-Time Acoustic Tone & Technique Coach (`AcousticCoach`):** Pure-GDScript time-domain + Goertzel harmonic extractor (`< 1 ms` per 2048-sample frame) running inside `MicPitchEngine` alongside YIN. Gives gentle, smoothed coaching hints based on how the student sounds (e.g., Violin/Cello bow pressure crunch or airy bow, Flute/Dizi overblowing octave cracks or breathiness, Trumpet high harmonic partials/blasting, Guitar/Ukulele fret buzz or squeezing sharp, Singing strain/breathiness/pitch wobble). Surfaced inside `PitchMeterWidget` (Singing + Violin/Cello thin bar) and via the calm parchment `ToneCoachPill` widget (never adds a pitch bar to set-pitch instruments).
+
+### G. Flagship Singing Course Architecture (`VoiceModule` + `Curriculum` + `VocalPitchLaneWidget`)
+- **Dedicated 6-Unit Vocal-First Path (`Curriculum.get_units_for_instrument(INSTRUMENT_VOICE)`):** Removes instrument-specific clutter (Guitar Capo/Strumming, staff-only drills) and guides singers through: Unit 1 (*Breath, Sirens & Find Your Voice* → `twinkle` Karaoke milestone), Unit 2 (*Voice Spotlight: Solfège, Intervals & Mini Songs*), Unit 3 (*Vocal Agility, Scales & Harmony* → `ode_to_joy` Karaoke milestone), Unit 4 (*Pop Vocals, Hooks & Karaoke Phrasing* → `starlight_chorus` Karaoke milestone), Unit 5 (*Global Folk Vocals & World Scales*), and Unit 6 (*Extended Vocal Range & Chest-to-Head Register Bridges*).
+- **Parabolic Vocal Siren Glide Mode (`VocalPitchLaneWidget.configure_glide(start, peak, end)`):** Renders a glowing parabolic arc with 3 pulsing milestone rings (`Start → Peak → Home`), traces live voice glide progress, emits `target_note_locked` / `all_targets_completed`, and powers `"mic_vocal_glide"` exercises in `LessonSessionScreen`, the `60s Siren Warm-Up` in `DailyPitchScreen`, and `Siren Glide Warm-Up` in `VoiceModule.build_studio_pane()`.
+- **8 Built-In Karaoke Songs & Auto-Range Detector:** `MusicTheory.KARAOKE_SONGS` ships 8 full vocal charts (`twinkle`, `ode_to_joy`, `mary_lamb`, `happy_birthday`, `amazing_grace`, `happy_celebration`, `sakura_vocal`, `starlight_chorus`); `MusicTheory.detect_vocal_range_for_midi()` powers 1-tap `Auto-Detect My Range` in `DailyPitchScreen`; `LearnPathScreen` displays a 1-tap cycling Voice Range pill (`Soprano → Alto → Low`) when Singing is active.
 
 ### E. Modular Instrument Plugin Architecture (`scripts/instruments/`)
 - Every instrument is a self-contained subclass of `InstrumentModule` (`scripts/instruments/instrument_module.gd`) registered in `InstrumentRegistry` (`scripts/instruments/instrument_registry.gd`).
@@ -143,25 +155,27 @@ mulingo/
 ├── Makefile                              # Turnkey make initenv, make apk, make apk-release, make win64, make linux, make test, make clean
 ├── .env.example                          # Single unified .env template (`make initenv` -> gitignored .env for Gemini & Firebase)
 ├── secrets.example.json                  # Legacy JSON secret template (optional fallback)
-├── project.godot                         # 1280x800 landscape, GL Compatibility, 5 autoloads
+├── project.godot                         # 1280x800 landscape, GL Compatibility, low_processor_mode=true, 5 autoloads
 ├── default_bus_layout.tres               # Master + Record bus (AudioEffectCapture)
-├── export_presets.cfg                    # Linux/X11, Windows, macOS, Android export configs (include_filter="secrets.json")
+├── export_presets.cfg                    # Linux/X11, Windows, macOS, Android export configs (bundles .env.<platform> & audio samples manifest.json)
 ├── scenes/main.tscn                      # Root scene mounting scripts/screens/main.gd
 ├── assets/
+│   ├── audio/samples/                    # 36 MIT-licensed studio OGG Vorbis multisamples (623 KB) + manifest.json across all 9 instruments
 │   ├── fonts/                            # Bundled OFL Quicksand & Lato fonts + LICENSES.txt
 │   ├── icons/                            # Storybook Pip + Piano app icons (PNG, multi-size ICO, Android adaptive fg/bg)
 │   └── mascot/                           # 6 original Ghibli-inspired companions x 4 moods (Pip, Bramble, Sootie, Ember, Mochi, Koda)
 ├── docs/
-│   ├── FIREBASE_SETUP.md                 # Single-file secrets.json + Modular Firestore v2 Schema guide
-│   └── screenshots/                      # Up-to-date 1280x800 & mobile UI screenshots linked in README.md
+│   ├── FIREBASE_SETUP.md                 # Unified .env (Gemini AI Scan + Pure Firebase) + Modular Firestore v2 Schema guide
+│   └── screenshots/                      # Up-to-date 1280x800, 412x915 & 360x740 UI screenshots linked in README.md
 ├── tools/
-│   ├── build_apk.sh                      # One-command sideloadable Android APK builder (~/.cache/mulingo-toolchain)
+│   ├── build_apk.sh                      # One-command sideloadable Android APK & Win64/Linux builder (~/.cache/mulingo-toolchain)
+│   ├── generate_instrument_samples.py    # Deterministic MIT-licensed Python+NumPy+ffmpeg OGG multisample bank generator
 │   ├── capture_screenshots.tscn          # Automated multi-device screenshot & layout audit scene
-│   ├── capture_screenshots.gd            # Captures Tablet/Desktop/Mobile PNGs + checks overflow/clipping
+│   ├── capture_screenshots.gd            # Captures Tablet/Desktop/Mobile/360px PNGs + checks overflow/clipping
 │   └── import_youtube_song.py            # Desktop CLI helper for YouTube -> Karaoke JSON
 ├── tests/
 │   ├── test_runner.tscn                  # Headless test harness scene
-│   └── run_tests.gd                      # 2,766+ assertion automated test suite
+│   └── run_tests.gd                      # 2,123+ assertion automated test suite (0 failures, 0 script errors)
 └── scripts/
     ├── instruments/                      # Pluggable Instrument Modules (1 file per instrument + central registry!)
     │   ├── instrument_module.gd          # Base plugin contract (metadata, DSP, coaching, curriculum, badges, UI stages)
@@ -190,6 +204,7 @@ mulingo/
     │   ├── exercise_generator.gd         # Teach-First cards, Play-From-Staff, Keys/Rests, Sprint & Daily Pitch
     │   ├── songbook_catalog.gd           # Global Songbook across 4 levels, cultures & imported sheets
     │   ├── sheet_music_scanner.gd        # Pure GDScript offline OMR photo scanner & user://imported_songs.json
+    │   ├── gemini_omr_client.gd          # Optional Gemini Multimodal Sheet Photo OMR REST client (.env GEMINI_API_KEY)
     │   ├── sheet_file_importer.gd        # Pure GDScript offline MusicXML (.musicxml/.mxl) & MIDI (.mid) parser
     │   ├── pop_song_catalog.gd           # 5 multi-section Pop songs (Verse/Pre-Chorus/Chorus) & melodies
     │   ├── duet_catalog.gd               # 7 Duet pieces + Free Jam x Easy/Medium/Hard x all 9 instruments
@@ -215,7 +230,9 @@ mulingo/
     │   ├── rhythm_pad_widget.gd          # Count-in & tap-the-beat drum pad
     │   ├── melody_composer_widget.gd     # 3-octave rainbow piano-roll + live staff composer
     │   ├── song_picker_dialog.gd         # Full-screen modal picker (Songbook, Pop, Duets, World Scales)
-    │   ├── sheet_music_import_dialog.gd  # 3-tab importer: Photo OMR + MusicXML/MIDI File + Record Melody (Mic)
+    │   ├── sheet_music_import_dialog.gd  # 3-tab importer: Photo OMR (+ optional Gemini AI Scan) + MusicXML/MIDI + Record Mic
+    │   ├── lesson_teach_card.gd          # Extracted responsive Teach-First card (strict 3-tier Singing vocal journey)
+    │   ├── lesson_summary_view.gd        # Extracted responsive post-lesson celebration & Next Lesson summary overlay
     │   ├── instrument_icon_widget.gd     # Miniature Duolingo-flag instrument icons
     │   ├── nav_icon_widget.gd            # Procedural antialiased vector icons (nav, HUD, badges)
     │   ├── avatar_badge_widget.gd        # Circular illustrated mascot portraits & storybook emblems

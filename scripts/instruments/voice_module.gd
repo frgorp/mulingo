@@ -296,7 +296,6 @@ func generate_lesson_exercises(gen_id: String, home_midi: int) -> Array[Dictiona
 			var siren_teach: Dictionary = {
 				"title": "Relaxed Breath & Smooth Vocal Sirens",
 				"body": "Stand or sit tall, drop your shoulders, and take a calm belly breath! Hum 'Nnnn-oooo' like a gentle breeze — slide smoothly up to the peak and float back home without pushing your throat.",
-				"clef": "treble",
 				"midis": [home_midi, home_midi + 4, home_midi + 7, home_midi + 4, home_midi],
 				"key_signature": "C",
 				"time_signature": "",
@@ -363,7 +362,6 @@ func generate_lesson_exercises(gen_id: String, home_midi: int) -> Array[Dictiona
 			var agility_teach: Dictionary = {
 				"title": "Vocal Agility: Pentatonic Runs & Crisp Arpeggios",
 				"body": "Great pop & R&B runs feel light, bouncy, and clean — never heavy! Keep your breath flowing steadily while tapping each note cleanly like stepping stones.",
-				"clef": "treble",
 				"midis": [home_midi, home_midi + 4, home_midi + 7, home_midi + 4, home_midi],
 				"key_signature": "C",
 				"time_signature": "",
@@ -402,7 +400,6 @@ func generate_lesson_exercises(gen_id: String, home_midi: int) -> Array[Dictiona
 			var pop_teach: Dictionary = {
 				"title": "Pop Chorus Hooks: Breath & Bright Resonance",
 				"body": "Modern pop hooks soar over the I – V – vi – IV progression! Take a silent catch-breath before each hook, smile slightly with your cheekbones for bright resonance, and land cleanly on the target bars.",
-				"clef": "treble",
 				"midis": [home_midi + 4, home_midi + 7, home_midi + 9, home_midi + 7, home_midi + 4],
 				"key_signature": "C",
 				"time_signature": "",
@@ -479,7 +476,6 @@ func generate_lesson_exercises(gen_id: String, home_midi: int) -> Array[Dictiona
 			var bridge_teach: Dictionary = {
 				"title": "Smooth Chest-to-Head Voice Bridge (Passaggio)",
 				"body": "Every singer has a natural bridge between warm low Chest Voice and bright floating Head Voice! Instead of pushing louder as you climb, round your lips into a soft 'Oooo' and let your voice thin out smoothly like silk.",
-				"clef": "treble",
 				"midis": [home_midi, home_midi + 7, home_midi + 12, home_midi + 7, home_midi],
 				"key_signature": "C",
 				"time_signature": "",

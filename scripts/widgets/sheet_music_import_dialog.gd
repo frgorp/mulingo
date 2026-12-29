@@ -1030,7 +1030,7 @@ func _update_responsive_layout() -> void:
 	if _sample_btn != null:
 		_sample_btn.text = "Sample Sheet" if compact_mobile else "Scan Sample Sheet"
 	if _key_opt != null:
-		_key_opt.custom_minimum_size = Vector2(144 if compact_mobile else 210, 36)
+		_key_opt.custom_minimum_size = Vector2(184 if compact_mobile else 210, 36)
 	if _name_row != null:
 		_name_row.vertical = is_narrow
 	if _foot_row != null:
