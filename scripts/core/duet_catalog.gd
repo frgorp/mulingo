@@ -638,62 +638,11 @@ static func get_difficulty_info(diff_id: String) -> Dictionary:
 
 
 static func adapt_midi_for_instrument(midi: int, instrument_id: String) -> int:
-	var m := midi
-	match instrument_id:
-		MusicTheory.INSTRUMENT_CELLO:
-			while m > 60:
-				m -= 12
-			while m < 38:
-				m += 12
-		MusicTheory.INSTRUMENT_GUITAR:
-			while m > 64:
-				m -= 12
-			while m < 40:
-				m += 12
-		MusicTheory.INSTRUMENT_UKULELE:
-			while m > 74:
-				m -= 12
-			while m < 60:
-				m += 12
-		MusicTheory.INSTRUMENT_VIOLIN:
-			while m < 55:
-				m += 12
-			while m > 79:
-				m -= 12
-		MusicTheory.INSTRUMENT_FLUTE:
-			while m < 62:
-				m += 12
-			while m > 84:
-				m -= 12
-		MusicTheory.INSTRUMENT_DIZI:
-			while m < 69:
-				m += 12
-			while m > 86:
-				m -= 12
-		MusicTheory.INSTRUMENT_TRUMPET:
-			while m < 58:
-				m += 12
-			while m > 77:
-				m -= 12
-		MusicTheory.INSTRUMENT_VOICE:
-			while m > 72:
-				m -= 12
-			while m < 60:
-				m += 12
-		_:
-			# Piano half-screen keyboard spans G3 (55) .. E5 (76) (~2 octaves)
-			while m > 76:
-				m -= 12
-			while m < 55:
-				m += 12
-	return m
+	return InstrumentRegistry.get_module(instrument_id).adapt_duet_midi(midi)
 
 
 static func is_chord_instrument(instrument_id: String) -> bool:
-	return (
-		instrument_id == MusicTheory.INSTRUMENT_GUITAR
-		or instrument_id == MusicTheory.INSTRUMENT_UKULELE
-	)
+	return InstrumentRegistry.get_module(instrument_id).is_chord_instrument()
 
 
 static func build_part_events(

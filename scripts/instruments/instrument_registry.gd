@@ -54,8 +54,14 @@ static func _register_internal(module: InstrumentModule, insert_index: int) -> v
 	if iid.is_empty():
 		return
 	var existed: bool = _modules.has(iid)
+	if existed:
+		var old_mod: InstrumentModule = _modules[iid] as InstrumentModule
+		if old_mod != null and _by_timbre.get(old_mod.get_timbre()) == old_mod:
+			_by_timbre.erase(old_mod.get_timbre())
 	_modules[iid] = module
-	_by_timbre[module.get_timbre()] = module
+	var timbre_id: String = module.get_timbre().strip_edges()
+	if not timbre_id.is_empty():
+		_by_timbre[timbre_id] = module
 	if not existed:
 		if insert_index >= 0 and insert_index < _order.size():
 			_order.insert(insert_index, iid)
@@ -76,7 +82,13 @@ static func unregister_module(instrument_id: String) -> bool:
 	_modules.erase(instrument_id)
 	_order.erase(instrument_id)
 	if old != null and _by_timbre.get(old.get_timbre()) == old:
-		_by_timbre.erase(old.get_timbre())
+		var old_timbre: String = old.get_timbre()
+		_by_timbre.erase(old_timbre)
+		for iid in _order:
+			var other: InstrumentModule = _modules[iid] as InstrumentModule
+			if other != null and other.get_timbre() == old_timbre:
+				_by_timbre[old_timbre] = other
+				break
 	return true
 
 

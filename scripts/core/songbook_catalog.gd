@@ -1059,28 +1059,8 @@ static func build_playable_events(song_id: String, instrument_id: String) -> Arr
 	var raw: Array = song.get("notes", [])
 	var bpb: int = maxi(2, int(song.get("beats_per_bar", 4)))
 
-	# Compute octave shift from pitched notes ONLY (skip rests so midi = -1 never biases range!)
-	var shift: int = 0
-	if instrument_id == MusicTheory.INSTRUMENT_CELLO:
-		shift = -12
-	elif instrument_id == MusicTheory.INSTRUMENT_DIZI:
-		var lo: int = 999
-		for raw_n in raw:
-			var n_d: Dictionary = raw_n
-			if bool(n_d.get("is_rest", false)) or int(n_d.get("midi", -1)) < 0:
-				continue
-			lo = mini(lo, int(n_d["midi"]))
-		if lo < 69 and lo < 999:
-			shift = 12
-	elif instrument_id == MusicTheory.INSTRUMENT_GUITAR:
-		var hi: int = 0
-		for raw_n in raw:
-			var n_d: Dictionary = raw_n
-			if bool(n_d.get("is_rest", false)) or int(n_d.get("midi", -1)) < 0:
-				continue
-			hi = maxi(hi, int(n_d["midi"]))
-		if hi > 72:
-			shift = -12
+	# Compute octave shift via active InstrumentModule (skips rests so midi = -1 never biases range!)
+	var shift: int = InstrumentRegistry.get_module(instrument_id).get_songbook_shift(raw)
 
 	var out: Array[Dictionary] = []
 	var beat_cursor: float = 0.0

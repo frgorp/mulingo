@@ -17,9 +17,16 @@ static func generate_for_lesson(
 	vocal_range_id: String = "kids"
 ) -> Array[Dictionary]:
 	var gen_id: String = str(lesson.get("generator", "basics_high_low"))
-	var timbre: String = str(MusicTheory.INSTRUMENTS.get(instrument_id, MusicTheory.INSTRUMENTS[MusicTheory.INSTRUMENT_PIANO])["timbre"])
-	var vrange := MusicTheory.get_vocal_range(vocal_range_id)
+	var mod: InstrumentModule = InstrumentRegistry.get_module(instrument_id)
+	var timbre: String = mod.get_timbre()
+	var vrange: Dictionary = MusicTheory.get_vocal_range(vocal_range_id)
 	var home: int = int(vrange["home_midi"])
+
+	var gen_mod: InstrumentModule = InstrumentRegistry.find_module_for_generator(gen_id)
+	if gen_mod != null:
+		var mod_exs: Array[Dictionary] = gen_mod.generate_lesson_exercises(gen_id, home)
+		if not mod_exs.is_empty():
+			return mod_exs
 
 	match gen_id:
 		"basics_high_low":
@@ -28,42 +35,6 @@ static func generate_for_lesson(
 			return _gen_basics_notes(instrument_id, timbre, home)
 		"basics_pitch_match":
 			return _gen_pitch_match_mix(instrument_id, timbre, home)
-		"piano_keys":
-			return _gen_piano_keys()
-		"piano_chords_major":
-			return _gen_piano_chords(["C", "F", "G"])
-		"piano_chords_minor":
-			return _gen_piano_chords(["Am", "Dm", "Em", "C"])
-		"piano_chord_combos":
-			return _gen_chord_combos(MusicTheory.INSTRUMENT_PIANO)
-		"guitar_strings":
-			return _gen_guitar_strings()
-		"guitar_chords_1":
-			return _gen_guitar_chords(["Em", "C", "G"])
-		"guitar_chords_2":
-			return _gen_guitar_chords(["D", "Am", "E", "A"])
-		"guitar_chord_combos":
-			return _gen_chord_combos(MusicTheory.INSTRUMENT_GUITAR)
-		"guitar_flamenco_world":
-			return _gen_guitar_flamenco_world()
-		"flute_first_notes":
-			return _gen_flute_first_notes()
-		"flute_fingerings_2oct":
-			return _gen_flute_2oct()
-		"flute_celtic_play_along":
-			return _gen_flute_celtic()
-		"dizi_open_holes":
-			return _gen_dizi_open_holes()
-		"dizi_pentatonic_melody":
-			return _gen_dizi_pentatonic()
-		"dizi_overblow_2oct":
-			return _gen_dizi_overblow()
-		"trumpet_valve_basics":
-			return _gen_trumpet_valves()
-		"trumpet_lip_partials":
-			return _gen_trumpet_partials()
-		"trumpet_fanfare_blues":
-			return _gen_trumpet_fanfare_blues()
 		"world_east_asian":
 			return _gen_world_scale_lesson(["chinese_gong", "japanese_hirajoshi", "japanese_yo"], instrument_id, timbre)
 		"world_hijaz_raga":
@@ -72,34 +43,6 @@ static func generate_for_lesson(
 			return _gen_world_scale_lesson(["blues_scale", "celtic_dorian", "indian_yaman"], instrument_id, timbre)
 		"world_ear_explorer":
 			return _gen_world_ear_quiz()
-		"ukulele_strings":
-			return _gen_ukulele_strings()
-		"ukulele_chords_1":
-			return _gen_ukulele_chords(["C", "Am", "F"])
-		"ukulele_chords_2":
-			return _gen_ukulele_chords(["G", "G7", "Dm", "A"])
-		"ukulele_chord_combos":
-			return _gen_chord_combos(MusicTheory.INSTRUMENT_UKULELE)
-		"violin_open_strings":
-			return _gen_bowed_open_strings(MusicTheory.INSTRUMENT_VIOLIN)
-		"violin_first_pos":
-			return _gen_bowed_first_pos(MusicTheory.INSTRUMENT_VIOLIN)
-		"violin_play_along":
-			return _gen_bowed_play_along_pieces(MusicTheory.INSTRUMENT_VIOLIN)
-		"cello_open_strings":
-			return _gen_bowed_open_strings(MusicTheory.INSTRUMENT_CELLO)
-		"cello_first_pos":
-			return _gen_bowed_first_pos(MusicTheory.INSTRUMENT_CELLO)
-		"cello_play_along":
-			return _gen_bowed_play_along_pieces(MusicTheory.INSTRUMENT_CELLO)
-		"sing_warmup":
-			return _gen_sing_warmup(home)
-		"sing_solfege":
-			return _gen_sing_solfege(home)
-		"sing_intervals":
-			return _gen_sing_intervals(home)
-		"sing_melodies":
-			return _gen_sing_melodies(home)
 		"scales_major_play":
 			return _gen_scale_lesson("major", instrument_id, home)
 		"scales_minor_play":
@@ -211,8 +154,8 @@ static func generate_daily_pitch(
 	instrument_id: String,
 	vocal_range_id: String = "kids"
 ) -> Array[Dictionary]:
-	var timbre: String = str(MusicTheory.INSTRUMENTS.get(instrument_id, MusicTheory.INSTRUMENTS[MusicTheory.INSTRUMENT_PIANO])["timbre"])
-	var vrange := MusicTheory.get_vocal_range(vocal_range_id)
+	var timbre: String = InstrumentRegistry.get_module(instrument_id).get_timbre()
+	var vrange: Dictionary = MusicTheory.get_vocal_range(vocal_range_id)
 	var home: int = int(vrange["home_midi"])
 	var exs: Array[Dictionary] = []
 
@@ -281,43 +224,31 @@ static func generate_sight_reading_sprint(
 	count: int = 12
 ) -> Array[Dictionary]:
 	var target_count: int = maxi(1, count)
-	var inst_info: Dictionary = MusicTheory.INSTRUMENTS.get(instrument_id, MusicTheory.INSTRUMENTS[MusicTheory.INSTRUMENT_PIANO])
-	var timbre: String = str(inst_info["timbre"])
-
-	var clef: String = "treble"
-	var key_sig: String = "C"
+	var mod: InstrumentModule = InstrumentRegistry.get_module(instrument_id)
+	var timbre: String = mod.get_timbre()
+	var clef: String = mod.get_sprint_clef()
+	var sprint_range: Vector2i = mod.get_sprint_range()
+	var key_sig: String = "D" if instrument_id == MusicTheory.INSTRUMENT_DIZI else "C"
 	var prefer_flats: bool = false
-	var pool: Array[int] = [60, 62, 64, 65, 67, 69, 71, 72, 74, 76]
+	var ks_info: Dictionary = MusicTheory.get_key_signature_info(key_sig)
+	var ks_acc: Dictionary = ks_info.get("accidentals", {})
 
-	match instrument_id:
-		MusicTheory.INSTRUMENT_PIANO:
-			clef = "grand"
-			pool = [48, 50, 52, 53, 55, 57, 59, 60, 62, 64, 65, 67, 69, 71, 72, 74, 76, 77, 79]
-		MusicTheory.INSTRUMENT_CELLO:
-			clef = "bass"
-			pool = [36, 38, 40, 41, 43, 45, 47, 48, 50, 52, 53, 55, 57, 59, 60]
-		MusicTheory.INSTRUMENT_VIOLIN:
-			clef = "treble"
-			pool = [55, 57, 59, 60, 62, 64, 65, 67, 69, 71, 72, 74, 76, 77, 79, 81]
-		MusicTheory.INSTRUMENT_GUITAR:
-			clef = "treble"
-			pool = [52, 53, 55, 57, 59, 60, 62, 64, 65, 67, 69, 71, 72]
-		MusicTheory.INSTRUMENT_UKULELE:
-			clef = "treble"
-			pool = [60, 62, 64, 65, 67, 69, 71, 72, 74, 76]
-		MusicTheory.INSTRUMENT_FLUTE:
-			clef = "treble"
-			pool = [62, 64, 65, 67, 69, 71, 72, 74, 76, 77, 79, 81, 83, 84]
-		MusicTheory.INSTRUMENT_DIZI:
-			clef = "treble"
-			key_sig = "D"
-			pool = [69, 71, 74, 76, 78, 79, 81, 83, 86]
-		MusicTheory.INSTRUMENT_TRUMPET:
-			clef = "treble"
-			pool = [60, 62, 64, 65, 67, 69, 71, 72, 74]
-		MusicTheory.INSTRUMENT_VOICE:
-			clef = "treble"
-			pool = [60, 62, 64, 65, 67, 69, 71, 72]
+	var lo_m: int = mini(sprint_range.x, sprint_range.y)
+	var hi_m: int = maxi(sprint_range.x, sprint_range.y)
+	var pool: Array[int] = []
+	for m in range(lo_m, hi_m + 1):
+		var pc: int = posmod(m, 12)
+		var in_key: bool = false
+		for d in range(7):
+			var letter_d: String = str(MusicTheory.DIATONIC_LETTERS[d])
+			var sig_alt: int = int(ks_acc.get(letter_d, 0))
+			if posmod(int(MusicTheory.DIATONIC_NATURAL_PC[d]) + sig_alt, 12) == pc:
+				in_key = true
+				break
+		if in_key:
+			pool.append(m)
+	if pool.is_empty():
+		pool = [clampi(lo_m, 36, 84)]
 
 	# Sanitize weak_midis into unique playable integers
 	var clean_weak: Array[int] = []
@@ -418,18 +349,19 @@ static func _gen_basics_notes(instrument_id: String, timbre: String, home: int) 
 			_make_guitar_string_ex(5, "Tap the thinnest, highest string: High e!"),
 			_make_ear_note_ex(64, [60, 62, 64, 67], timbre),
 		]
-	if instrument_id == MusicTheory.INSTRUMENT_UKULELE:
-		return _gen_ukulele_strings()
-	if instrument_id == MusicTheory.INSTRUMENT_VIOLIN:
-		return _gen_bowed_open_strings(MusicTheory.INSTRUMENT_VIOLIN)
-	if instrument_id == MusicTheory.INSTRUMENT_CELLO:
-		return _gen_bowed_open_strings(MusicTheory.INSTRUMENT_CELLO)
-	if instrument_id == MusicTheory.INSTRUMENT_FLUTE:
-		return _gen_flute_first_notes()
-	if instrument_id == MusicTheory.INSTRUMENT_DIZI:
-		return _gen_dizi_open_holes()
-	if instrument_id == MusicTheory.INSTRUMENT_TRUMPET:
-		return _gen_trumpet_valves()
+	var mod: InstrumentModule = InstrumentRegistry.get_module(instrument_id)
+	var direct_gen_map: Dictionary = {
+		MusicTheory.INSTRUMENT_UKULELE: "ukulele_strings",
+		MusicTheory.INSTRUMENT_VIOLIN: "violin_open_strings",
+		MusicTheory.INSTRUMENT_CELLO: "cello_open_strings",
+		MusicTheory.INSTRUMENT_FLUTE: "flute_first_notes",
+		MusicTheory.INSTRUMENT_DIZI: "dizi_open_holes",
+		MusicTheory.INSTRUMENT_TRUMPET: "trumpet_valve_basics",
+	}
+	if direct_gen_map.has(instrument_id):
+		var delegated: Array[Dictionary] = mod.generate_lesson_exercises(str(direct_gen_map[instrument_id]), home)
+		if not delegated.is_empty():
+			return delegated
 	if instrument_id == MusicTheory.INSTRUMENT_VOICE:
 		return [
 			_make_mic_note_ex(home, "Sing 'Do' (%s) — watch the Pitch Meter turn green!" % MusicTheory.midi_to_full_name(home), "voice"),
@@ -437,12 +369,35 @@ static func _gen_basics_notes(instrument_id: String, timbre: String, home: int) 
 			_make_mic_note_ex(home + 4, "Bright 'Mi' (%s) — hold it steady!" % MusicTheory.midi_to_full_name(home + 4), "voice"),
 			_make_mic_melody_ex([home, home + 2, home + 4], "Put them together: Sing Do – Re – Mi!", "voice"),
 		]
+	if instrument_id == MusicTheory.INSTRUMENT_PIANO:
+		return [
+			_make_piano_find_ex(60, "Find Middle C (Red Do) on the piano!", false),
+			_make_piano_find_ex(62, "Find D (Orange Re) — right between the 2 black keys!", false),
+			_make_piano_find_ex(64, "Find E (Yellow Mi) on the keyboard!", false),
+			_make_piano_find_ex(67, "Find G (Teal Sol) on the piano!", false),
+			_make_piano_find_ex(65, "Mystery Ear Note! Listen and tap the matching key!", true),
+		]
+
+	# Custom registered InstrumentModule fallback
+	var dname: String = mod.get_display_name()
+	var pool: Array[int] = mod.get_basics_notes_pool(home)
+	if pool.size() < 4:
+		var sr: Vector2i = mod.get_sprint_range()
+		var base_m: int = clampi(sr.x, 36, 72)
+		pool = [base_m, base_m + 2, base_m + 4, base_m + 5, base_m + 7]
+	var clef: String = mod.get_default_clef()
+	if mod.get_notation_mode() == MusicTheory.NOTATION_PITCH_BAR_ONLY:
+		return [
+			_make_mic_note_ex(pool[0], "%s: Hold %s (%s) steady!" % [dname, MusicTheory.midi_to_full_name(pool[0]), MusicTheory.midi_to_solfege(pool[0])], timbre),
+			_make_mic_note_ex(pool[1], "%s: Step up to %s (%s)!" % [dname, MusicTheory.midi_to_full_name(pool[1]), MusicTheory.midi_to_solfege(pool[1])], timbre),
+			_make_mic_note_ex(pool[2], "%s: Match %s (%s)!" % [dname, MusicTheory.midi_to_full_name(pool[2]), MusicTheory.midi_to_solfege(pool[2])], timbre),
+			_make_mic_melody_ex([pool[0], pool[1], pool[2]], "%s: Play Do – Re – Mi in order!" % dname, timbre),
+		]
 	return [
-		_make_piano_find_ex(60, "Find Middle C (Red Do) on the piano!", false),
-		_make_piano_find_ex(62, "Find D (Orange Re) — right between the 2 black keys!", false),
-		_make_piano_find_ex(64, "Find E (Yellow Mi) on the keyboard!", false),
-		_make_piano_find_ex(67, "Find G (Teal Sol) on the piano!", false),
-		_make_piano_find_ex(65, "Mystery Ear Note! Listen and tap the matching key!", true),
+		_make_mic_note_ex(pool[0], "%s Basics: Hear & match %s (%s)!" % [dname, MusicTheory.midi_to_full_name(pool[0]), MusicTheory.midi_to_solfege(pool[0])], timbre),
+		_make_mic_note_ex(pool[1], "%s Basics: Play %s (%s) cleanly!" % [dname, MusicTheory.midi_to_full_name(pool[1]), MusicTheory.midi_to_solfege(pool[1])], timbre),
+		_make_mic_note_ex(pool[2], "%s Basics: Match %s (%s)!" % [dname, MusicTheory.midi_to_full_name(pool[2]), MusicTheory.midi_to_solfege(pool[2])], timbre),
+		_make_ear_note_ex(pool[mini(3, pool.size() - 1)], pool.slice(0, mini(4, pool.size())), timbre, clef),
 	]
 
 
@@ -459,6 +414,27 @@ static func _gen_pitch_match_mix(instrument_id: String, timbre: String, home: in
 			_make_bowed_ex(MusicTheory.INSTRUMENT_CELLO, [50, 52, 54], "Play D – E – F# on the D string!", false, 68),
 			_make_ear_note_ex(50, [43, 47, 50, 55], "cello"),
 		]
+	if not MusicTheory.INSTRUMENTS.has(instrument_id):
+		var mod: InstrumentModule = InstrumentRegistry.get_module(instrument_id)
+		var pool: Array[int] = mod.get_basics_notes_pool(home)
+		if pool.size() < 4:
+			var sr: Vector2i = mod.get_sprint_range()
+			var base_m: int = clampi(sr.x, 36, 72)
+			pool = [base_m, base_m + 2, base_m + 4, base_m + 5, base_m + 7]
+		var n0: int = pool[0]
+		var n2: int = pool[mini(2, pool.size() - 1)]
+		var n4: int = pool[mini(4, pool.size() - 1)]
+		var clef: String = mod.get_default_clef()
+		var custom_exs: Array[Dictionary] = [
+			_make_mic_note_ex(n0, "Play %s into your mic!" % MusicTheory.midi_to_full_name(n0), timbre),
+			_make_mic_note_ex(n2, "Can you match %s? Hold it steady!" % MusicTheory.midi_to_full_name(n2), timbre),
+			_make_mic_note_ex(n4, "Leap up and match %s!" % MusicTheory.midi_to_full_name(n4), timbre),
+			_make_ear_note_ex(pool[mini(3, pool.size() - 1)], pool.slice(0, mini(4, pool.size())), timbre, clef),
+		]
+		if mod.get_notation_mode() == MusicTheory.NOTATION_PITCH_BAR_ONLY:
+			custom_exs.append(_make_mic_melody_ex([n0, n2, n4], "Match the rising triad pattern!", timbre))
+		return custom_exs
+
 	var exs: Array[Dictionary] = [
 		_make_mic_note_ex(home, "Sing or play %s into your mic!" % MusicTheory.midi_to_full_name(home), timbre),
 		_make_mic_note_ex(home + 4, "Can you match %s? Hold it steady!" % MusicTheory.midi_to_full_name(home + 4), timbre),
@@ -470,168 +446,7 @@ static func _gen_pitch_match_mix(instrument_id: String, timbre: String, home: in
 	return exs
 
 
-static func _gen_piano_keys() -> Array[Dictionary]:
-	return [
-		_make_piano_find_ex(60, "Tap C4 (just left of the group of 2 black keys)!", false),
-		_make_piano_find_ex(65, "Tap F4 (just left of the group of 3 black keys)!", false),
-		_make_piano_find_ex(69, "Tap A4 on the piano!", false),
-		_make_piano_find_ex(71, "Tap B4 (just right of the 3 black keys)!", false),
-		_make_piano_find_ex(64, "Ear Test: Listen and tap the matching piano key!", true),
-	]
-
-
-static func _gen_piano_chords(symbols: Array) -> Array[Dictionary]:
-	var exs: Array[Dictionary] = []
-	for i in range(symbols.size()):
-		var sym: String = str(symbols[i])
-		var chord: Dictionary = MusicTheory.PIANO_CHORDS[sym]
-		exs.append({
-			"type": "piano_chord_build",
-			"prompt": "Build the %s (%s) chord on the piano!" % [chord["name"], sym],
-			"hint": chord["hint"],
-			"chord_symbol": sym,
-			"target_midis": chord["midis"],
-			"show_guide": i < 2,
-			"timbre": "piano",
-		})
-	var target_sym: String = str(symbols[0])
-	var target_chord: Dictionary = MusicTheory.PIANO_CHORDS[target_sym]
-	var choices: Array[String] = []
-	for s in symbols:
-		choices.append(str(MusicTheory.PIANO_CHORDS[s]["name"]))
-	if choices.size() < 3:
-		choices.append("A Minor")
-	exs.append({
-		"type": "multiple_choice",
-		"prompt": "Listen to this piano chord! Which chord is it?",
-		"hint": "Tap Listen Again if you want another hear.",
-		"audio_chord": target_chord["midis"],
-		"timbre": "piano",
-		"choices": choices,
-		"correct_index": 0,
-	})
-	return exs
-
-
-static func _gen_guitar_strings() -> Array[Dictionary]:
-	return [
-		_make_guitar_string_ex(0, "Pluck String 6 — Low E (thickest string)!"),
-		_make_guitar_string_ex(1, "Pluck String 5 — A string!"),
-		_make_guitar_string_ex(2, "Pluck String 4 — D string!"),
-		_make_guitar_string_ex(3, "Pluck String 3 — G string!"),
-		_make_guitar_string_ex(4, "Pluck String 2 — B string!"),
-		_make_guitar_string_ex(5, "Pluck String 1 — High e (thinnest string)!"),
-	]
-
-
-static func _gen_guitar_chords(symbols: Array) -> Array[Dictionary]:
-	var exs: Array[Dictionary] = []
-	for i in range(symbols.size()):
-		var sym: String = str(symbols[i])
-		exs.append(_make_guitar_chord_ex(sym, i < 2))
-	var quiz_sym: String = str(symbols[0])
-	var choices: Array[String] = []
-	for s in symbols:
-		choices.append(str(MusicTheory.GUITAR_CHORDS[s]["name"]))
-	if choices.size() < 3:
-		choices.append("D Major")
-	exs.append({
-		"type": "multiple_choice",
-		"prompt": "Look at this Guitar Chord Diagram and hear it strummed! Which chord is it?",
-		"hint": MusicTheory.GUITAR_CHORDS[quiz_sym]["hint"],
-		"guitar_diagram": quiz_sym,
-		"audio_guitar_chord": quiz_sym,
-		"timbre": "guitar",
-		"choices": choices,
-		"correct_index": 0,
-	})
-	return exs
-
-
-static func _gen_chord_combos(instrument_id: String) -> Array[Dictionary]:
-	return [
-		_make_chord_progression_ex(instrument_id, "two_chord_jam"),
-		_make_chord_progression_ex(instrument_id, "pop_classic"),
-		_make_chord_progression_ex(instrument_id, "campfire"),
-		_make_chord_progression_ex(instrument_id, "minor_story"),
-	]
-
-
-static func _gen_ukulele_strings() -> Array[Dictionary]:
-	return [
-		_make_ukulele_string_ex(0, "Pluck String 4 — Top G string (Good)!"),
-		_make_ukulele_string_ex(1, "Pluck String 3 — Thickest C string (Cats)!"),
-		_make_ukulele_string_ex(2, "Pluck String 2 — E string (Eat)!"),
-		_make_ukulele_string_ex(3, "Pluck String 1 — High A string (Apples)!"),
-	]
-
-
-static func _gen_ukulele_chords(symbols: Array) -> Array[Dictionary]:
-	var exs: Array[Dictionary] = []
-	for i in range(symbols.size()):
-		var sym: String = str(symbols[i])
-		exs.append(_make_ukulele_chord_ex(sym, i < 2))
-	var quiz_sym: String = str(symbols[0])
-	var choices: Array[String] = []
-	for s in symbols:
-		choices.append(str(MusicTheory.UKULELE_CHORDS[s]["name"]))
-	if choices.size() < 3:
-		choices.append("G Major")
-	exs.append({
-		"type": "multiple_choice",
-		"prompt": "Look at this Ukulele Chord Diagram and hear it strummed! Which chord is it?",
-		"hint": MusicTheory.UKULELE_CHORDS[quiz_sym]["hint"],
-		"ukulele_diagram": quiz_sym,
-		"audio_ukulele_chord": quiz_sym,
-		"timbre": "ukulele",
-		"choices": choices,
-		"correct_index": 0,
-	})
-	return exs
-
-
-# --- Violin & Cello Bowed String Generators ---
-
-static func _gen_bowed_open_strings(instrument_id: String) -> Array[Dictionary]:
-	var is_violin := instrument_id == MusicTheory.INSTRUMENT_VIOLIN
-	var opens: Array = MusicTheory.BOWED_TUNINGS[instrument_id]["open_midis"]
-	var label := "Violin" if is_violin else "Cello"
-	return [
-		_make_bowed_ex(instrument_id, [int(opens[0]), int(opens[1])], "%s Open Strings: Bow %s then %s right in the green!" % [label, MusicTheory.midi_to_full_name(int(opens[0])), MusicTheory.midi_to_full_name(int(opens[1]))], false, 68),
-		_make_bowed_ex(instrument_id, [int(opens[2]), int(opens[3])], "%s Open Strings: Bow %s then %s smoothly!" % [label, MusicTheory.midi_to_full_name(int(opens[2])), MusicTheory.midi_to_full_name(int(opens[3]))], false, 68),
-		_make_bowed_ex(instrument_id, [int(opens[0]), int(opens[1]), int(opens[2]), int(opens[3])], "All 4 Open Strings in a row! Try toggling Metronome mode!", true, 72),
-	]
-
-
-static func _gen_bowed_first_pos(instrument_id: String) -> Array[Dictionary]:
-	if instrument_id == MusicTheory.INSTRUMENT_CELLO:
-		return [
-			_make_bowed_ex(MusicTheory.INSTRUMENT_CELLO, [43, 45, 47, 48], "Cello G String (1st Position): G – A – B – C!", false, 68),
-			_make_bowed_ex(MusicTheory.INSTRUMENT_CELLO, [50, 52, 54, 55], "Cello D String (1st Position): D – E – F# – G!", false, 68),
-			_make_bowed_ex(MusicTheory.INSTRUMENT_CELLO, [50, 52, 54, 55, 57], "Climb up to open A string: D – E – F# – G – A!", true, 72),
-		]
-	return [
-		_make_bowed_ex(MusicTheory.INSTRUMENT_VIOLIN, [62, 64, 66, 67], "Violin D String (1st Position): D – E – F# – G!", false, 72),
-		_make_bowed_ex(MusicTheory.INSTRUMENT_VIOLIN, [69, 71, 73, 74], "Violin A String (1st Position): A – B – C# – D!", false, 72),
-		_make_bowed_ex(MusicTheory.INSTRUMENT_VIOLIN, [62, 64, 66, 67, 69], "Climb cleanly across to open A: D – E – F# – G – A!", true, 76),
-	]
-
-
-static func _gen_bowed_play_along_pieces(instrument_id: String) -> Array[Dictionary]:
-	if instrument_id == MusicTheory.INSTRUMENT_CELLO:
-		return [
-			_make_bowed_ex(MusicTheory.INSTRUMENT_CELLO, [54, 54, 55, 57, 57, 55, 54, 52], "Cello Play-Along: Ode to Joy (Part 1) — turn on Metronome!", true, 76),
-			_make_bowed_ex(MusicTheory.INSTRUMENT_CELLO, [50, 50, 52, 54, 54, 52, 52], "Cello Play-Along: Ode to Joy (Part 2) — listen for clean intonation!", true, 76),
-			_make_bowed_ex(MusicTheory.INSTRUMENT_CELLO, [43, 43, 50, 50, 52, 52, 50], "Cello Play-Along: Twinkle Theme on G & D strings!", true, 74),
-		]
-	return [
-		_make_bowed_ex(MusicTheory.INSTRUMENT_VIOLIN, [62, 62, 69, 69, 71, 71, 69], "Violin Play-Along: Twinkle (Part 1) — try Metronome mode!", true, 78),
-		_make_bowed_ex(MusicTheory.INSTRUMENT_VIOLIN, [67, 67, 66, 66, 64, 64, 62], "Violin Play-Along: Twinkle (Part 2) — watch F# & E intonation!", true, 78),
-		_make_bowed_ex(MusicTheory.INSTRUMENT_VIOLIN, [66, 66, 67, 69, 69, 67, 66, 64], "Violin Play-Along: Ode to Joy in D Major!", true, 80),
-	]
-
-
-# --- Major & Minor Scales Generator (for ALL 5 instruments!) ---
+# --- Major & Minor Scales Generator (ALL instruments + custom InstrumentModules!) ---
 
 static func _gen_scale_lesson(scale_id: String, instrument_id: String, home: int) -> Array[Dictionary]:
 	var sc_info: Dictionary = MusicTheory.SCALES[scale_id]
@@ -706,59 +521,43 @@ static func _gen_scale_lesson(scale_id: String, instrument_id: String, home: int
 			_make_major_minor_ex(60, scale_id, "ukulele"),
 		]
 
-	# Piano default: play 1-octave scales step-by-step on the keyboard!
-	var p_root1 := 60 if scale_id == "major" else 69 # C Major or A Minor (all white keys first!)
-	var p_root2 := 62 if scale_id == "major" else 62 # D Major / D Minor
-	if p_root1 == 69:
-		p_root1 = 60 # keep within PianoWidget range C4-E5 using C Minor or D Minor (62)
-		if scale_id == "minor":
-			p_root1 = 62 # D Natural Minor (D4..D5) fits C4..E5 cleanly!
-			p_root2 = 64 # E Natural Minor (E4..E5) fits C4..E5 cleanly!
-	else:
-		p_root2 = 62 # D Major (D4..D5)
+	if instrument_id == MusicTheory.INSTRUMENT_PIANO:
+		var p_root1 := 60 if scale_id == "major" else 69 # C Major or A Minor (all white keys first!)
+		var p_root2 := 62 if scale_id == "major" else 62 # D Major / D Minor
+		if p_root1 == 69:
+			p_root1 = 60 # keep within PianoWidget range C4-E5 using C Minor or D Minor (62)
+			if scale_id == "minor":
+				p_root1 = 62 # D Natural Minor (D4..D5) fits C4..E5 cleanly!
+				p_root2 = 64 # E Natural Minor (E4..E5) fits C4..E5 cleanly!
+		else:
+			p_root2 = 62 # D Major (D4..D5)
+		return [
+			_make_scale_play_ex(MusicTheory.INSTRUMENT_PIANO, MusicTheory.get_scale_midis(p_root1, scale_id, false), "Play the %s %s ascending (%s)!" % [MusicTheory.midi_to_note_name(p_root1), sc_name, formula], scale_id),
+			_make_scale_play_ex(MusicTheory.INSTRUMENT_PIANO, MusicTheory.get_scale_midis(p_root1, scale_id, true), "Now play %s %s Up AND Down!" % [MusicTheory.midi_to_note_name(p_root1), sc_name], scale_id),
+			_make_scale_play_ex(MusicTheory.INSTRUMENT_PIANO, MusicTheory.get_scale_midis(p_root2, scale_id, false), "Bonus Key: Play the %s %s!" % [MusicTheory.midi_to_note_name(p_root2), sc_name], scale_id),
+		]
+
+	# Custom registered InstrumentModule fallback
+	var mod: InstrumentModule = InstrumentRegistry.get_module(instrument_id)
+	var timbre: String = mod.get_timbre()
+	var dname: String = mod.get_display_name()
+	var c_root: int = mod.get_scale_root_midi(scale_id, false)
+	var c_asc: Array[int] = MusicTheory.get_scale_midis(c_root, scale_id, false)
+	var c_ud: Array[int] = MusicTheory.get_scale_midis(c_root, scale_id, true)
+	if mod.get_notation_mode() == MusicTheory.NOTATION_PITCH_BAR_ONLY:
+		return [
+			_make_mic_melody_ex(c_asc.slice(0, 5), "%s: Match the first 5 notes of %s (%s)!" % [dname, sc_name, formula], timbre),
+			_make_mic_melody_ex(c_asc.slice(4, 8), "%s: Climb the top half of %s!" % [dname, sc_name], timbre),
+			_make_mic_melody_ex(c_asc, "%s: Full 1-Octave %s!" % [dname, sc_name], timbre),
+		]
 	return [
-		_make_scale_play_ex(MusicTheory.INSTRUMENT_PIANO, MusicTheory.get_scale_midis(p_root1, scale_id, false), "Play the %s %s ascending (%s)!" % [MusicTheory.midi_to_note_name(p_root1), sc_name, formula], scale_id),
-		_make_scale_play_ex(MusicTheory.INSTRUMENT_PIANO, MusicTheory.get_scale_midis(p_root1, scale_id, true), "Now play %s %s Up AND Down!" % [MusicTheory.midi_to_note_name(p_root1), sc_name], scale_id),
-		_make_scale_play_ex(MusicTheory.INSTRUMENT_PIANO, MusicTheory.get_scale_midis(p_root2, scale_id, false), "Bonus Key: Play the %s %s!" % [MusicTheory.midi_to_note_name(p_root2), sc_name], scale_id),
+		_make_scale_play_ex(instrument_id, c_asc, "%s %s %s (%s)!" % [dname, MusicTheory.midi_to_note_name(c_root), sc_name, formula], scale_id),
+		_make_scale_play_ex(instrument_id, c_ud, "%s %s %s Up & Down!" % [dname, MusicTheory.midi_to_note_name(c_root), sc_name], scale_id),
+		_make_major_minor_ex(c_root, scale_id, timbre),
 	]
 
 
-# --- Singing / Staff / Rhythm / Intervals / Boss ---
-
-static func _gen_sing_warmup(home: int) -> Array[Dictionary]:
-	return [
-		_make_mic_note_ex(home, "Deep breath! Sing and hold %s ('Laaa')" % MusicTheory.midi_to_full_name(home), "voice"),
-		_make_mic_note_ex(home + 2, "Step gently up and hold %s ('Laaa')" % MusicTheory.midi_to_full_name(home + 2), "voice"),
-		_make_mic_note_ex(home + 4, "Smile bright and hold %s ('Miii')" % MusicTheory.midi_to_full_name(home + 4), "voice"),
-		_make_mic_note_ex(home + 5, "Hold %s steady until the star ring fills!" % MusicTheory.midi_to_full_name(home + 5), "voice"),
-	]
-
-
-static func _gen_sing_solfege(home: int) -> Array[Dictionary]:
-	return [
-		_make_mic_melody_ex([home, home + 2, home + 4], "Climb the steps: Sing Do – Re – Mi!", "voice"),
-		_make_mic_melody_ex([home + 4, home + 2, home], "Slide back down: Sing Mi – Re – Do!", "voice"),
-		_make_mic_melody_ex([home, home + 2, home + 4, home + 5], "Go one step higher: Do – Re – Mi – Fa!", "voice"),
-		_make_mic_melody_ex([home + 7, home + 5, home + 4, home], "Gentle vocal wave: Sol – Fa – Mi – Do!", "voice"),
-	]
-
-
-static func _gen_sing_intervals(home: int) -> Array[Dictionary]:
-	return [
-		_make_mic_melody_ex([home, home + 4], "Sing a Happy Major 3rd jump (Do -> Mi)!", "voice"),
-		_make_mic_melody_ex([home, home + 7], "Sing a Hero Perfect 5th jump (Do -> Sol)!", "voice"),
-		_make_mic_melody_ex([home, home + 5, home + 7], "Step & leap: Do -> Fa -> Sol!", "voice"),
-		_make_mic_melody_ex([home, home + 12], "Big Octave Leap! Jump from low Do to high Do!", "voice"),
-	]
-
-
-static func _gen_sing_melodies(home: int) -> Array[Dictionary]:
-	return [
-		_make_mic_melody_ex([home, home, home + 7, home + 7], "Twinkle Twinkle opening: Do – Do – Sol – Sol!", "voice"),
-		_make_mic_melody_ex([home + 4, home + 2, home, home + 2], "Mary Had a Little Lamb: Mi – Re – Do – Re!", "voice"),
-		_make_mic_melody_ex([home, home + 2, home + 4, home], "Frère Jacques: Do – Re – Mi – Do!", "voice"),
-		_make_mic_melody_ex([home, home + 4, home + 7, home + 4], "Happy Songbird Arpeggio: Do – Mi – Sol – Mi!", "voice"),
-	]
+# --- Staff / Rhythm / Intervals / Boss ---
 
 
 static func _gen_staff_notes(midis: Array, clef: String, timbre: String, teach_card: Dictionary = {}) -> Array[Dictionary]:
@@ -854,6 +653,8 @@ static func _gen_staff_play_first_notes(instrument_id: String, timbre: String, h
 	var teach_body: String = "Watch how notes alternate Line → Space → Line → Space as they climb! Read the black-ink noteheads from left to right and tap Listen first."
 
 	match instrument_id:
+		MusicTheory.INSTRUMENT_PIANO, MusicTheory.INSTRUMENT_GUITAR, MusicTheory.INSTRUMENT_UKULELE:
+			pass
 		MusicTheory.INSTRUMENT_CELLO:
 			clef = "bass"
 			intro_midis = [48, 50, 52, 53, 55]
@@ -918,6 +719,30 @@ static func _gen_staff_play_first_notes(instrument_id: String, timbre: String, h
 					{"notes": [52, 52, 53, 55], "durs": [1.0, 1.0, 1.0, 1.0], "prompt": "Ode to Joy Singing Motif: E3 – E3 – F3 – G3!"},
 					{"notes": [55, 53, 52, 50, 48], "durs": [1.0, 1.0, 1.0, 1.0, 2.0], "prompt": "5-Note Scale Walk Home: Sol – Fa – Mi – Re – Do!"},
 				]
+		_:
+			var mod: InstrumentModule = InstrumentRegistry.get_module(instrument_id)
+			clef = mod.get_default_clef()
+			var pool: Array[int] = mod.get_basics_notes_pool(home)
+			if pool.size() >= 5:
+				intro_midis = pool.slice(0, 5)
+			else:
+				var sr: Vector2i = mod.get_sprint_range()
+				var r0: int = clampi(sr.x, 36, 72)
+				intro_midis = [r0, r0 + 2, r0 + 4, r0 + 5, r0 + 7]
+			var dname: String = mod.get_display_name()
+			var n0: int = intro_midis[0]
+			var n1: int = intro_midis[1]
+			var n2: int = intro_midis[2]
+			var n3: int = intro_midis[3]
+			var n4: int = intro_midis[4]
+			phrases = [
+				{"notes": [n0, n1, n2], "durs": [1.0, 1.0, 2.0], "prompt": "%s Staff Reading: Step up %s – %s – %s!" % [dname, MusicTheory.midi_to_full_name(n0), MusicTheory.midi_to_full_name(n1), MusicTheory.midi_to_full_name(n2)]},
+				{"notes": [n2, n1, n0], "durs": [1.0, 1.0, 2.0], "prompt": "Step Down on %s: Read & play %s – %s – %s!" % [dname, MusicTheory.midi_to_full_name(n2), MusicTheory.midi_to_full_name(n1), MusicTheory.midi_to_full_name(n0)]},
+				{"notes": [n2, n2, n3, n4], "durs": [1.0, 1.0, 1.0, 1.0], "prompt": "Ode to Joy Motif on %s: Read %s – %s – %s – %s!" % [dname, MusicTheory.midi_to_full_name(n2), MusicTheory.midi_to_full_name(n2), MusicTheory.midi_to_full_name(n3), MusicTheory.midi_to_full_name(n4)]},
+				{"notes": [n4, n3, n2, n1, n0], "durs": [1.0, 1.0, 1.0, 1.0, 2.0], "prompt": "5-Note %s Walk Home!" % dname},
+			]
+			teach_title = "Read & Play Your First 5 %s Staff Notes (%s – %s)" % [dname, MusicTheory.midi_to_full_name(n0), MusicTheory.midi_to_full_name(n4)]
+			teach_body = "Read each black-ink note on the %s staff from left to right and tap Listen first!" % clef.capitalize()
 
 	var teach_card: Dictionary = {
 		"title": teach_title,
@@ -951,10 +776,11 @@ static func _gen_staff_play_first_notes(instrument_id: String, timbre: String, h
 
 
 static func _gen_staff_keys_accidentals(instrument_id: String, timbre: String) -> Array[Dictionary]:
-	var is_cello: bool = (instrument_id == MusicTheory.INSTRUMENT_CELLO)
-	var clef: String = "bass" if is_cello else "treble"
+	var mod: InstrumentModule = InstrumentRegistry.get_module(instrument_id)
+	var is_bass: bool = (mod.get_default_clef() == "bass")
+	var clef: String = "bass" if is_bass else "treble"
 	var g_scale_midis: Array[int] = [67, 69, 71, 72, 74, 76, 78, 79]
-	if is_cello:
+	if is_bass:
 		g_scale_midis = [43, 45, 47, 48, 50, 52, 54, 55]
 
 	var teach_card: Dictionary = {
@@ -973,7 +799,7 @@ static func _gen_staff_keys_accidentals(instrument_id: String, timbre: String) -
 	var phrase_notes: Array[int] = [62, 64, 66, 67]
 	var phrase_prompt: String = "Play in G Major (1♯): Read D – E – F# – G from the staff!"
 	var phrase_hint: String = "Remember the 1 Sharp in G Major — the note on the F space is played as F#!"
-	if is_cello:
+	if is_bass:
 		phrase_notes = [50, 52, 54, 55]
 		phrase_prompt = "Play in G Major (1♯ Bass Clef): Read D3 – E3 – F#3 – G3!"
 	elif instrument_id == MusicTheory.INSTRUMENT_DIZI:
@@ -992,7 +818,7 @@ static func _gen_staff_keys_accidentals(instrument_id: String, timbre: String) -
 			"prompt": "Look at this Key Signature with 1 Sharp (♯ on the F line). Which key is it?",
 			"hint": "1 Sharp on F means G Major — every F in the piece automatically becomes F#!",
 			"staff_clef": clef,
-			"staff_midis": [54] if is_cello else [66],
+			"staff_midis": [54] if is_bass else [66],
 			"key_signature": "G",
 			"time_signature": "4/4",
 			"prefer_flats": false,
@@ -1013,11 +839,11 @@ static func _gen_staff_keys_accidentals(instrument_id: String, timbre: String) -
 			"prompt": "This staff is in F Major (1 Flat ♭ on the B line). What pitch do you play for a note on the B line?",
 			"hint": "The flat in the F Major key signature lowers every B down 1 half-step to Bb!",
 			"staff_clef": clef,
-			"staff_midis": [46] if is_cello else [70],
+			"staff_midis": [46] if is_bass else [70],
 			"key_signature": "F",
 			"prefer_flats": true,
 			"force_black_ink": true,
-			"audio_note": 46 if is_cello else 70,
+			"audio_note": 46 if is_bass else 70,
 			"timbre": timbre,
 			"choices": ["B Natural", "Bb (B-Flat!)", "F# (F-Sharp)", "C Natural"],
 			"correct_index": 1,
@@ -1027,11 +853,11 @@ static func _gen_staff_keys_accidentals(instrument_id: String, timbre: String) -
 			"prompt": "Many pop, jazz, and brass songs use Bb Major (2 Flats ♭). Which TWO notes are flat in Bb Major?",
 			"hint": "Order of flats starts B – E – A – D, so 2 flats are always Bb and Eb!",
 			"staff_clef": clef,
-			"staff_midis": [46, 51] if is_cello else [70, 75],
+			"staff_midis": [46, 51] if is_bass else [70, 75],
 			"key_signature": "Bb",
 			"prefer_flats": true,
 			"force_black_ink": true,
-			"audio_melody": [46, 48, 50, 51, 53] if is_cello else [70, 72, 74, 75, 77],
+			"audio_melody": [46, 48, 50, 51, 53] if is_bass else [70, 72, 74, 75, 77],
 			"timbre": timbre,
 			"choices": ["F# and C#", "Bb and Eb", "Ab and Db", "C# and G#"],
 			"correct_index": 1,
@@ -1041,11 +867,11 @@ static func _gen_staff_keys_accidentals(instrument_id: String, timbre: String) -
 			"prompt": "In G Major (1♯ F#), you spot a Natural sign (♮) right before an F note! What does it tell you?",
 			"hint": "A Natural sign (♮) cancels the sharp or flat for the rest of that bar!",
 			"staff_clef": clef,
-			"staff_midis": [54, 53] if is_cello else [66, 65],
+			"staff_midis": [54, 53] if is_bass else [66, 65],
 			"key_signature": "G",
 			"prefer_flats": false,
 			"force_black_ink": true,
-			"audio_melody": [54, 53] if is_cello else [66, 65],
+			"audio_melody": [54, 53] if is_bass else [66, 65],
 			"timbre": timbre,
 			"choices": [
 				"Play F Natural (cancels the F#)",
@@ -1248,6 +1074,7 @@ static func _gen_major_minor(timbre: String) -> Array[Dictionary]:
 
 
 static func _gen_boss(instrument_id: String, timbre: String, home: int) -> Array[Dictionary]:
+	var mod: InstrumentModule = InstrumentRegistry.get_module(instrument_id)
 	var exs: Array[Dictionary] = [
 		_make_major_minor_ex(60, "major", timbre),
 		_make_interval_ex(60, 7, timbre),
@@ -1262,18 +1089,27 @@ static func _gen_boss(instrument_id: String, timbre: String, home: int) -> Array
 		exs.append(_make_bowed_ex(MusicTheory.INSTRUMENT_CELLO, MusicTheory.get_scale_midis(48, "major", false), "Cello Boss: C Major Scale in tune!", true, 72))
 	elif instrument_id == MusicTheory.INSTRUMENT_VOICE:
 		exs.append(_make_mic_melody_ex([home, home + 4, home + 7, home + 12], "Singing Boss: Full Major Arpeggio to High Do!", "voice"))
-	else:
+	elif instrument_id == MusicTheory.INSTRUMENT_PIANO:
 		exs.append(_make_chord_progression_ex(MusicTheory.INSTRUMENT_PIANO, "pop_classic"))
+	else:
+		var dname: String = mod.get_display_name()
+		var root_m: int = mod.get_scale_root_midi("major", false)
+		if mod.get_notation_mode() == MusicTheory.NOTATION_PITCH_BAR_ONLY:
+			exs.append(_make_mic_melody_ex([root_m, root_m + 4, root_m + 7, root_m + 12], "%s Boss: Full Major Arpeggio!" % dname, timbre))
+		else:
+			exs.append(_make_scale_play_ex(instrument_id, MusicTheory.get_scale_midis(root_m, "major", false), "%s Boss: %s Major Scale Challenge!" % [dname, MusicTheory.midi_to_note_name(root_m)], "major"))
+
+	var is_bass: bool = (mod.get_default_clef() == "bass")
 	exs.append({
 		"type": "multiple_choice",
-		"prompt": "Read this %s Clef note to win the Boss Trophy!" % ("Bass" if instrument_id == MusicTheory.INSTRUMENT_CELLO else "Treble"),
+		"prompt": "Read this %s Clef note to win the Boss Trophy!" % ("Bass" if is_bass else "Treble"),
 		"hint": "Count lines and spaces carefully!",
-		"staff_clef": "bass" if instrument_id == MusicTheory.INSTRUMENT_CELLO else "treble",
-		"staff_midis": [50 if instrument_id == MusicTheory.INSTRUMENT_CELLO else 72],
-		"audio_note": 50 if instrument_id == MusicTheory.INSTRUMENT_CELLO else 72,
+		"staff_clef": "bass" if is_bass else "treble",
+		"staff_midis": [50 if is_bass else 72],
+		"audio_note": 50 if is_bass else 72,
 		"timbre": timbre,
 		"choices": ["A", "C", "D", "G"],
-		"correct_index": 2 if instrument_id == MusicTheory.INSTRUMENT_CELLO else 1,
+		"correct_index": 2 if is_bass else 1,
 	})
 	return exs
 
@@ -1292,7 +1128,7 @@ static func _make_high_low_ex(n1: int, n2: int, timbre: String) -> Dictionary:
 	}
 
 
-static func _make_ear_note_ex(target_midi: int, pool: Array, timbre: String) -> Dictionary:
+static func _make_ear_note_ex(target_midi: int, pool: Array, timbre: String, clef: String = "") -> Dictionary:
 	var choices: Array[String] = []
 	var correct_idx := 0
 	for i in range(pool.size()):
@@ -1300,12 +1136,16 @@ static func _make_ear_note_ex(target_midi: int, pool: Array, timbre: String) -> 
 		choices.append("%s (%s)" % [MusicTheory.midi_to_note_name(m), MusicTheory.midi_to_solfege(m)])
 		if m == target_midi:
 			correct_idx = i
+	var resolved_clef: String = clef
+	if resolved_clef.is_empty():
+		var tmod: InstrumentModule = InstrumentRegistry.get_module_by_timbre(timbre)
+		resolved_clef = tmod.get_default_clef() if tmod != null else ("bass" if timbre == "cello" else "treble")
 	return {
 		"type": "multiple_choice",
 		"prompt": "Listen carefully! Which note did you hear?",
 		"hint": "Tap Listen Again to compare the pitch.",
 		"audio_note": target_midi,
-		"staff_clef": "bass" if timbre == "cello" else "treble",
+		"staff_clef": resolved_clef,
 		"staff_midis": [target_midi],
 		"timbre": timbre,
 		"choices": choices,
@@ -1463,11 +1303,7 @@ static func _make_scale_play_ex(
 	num_frets: int = 4
 ) -> Dictionary:
 	var formula: String = str(MusicTheory.SCALES.get(scale_id, MusicTheory.SCALES["major"])["formula"])
-	var timbre := "piano"
-	if instrument_id == MusicTheory.INSTRUMENT_GUITAR:
-		timbre = "guitar"
-	elif instrument_id == MusicTheory.INSTRUMENT_UKULELE:
-		timbre = "ukulele"
+	var timbre: String = InstrumentRegistry.get_module(instrument_id).get_timbre()
 	var lo: int = 60
 	var hi: int = 76
 	if not notes.is_empty():
@@ -1528,7 +1364,7 @@ static func _gen_multi_oct_range_explorer(instrument_id: String, timbre: String,
 				_make_mic_melody_ex([home, home + 4, home + 7, home + 12, home + 14, home + 12], "Extended Head Voice Peak: Reach up to %s!" % MusicTheory.midi_to_full_name(home + 14), "voice"),
 				_make_mic_melody_ex([home + 12, home + 7, home + 4, home, low_start], "Smooth 1.5-Octave Descending Glide!", "voice"),
 			]
-		_:
+		MusicTheory.INSTRUMENT_PIANO:
 			# Piano: 2-Octave C3-C5 & High C4-C6 exact-octave navigation!
 			return [
 				_make_piano_find_ex(48, "Find Low C3 (Left-Hand Bass Octave) on the 2-Octave Piano!", false, 48, 72, true),
@@ -1536,6 +1372,30 @@ static func _gen_multi_oct_range_explorer(instrument_id: String, timbre: String,
 				_make_piano_find_ex(72, "Now leap to High C5 (top of the 2-Octave keyboard)!", false, 48, 72, true),
 				_make_piano_find_ex(55, "Find Bass G3 in the lower octave!", false, 48, 72, true),
 				_make_piano_find_ex(84, "High Treble Explorer: Find High C6 (2 octaves above Middle C)!", false, 60, 84, true),
+			]
+		_:
+			var mod: InstrumentModule = InstrumentRegistry.get_module(instrument_id)
+			var sr: Vector2i = mod.get_sprint_range()
+			var lo: int = clampi(sr.x, 36, 72)
+			var hi: int = clampi(sr.y, lo + 7, 86)
+			var mid: int = lo + int((hi - lo) / 2)
+			var oct_top: int = mini(hi, lo + 12)
+			var dname: String = mod.get_display_name()
+			var clef: String = mod.get_default_clef()
+			if mod.get_notation_mode() == MusicTheory.NOTATION_PITCH_BAR_ONLY:
+				return [
+					_make_mic_note_ex(lo, "%s Low Register: Hold %s steady!" % [dname, MusicTheory.midi_to_full_name(lo)], timbre),
+					_make_mic_note_ex(mid, "%s Middle Register: Hold %s steady!" % [dname, MusicTheory.midi_to_full_name(mid)], timbre),
+					_make_mic_note_ex(oct_top, "%s Upper Register: Hold %s steady!" % [dname, MusicTheory.midi_to_full_name(oct_top)], timbre),
+					_make_mic_melody_ex([lo, lo + 4, lo + 7, oct_top], "%s Range Explorer: Climb from %s to %s!" % [dname, MusicTheory.midi_to_full_name(lo), MusicTheory.midi_to_full_name(oct_top)], timbre),
+					_make_mic_melody_ex([oct_top, lo + 7, lo + 4, lo], "%s Smooth Descending Glide!" % dname, timbre),
+				]
+			return [
+				_make_scale_play_ex(instrument_id, [lo, lo + 2, lo + 4, lo + 7, oct_top], "%s Range Explorer (%s – %s): Climb cleanly!" % [dname, MusicTheory.midi_to_full_name(lo), MusicTheory.midi_to_full_name(hi)], "major"),
+				_make_mic_note_ex(lo, "%s Low-Range Target: Match %s (%s)!" % [dname, MusicTheory.midi_to_full_name(lo), MusicTheory.midi_to_solfege(lo)], timbre),
+				_make_mic_note_ex(mid, "%s Mid-Range Target: Match %s (%s)!" % [dname, MusicTheory.midi_to_full_name(mid), MusicTheory.midi_to_solfege(mid)], timbre),
+				_make_mic_note_ex(oct_top, "%s Upper-Range Target: Match %s (%s)!" % [dname, MusicTheory.midi_to_full_name(oct_top), MusicTheory.midi_to_solfege(oct_top)], timbre),
+				_make_ear_note_ex(hi, [lo, lo + 4, mid, hi], timbre, clef),
 			]
 
 
@@ -1574,13 +1434,44 @@ static func _gen_multi_oct_2oct_scales(instrument_id: String, timbre: String, ho
 				_make_mic_melody_ex(sc, "Extended Major Scale Past the Octave!", "voice"),
 				_make_mic_melody_ex([home + 12, home + 11, home + 9, home + 7, home + 5, home + 4, home + 2, home], "Full Descending Octave Control!", "voice"),
 			]
-		_:
+		MusicTheory.INSTRUMENT_PIANO:
 			# Piano 2-Octave Scales & Arpeggios!
 			return [
 				_make_scale_play_ex(MusicTheory.INSTRUMENT_PIANO, MusicTheory.get_scale_midis(48, "major", false, 2), "2-Octave C Major Scale (C3 -> C5 across Bass & Treble!)", "major"),
 				_make_scale_play_ex(MusicTheory.INSTRUMENT_PIANO, MusicTheory.get_scale_midis(55, "major", false, 2), "2-Octave G Major Scale (G3 -> G5 — watch F# in both octaves!)", "major"),
 				_make_scale_play_ex(MusicTheory.INSTRUMENT_PIANO, [48, 52, 55, 60, 64, 67, 72], "2-Octave C Major Arpeggio (C3–E3–G3–C4–E4–G4–C5)!", "major"),
 				_make_scale_play_ex(MusicTheory.INSTRUMENT_PIANO, MusicTheory.get_scale_midis(57, "minor", false, 2), "2-Octave A Natural Minor Scale (A3 -> A5)!", "minor"),
+			]
+		_:
+			var mod: InstrumentModule = InstrumentRegistry.get_module(instrument_id)
+			var sr: Vector2i = mod.get_sprint_range()
+			var dname: String = mod.get_display_name()
+			var maj_root: int = mod.get_scale_root_midi("major", true)
+			var min_root: int = mod.get_scale_root_midi("minor", true)
+			var maj_octs: int = 2 if (sr.y - maj_root) >= 24 else 1
+			var min_octs: int = 2 if (sr.y - min_root) >= 24 else 1
+			var maj_sc: Array[int] = MusicTheory.get_scale_midis(maj_root, "major", false, maj_octs)
+			var min_sc: Array[int] = MusicTheory.get_scale_midis(min_root, "minor", false, min_octs)
+			var arp: Array[int] = [maj_root, maj_root + 4, maj_root + 7, maj_root + 12]
+			if maj_root + 19 <= sr.y:
+				arp.append(maj_root + 16)
+				arp.append(maj_root + 19)
+			var min_arp: Array[int] = [min_root, min_root + 3, min_root + 7, min_root + 12]
+			if min_root + 19 <= sr.y:
+				min_arp.append(min_root + 15)
+				min_arp.append(min_root + 19)
+			if mod.get_notation_mode() == MusicTheory.NOTATION_PITCH_BAR_ONLY:
+				return [
+					_make_mic_melody_ex(maj_sc, "%s Extended Major Scale!" % dname, timbre),
+					_make_mic_melody_ex(arp, "%s Extended Major Arpeggio!" % dname, timbre),
+					_make_mic_melody_ex(min_sc, "%s Extended Minor Scale!" % dname, timbre),
+					_make_mic_melody_ex(min_arp, "%s Extended Minor Arpeggio!" % dname, timbre),
+				]
+			return [
+				_make_scale_play_ex(instrument_id, maj_sc, "%s %s Major Scale (%s)!" % [dname, MusicTheory.midi_to_note_name(maj_root), "2 Octaves" if maj_octs == 2 else "Full Range"], "major"),
+				_make_scale_play_ex(instrument_id, arp, "%s Extended Major Arpeggio!" % dname, "major"),
+				_make_scale_play_ex(instrument_id, min_sc, "%s %s Natural Minor Scale!" % [dname, MusicTheory.midi_to_note_name(min_root)], "minor"),
+				_make_scale_play_ex(instrument_id, min_arp, "%s Extended Minor Arpeggio!" % dname, "minor"),
 			]
 
 
@@ -1710,8 +1601,27 @@ static func _gen_pop_four_chord_formula(instrument_id: String, timbre: String, h
 		exs.append(_make_bowed_ex(MusicTheory.INSTRUMENT_VIOLIN, [72, 71, 69, 65, 67, 72], "Pop Chorus Hook on Violin (over I – V – vi – IV)!", true, 92))
 	elif instrument_id == MusicTheory.INSTRUMENT_CELLO:
 		exs.append(_make_bowed_ex(MusicTheory.INSTRUMENT_CELLO, [48, 43, 45, 41, 48], "Pop Bassline on Cello (C – G – A – F -> C)!", true, 84))
-	else:
+	elif instrument_id == MusicTheory.INSTRUMENT_VOICE:
 		exs.append(_make_mic_melody_ex([home + 7, home + 7, home + 9, home + 7, home + 4], "Sing this catchy Pop Chorus hook!", "voice"))
+	else:
+		var mod: InstrumentModule = InstrumentRegistry.get_module(instrument_id)
+		var dname: String = mod.get_display_name()
+		var root_m: int = mod.get_scale_root_midi("major", false)
+		var hook: Array[int] = [root_m + 7, root_m + 7, root_m + 9, root_m + 7, root_m + 4]
+		if mod.get_notation_mode() == MusicTheory.NOTATION_PITCH_BAR_ONLY:
+			exs.append(_make_mic_melody_ex(hook, "%s: Play this catchy Pop Chorus hook!" % dname, timbre))
+		else:
+			exs.append(_make_staff_play_phrase_ex(
+				instrument_id,
+				timbre,
+				mod.get_default_clef(),
+				"C",
+				"4/4",
+				hook,
+				[1.0, 1.0, 1.0, 1.0, 2.0],
+				"Pop Chorus Hook on %s (over I – V – vi – IV)!" % dname,
+				"Read & play this catchy pop hook over the 4-chord progression!"
+			))
 	return exs
 
 
@@ -1752,12 +1662,13 @@ static func _gen_pop_grooves_strumming() -> Array[Dictionary]:
 
 
 static func _gen_pop_color_chords(instrument_id: String, timbre: String, home: int) -> Array[Dictionary]:
-	var is_cello: bool = (instrument_id == MusicTheory.INSTRUMENT_CELLO)
+	var mod: InstrumentModule = InstrumentRegistry.get_module(instrument_id)
+	var is_bass: bool = (mod.get_default_clef() == "bass")
 	var color_teach_card: Dictionary = {
 		"title": "Pop Color Chords: 7ths, Add9 & Sus4",
 		"body": "Adding one extra sparkle note transforms plain triads into dreamy modern pop chords: Fmaj7 (F–A–C–E), Am7 (A–C–E–G), Cadd9, and floating Dsus4!",
-		"clef": "bass" if is_cello else "treble",
-		"midis": [41, 45, 48, 52] if is_cello else [65, 69, 72, 76],
+		"clef": "bass" if is_bass else "treble",
+		"midis": [41, 45, 48, 52] if is_bass else [65, 69, 72, 76],
 		"key_signature": "C",
 		"time_signature": "4/4",
 		"rhythm_symbol": "",
@@ -1802,12 +1713,28 @@ static func _gen_pop_color_chords(instrument_id: String, timbre: String, home: i
 			_make_bowed_ex(MusicTheory.INSTRUMENT_CELLO, [45, 48, 52, 55], "Pop Am7 Arpeggio on Cello (A – C – E – G)!", false, 72),
 			_make_bowed_ex(MusicTheory.INSTRUMENT_CELLO, [43, 47, 50, 53], "Pop G7 Arpeggio on Cello (G – B – D – F)!", true, 74),
 		]
-	else:
+	elif instrument_id == MusicTheory.INSTRUMENT_VOICE:
 		exs = [
 			_make_mic_melody_ex([home, home + 4, home + 7, home + 11], "Sing a dreamy Pop Major 7th Arpeggio!", "voice"),
 			_make_mic_melody_ex([home, home + 3, home + 7, home + 10], "Sing a smooth Pop Minor 7th Arpeggio!", "voice"),
 			_make_major_minor_ex(65, "major", timbre),
 		]
+	else:
+		var dname: String = mod.get_display_name()
+		var sr: Vector2i = mod.get_sprint_range()
+		var root_c: int = clampi(mod.get_scale_root_midi("major", false), sr.x, maxi(sr.x, sr.y - 11))
+		if mod.get_notation_mode() == MusicTheory.NOTATION_PITCH_BAR_ONLY:
+			exs = [
+				_make_mic_melody_ex([root_c, root_c + 4, root_c + 7, root_c + 11], "%s: Dreamy Pop Major 7th Arpeggio!" % dname, timbre),
+				_make_mic_melody_ex([root_c, root_c + 3, root_c + 7, root_c + 10], "%s: Smooth Pop Minor 7th Arpeggio!" % dname, timbre),
+				_make_major_minor_ex(root_c, "major", timbre),
+			]
+		else:
+			exs = [
+				_make_scale_play_ex(instrument_id, [root_c, root_c + 4, root_c + 7, root_c + 11], "%s Pop Major 7th Arpeggio!" % dname, "major"),
+				_make_scale_play_ex(instrument_id, [root_c, root_c + 3, root_c + 7, root_c + 10], "%s Pop Minor 7th Arpeggio!" % dname, "minor"),
+				_make_major_minor_ex(root_c, "major", timbre),
+			]
 	if not exs.is_empty():
 		exs[0]["teach_card"] = color_teach_card
 	return exs
@@ -1854,7 +1781,7 @@ static func _gen_pop_keys_and_capo(timbre: String) -> Array[Dictionary]:
 	]
 
 
-# --- Flute, Dizi, Trumpet, Flamenco Guitar & World Cultural Scales Generators ---
+# --- World Cultural Scales & Wind/Brass Helper ---
 
 static func _make_wind_brass_ex(instrument_id: String, notes: Array, prompt: String, interactive_valves: bool = false) -> Dictionary:
 	var hint := "Match each note in the green pitch-meter zone, or tap the instrument to practice fingerings quietly!"
@@ -1869,113 +1796,19 @@ static func _make_wind_brass_ex(instrument_id: String, notes: Array, prompt: Str
 		"hint": hint,
 		"target_midis": notes,
 		"interactive_valves": interactive_valves,
-		"timbre": instrument_id,
+		"timbre": InstrumentRegistry.get_module(instrument_id).get_timbre(),
 	}
 
 
-static func _gen_flute_first_notes() -> Array[Dictionary]:
-	return [
-		_make_wind_brass_ex(MusicTheory.INSTRUMENT_FLUTE, [71, 69, 67], "Flute Starter Trio: Play B4 -> A4 -> G4 with smooth, warm breath!"),
-		_make_wind_brass_ex(MusicTheory.INSTRUMENT_FLUTE, [71, 69, 67, 69, 71, 71, 71], "Hot Cross Buns & Mary Phrase on Concert Flute!"),
-		_make_wind_brass_ex(MusicTheory.INSTRUMENT_FLUTE, [67, 69, 71, 72], "Add High C5 (just Left Index + Pinky Eb key!): G -> A -> B -> C!"),
-	]
-
-
-static func _gen_flute_2oct() -> Array[Dictionary]:
-	return [
-		_make_wind_brass_ex(MusicTheory.INSTRUMENT_FLUTE, [62, 64, 66, 67, 69, 71, 73, 74], "Lower Register Flute: D4 Major Scale up to D5!"),
-		_make_wind_brass_ex(MusicTheory.INSTRUMENT_FLUTE, [74, 76, 78, 79, 81, 83, 84], "Upper Register Flute: Focus faster air from D5 up to soaring C6!"),
-		_make_wind_brass_ex(MusicTheory.INSTRUMENT_FLUTE, [62, 74, 67, 79, 72, 84], "Flute Octave Slurs: Leap smoothly between Low & High registers!"),
-	]
-
-
-static func _gen_flute_celtic() -> Array[Dictionary]:
-	return [
-		_make_wind_brass_ex(MusicTheory.INSTRUMENT_FLUTE, MusicTheory.get_world_scale_midis("celtic_dorian", 62, false), "Irish Celtic Dorian Scale on Flute (D – E – F – G – A – B – C – D)!"),
-		_make_wind_brass_ex(MusicTheory.INSTRUMENT_FLUTE, MusicTheory.WORLD_SCALES["japanese_yo"]["sample_melody"], "Japanese Yo Folk Flute Melody (Bright Ghibli meadow vibe!)"),
-		_make_wind_brass_ex(MusicTheory.INSTRUMENT_FLUTE, MusicTheory.WORLD_SCALES["japanese_hirajoshi"]["sample_melody"], "Japanese Hirajoshi Flute Phrase (Peaceful temple scale!)"),
-	]
-
-
-static func _gen_dizi_open_holes() -> Array[Dictionary]:
-	return [
-		_make_wind_brass_ex(MusicTheory.INSTRUMENT_DIZI, [74, 76, 78], "Dizi Key of D Basics: Top 3 holes closed = Do(D5) -> Re(E5) -> Mi(F#5)!"),
-		_make_wind_brass_ex(MusicTheory.INSTRUMENT_DIZI, [69, 71, 74, 76, 78], "All 6 Holes Closed = Low Sol(A4)! Climb A4 -> B4 -> D5 -> E5 -> F#5!"),
-		_make_wind_brass_ex(MusicTheory.INSTRUMENT_DIZI, [74, 76, 78, 79, 81], "Forked Finger 4(G5) & Sol(A5): Play Do – Re – Mi – Fa – Sol on Dizi!"),
-	]
-
-
-static func _gen_dizi_pentatonic() -> Array[Dictionary]:
-	return [
-		_make_wind_brass_ex(MusicTheory.INSTRUMENT_DIZI, MusicTheory.get_world_scale_midis("chinese_gong", 74, false), "Chinese Gong Pentatonic on Dizi (D5 – E5 – F#5 – A5 – B5 – D6)!"),
-		_make_wind_brass_ex(MusicTheory.INSTRUMENT_DIZI, [74, 76, 78, 81, 83, 81, 78, 76, 74], "Lyrical Dizi Folk Phrase (Jasmine Flower pentatonic contours!)"),
-		{
-			"type": "multiple_choice",
-			"prompt": "What gives the Chinese Bamboo Dizi its signature bright, singing, slightly reedy buzz?",
-			"hint": "Look at the extra hole between the blow hole and the 6 finger holes!",
-			"audio_melody": [74, 76, 78, 81],
-			"timbre": "dizi",
-			"choices": ["The shimmering Dimo (rice-paper bamboo membrane)!", "Steel guitar strings", "Three brass valves"],
-			"correct_index": 0,
-		},
-	]
-
-
-static func _gen_dizi_overblow() -> Array[Dictionary]:
-	return [
-		_make_wind_brass_ex(MusicTheory.INSTRUMENT_DIZI, [69, 81, 71, 83, 74, 86], "Dizi Overblow Practice: Same fingers, faster focused air leaps an octave!"),
-		_make_wind_brass_ex(MusicTheory.INSTRUMENT_DIZI, [69, 71, 74, 76, 78, 81, 83, 86], "Full 1.5-Octave Chinese Pentatonic Climb on Dizi (A4 -> D6)!"),
-		_make_wind_brass_ex(MusicTheory.INSTRUMENT_DIZI, MusicTheory.WORLD_SCALES["japanese_yo"]["sample_melody"], "Bonus East Asian Tune: Japanese Yo Scale on Dizi!"),
-	]
-
-
-static func _gen_trumpet_valves() -> Array[Dictionary]:
-	return [
-		_make_wind_brass_ex(MusicTheory.INSTRUMENT_TRUMPET, [58, 60, 62, 63, 65], "Trumpet First 5 Notes (Concert Bb3–F4 / Written C4–G4): Press the brass valves!", true),
-		_make_wind_brass_ex(MusicTheory.INSTRUMENT_TRUMPET, [58, 62, 65, 62, 58], "Trumpet Open & 1-2 Fanfare (Written C – E – G – E – C)!", true),
-		{
-			"type": "multiple_choice",
-			"prompt": "How many piston valves does a standard Bb Trumpet use to play every chromatic note?",
-			"hint": "Combined with different lip-buzz partials, just a few valves cover over 2.5 octaves!",
-			"audio_melody": [58, 65, 70],
-			"timbre": "trumpet",
-			"choices": ["3 valves + lip buzz partials!", "12 valves", "88 keys"],
-			"correct_index": 0,
-		},
-	]
-
-
-static func _gen_trumpet_partials() -> Array[Dictionary]:
-	return [
-		_make_wind_brass_ex(MusicTheory.INSTRUMENT_TRUMPET, [58, 65, 70, 74], "Zero-Valve Lip Slurs! Play Concert Bb3 -> F4 -> Bb4 -> D5 ALL OPEN!", false),
-		_make_wind_brass_ex(MusicTheory.INSTRUMENT_TRUMPET, [65, 67, 69, 70, 72], "Upper-Middle Trumpet Climb (Written G4 up to D5)!", true),
-		_make_wind_brass_ex(MusicTheory.INSTRUMENT_TRUMPET, [70, 65, 62, 58], "Bold Brass Descending Arpeggio (Bb4 -> F4 -> D4 -> Bb3)!", false),
-	]
-
-
-static func _gen_trumpet_fanfare_blues() -> Array[Dictionary]:
-	return [
-		_make_wind_brass_ex(MusicTheory.INSTRUMENT_TRUMPET, MusicTheory.get_world_scale_midis("blues_scale", 60, false), "Soulful Trumpet Blues Scale (C – Eb – F – F# Blue Note – G – Bb – C)!", false),
-		_make_wind_brass_ex(MusicTheory.INSTRUMENT_TRUMPET, [58, 65, 65, 70, 70, 74, 70], "Hero Brass Pop Fanfare Hook!", false),
-		_make_wind_brass_ex(MusicTheory.INSTRUMENT_TRUMPET, [60, 63, 65, 66, 67, 65, 63, 60], "Jazz & Pop Trumpet Blues Riff!", false),
-	]
-
-
-static func _gen_guitar_flamenco_world() -> Array[Dictionary]:
-	return [
-		_make_scale_play_ex(MusicTheory.INSTRUMENT_GUITAR, MusicTheory.get_world_scale_midis("spanish_flamenco", 52, false), "Spanish Flamenco Guitar Scale (E Phrygian Dominant: E – F – G# – A – B – C – D – E)!", "minor", 1, 5),
-		_make_scale_play_ex(MusicTheory.INSTRUMENT_GUITAR, MusicTheory.get_world_scale_midis("blues_scale", 40, false), "Guitar Blues Scale on Low E String (E – G – A – Bb Blue Note – B – D – E)!", "minor", 1, 5),
-		_make_scale_play_ex(MusicTheory.INSTRUMENT_GUITAR, MusicTheory.get_world_scale_midis("japanese_hirajoshi", 50, false), "Japanese Hirajoshi on Guitar (D string up the neck)!", "minor", 1, 5),
-	]
-
-
 static func _gen_world_scale_lesson(scale_ids: Array, instrument_id: String, timbre: String) -> Array[Dictionary]:
+	var mod: InstrumentModule = InstrumentRegistry.get_module(instrument_id)
+	var is_bass: bool = (mod.get_default_clef() == "bass")
 	var exs: Array[Dictionary] = []
 	for sid_raw in scale_ids:
 		var sid: String = str(sid_raw)
 		var ws: Dictionary = MusicTheory.WORLD_SCALES[sid]
 		var root_m: int = int(ws["root_midi"])
-		if instrument_id == MusicTheory.INSTRUMENT_CELLO:
+		if is_bass:
 			root_m -= 12
 		elif instrument_id == MusicTheory.INSTRUMENT_DIZI and root_m < 69:
 			root_m += 12
@@ -1986,12 +1819,12 @@ static func _gen_world_scale_lesson(scale_ids: Array, instrument_id: String, tim
 			exs.append(_make_wind_brass_ex(instrument_id, midis, prompt, false))
 		elif instrument_id in [MusicTheory.INSTRUMENT_VIOLIN, MusicTheory.INSTRUMENT_CELLO]:
 			exs.append(_make_bowed_ex(instrument_id, midis, prompt, false, 72))
-		elif instrument_id == MusicTheory.INSTRUMENT_VOICE:
-			exs.append(_make_mic_melody_ex(midis.slice(0, mini(6, midis.size())), prompt, "voice"))
+		elif mod.get_notation_mode() == MusicTheory.NOTATION_PITCH_BAR_ONLY:
+			exs.append(_make_mic_melody_ex(midis.slice(0, mini(6, midis.size())), prompt, timbre))
 		elif instrument_id in [MusicTheory.INSTRUMENT_GUITAR, MusicTheory.INSTRUMENT_UKULELE]:
 			exs.append(_make_scale_play_ex(instrument_id, midis, prompt, "minor", 1, 7))
 		else:
-			exs.append(_make_scale_play_ex(MusicTheory.INSTRUMENT_PIANO, midis, prompt, "minor"))
+			exs.append(_make_scale_play_ex(instrument_id, midis, prompt, "minor"))
 	# Add a quick listening reflection question at the end
 	var first_ws: Dictionary = MusicTheory.WORLD_SCALES[str(scale_ids[0])]
 	exs.append({
@@ -1999,7 +1832,7 @@ static func _gen_world_scale_lesson(scale_ids: Array, instrument_id: String, tim
 		"prompt": "Listen to this cultural phrase! Which musical tradition does it come from?",
 		"hint": str(first_ws["story"]),
 		"audio_melody": first_ws["sample_melody"],
-		"timbre": str(MusicTheory.INSTRUMENTS[str(first_ws["signature_inst"])]["timbre"]),
+		"timbre": InstrumentRegistry.get_module(str(first_ws["signature_inst"])).get_timbre(),
 		"choices": [
 			"%s (%s)" % [str(first_ws["culture"]), str(first_ws["name"]).split(" (")[0]],
 			"Standard Western Chromatic",
@@ -2033,7 +1866,7 @@ static func _gen_world_ear_quiz() -> Array[Dictionary]:
 			"audio_melody": ws["sample_melody"],
 			"staff_clef": "treble",
 			"staff_midis": MusicTheory.get_world_scale_midis(sid),
-			"timbre": str(MusicTheory.INSTRUMENTS[str(ws["signature_inst"])]["timbre"]),
+			"timbre": InstrumentRegistry.get_module(str(ws["signature_inst"])).get_timbre(),
 			"choices": rotated,
 			"correct_index": rotated.find(correct),
 		})

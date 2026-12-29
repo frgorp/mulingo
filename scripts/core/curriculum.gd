@@ -13,33 +13,14 @@ static func get_units_for_instrument(instrument_id: String) -> Array[Dictionary]
 	units.append(_unit_sound_and_pitch(instrument_id))
 
 	# 2. Instrument Spotlight (+ Milestone Song)
-	var spotlight: Dictionary
-	match instrument_id:
-		MusicTheory.INSTRUMENT_PIANO:
-			spotlight = _unit_piano_spotlight()
-		MusicTheory.INSTRUMENT_GUITAR:
-			spotlight = _unit_guitar_spotlight()
-		MusicTheory.INSTRUMENT_UKULELE:
-			spotlight = _unit_ukulele_spotlight()
-		MusicTheory.INSTRUMENT_VIOLIN:
-			spotlight = _unit_violin_spotlight()
-		MusicTheory.INSTRUMENT_CELLO:
-			spotlight = _unit_cello_spotlight()
-		MusicTheory.INSTRUMENT_FLUTE:
-			spotlight = _unit_flute_spotlight()
-		MusicTheory.INSTRUMENT_DIZI:
-			spotlight = _unit_dizi_spotlight()
-		MusicTheory.INSTRUMENT_TRUMPET:
-			spotlight = _unit_trumpet_spotlight()
-		MusicTheory.INSTRUMENT_VOICE:
-			spotlight = _unit_singing_spotlight()
-		_:
-			spotlight = _unit_piano_spotlight()
-	spotlight["song_milestone"] = {
-		"mode": "songbook",
-		"song_id": "hot_cross_groove",
-		"title": "Milestone Song: Hot Cross Groove",
-	}
+	var mod: InstrumentModule = InstrumentRegistry.get_module(instrument_id)
+	var spotlight: Dictionary = mod.get_spotlight_unit().duplicate(true)
+	if not spotlight.has("song_milestone"):
+		spotlight["song_milestone"] = {
+			"mode": "songbook",
+			"song_id": "hot_cross_groove",
+			"title": "Milestone Song: Hot Cross Groove",
+		}
 	units.append(spotlight)
 
 	# 3. Reading Sheet Music (Literacy-First — early in the journey!)
@@ -59,7 +40,9 @@ static func get_units_for_instrument(instrument_id: String) -> Array[Dictionary]
 
 	# 10. Singing Studio (if non-voice)
 	if instrument_id != MusicTheory.INSTRUMENT_VOICE:
-		units.append(_unit_singing_spotlight())
+		var voice_mod: InstrumentModule = InstrumentRegistry.get_module_or_null(MusicTheory.INSTRUMENT_VOICE)
+		if voice_mod != null:
+			units.append(voice_mod.get_spotlight_unit().duplicate(true))
 
 	return units
 
@@ -73,7 +56,7 @@ static func find_lesson(lesson_id: String, instrument_id: String) -> Dictionary:
 		for lesson in unit["lessons"]:
 			if lesson["id"] == lesson_id:
 				return lesson
-	for inst in MusicTheory.INSTRUMENT_ORDER:
+	for inst in InstrumentRegistry.get_all_ids():
 		for unit in get_units_for_instrument(inst):
 			for lesson in unit["lessons"]:
 				if lesson["id"] == lesson_id:
@@ -157,23 +140,7 @@ static func get_theory_and_composition_units() -> Array[Dictionary]:
 
 
 static func _unit_sound_and_pitch(instrument_id: String) -> Dictionary:
-	var note_lesson_title := "Meet the Notes (C–G)"
-	if instrument_id == MusicTheory.INSTRUMENT_GUITAR:
-		note_lesson_title = "Open Strings & Pitch"
-	elif instrument_id == MusicTheory.INSTRUMENT_UKULELE:
-		note_lesson_title = "Ukulele Open Strings (G-C-E-A)"
-	elif instrument_id == MusicTheory.INSTRUMENT_VIOLIN:
-		note_lesson_title = "Violin Open Strings (G-D-A-E)"
-	elif instrument_id == MusicTheory.INSTRUMENT_CELLO:
-		note_lesson_title = "Cello Open Strings (C-G-D-A)"
-	elif instrument_id == MusicTheory.INSTRUMENT_FLUTE:
-		note_lesson_title = "First Flute Notes (B-A-G)"
-	elif instrument_id == MusicTheory.INSTRUMENT_DIZI:
-		note_lesson_title = "First Bamboo Dizi Notes (Do-Re-Mi)"
-	elif instrument_id == MusicTheory.INSTRUMENT_TRUMPET:
-		note_lesson_title = "First Trumpet Notes & Valves"
-	elif instrument_id == MusicTheory.INSTRUMENT_VOICE:
-		note_lesson_title = "Find Your Singing Voice"
+	var note_lesson_title: String = InstrumentRegistry.get_module(instrument_id).get_basics_lesson_title()
 
 	return {
 		"id": "unit_basics",
@@ -207,346 +174,6 @@ static func _unit_sound_and_pitch(instrument_id: String) -> Dictionary:
 				"gems": 15,
 				"icon": "MIC",
 				"generator": "basics_pitch_match",
-			},
-		],
-	}
-
-
-static func _unit_piano_spotlight() -> Dictionary:
-	return {
-		"id": "unit_piano",
-		"title": "Piano Lab: Keys, Chords & Combos",
-		"subtitle": "Master keys, build triads, and switch smoothly through chord progressions!",
-		"color": Color("#4E89AE"),
-		"lessons": [
-			{
-				"id": "piano_keys_1",
-				"title": "White Keys Safari",
-				"subtitle": "Find C, D, E, F, G, A, B across the keyboard.",
-				"xp": 30,
-				"gems": 12,
-				"icon": "KEY",
-				"generator": "piano_keys",
-			},
-			{
-				"id": "piano_chords_major",
-				"title": "Happy Piano Chords",
-				"subtitle": "Build C, F, and G Major triads on the keys!",
-				"xp": 40,
-				"gems": 18,
-				"icon": "C-G",
-				"generator": "piano_chords_major",
-			},
-			{
-				"id": "piano_chords_minor",
-				"title": "Cozy Minor Chords",
-				"subtitle": "Build Am, Dm, and Em and hear Major vs. Minor.",
-				"xp": 45,
-				"gems": 20,
-				"icon": "Am",
-				"generator": "piano_chords_minor",
-			},
-			{
-				"id": "piano_chord_combos",
-				"title": "Piano Chord Combinations",
-				"subtitle": "Practice real song progressions (C–G–Am–F & G–D–Em–C)!",
-				"xp": 50,
-				"gems": 24,
-				"icon": "CMB",
-				"generator": "piano_chord_combos",
-			},
-		],
-	}
-
-
-static func _unit_guitar_spotlight() -> Dictionary:
-	return {
-		"id": "unit_guitar",
-		"title": "Guitar Lab: Fretboard & Chord Combos",
-		"subtitle": "Learn the 6 strings, strum open chords, and practice real chord switches!",
-		"color": Color("#D97E4A"),
-		"lessons": [
-			{
-				"id": "guitar_strings",
-				"title": "Meet the 6 Strings",
-				"subtitle": "Elephants And Donkeys Grow Big Ears (E-A-D-G-B-e).",
-				"xp": 30,
-				"gems": 12,
-				"icon": "6ST",
-				"generator": "guitar_strings",
-			},
-			{
-				"id": "guitar_chords_1",
-				"title": "First Open Chords",
-				"subtitle": "Place fingers & strum Em, C, and G Major!",
-				"xp": 40,
-				"gems": 18,
-				"icon": "Em",
-				"generator": "guitar_chords_1",
-			},
-			{
-				"id": "guitar_chords_2",
-				"title": "Campfire Chord Shapes",
-				"subtitle": "Master D, Am, E, and A chords by sight and ear!",
-				"xp": 45,
-				"gems": 20,
-				"icon": "G-D",
-				"generator": "guitar_chords_2",
-			},
-			{
-				"id": "guitar_chord_combos",
-				"title": "Guitar Chord Combinations",
-				"subtitle": "Switch smoothly between Em–C–G–C, G–D–Em–C & C–G–Am–F!",
-				"xp": 55,
-				"gems": 25,
-				"icon": "CMB",
-				"generator": "guitar_chord_combos",
-			},
-			{
-				"id": "guitar_flamenco_world",
-				"title": "Flamenco & Blues Guitar Scales",
-				"subtitle": "Play Spanish Phrygian Dominant & Blues riffs on the fretboard!",
-				"xp": 55,
-				"gems": 25,
-				"icon": "FLM",
-				"generator": "guitar_flamenco_world",
-			},
-		],
-	}
-
-
-static func _unit_ukulele_spotlight() -> Dictionary:
-	return {
-		"id": "unit_ukulele",
-		"title": "Ukulele Lab: 4 Strings, Chords & Combos",
-		"subtitle": "Learn G–C–E–A strings, easy 1-finger chords, and breezy island progressions!",
-		"color": Color("#4A9894"),
-		"lessons": [
-			{
-				"id": "ukulele_strings",
-				"title": "Meet the 4 Strings (G-C-E-A)",
-				"subtitle": "Good Cats Eat Apples — pluck all 4 ukulele strings!",
-				"xp": 30,
-				"gems": 12,
-				"icon": "GCE",
-				"generator": "ukulele_strings",
-			},
-			{
-				"id": "ukulele_chords_1",
-				"title": "Easy 1- & 2-Finger Chords",
-				"subtitle": "Build & strum C, Am, and F Major in seconds!",
-				"xp": 40,
-				"gems": 18,
-				"icon": "C-F",
-				"generator": "ukulele_chords_1",
-			},
-			{
-				"id": "ukulele_chords_2",
-				"title": "Island Chord Shapes",
-				"subtitle": "Master G, G7, Dm, and A chords by sight and ear!",
-				"xp": 45,
-				"gems": 20,
-				"icon": "G7",
-				"generator": "ukulele_chords_2",
-			},
-			{
-				"id": "ukulele_chord_combos",
-				"title": "Ukulele Chord Combinations",
-				"subtitle": "Practice real song progressions (C–Am–F–C & C–G–Am–F)!",
-				"xp": 55,
-				"gems": 25,
-				"icon": "CMB",
-				"generator": "ukulele_chord_combos",
-			},
-		],
-	}
-
-
-static func _unit_violin_spotlight() -> Dictionary:
-	return {
-		"id": "unit_violin",
-		"title": "Violin Studio: Intonation & Teacher Play-Along",
-		"subtitle": "Live pitch meter, Suzuki finger tapes, teacher tips & optional metronome!",
-		"color": Color("#C84B4B"),
-		"lessons": [
-			{
-				"id": "violin_open_strings",
-				"title": "Tune & Bow Open Strings",
-				"subtitle": "Check your G, D, A, and E strings with live intonation feedback!",
-				"xp": 35,
-				"gems": 15,
-				"icon": "GDA",
-				"generator": "violin_open_strings",
-			},
-			{
-				"id": "violin_first_pos",
-				"title": "1st Position Finger Tapes",
-				"subtitle": "Play D–E–F#–G–A with instant sharp/flat teacher feedback!",
-				"xp": 45,
-				"gems": 18,
-				"icon": "1ST",
-				"generator": "violin_first_pos",
-			},
-			{
-				"id": "violin_play_along",
-				"title": "Twinkle Play-Along (Metronome)",
-				"subtitle": "Play a real melody in tune — toggle Metronome mode anytime!",
-				"xp": 55,
-				"gems": 25,
-				"icon": "MET",
-				"generator": "violin_play_along",
-			},
-		],
-	}
-
-
-static func _unit_cello_spotlight() -> Dictionary:
-	return {
-		"id": "unit_cello",
-		"title": "Cello Studio: Intonation & Teacher Play-Along",
-		"subtitle": "Deep C–G–D–A strings, bass clef, finger tapes & optional metronome!",
-		"color": Color("#6D5B8F"),
-		"lessons": [
-			{
-				"id": "cello_open_strings",
-				"title": "Tune & Bow Open Strings",
-				"subtitle": "Play resonant C, G, D, and A open strings right in tune!",
-				"xp": 35,
-				"gems": 15,
-				"icon": "CGD",
-				"generator": "cello_open_strings",
-			},
-			{
-				"id": "cello_first_pos",
-				"title": "1st Position Finger Tapes",
-				"subtitle": "Play C–D–E–F–G with teacher sharp/flat intonation guidance!",
-				"xp": 45,
-				"gems": 18,
-				"icon": "1ST",
-				"generator": "cello_first_pos",
-			},
-			{
-				"id": "cello_play_along",
-				"title": "Ode to Joy Play-Along (Metronome)",
-				"subtitle": "Play along in Bass Clef with optional metronome & teacher report!",
-				"xp": 55,
-				"gems": 25,
-				"icon": "MET",
-				"generator": "cello_play_along",
-			},
-		],
-	}
-
-
-static func _unit_flute_spotlight() -> Dictionary:
-	return {
-		"id": "unit_flute",
-		"title": "Concert Flute Studio: Silver Keys & Breath Tone",
-		"subtitle": "Interactive key fingerings, breath-register coaching, live pitch meter & Celtic melodies!",
-		"color": Color("#5B8FA8"),
-		"lessons": [
-			{
-				"id": "flute_first_notes",
-				"title": "First Flute Notes (B – A – G – C)",
-				"subtitle": "Learn left-hand silver keys & hold clear, steady flute tone!",
-				"xp": 35,
-				"gems": 15,
-				"icon": "BAG",
-				"generator": "flute_first_notes",
-			},
-			{
-				"id": "flute_fingerings_2oct",
-				"title": "Lower & Upper Flute Registers (2 Octaves)",
-				"subtitle": "Smooth air-speed transitions from warm D4 up to soaring D6!",
-				"xp": 45,
-				"gems": 20,
-				"icon": "2OC",
-				"generator": "flute_fingerings_2oct",
-			},
-			{
-				"id": "flute_celtic_play_along",
-				"title": "Celtic & Japanese Flute Play-Along",
-				"subtitle": "Play expressive Dorian & Yo folk melodies right in tune!",
-				"xp": 55,
-				"gems": 25,
-				"icon": "FLT",
-				"generator": "flute_celtic_play_along",
-			},
-		],
-	}
-
-
-static func _unit_dizi_spotlight() -> Dictionary:
-	return {
-		"id": "unit_dizi",
-		"title": "Dizi Bamboo Flute Studio (笛子): 6 Holes & Dimo Tone",
-		"subtitle": "Authentic Key-of-D Dizi fingerings (全按作5), Jianpu notation, overblow & Chinese pentatonic tunes!",
-		"color": Color("#C28A3A"),
-		"lessons": [
-			{
-				"id": "dizi_open_holes",
-				"title": "Meet the 6 Bamboo Holes (Do–Re–Mi–Sol–La)",
-				"subtitle": "Learn traditional D-key Dizi fingerings (top 3 holes = Do)!",
-				"xp": 35,
-				"gems": 15,
-				"icon": "6HL",
-				"generator": "dizi_open_holes",
-			},
-			{
-				"id": "dizi_pentatonic_melody",
-				"title": "Chinese Pentatonic Melody (Jasmine Style)",
-				"subtitle": "Play lyrical Chinese Gong pentatonic phrases with shimmering dimo tone!",
-				"xp": 45,
-				"gems": 20,
-				"icon": "五声",
-				"generator": "dizi_pentatonic_melody",
-			},
-			{
-				"id": "dizi_overblow_2oct",
-				"title": "Dizi Overblow & Upper Octave (A4 – D6)",
-				"subtitle": "Focus your airstream to leap gracefully into the bright upper register!",
-				"xp": 55,
-				"gems": 25,
-				"icon": "OVB",
-				"generator": "dizi_overblow_2oct",
-			},
-		],
-	}
-
-
-static func _unit_trumpet_spotlight() -> Dictionary:
-	return {
-		"id": "unit_trumpet",
-		"title": "Trumpet Brass Studio: 3 Valves, Buzz & Pop Hooks",
-		"subtitle": "Interactive 3-valve piston trainer, lip partials, live pitch meter, fanfares & Blues!",
-		"color": Color("#D4952A"),
-		"lessons": [
-			{
-				"id": "trumpet_valve_basics",
-				"title": "3 Brass Valves & First 5 Notes",
-				"subtitle": "Master Open (0), 1–3, 1–2, 1 & 2 valve combinations!",
-				"xp": 35,
-				"gems": 15,
-				"icon": "123",
-				"generator": "trumpet_valve_basics",
-			},
-			{
-				"id": "trumpet_lip_partials",
-				"title": "Lip Buzz Partials (Play Higher with 0 Valves!)",
-				"subtitle": "Jump between C, G, C5 & E5 using air speed and lip buzz!",
-				"xp": 45,
-				"gems": 20,
-				"icon": "BUZ",
-				"generator": "trumpet_lip_partials",
-			},
-			{
-				"id": "trumpet_fanfare_blues",
-				"title": "Trumpet Fanfare, Pop Hooks & Blues!",
-				"subtitle": "Play bold brass pop lines & soulful Blues scale phrases!",
-				"xp": 55,
-				"gems": 25,
-				"icon": "TPT",
-				"generator": "trumpet_fanfare_blues",
 			},
 		],
 	}
@@ -609,53 +236,6 @@ static func _unit_world_scales(instrument_id: String) -> Dictionary:
 	}
 
 
-static func _unit_singing_spotlight() -> Dictionary:
-	return {
-		"id": "unit_singing",
-		"title": "Singing Studio: Voice, Pitch Meter & Melodies",
-		"subtitle": "Sing into your mic, ride the pitch lane, and check the precision pitch meter!",
-		"color": Color("#6D5B8F"),
-		"lessons": [
-			{
-				"id": "sing_warmup",
-				"title": "Steady Note Warm-Up",
-				"subtitle": "Hold clear, steady pitches inside the green pitch-meter zone.",
-				"xp": 35,
-				"gems": 15,
-				"icon": "LA",
-				"generator": "sing_warmup",
-			},
-			{
-				"id": "sing_solfege",
-				"title": "Do – Re – Mi Steps",
-				"subtitle": "Sing stepping patterns up and down the pitch lane!",
-				"xp": 40,
-				"gems": 18,
-				"icon": "DO",
-				"generator": "sing_solfege",
-			},
-			{
-				"id": "sing_intervals",
-				"title": "Vocal Jumps & Leaps",
-				"subtitle": "Hit 3rds, 5ths, and octaves with your voice!",
-				"xp": 45,
-				"gems": 20,
-				"icon": "JMP",
-				"generator": "sing_intervals",
-			},
-			{
-				"id": "sing_melodies",
-				"title": "Mini Song Sing-Along",
-				"subtitle": "Sing playful mini-melodies note by note!",
-				"xp": 50,
-				"gems": 25,
-				"icon": "SNG",
-				"generator": "sing_melodies",
-			},
-		],
-	}
-
-
 static func _unit_scales_and_chords(instrument_id: String) -> Dictionary:
 	var scale_sub := "Play Major & Natural Minor scales step by step!"
 	if instrument_id == MusicTheory.INSTRUMENT_VIOLIN or instrument_id == MusicTheory.INSTRUMENT_CELLO:
@@ -713,6 +293,8 @@ static func _unit_staff_reading(instrument_id: String) -> Dictionary:
 	var sub := "Decode real black-ink notes, key signatures & melodies on the Treble and Bass staves!"
 	if instrument_id == MusicTheory.INSTRUMENT_CELLO:
 		sub = "Master Bass Clef (essential for Cello!), key signatures & reading real melodies!"
+	elif InstrumentRegistry.get_module(instrument_id).get_default_clef() == "bass":
+		sub = "Master Bass Clef, key signatures & reading real melodies on %s!" % InstrumentRegistry.get_module(instrument_id).get_display_name()
 	return {
 		"id": "unit_staff",
 		"title": "Reading Sheet Music",
