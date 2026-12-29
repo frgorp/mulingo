@@ -3,16 +3,20 @@ extends VBoxContainer
 
 # Unified "Practice" Hub combining:
 #  1. Daily Pitch  (Ear training, live mic pitch drills & vocal warm-ups)
-#  2. Free Studio  (9-instrument sandbox, chords, scales & intonation tuner)
+#  2. Sight-Read   (60s Sight-Reading Sprint & Weak-Notes Focus Trainer)
+#  3. Free Studio  (9-instrument sandbox, chords, scales & intonation tuner)
 
 signal launch_daily_pitch(mode: String)
+signal celebration_requested
 
 const MODE_DEFS := [
-	{"id": "daily", "label": "Daily Pitch", "color": UITheme.BLUE},
-	{"id": "studio", "label": "Free Studio", "color": UITheme.PURPLE},
+	{"id": "daily", "label": "Daily Pitch", "short": "Daily", "color": UITheme.BLUE},
+	{"id": "sprint", "label": "Sight-Read", "short": "Sight-Read", "color": UITheme.TEAL},
+	{"id": "studio", "label": "Free Studio", "short": "Studio", "color": UITheme.PURPLE},
 ]
 
 var daily_screen: DailyPitchScreen
+var sprint_screen: SightReadingSprintScreen
 var studio_screen: PracticeStudioScreen
 
 var _mode_btns: Dictionary = {}
@@ -23,7 +27,7 @@ func _ready() -> void:
 	size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	add_theme_constant_override("separation", 10)
 
-	# Clean 2-mode segmented pill tray
+	# Clean 3-mode recessed segmented pill tray
 	var tray := PanelContainer.new()
 	tray.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var tray_sb := StyleBoxFlat.new()
@@ -53,7 +57,12 @@ func _ready() -> void:
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.custom_minimum_size = Vector2(0, 38)
 		b.pressed.connect(func(): select_mode(mid))
-		_mode_btns[mid] = {"btn": b, "color": accent}
+		_mode_btns[mid] = {
+			"btn": b,
+			"color": accent,
+			"label": str(m["label"]),
+			"short": str(m["short"]),
+		}
 		bar.add_child(b)
 
 	daily_screen = DailyPitchScreen.new()
@@ -61,11 +70,51 @@ func _ready() -> void:
 	daily_screen.launch_daily_pitch.connect(func(mode: String): launch_daily_pitch.emit(mode))
 	add_child(daily_screen)
 
+	sprint_screen = SightReadingSprintScreen.new()
+	sprint_screen.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sprint_screen.celebration_requested.connect(func(): celebration_requested.emit())
+	add_child(sprint_screen)
+
 	studio_screen = PracticeStudioScreen.new()
 	studio_screen.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	add_child(studio_screen)
 
+	resized.connect(_update_responsive_tabs)
 	select_mode("daily")
+	_update_responsive_tabs()
+
+
+func _effective_width() -> float:
+	var vp_w := get_viewport_rect().size.x
+	var w := size.x
+	if w <= 1.0:
+		return vp_w if vp_w > 1.0 else 1280.0
+	if vp_w > 1.0:
+		return minf(w, vp_w)
+	return w
+
+
+func _update_responsive_tabs() -> void:
+	var compact_bar: bool = (_effective_width() < 480.0)
+	var font_sz: int = 13 if compact_bar else 14
+	var h_pad: int = 8 if compact_bar else 14
+
+	for key in _mode_btns.keys():
+		var mid: String = str(key)
+		var entry: Dictionary = _mode_btns[mid]
+		var btn: Button = entry["btn"] as Button
+		var accent: Color = entry["color"] as Color
+		var is_active: bool = (mid == _active_mode)
+		btn.text = str(entry["short"]) if compact_bar else str(entry["label"])
+		UITheme.style_segmented_button(btn, is_active, accent, font_sz)
+		for st_name in ["normal", "hover", "pressed", "focus", "disabled"]:
+			var sb := btn.get_theme_stylebox(st_name) as StyleBoxFlat
+			if sb != null:
+				sb.content_margin_left = h_pad
+				sb.content_margin_right = h_pad
+				if not is_active and st_name == "normal":
+					sb.bg_color = Color(0.0, 0.0, 0.0, 0.0)
+					sb.set_border_width_all(0)
 
 
 func get_active_mode() -> String:
@@ -74,26 +123,17 @@ func get_active_mode() -> String:
 
 func select_mode(mode_id: String) -> void:
 	stop_all()
-	var target := "studio" if mode_id == "studio" else "daily"
+	var target: String = mode_id if _mode_btns.has(mode_id) else "daily"
 	_active_mode = target
 
 	if daily_screen != null:
 		daily_screen.visible = (target == "daily")
+	if sprint_screen != null:
+		sprint_screen.visible = (target == "sprint")
 	if studio_screen != null:
 		studio_screen.visible = (target == "studio")
 
-	for key in _mode_btns.keys():
-		var mid: String = str(key)
-		var entry: Dictionary = _mode_btns[mid]
-		var btn: Button = entry["btn"] as Button
-		var accent: Color = entry["color"] as Color
-		var is_active := (mid == target)
-		UITheme.style_segmented_button(btn, is_active, accent, 14)
-		if not is_active:
-			var nsb := btn.get_theme_stylebox("normal") as StyleBoxFlat
-			if nsb != null:
-				nsb.bg_color = Color(0.0, 0.0, 0.0, 0.0)
-				nsb.set_border_width_all(0)
+	_update_responsive_tabs()
 
 	if target == "studio" and studio_screen != null:
 		studio_screen.select_studio_tab(AppState.get_active_instrument())
@@ -104,6 +144,8 @@ func select_mode(mode_id: String) -> void:
 func refresh() -> void:
 	if daily_screen != null:
 		daily_screen.refresh()
+	if sprint_screen != null:
+		sprint_screen.refresh()
 	if studio_screen != null and studio_screen.has_method("refresh"):
 		studio_screen.call("refresh")
 
@@ -111,5 +153,7 @@ func refresh() -> void:
 func stop_all() -> void:
 	if daily_screen != null:
 		daily_screen.stop_mic_test()
+	if sprint_screen != null:
+		sprint_screen.stop_sprint()
 	if studio_screen != null:
 		studio_screen.stop_all_mics()

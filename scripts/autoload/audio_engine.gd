@@ -4,8 +4,14 @@ extends Node
 # Synthesizes Piano, Guitar (Karplus-Strong plucked string), Voice/Flute pitch reference,
 # Marimba, Metronome clicks, and playful gamification SFX with zero external audio assets.
 
+signal mix_changed(levels: Dictionary)
+
 const MIX_RATE := 22050.0
 const MAX_VOICES := 16
+
+var melody_volume: float = 1.0
+var backing_volume: float = 0.85
+var metronome_volume: float = 0.85
 
 var _player: AudioStreamPlayer
 var _playback: AudioStreamGeneratorPlayback
@@ -39,6 +45,29 @@ func is_muted() -> bool:
 	return _muted
 
 
+func set_melody_volume(v: float) -> void:
+	melody_volume = clampf(v, 0.0, 1.2)
+	mix_changed.emit(get_mix_levels())
+
+
+func set_backing_volume(v: float) -> void:
+	backing_volume = clampf(v, 0.0, 1.2)
+	mix_changed.emit(get_mix_levels())
+
+
+func set_metronome_volume(v: float) -> void:
+	metronome_volume = clampf(v, 0.0, 1.2)
+	mix_changed.emit(get_mix_levels())
+
+
+func get_mix_levels() -> Dictionary:
+	return {
+		"melody": melody_volume,
+		"backing": backing_volume,
+		"metronome": metronome_volume,
+	}
+
+
 func is_playing_audio() -> bool:
 	return not _voices.is_empty() or not _scheduled.is_empty()
 
@@ -51,8 +80,12 @@ func stop_all() -> void:
 func play_note(midi: int, duration: float = 0.85, timbre: String = "piano", velocity: float = 0.85) -> void:
 	if _muted or midi < 21 or midi > 108:
 		return
+	var channel_vol: float = backing_volume if timbre == "bass" else melody_volume
+	var scaled_vel: float = velocity * channel_vol
+	if scaled_vel <= 0.001:
+		return
 	var freq := MusicTheory.midi_to_freq(float(midi))
-	_spawn_voice(freq, duration, timbre, velocity)
+	_spawn_voice(freq, duration, timbre, scaled_vel)
 
 
 func play_chord(midis: Array, duration: float = 1.4, timbre: String = "piano", strum_step: float = 0.0) -> void:
@@ -91,26 +124,34 @@ func play_melody(midis: Array, step_sec: float = 0.48, timbre: String = "piano",
 			_schedule_note(float(i) * step_sec, m, note_dur, timbre, 0.85)
 
 
-func play_click(accent: bool = false) -> void:
-	if _muted:
+func play_metronome_tick(accent: bool = false) -> void:
+	if _muted or metronome_volume <= 0.001:
 		return
 	var freq := 1350.0 if accent else 880.0
-	_spawn_voice(freq, 0.055, "click", 0.75 if accent else 0.5)
+	var base_vel := 0.75 if accent else 0.5
+	_spawn_voice(freq, 0.055, "click", base_vel * metronome_volume)
+
+
+func play_click(accent: bool = false) -> void:
+	play_metronome_tick(accent)
 
 
 # Procedural Pop Backing Band drums ("kick", "snare", "hihat")
 func play_drum(kind: String, velocity: float = 0.8) -> void:
 	if _muted:
 		return
+	var scaled_vel: float = velocity * backing_volume
+	if scaled_vel <= 0.001:
+		return
 	match kind:
 		"kick":
-			_spawn_voice(120.0, 0.16, "kick", velocity)
+			_spawn_voice(120.0, 0.16, "kick", scaled_vel)
 		"snare":
-			_spawn_voice(210.0, 0.14, "snare", velocity)
+			_spawn_voice(210.0, 0.14, "snare", scaled_vel)
 		"hihat":
-			_spawn_voice(7000.0, 0.05, "hihat", velocity * 0.55)
+			_spawn_voice(7000.0, 0.05, "hihat", scaled_vel * 0.55)
 		_:
-			play_click(false)
+			play_metronome_tick(false)
 
 
 func play_sfx_tap() -> void:
