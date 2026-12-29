@@ -43,7 +43,7 @@ func show_summary(params: Dictionary) -> void:
 	var session_id: String = str(params.get("session_id", ""))
 	var instrument_id: String = str(params.get("instrument_id", MusicTheory.INSTRUMENT_PIANO))
 	var is_daily_pitch: bool = bool(params.get("is_daily_pitch", false))
-	var vp_w: float = float(params.get("viewport_width", 1280.0))
+	var vp_w: float = float(params.get("viewport_width", params.get("vp_w", 1280.0)))
 
 	var is_mob: bool = vp_w < UITheme.BREAKPOINT_MOBILE
 	var small_mob: bool = vp_w < 560.0
@@ -91,13 +91,13 @@ func show_summary(params: Dictionary) -> void:
 	v.add_child(m)
 
 	v.add_child(UITheme.make_heading("Lesson Complete!", 24 if small_mob else (26 if is_mob else 30), UITheme.GREEN_SHADOW, HORIZONTAL_ALIGNMENT_CENTER))
-	v.add_child(UITheme.make_label(session_title, 14 if small_mob else 15, UITheme.TEXT_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
+	v.add_child(UITheme.make_label(session_title, 16, UITheme.TEXT_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
 
 	var stars: int = int(outcome.get("stars", 1))
 	var stars_str: String = ""
 	for i in range(3):
 		stars_str += "★ " if i < stars else "☆ "
-	v.add_child(UITheme.make_label(stars_str.strip_edges(), 30 if small_mob else 34, UITheme.YELLOW_SHADOW, HORIZONTAL_ALIGNMENT_CENTER))
+	v.add_child(UITheme.make_label(stars_str.strip_edges(), 32 if small_mob else 36, UITheme.YELLOW_SHADOW, HORIZONTAL_ALIGNMENT_CENTER))
 
 	# Reward pills in HFlowContainer (never overflows mobile!)
 	var pills := HFlowContainer.new()
@@ -105,7 +105,7 @@ func show_summary(params: Dictionary) -> void:
 	pills.add_theme_constant_override("h_separation", 8)
 	pills.add_theme_constant_override("v_separation", 8)
 	v.add_child(pills)
-	var pill_fs: int = 13 if small_mob else 14
+	var pill_fs: int = 16
 	pills.add_child(UITheme.make_pill("+%d XP" % total_xp, UITheme.GOLD_TINT, UITheme.YELLOW_SHADOW, pill_fs))
 	pills.add_child(UITheme.make_pill("+%d Gems" % base_gems, UITheme.SKY_TINT, UITheme.BLUE_SHADOW, pill_fs))
 	pills.add_child(UITheme.make_pill("%d%% Acc" % int(round(accuracy * 100.0)), UITheme.SAGE_TINT, UITheme.GREEN_SHADOW, pill_fs))
@@ -132,20 +132,21 @@ func show_summary(params: Dictionary) -> void:
 	lvl_hdr.add_theme_constant_override("separation", 6)
 	pv.add_child(lvl_hdr)
 	var lvl_ic := NavIconWidget.new()
-	lvl_ic.set_icon("xp", UITheme.YELLOW_SHADOW, 16.0)
+	lvl_ic.set_icon("xp", UITheme.YELLOW_SHADOW, 18.0)
 	lvl_ic.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	lvl_hdr.add_child(lvl_ic)
-	var lvl_lbl := UITheme.make_label("Level %d" % int(lvl_info.get("level", 1)), 14, UITheme.TEXT_DARK)
+	var lvl_lbl := UITheme.make_label("Level %d" % int(lvl_info.get("level", 1)), 16, UITheme.TEXT_DARK)
 	lvl_lbl.add_theme_font_override("font", UITheme.get_body_bold_font())
 	lvl_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	lvl_hdr.add_child(lvl_lbl)
 	if leveled_up and not is_mob:
-		lvl_hdr.add_child(UITheme.make_pill("LEVEL UP!", UITheme.YELLOW, UITheme.TEXT_DARK, 11))
-	var lvl_xp_lbl := UITheme.make_label("%d / %d XP" % [int(lvl_info.get("xp_in_level", 0)), int(lvl_info.get("xp_for_next", 100))], 13, UITheme.TEXT_MUTED)
+		lvl_hdr.add_child(UITheme.make_pill("LEVEL UP!", UITheme.YELLOW, UITheme.TEXT_DARK, 12))
+	var lvl_xp_lbl := UITheme.make_label("%d / %d XP" % [int(lvl_info.get("xp_in_level", 0)), int(lvl_info.get("xp_for_next", 100))], 15, UITheme.TEXT_MUTED)
+	lvl_xp_lbl.add_theme_font_override("font", UITheme.get_body_bold_font())
 	lvl_xp_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
 	lvl_hdr.add_child(lvl_xp_lbl)
 	if leveled_up and is_mob:
-		var lu_pill := UITheme.make_pill("LEVEL UP!", UITheme.YELLOW, UITheme.TEXT_DARK, 11)
+		var lu_pill := UITheme.make_pill("LEVEL UP!", UITheme.YELLOW, UITheme.TEXT_DARK, 13)
 		lu_pill.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 		pv.add_child(lu_pill)
 
@@ -153,7 +154,7 @@ func show_summary(params: Dictionary) -> void:
 	lvl_bar.max_value = float(maxi(1, int(lvl_info.get("xp_for_next", 100))))
 	lvl_bar.value = float(int(lvl_info.get("xp_in_level", 0)))
 	lvl_bar.show_percentage = false
-	lvl_bar.custom_minimum_size = Vector2(0, 12)
+	lvl_bar.custom_minimum_size = Vector2(0, 14)
 	UITheme.style_progress_bar(lvl_bar, UITheme.YELLOW if leveled_up else UITheme.BLUE)
 	pv.add_child(lvl_bar)
 
@@ -165,20 +166,21 @@ func show_summary(params: Dictionary) -> void:
 	goal_hdr.add_theme_constant_override("separation", 6)
 	pv.add_child(goal_hdr)
 	var g_ic := NavIconWidget.new()
-	g_ic.set_icon("check" if goal_reached else "practice", UITheme.GREEN if goal_reached else UITheme.ORANGE, 16.0)
+	g_ic.set_icon("check" if goal_reached else "practice", UITheme.GREEN if goal_reached else UITheme.ORANGE, 18.0)
 	g_ic.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	goal_hdr.add_child(g_ic)
-	var g_lbl := UITheme.make_label("Daily Goal", 14, UITheme.TEXT_DARK)
+	var g_lbl := UITheme.make_label("Daily Goal", 16, UITheme.TEXT_DARK)
 	g_lbl.add_theme_font_override("font", UITheme.get_body_bold_font())
 	g_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	goal_hdr.add_child(g_lbl)
 	if goal_reached and not is_mob:
-		goal_hdr.add_child(UITheme.make_pill("Daily Goal Complete!", UITheme.GREEN, Color.WHITE, 11))
-	var g_val := UITheme.make_label("%d / %d XP" % [today_xp, goal_xp], 13, UITheme.GREEN_SHADOW if goal_reached else UITheme.TEXT_MUTED)
+		goal_hdr.add_child(UITheme.make_pill("Daily Goal Complete!", UITheme.GREEN, Color.WHITE, 12))
+	var g_val := UITheme.make_label("%d / %d XP" % [today_xp, goal_xp], 15, UITheme.GREEN_SHADOW if goal_reached else UITheme.TEXT_MUTED)
+	g_val.add_theme_font_override("font", UITheme.get_body_bold_font())
 	g_val.autowrap_mode = TextServer.AUTOWRAP_OFF
 	goal_hdr.add_child(g_val)
 	if goal_reached and is_mob:
-		var gm_pill := UITheme.make_pill("Daily Goal Complete!", UITheme.GREEN, Color.WHITE, 11)
+		var gm_pill := UITheme.make_pill("Daily Goal Complete!", UITheme.GREEN, Color.WHITE, 13)
 		gm_pill.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 		pv.add_child(gm_pill)
 
@@ -186,7 +188,7 @@ func show_summary(params: Dictionary) -> void:
 	goal_bar.max_value = float(goal_xp)
 	goal_bar.value = float(mini(today_xp, goal_xp))
 	goal_bar.show_percentage = false
-	goal_bar.custom_minimum_size = Vector2(0, 12)
+	goal_bar.custom_minimum_size = Vector2(0, 14)
 	UITheme.style_progress_bar(goal_bar, UITheme.GREEN if goal_reached else UITheme.ORANGE)
 	pv.add_child(goal_bar)
 
@@ -244,18 +246,18 @@ func show_summary(params: Dictionary) -> void:
 		var next_btn := Button.new()
 		next_btn.text = "NEXT LESSON →  %s" % str(next_lesson.get("title", "Continue"))
 		next_btn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		next_btn.custom_minimum_size = Vector2(0, 50 if small_mob else 54)
+		next_btn.custom_minimum_size = Vector2(0, 56)
 		next_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		UITheme.style_button(next_btn, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, 15 if small_mob else 16, 16)
+		UITheme.style_button(next_btn, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, 17, 16)
 		var next_copy: Dictionary = next_lesson.duplicate(true)
 		next_btn.pressed.connect(func(): next_lesson_requested.emit(next_copy))
 		actions_v.add_child(next_btn)
 
 		var back_btn := Button.new()
-		back_btn.text = "Back to Path"
-		back_btn.custom_minimum_size = Vector2(0, 44 if small_mob else 46)
+		back_btn.text = "Done"
+		back_btn.custom_minimum_size = Vector2(0, 48)
 		back_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		UITheme.style_outline_button(back_btn, UITheme.BORDER_SOFT, UITheme.TEXT_DARK, 14 if small_mob else 15)
+		UITheme.style_outline_button(back_btn, UITheme.BORDER_SOFT, UITheme.TEXT_DARK, 16)
 		back_btn.pressed.connect(func():
 			visible = false
 			back_to_path_requested.emit()
@@ -263,10 +265,10 @@ func show_summary(params: Dictionary) -> void:
 		actions_v.add_child(back_btn)
 	else:
 		var done_btn := Button.new()
-		done_btn.text = "Back to Path"
-		done_btn.custom_minimum_size = Vector2(0, 48 if small_mob else 52)
+		done_btn.text = "Done"
+		done_btn.custom_minimum_size = Vector2(0, 56 if small_mob else 52)
 		done_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		UITheme.style_button(done_btn, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, 16 if small_mob else 17, 16)
+		UITheme.style_button(done_btn, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, 17, 16)
 		done_btn.pressed.connect(func():
 			visible = false
 			back_to_path_requested.emit()

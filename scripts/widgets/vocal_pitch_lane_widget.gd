@@ -60,12 +60,12 @@ const COL_GLIDE_GOLD := Color("#F6CE73")
 
 func _ready() -> void:
 	if custom_minimum_size == Vector2.ZERO:
-		custom_minimum_size = Vector2(200, 112) if compact_mode else Vector2(220, 215)
+		custom_minimum_size = Vector2(200, 112) if compact_mode else Vector2(220, 220)
 
 
 func set_compact_mode(enabled: bool) -> void:
 	compact_mode = enabled
-	custom_minimum_size = Vector2(200, 112) if compact_mode else Vector2(220, 215)
+	custom_minimum_size = Vector2(200, 112) if compact_mode else Vector2(220, 220)
 	queue_redraw()
 
 
@@ -377,11 +377,11 @@ func _draw() -> void:
 	draw_rect(bg, Color("#24293B"), true)
 	draw_rect(bg, Color("#47516B"), false, 2.0)
 
-	var is_small := size.x < 400.0
-	var left_pad := 36.0 if is_small else (50.0 if compact_mode else 62.0)
-	var right_pad := 10.0 if is_small else (14.0 if compact_mode else 18.0)
-	var top_pad := 24.0 if (compact_mode or is_small) else 32.0
-	var bottom_pad := 12.0 if compact_mode else (24.0 if is_small else 32.0)
+	var is_narrow := size.x < 520.0
+	var left_pad := 42.0 if is_narrow else (52.0 if compact_mode else 62.0)
+	var right_pad := 12.0 if is_narrow else (14.0 if compact_mode else 18.0)
+	var top_pad := 26.0 if compact_mode else 34.0
+	var bottom_pad := 10.0 if compact_mode else 26.0
 	var plot := Rect2(
 		left_pad,
 		top_pad,
@@ -392,9 +392,10 @@ func _draw() -> void:
 	# Subtle pitch plot inner backdrop
 	draw_rect(plot, Color("#1C2131"), true)
 
-	# Horizontal pitch grid lines for natural notes in range (skip dense labels in compact/small mode)
+	# Horizontal pitch grid lines for natural notes in range (prioritize C octaves & target notes, never crowd top/bottom borders)
 	var span_semi := maxf(1.0, _max_midi - _min_midi)
-	var min_label_gap := 15.0 if (compact_mode or is_small) else 13.0
+	var min_label_gap := 16.0 if compact_mode else 18.0
+	var axis_fs := 12 if compact_mode else 13
 	var last_lbl_y := 99999.0
 	for m in range(int(ceil(_min_midi)), int(floor(_max_midi)) + 1):
 		if MusicTheory.is_black_key(m):
@@ -404,30 +405,42 @@ func _draw() -> void:
 		draw_line(
 			Vector2(plot.position.x, y),
 			Vector2(plot.end.x, y),
-			Color(1.0, 1.0, 1.0, 0.16 if is_c else 0.08),
-			1.2 if is_c else 1.0
+			Color(1.0, 1.0, 1.0, 0.18 if is_c else 0.08),
+			1.4 if is_c else 1.0
 		)
-		if font != null and absf(y - last_lbl_y) >= min_label_gap:
+		if font == null:
+			continue
+		if y < plot.position.y + 8.0 or y > plot.end.y - 8.0:
+			continue
+		# Yield to an adjacent C note just 1 semitone above (e.g. let C4 show instead of B3)
+		if not is_c and posmod(m + 1, 12) == 0 and float(m + 1) <= _max_midi:
+			var next_y := _midi_to_y(float(m + 1), plot)
+			if next_y >= plot.position.y + 8.0 and absf(y - next_y) < min_label_gap:
+				continue
+		if absf(y - last_lbl_y) >= min_label_gap:
 			last_lbl_y = y
 			var label := MusicTheory.midi_to_full_name(m)
 			draw_string(
 				font,
-				Vector2(6.0 if is_small else 8.0, y + 4.0),
+				Vector2(6.0 if is_narrow else 8.0, y + 4.5),
 				label,
 				HORIZONTAL_ALIGNMENT_LEFT,
-				left_pad - (8.0 if is_small else 12.0),
-				9 if is_small else (10 if compact_mode else 11),
-				Color("#C2CEE8") if is_c else Color("#8E9DC0")
+				left_pad - (8.0 if is_narrow else 12.0),
+				axis_fs,
+				Color("#D5E0F5") if is_c else Color("#9AAAD0")
 			)
 
 	var active_target_midi: int = -1
 	var active_target_y: float = -1.0
-	var dot_x: float = plot.position.x + plot.size.x * (0.76 if is_small else 0.78)
+	var dot_x: float = plot.position.x + plot.size.x * (0.74 if is_narrow else 0.78)
+	var curve_line_w := 3.6 if compact_mode else 4.2
+	var curve_glow_w := 8.5 if compact_mode else 10.0
 
 	if _glide_mode:
-		var curve_x0: float = plot.position.x + plot.size.x * (0.11 if is_small else 0.09)
-		var curve_x1: float = plot.position.x + plot.size.x * (0.89 if is_small else 0.91)
-		_draw_glide_curve(plot, curve_x0, curve_x1, font, is_small)
+		var curve_pad_x: float = maxf(26.0, plot.size.x * 0.11)
+		var curve_x0: float = plot.position.x + curve_pad_x
+		var curve_x1: float = plot.end.x - curve_pad_x
+		_draw_glide_curve(plot, curve_x0, curve_x1, font, is_narrow)
 		if not _completed:
 			active_target_midi = _glide_active_target_midi()
 			active_target_y = _midi_to_y(float(active_target_midi), plot)
@@ -447,18 +460,18 @@ func _draw() -> void:
 				var y2: float = _midi_to_y(float(b["midi"]), plot)
 				var fade: float = clampf(0.35 + 0.65 * (float(i) / float(n_gtrail)), 0.25, 1.0)
 				var seg_col: Color = _voice_color(bool(b["on_target"]), int(b.get("dir", 0)))
-				draw_line(Vector2(x1, y1), Vector2(x2, y2), Color(seg_col.r, seg_col.g, seg_col.b, 0.24 * fade), 6.5, true)
-				draw_line(Vector2(x1, y1), Vector2(x2, y2), Color(seg_col.r, seg_col.g, seg_col.b, 0.90 * fade), 2.8, true)
+				draw_line(Vector2(x1, y1), Vector2(x2, y2), Color(seg_col.r, seg_col.g, seg_col.b, 0.28 * fade), curve_glow_w, true)
+				draw_line(Vector2(x1, y1), Vector2(x2, y2), Color(seg_col.r, seg_col.g, seg_col.b, 0.94 * fade), curve_line_w, true)
 	else:
 		# Draw target note bars (sequential steps across plot width)
 		if not free_tuner_mode and not target_midis.is_empty():
 			var seg_w := plot.size.x / float(target_midis.size())
-			var bar_h := clampf(plot.size.y / maxf(6.0, span_semi) * 1.25, 16.0 if compact_mode else 18.0, 24.0 if compact_mode else 28.0)
+			var bar_h := clampf(plot.size.y / maxf(6.0, span_semi) * 1.45, 22.0 if compact_mode else 28.0, 28.0 if compact_mode else 34.0)
 			for i in range(target_midis.size()):
 				var tm := target_midis[i]
 				var ty := _midi_to_y(float(tm), plot)
-				var bx := plot.position.x + float(i) * seg_w + (3.0 if is_small else 5.0)
-				var bw := maxf(20.0, seg_w - (6.0 if is_small else 10.0))
+				var bx := plot.position.x + float(i) * seg_w + (3.0 if is_narrow else 5.0)
+				var bw := maxf(24.0, seg_w - (6.0 if is_narrow else 10.0))
 				var bar_rect := Rect2(bx, ty - bar_h * 0.5, bw, bar_h)
 
 				var bar_col := Color("#4D5C82")
@@ -469,26 +482,41 @@ func _draw() -> void:
 					active_target_midi = tm
 					active_target_y = ty
 
-				draw_rect(bar_rect, Color(bar_col.r, bar_col.g, bar_col.b, 0.34), true)
-				draw_rect(bar_rect, bar_col, false, 2.2)
+				draw_rect(bar_rect, Color(bar_col.r, bar_col.g, bar_col.b, 0.38), true)
+				draw_rect(bar_rect, bar_col, false, 2.4)
 
 				# Fill progress inside active bar
 				if i == current_step and not _completed and hold_progress > 0.0:
 					var fill_w := bw * clampf(hold_progress / hold_required, 0.0, 1.0)
-					draw_rect(Rect2(bx, ty - bar_h * 0.5, fill_w, bar_h), Color(UITheme.GREEN.r, UITheme.GREEN.g, UITheme.GREEN.b, 0.65), true)
+					draw_rect(Rect2(bx, ty - bar_h * 0.5, fill_w, bar_h), Color(UITheme.GREEN.r, UITheme.GREEN.g, UITheme.GREEN.b, 0.68), true)
 
 				if font != null:
-					var note_lbl := MusicTheory.midi_to_note_name(tm) if bw < 52.0 else (
-						"%s %s" % [MusicTheory.midi_to_full_name(tm), MusicTheory.midi_to_solfege(tm)] if (is_small or bw < 84.0) else "%s (%s)" % [MusicTheory.midi_to_full_name(tm), MusicTheory.midi_to_solfege(tm)]
-					)
-					var lbl_fs: int = 10 if (is_small or bw < 64.0) else (12 if compact_mode else 13)
-					draw_string(font, Vector2(bx + 5.0, ty + 4.0), note_lbl, HORIZONTAL_ALIGNMENT_LEFT, maxf(10.0, bw - 8.0), lbl_fs, Color.WHITE)
+					var lbl_fs: int = 13 if compact_mode else 15
+					var full_nm: String = MusicTheory.midi_to_full_name(tm)
+					var solf_nm: String = MusicTheory.midi_to_solfege(tm)
+					var cand_full := "%s (%s)" % [full_nm, solf_nm]
+					var cand_med := "%s %s" % [full_nm, solf_nm]
+					var max_lbl_w := maxf(14.0, bw - 10.0)
+					var note_lbl := full_nm
+					if font.get_string_size(cand_full, HORIZONTAL_ALIGNMENT_LEFT, -1, lbl_fs).x <= max_lbl_w:
+						note_lbl = cand_full
+					elif font.get_string_size(cand_med, HORIZONTAL_ALIGNMENT_LEFT, -1, lbl_fs).x <= max_lbl_w:
+						note_lbl = cand_med
+					elif font.get_string_size(full_nm, HORIZONTAL_ALIGNMENT_LEFT, -1, lbl_fs).x <= max_lbl_w:
+						note_lbl = full_nm
+					else:
+						note_lbl = MusicTheory.midi_to_note_name(tm)
+					var center_lbl := bw < 76.0
+					var lbl_align := HORIZONTAL_ALIGNMENT_CENTER if center_lbl else HORIZONTAL_ALIGNMENT_LEFT
+					var lbl_x := bx if center_lbl else (bx + 7.0)
+					var lbl_w := bw if center_lbl else maxf(12.0, bw - 10.0)
+					draw_string(font, Vector2(lbl_x, ty + (4.5 if compact_mode else 5.5)), note_lbl, lbl_align, lbl_w, lbl_fs, Color.WHITE)
 
 		var trail_span_x := maxf(40.0, dot_x - plot.position.x)
 		var step_dx := trail_span_x / float(MAX_TRAIL - 1)
 
 		# Subtle vertical "NOW" voice anchor line
-		draw_line(Vector2(dot_x, plot.position.y), Vector2(dot_x, plot.end.y), Color(1.0, 1.0, 1.0, 0.14), 1.5)
+		draw_line(Vector2(dot_x, plot.position.y), Vector2(dot_x, plot.end.y), Color(1.0, 1.0, 1.0, 0.16), 1.6)
 
 		# Continuous antialiased glowing Voice Pitch Line (breaks cleanly across silence gaps!)
 		var n_trail := _pitch_trail.size()
@@ -508,15 +536,15 @@ func _draw() -> void:
 				var y2 := _midi_to_y(float(b["midi"]), plot)
 				var fade := clampf(1.0 - (age_b / float(MAX_TRAIL)) * 0.72, 0.25, 1.0)
 				var seg_col := _voice_color(bool(b["on_target"]), int(b.get("dir", 0)))
-				var glow_col := Color(seg_col.r, seg_col.g, seg_col.b, 0.26 * fade)
+				var glow_col := Color(seg_col.r, seg_col.g, seg_col.b, 0.28 * fade)
 				var core_col := Color(seg_col.r, seg_col.g, seg_col.b, 0.96 * fade)
-				draw_line(Vector2(maxf(plot.position.x, x1), y1), Vector2(x2, y2), glow_col, 7.5, true)
-				draw_line(Vector2(maxf(plot.position.x, x1), y1), Vector2(x2, y2), core_col, 3.2, true)
+				draw_line(Vector2(maxf(plot.position.x, x1), y1), Vector2(x2, y2), glow_col, curve_glow_w, true)
+				draw_line(Vector2(maxf(plot.position.x, x1), y1), Vector2(x2, y2), core_col, curve_line_w, true)
 
 	# Live Voice Dot + Horizontal Voice-Level Guide Line + Directional Arrow
 	var detected := bool(_live_info.get("detected", false))
 	var rms := float(_live_info.get("rms", 0.0))
-	var status_text := "Sing into your mic — follow the live pitch line & dot!"
+	var status_text := "Sing into mic — follow the dot!" if is_narrow else "Sing into your mic — follow the live pitch line & dot!"
 	var status_col := Color("#C9D4EE")
 
 	if _voice_alpha > 0.02 and _smooth_midi >= 0.0:
@@ -531,37 +559,37 @@ func _draw() -> void:
 			draw_line(
 				Vector2(dash_x, buddy_y),
 				Vector2(seg_end, buddy_y),
-				Color(v_col.r, v_col.g, v_col.b, 0.30 * a_val),
-				1.5
+				Color(v_col.r, v_col.g, v_col.b, 0.34 * a_val),
+				1.8
 			)
 			dash_x += 13.0
 
 		# Vertical tether + directional arrow toward active target bar when off-pitch
-		if active_target_midi >= 0 and not _last_on_target and absf(buddy_y - active_target_y) > 8.0:
+		if active_target_midi >= 0 and not _last_on_target and absf(buddy_y - active_target_y) > 10.0:
 			draw_line(
 				Vector2(dot_x, buddy_y),
 				Vector2(dot_x, active_target_y),
-				Color(v_col.r, v_col.g, v_col.b, 0.42 * a_val),
-				2.0,
+				Color(v_col.r, v_col.g, v_col.b, 0.45 * a_val),
+				2.4,
 				true
 			)
 			var arrow_dir := -1.0 if active_target_y < buddy_y else 1.0
-			var tip_y := buddy_y + arrow_dir * (14.0 if (compact_mode or is_small) else 19.0)
+			var tip_y := buddy_y + arrow_dir * (16.0 if compact_mode else 21.0)
 			var tri := PackedVector2Array([
-				Vector2(dot_x, tip_y + arrow_dir * 6.0),
-				Vector2(dot_x - 5.0, tip_y),
-				Vector2(dot_x + 5.0, tip_y),
+				Vector2(dot_x, tip_y + arrow_dir * 7.0),
+				Vector2(dot_x - 6.0, tip_y),
+				Vector2(dot_x + 6.0, tip_y),
 			])
-			draw_colored_polygon(tri, Color(v_col.r, v_col.g, v_col.b, 0.90 * a_val))
+			draw_colored_polygon(tri, Color(v_col.r, v_col.g, v_col.b, 0.92 * a_val))
 
-		# Luminous Live Voice Dot (outer pulse halo + colored orb + crisp white center)
-		var dot_r := 7.0 if (compact_mode or is_small) else 9.0
-		var halo_r := dot_r + 5.0 + 1.5 * sin(_pulse * 8.0)
-		draw_circle(Vector2(dot_x, buddy_y), halo_r, Color(v_col.r, v_col.g, v_col.b, 0.28 * a_val))
-		draw_circle(Vector2(dot_x, buddy_y), dot_r, Color(v_col.r, v_col.g, v_col.b, 0.96 * a_val))
-		draw_circle(Vector2(dot_x, buddy_y), dot_r * 0.48, Color(1.0, 1.0, 1.0, 0.96 * a_val))
+		# Luminous Live Voice Dot (outer pulse halo + bold 12px core + crisp white center)
+		var dot_r := 9.0 if compact_mode else 12.0
+		var halo_r := dot_r + 6.5 + 2.0 * sin(_pulse * 8.0)
+		draw_circle(Vector2(dot_x, buddy_y), halo_r, Color(v_col.r, v_col.g, v_col.b, 0.30 * a_val))
+		draw_circle(Vector2(dot_x, buddy_y), dot_r, Color(v_col.r, v_col.g, v_col.b, 0.98 * a_val))
+		draw_circle(Vector2(dot_x, buddy_y), dot_r * 0.44, Color(1.0, 1.0, 1.0, 0.98 * a_val))
 
-		# Floating live pitch pill beside the Voice Dot!
+		# Floating live pitch pill beside the Voice Dot with crisp rounded dark-pill backing!
 		if font != null and not _last_note_label.is_empty():
 			var dir_sym := ""
 			if active_target_midi >= 0 and not _last_on_target:
@@ -569,37 +597,43 @@ func _draw() -> void:
 			elif _last_on_target:
 				dir_sym = " ✓"
 			var tag_txt := _last_note_label + dir_sym
-			var tag_fs := 9 if is_small else (10 if compact_mode else 11)
-			var tag_w := clampf(font.get_string_size(tag_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, tag_fs).x + 10.0, 32.0, 72.0)
-			var tag_h := 17.0 if is_small else 18.0
-			var tag_x := dot_x + dot_r + 7.0
-			if tag_x + tag_w > plot.end.x - 2.0:
-				tag_x = maxf(plot.position.x + 2.0, dot_x - dot_r - tag_w - 7.0)
-			var tag_y := clampf(buddy_y - tag_h * 0.5, plot.position.y + 2.0, plot.end.y - tag_h - 2.0)
-			draw_rect(Rect2(tag_x, tag_y, tag_w, tag_h), Color(0.11, 0.14, 0.22, 0.88 * a_val), true)
-			draw_rect(Rect2(tag_x, tag_y, tag_w, tag_h), Color(v_col.r, v_col.g, v_col.b, 0.85 * a_val), false, 1.5)
-			draw_string(font, Vector2(tag_x, tag_y + (12.0 if is_small else 13.0)), tag_txt, HORIZONTAL_ALIGNMENT_CENTER, tag_w, tag_fs, Color(1.0, 1.0, 1.0, a_val))
+			var tag_fs := 12 if compact_mode else 14
+			var tag_w := clampf(font.get_string_size(tag_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, tag_fs).x + 16.0, 44.0, 98.0)
+			var tag_h := 22.0 if compact_mode else 26.0
+			var tag_x := dot_x + dot_r + 8.0
+			if tag_x + tag_w > plot.end.x - 3.0:
+				tag_x = maxf(plot.position.x + 3.0, dot_x - dot_r - tag_w - 8.0)
+			var tag_y := clampf(buddy_y - tag_h * 0.5, plot.position.y + 3.0, plot.end.y - tag_h - 3.0)
+			_draw_rounded_pill(
+				Rect2(tag_x, tag_y, tag_w, tag_h),
+				tag_h * 0.5,
+				Color(0.09, 0.12, 0.20, 0.92 * a_val),
+				Color(v_col.r, v_col.g, v_col.b, 0.90 * a_val),
+				1.8
+			)
+			draw_string(font, Vector2(tag_x, tag_y + (15.5 if compact_mode else 18.0)), tag_txt, HORIZONTAL_ALIGNMENT_CENTER, tag_w, tag_fs, Color(1.0, 1.0, 1.0, a_val))
 
 	if _glide_mode:
 		var s_name := MusicTheory.midi_to_full_name(_glide_start_midi)
 		var p_name := MusicTheory.midi_to_full_name(_glide_peak_midi)
 		var e_name := MusicTheory.midi_to_full_name(_glide_end_midi)
 		if _completed:
-			status_text = "SMOOTH SIREN! Full glide (%s → %s → %s) nailed!" % [s_name, p_name, e_name]
+			status_text = ("Siren Done! %s → %s → %s" if is_narrow else "SMOOTH SIREN! Full glide (%s → %s → %s) nailed!") % [s_name, p_name, e_name]
 			status_col = COL_VOICE_LOCK
 		elif _glide_stage == 0:
-			status_text = ("1/3 Match Start %s" if is_small else "Siren 1/3: Hum Start %s (%s) to light the curve!") % (
-				[s_name] if is_small else [s_name, MusicTheory.midi_to_solfege(_glide_start_midi)]
+			status_text = ("Glide 1/3: Start %s" if is_narrow else "Siren 1/3: Hum Start %s (%s) to light the curve!") % (
+				[s_name] if is_narrow else [s_name, MusicTheory.midi_to_solfege(_glide_start_midi)]
 			)
 			status_col = COL_GLIDE_GOLD
 		elif _glide_stage == 1:
-			var up_lbl := "UP ▲" if _glide_peak_midi >= _glide_start_midi else "DOWN ▼"
-			status_text = ("2/3 Glide %s to Peak %s!" % [up_lbl, p_name]) if is_small else (
-				"Siren 2/3: Glide smoothly %s to Peak %s (%s)!" % [up_lbl, p_name, MusicTheory.midi_to_solfege(_glide_peak_midi)]
+			var up_lbl := "▲" if _glide_peak_midi >= _glide_start_midi else "▼"
+			var up_word := "UP ▲" if _glide_peak_midi >= _glide_start_midi else "DOWN ▼"
+			status_text = ("Glide 2/3: Peak %s %s" % [p_name, up_lbl]) if is_narrow else (
+				"Siren 2/3: Glide smoothly %s to Peak %s (%s)!" % [up_word, p_name, MusicTheory.midi_to_solfege(_glide_peak_midi)]
 			)
 			status_col = COL_VOICE_FREE
 		else:
-			status_text = ("3/3 Glide Home to %s!" % e_name) if is_small else (
+			status_text = ("Glide 3/3: Home %s" % e_name) if is_narrow else (
 				"Siren 3/3: Float smoothly back Home to %s (%s)!" % [e_name, MusicTheory.midi_to_solfege(_glide_end_midi)]
 			)
 			status_col = COL_VOICE_LOCK
@@ -607,53 +641,56 @@ func _draw() -> void:
 		if not free_tuner_mode and not _completed and current_step < target_midis.size():
 			var target := target_midis[current_step]
 			if _last_on_target:
-				status_text = "SPOT ON! Hold %s (%s)..." % [MusicTheory.midi_to_full_name(target), MusicTheory.midi_to_solfege(target)]
+				status_text = "SPOT ON! Hold %s (%s)" % [MusicTheory.midi_to_full_name(target), MusicTheory.midi_to_solfege(target)]
 				status_col = COL_VOICE_LOCK
 			elif _last_voice_dir < 0:
-				status_text = ("Hear %s — higher ▲ %s" if is_small else "Hearing %s — glide HIGHER ▲ toward %s") % [_last_note_label, MusicTheory.midi_to_full_name(target)]
+				status_text = ("%s — Sing UP ▲ %s" if is_narrow else "Hearing %s — glide HIGHER ▲ toward %s") % [_last_note_label, MusicTheory.midi_to_full_name(target)]
 				status_col = COL_VOICE_LOW
 			else:
-				status_text = ("Hear %s — lower ▼ %s" if is_small else "Hearing %s — glide LOWER ▼ toward %s") % [_last_note_label, MusicTheory.midi_to_full_name(target)]
+				status_text = ("%s — Sing DOWN ▼ %s" if is_narrow else "Hearing %s — glide LOWER ▼ toward %s") % [_last_note_label, MusicTheory.midi_to_full_name(target)]
 				status_col = COL_VOICE_HIGH
 		else:
-			status_text = ("Voice: %s (%+dc)" if is_small else "Voice: %s (%+d cents) — watch the line rise & fall!") % [_last_note_label, int(round(_last_cents))]
+			status_text = ("Voice: %s (%+dc)" if is_narrow else "Voice: %s (%+d cents) — watch the line rise & fall!") % [_last_note_label, int(round(_last_cents))]
 			status_col = COL_VOICE_FREE
 	elif active_target_midi >= 0:
-		status_text = ("Target: %s (%s) — sing!" if is_small else "Target: %s (%s) — sing to move the live pitch dot!") % [
+		status_text = ("Sing %s (%s)" if is_narrow else "Target: %s (%s) — sing to move the live pitch dot!") % [
 			MusicTheory.midi_to_full_name(active_target_midi),
 			MusicTheory.midi_to_solfege(active_target_midi),
 		]
 		status_col = Color("#F3D78B")
 
 	if _completed and not _glide_mode:
-		status_text = "AWESOME SINGING! Pitch nailed!"
+		status_text = "Pitch Nailed! Awesome!" if is_narrow else "AWESOME SINGING! Pitch nailed!"
 		status_col = COL_VOICE_LOCK
 
-	# Top status header
+	# Top status header (15px bold on mobile & desktop, cleanly fitted so it never clips)
 	if font != null:
+		var header_fs := 13 if compact_mode else 15
+		var header_max_w := maxf(60.0, size.x - 24.0)
+		var fitted_hdr := _fit_text(font, status_text, header_fs, header_max_w)
 		draw_string(
 			font,
-			Vector2(10.0 if is_small else 12.0, 17.0 if (compact_mode or is_small) else 22.0),
-			status_text,
+			Vector2(12.0, 18.5 if compact_mode else 22.5),
+			fitted_hdr,
 			HORIZONTAL_ALIGNMENT_LEFT,
-			maxf(60.0, size.x - (20.0 if is_small else 24.0)),
-			11 if is_small else (12 if compact_mode else 14),
+			header_max_w,
+			header_fs,
 			status_col
 		)
 
 	# Bottom mic level bar (hidden in compact mode to maximize pitch contour height)
 	if not compact_mode:
-		var meter_w := minf(160.0 if is_small else 180.0, size.x * 0.45)
-		var meter_y := size.y - (13.0 if is_small else 18.0)
-		var meter_rect := Rect2(left_pad, meter_y, meter_w, 6.0 if is_small else 7.0)
+		var meter_w := minf(160.0 if is_narrow else 180.0, size.x * 0.45)
+		var meter_y := size.y - 14.0
+		var meter_rect := Rect2(left_pad, meter_y, meter_w, 7.0)
 		draw_rect(meter_rect, Color("#303A58"), true)
 		var level := clampf(rms * 6.5, 0.0, 1.0)
 		draw_rect(Rect2(meter_rect.position, Vector2(meter_w * level, meter_rect.size.y)), UITheme.GREEN if level > 0.08 else UITheme.BLUE, true)
 		if font != null:
-			draw_string(font, Vector2(8.0 if is_small else 12.0, meter_y + 6.0), "MIC", HORIZONTAL_ALIGNMENT_LEFT, 36.0, 10 if is_small else 11, Color("#9AA8C7"))
+			draw_string(font, Vector2(8.0 if is_narrow else 12.0, meter_y + 6.5), "MIC", HORIZONTAL_ALIGNMENT_LEFT, 36.0, 11, Color("#9AA8C7"))
 
 
-func _draw_glide_curve(plot: Rect2, x0: float, x1: float, font: Font, is_small: bool) -> void:
+func _draw_glide_curve(plot: Rect2, x0: float, x1: float, font: Font, is_narrow: bool) -> void:
 	const SEGMENTS := 48
 	var pts: PackedVector2Array = PackedVector2Array()
 	pts.resize(SEGMENTS + 1)
@@ -663,10 +700,10 @@ func _draw_glide_curve(plot: Rect2, x0: float, x1: float, font: Font, is_small: 
 		var py: float = _midi_to_y(_glide_midi_at(u), plot)
 		pts[i] = Vector2(px, py)
 
-	# Full glowing parabolic siren guide path (seamless polyline glow + crisp inner ribbon)
+	# Full glowing parabolic siren guide path (5.0px crisp glowing arc + soft outer aura)
 	if pts.size() >= 2:
-		draw_polyline(pts, Color(COL_GLIDE_PATH.r, COL_GLIDE_PATH.g, COL_GLIDE_PATH.b, 0.22), 11.0, true)
-		draw_polyline(pts, Color(COL_GLIDE_PATH.r, COL_GLIDE_PATH.g, COL_GLIDE_PATH.b, 0.65), 3.4, true)
+		draw_polyline(pts, Color(COL_GLIDE_PATH.r, COL_GLIDE_PATH.g, COL_GLIDE_PATH.b, 0.24), 14.0, true)
+		draw_polyline(pts, Color(COL_GLIDE_PATH.r, COL_GLIDE_PATH.g, COL_GLIDE_PATH.b, 0.72), 5.0, true)
 
 	# Traced live progress glow along the parabolic curve up to _glide_progress
 	if _glide_progress > 0.005:
@@ -677,8 +714,8 @@ func _draw_glide_curve(plot: Rect2, x0: float, x1: float, font: Font, is_small: 
 			var u_val: float = minf(_glide_progress, float(i) / float(SEGMENTS))
 			prog_pts.append(Vector2(lerpf(x0, x1, u_val), _midi_to_y(_glide_midi_at(u_val), plot)))
 		if prog_pts.size() >= 2:
-			draw_polyline(prog_pts, Color(prog_col.r, prog_col.g, prog_col.b, 0.30), 12.0, true)
-			draw_polyline(prog_pts, Color(prog_col.r, prog_col.g, prog_col.b, 0.96), 4.4, true)
+			draw_polyline(prog_pts, Color(prog_col.r, prog_col.g, prog_col.b, 0.34), 15.0, true)
+			draw_polyline(prog_pts, Color(prog_col.r, prog_col.g, prog_col.b, 0.98), 5.4, true)
 
 	# 3 Milestone Rings: Start (u=0.0) -> Peak (u=0.5) -> Home (u=1.0)
 	var milestones: Array[Dictionary] = [
@@ -686,7 +723,8 @@ func _draw_glide_curve(plot: Rect2, x0: float, x1: float, font: Font, is_small: 
 		{"u": 0.5, "midi": _glide_peak_midi, "tag": "Peak"},
 		{"u": 1.0, "midi": _glide_end_midi, "tag": "Home" if _glide_end_midi == _glide_start_midi else "End"},
 	]
-	var ring_r: float = 8.5 if is_small else 11.0
+	var ring_r: float = 11.0 if compact_mode else 15.0
+	var upward_arch: bool = _glide_peak_midi >= _glide_start_midi
 	for idx in range(milestones.size()):
 		var ms: Dictionary = milestones[idx]
 		var mu: float = float(ms["u"])
@@ -696,26 +734,82 @@ func _draw_glide_curve(plot: Rect2, x0: float, x1: float, font: Font, is_small: 
 		var is_active: bool = (idx == _glide_stage) and not _completed
 
 		if is_done:
-			draw_circle(pos, ring_r + 5.0, Color(COL_VOICE_LOCK.r, COL_VOICE_LOCK.g, COL_VOICE_LOCK.b, 0.25))
-			draw_circle(pos, ring_r, Color(COL_VOICE_LOCK.r, COL_VOICE_LOCK.g, COL_VOICE_LOCK.b, 0.92))
-			draw_arc(pos, ring_r, 0.0, TAU, 24, Color.WHITE, 2.0, true)
+			draw_circle(pos, ring_r + 6.0, Color(COL_VOICE_LOCK.r, COL_VOICE_LOCK.g, COL_VOICE_LOCK.b, 0.28))
+			draw_circle(pos, ring_r, Color(COL_VOICE_LOCK.r, COL_VOICE_LOCK.g, COL_VOICE_LOCK.b, 0.94))
+			draw_arc(pos, ring_r, 0.0, TAU, 28, Color.WHITE, 2.4, true)
 		elif is_active:
-			var pulse_r: float = ring_r + 4.5 + 2.2 * sin(_pulse * 7.0)
-			draw_circle(pos, pulse_r, Color(COL_GLIDE_GOLD.r, COL_GLIDE_GOLD.g, COL_GLIDE_GOLD.b, 0.28))
-			draw_circle(pos, ring_r, Color(0.14, 0.17, 0.27, 0.92))
-			draw_arc(pos, ring_r, 0.0, TAU, 24, COL_GLIDE_GOLD, 2.8, true)
+			var pulse_r: float = ring_r + 5.5 + 2.5 * sin(_pulse * 7.0)
+			draw_circle(pos, pulse_r, Color(COL_GLIDE_GOLD.r, COL_GLIDE_GOLD.g, COL_GLIDE_GOLD.b, 0.30))
+			draw_circle(pos, ring_r, Color(0.14, 0.17, 0.27, 0.94))
+			draw_arc(pos, ring_r, 0.0, TAU, 28, COL_GLIDE_GOLD, 3.2, true)
 		else:
-			draw_circle(pos, ring_r, Color(0.14, 0.17, 0.27, 0.85))
-			draw_arc(pos, ring_r, 0.0, TAU, 24, Color(COL_GLIDE_PATH.r, COL_GLIDE_PATH.g, COL_GLIDE_PATH.b, 0.85), 2.2, true)
+			draw_circle(pos, ring_r, Color(0.14, 0.17, 0.27, 0.88))
+			draw_arc(pos, ring_r, 0.0, TAU, 28, Color(COL_GLIDE_PATH.r, COL_GLIDE_PATH.g, COL_GLIDE_PATH.b, 0.90), 2.6, true)
 
 		if font != null:
 			var note_nm: String = MusicTheory.midi_to_full_name(mm)
-			var m_lbl: String = ("%s %s" % [str(ms["tag"]), note_nm]) if not is_small else note_nm
-			var fs: int = 10 if is_small else 11
-			var lw: float = font.get_string_size(m_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x + 8.0
-			var lx: float = clampf(pos.x - lw * 0.5, plot.position.x + 2.0, plot.end.x - lw - 2.0)
-			var ly: float = pos.y - ring_r - 6.0
-			if ly < plot.position.y + 13.0:
-				ly = minf(plot.end.y - 4.0, pos.y + ring_r + 14.0)
-			var lbl_col: Color = COL_VOICE_LOCK if is_done else (COL_GLIDE_GOLD if is_active else Color("#D6DFEE"))
-			draw_string(font, Vector2(lx, ly), m_lbl, HORIZONTAL_ALIGNMENT_CENTER, lw, fs, lbl_col)
+			var m_lbl: String = note_nm if is_narrow else ("%s %s" % [str(ms["tag"]), note_nm])
+			var fs: int = 12 if compact_mode else 14
+			var pill_h: float = 20.0 if compact_mode else 23.0
+			var lw: float = font.get_string_size(m_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x + 14.0
+			var lx: float = clampf(pos.x - lw * 0.5, plot.position.x + 3.0, plot.end.x - lw - 3.0)
+
+			# Place Peak outside the arch crest and Start/Home outside the arch feet so labels never collide with the curve
+			var prefer_above: bool = (idx == 1) if upward_arch else (idx != 1)
+			var pill_y: float
+			if prefer_above:
+				pill_y = pos.y - ring_r - pill_h - 4.0
+				if pill_y < plot.position.y + 2.0:
+					pill_y = minf(plot.end.y - pill_h - 2.0, pos.y + ring_r + 5.0)
+			else:
+				pill_y = pos.y + ring_r + 5.0
+				if pill_y + pill_h > plot.end.y - 2.0:
+					pill_y = maxf(plot.position.y + 2.0, pos.y - ring_r - pill_h - 4.0)
+
+			var lbl_col: Color = COL_VOICE_LOCK if is_done else (COL_GLIDE_GOLD if is_active else Color("#E4ECFA"))
+			_draw_rounded_pill(
+				Rect2(lx, pill_y, lw, pill_h),
+				pill_h * 0.5,
+				Color(0.09, 0.12, 0.20, 0.86),
+				Color(lbl_col.r, lbl_col.g, lbl_col.b, 0.50),
+				1.2
+			)
+			draw_string(font, Vector2(lx, pill_y + (14.5 if compact_mode else 16.5)), m_lbl, HORIZONTAL_ALIGNMENT_CENTER, lw, fs, lbl_col)
+
+
+func _draw_rounded_pill(rect: Rect2, radius: float, fill_col: Color, border_col: Color = Color(0, 0, 0, 0), border_w: float = 0.0) -> void:
+	var cr: float = minf(radius, minf(rect.size.x * 0.5, rect.size.y * 0.5))
+	var pts := PackedVector2Array()
+	var corners: Array[Vector2] = [
+		Vector2(rect.end.x - cr, rect.position.y + cr),
+		Vector2(rect.end.x - cr, rect.end.y - cr),
+		Vector2(rect.position.x + cr, rect.end.y - cr),
+		Vector2(rect.position.x + cr, rect.position.y + cr),
+	]
+	var starts: Array[float] = [-PI * 0.5, 0.0, PI * 0.5, PI]
+	for idx in range(4):
+		var cc: Vector2 = corners[idx]
+		var st: float = starts[idx]
+		for s in range(6):
+			var a: float = st + (PI * 0.5) * float(s) / 5.0
+			pts.append(cc + Vector2(cos(a) * cr, sin(a) * cr))
+	if pts.size() >= 3:
+		draw_colored_polygon(pts, fill_col)
+		if border_w > 0.0 and border_col.a > 0.01:
+			var loop_pts := PackedVector2Array(pts)
+			loop_pts.append(pts[0])
+			draw_polyline(loop_pts, border_col, border_w, true)
+
+
+func _fit_text(font: Font, text: String, font_size: int, max_width: float) -> String:
+	if font == null or text.is_empty() or max_width <= 8.0:
+		return text
+	if font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x <= max_width:
+		return text
+	var trimmed := text
+	while trimmed.length() > 4:
+		trimmed = trimmed.substr(0, trimmed.length() - 1)
+		var candidate := trimmed.strip_edges() + "…"
+		if font.get_string_size(candidate, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x <= max_width:
+			return candidate
+	return trimmed

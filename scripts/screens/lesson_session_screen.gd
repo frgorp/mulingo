@@ -208,34 +208,46 @@ func _update_responsive_body() -> void:
 		_stage_box.add_theme_constant_override("separation", 8 if small_mob else 14)
 
 	if _mascot != null:
-		_mascot.custom_minimum_size = Vector2(46, 46) if small_mob else (Vector2(54, 54) if is_mob else Vector2(76, 76))
+		_mascot.custom_minimum_size = Vector2(56, 56) if is_mob else Vector2(76, 76)
 	if _prompt_lbl != null:
-		_prompt_lbl.add_theme_font_size_override("font_size", 15 if small_mob else (16 if is_mob else 20))
+		_prompt_lbl.add_theme_font_size_override("font_size", 19 if is_mob else 21)
+	if _hint_lbl != null:
+		_hint_lbl.add_theme_font_size_override("font_size", 15)
 	if _listen_btn != null:
-		_listen_btn.custom_minimum_size = Vector2(0, 36 if small_mob else 40)
+		_listen_btn.custom_minimum_size = Vector2(0, 46 if is_mob else 44)
+		_listen_btn.add_theme_font_size_override("font_size", 15 if is_mob else 14)
 	if _hint_btn != null:
-		_hint_btn.custom_minimum_size = Vector2(0, 36 if small_mob else 40)
+		_hint_btn.custom_minimum_size = Vector2(0, 46 if is_mob else 44)
+		_hint_btn.add_theme_font_size_override("font_size", 15 if is_mob else 14)
 	if _sight_read_btn != null:
-		_sight_read_btn.custom_minimum_size = Vector2(0, 36 if small_mob else 40)
+		_sight_read_btn.custom_minimum_size = Vector2(0, 46 if is_mob else 44)
+		_sight_read_btn.add_theme_font_size_override("font_size", 15 if is_mob else 14)
 
-	# Adaptive Singing Lesson layout: 44px thin meter on small mobile (< 560px) so everything fits above the fold!
+	# Adaptive Singing Lesson layout: 220px pitch lane + 54px thin meter on small mobile (< 560px) so everything fits above the fold!
 	if _active_voice_meter_adaptive:
 		if is_instance_valid(_active_pitch_meter):
 			if _active_pitch_meter.thin_mode != small_mob:
 				_active_pitch_meter.set_thin_mode(small_mob)
-			_active_pitch_meter.custom_minimum_size = Vector2(220, 44 if small_mob else 126)
+			_active_pitch_meter.custom_minimum_size = Vector2(220, 54 if small_mob else 130)
 		if is_instance_valid(_active_vocal_lane):
-			_active_vocal_lane.custom_minimum_size = Vector2(240, 174 if small_mob else 192)
+			_active_vocal_lane.custom_minimum_size = Vector2(240, 220 if small_mob else 215)
 
 	if is_instance_valid(_active_teach_card):
 		_active_teach_card.set_responsive_width(vp_w)
 
+	if _feedback_title != null:
+		_feedback_title.add_theme_font_size_override("font_size", 19 if is_mob else 20)
+	if _feedback_detail != null:
+		_feedback_detail.add_theme_font_size_override("font_size", 18 if is_mob else 15)
+		_feedback_detail.add_theme_font_override("font", UITheme.get_body_bold_font() if is_mob else UITheme.get_body_font())
+
 	if _feedback_box != null:
-		var stack_fb := vp_w < 560.0
+		var stack_fb := vp_w < SMALL_MOBILE_BREAKPOINT
 		_feedback_box.vertical = stack_fb
 		if _continue_btn != null:
 			_continue_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL if stack_fb else Control.SIZE_SHRINK_END
-			_continue_btn.custom_minimum_size = Vector2(0, 46 if small_mob else 48) if stack_fb else Vector2(170, 50)
+			_continue_btn.custom_minimum_size = Vector2(0, 56) if stack_fb else Vector2(180, 54)
+			_continue_btn.add_theme_font_size_override("font_size", 17)
 
 	for sp in _responsive_splits:
 		if is_instance_valid(sp):
@@ -243,7 +255,7 @@ func _update_responsive_body() -> void:
 
 	for g in _responsive_grids:
 		if is_instance_valid(g):
-			g.columns = 1 if vp_w < 520.0 else 2
+			g.columns = 1 if vp_w < SMALL_MOBILE_BREAKPOINT else 2
 
 	if _summary_overlay != null:
 		_summary_overlay.update_responsive_width(vp_w)
@@ -385,26 +397,26 @@ func _build_ui() -> void:
 
 	_listen_btn = Button.new()
 	_listen_btn.text = "Listen Again"
-	_listen_btn.custom_minimum_size = Vector2(0, 40)
-	UITheme.style_button(_listen_btn, UITheme.BLUE, UITheme.BLUE_SHADOW, Color.WHITE, 14, 14)
+	_listen_btn.custom_minimum_size = Vector2(0, 46)
+	UITheme.style_button(_listen_btn, UITheme.BLUE, UITheme.BLUE_SHADOW, Color.WHITE, 15, 14)
 	_listen_btn.pressed.connect(_play_current_prompt_audio)
 	audio_row.add_child(_listen_btn)
 
 	_hint_btn = Button.new()
 	_hint_btn.text = "Teacher Tip"
-	_hint_btn.custom_minimum_size = Vector2(0, 40)
-	UITheme.style_soft_button(_hint_btn, UITheme.GOLD_TINT, UITheme.ORANGE_SHADOW, 14, 14)
+	_hint_btn.custom_minimum_size = Vector2(0, 46)
+	UITheme.style_soft_button(_hint_btn, UITheme.GOLD_TINT, UITheme.ORANGE_SHADOW, 15, 14)
 	_hint_btn.pressed.connect(func(): _hint_lbl.visible = not _hint_lbl.visible)
 	audio_row.add_child(_hint_btn)
 
 	_sight_read_btn = Button.new()
 	_sight_read_btn.text = "Hide Keys & Cues"
-	_sight_read_btn.custom_minimum_size = Vector2(0, 40)
+	_sight_read_btn.custom_minimum_size = Vector2(0, 46)
 	_sight_read_btn.pressed.connect(_toggle_sight_reading_cues)
 	audio_row.add_child(_sight_read_btn)
 	_refresh_sight_read_btn()
 
-	_hint_lbl = UITheme.make_label("", 14, UITheme.TEXT_MUTED)
+	_hint_lbl = UITheme.make_label("", 15, UITheme.TEXT_MUTED)
 	_hint_lbl.visible = false
 	pv.add_child(_hint_lbl)
 
@@ -434,13 +446,14 @@ func _build_ui() -> void:
 
 	_feedback_title = UITheme.make_heading("Awesome!", 19, UITheme.GREEN_SHADOW)
 	fv.add_child(_feedback_title)
-	_feedback_detail = UITheme.make_label("", 14, UITheme.TEXT_DARK)
+	_feedback_detail = UITheme.make_label("", 18, UITheme.TEXT_DARK)
+	_feedback_detail.add_theme_font_override("font", UITheme.get_body_bold_font())
 	fv.add_child(_feedback_detail)
 
 	_continue_btn = Button.new()
 	_continue_btn.text = "CONTINUE"
-	_continue_btn.custom_minimum_size = Vector2(170, 50)
-	UITheme.style_button(_continue_btn, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, 16)
+	_continue_btn.custom_minimum_size = Vector2(180, 56)
+	UITheme.style_button(_continue_btn, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, 17)
 	_continue_btn.pressed.connect(_on_continue)
 	_feedback_box.add_child(_continue_btn)
 
@@ -743,9 +756,10 @@ func _mount_multiple_choice(ex: Dictionary) -> void:
 
 	var choices: Array = ex.get("choices", [])
 	var correct_idx: int = int(ex.get("correct_index", 0))
+	var small_mob := _is_small_mobile()
 	var grid := GridContainer.new()
 	if choices.size() >= 3:
-		grid.columns = 1 if _effective_width() < 520.0 else 2
+		grid.columns = 1 if _effective_width() < SMALL_MOBILE_BREAKPOINT else 2
 		_responsive_grids.append(grid)
 	else:
 		grid.columns = 1
@@ -758,7 +772,7 @@ func _mount_multiple_choice(ex: Dictionary) -> void:
 		btn.text = str(choices[i])
 		btn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		btn.custom_minimum_size = Vector2(0, 58 if is_mob else 68)
+		btn.custom_minimum_size = Vector2(0, 54 if small_mob else (58 if is_mob else 68))
 		UITheme.style_outline_button(btn, UITheme.BORDER_SOFT, UITheme.TEXT_DARK, 17)
 		var idx := i
 		btn.pressed.connect(func():
@@ -848,7 +862,7 @@ func _mount_staff_play_phrase(ex: Dictionary) -> void:
 		var small_mob: bool = _is_small_mobile()
 		_active_vocal_lane = lane
 		_stage_box.add_child(lane)
-		lane.custom_minimum_size = Vector2(240, 174 if small_mob else 188)
+		lane.custom_minimum_size = Vector2(240, 220 if small_mob else 210)
 		lane.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 
 		var meter := PitchMeterWidget.new()
@@ -859,18 +873,17 @@ func _mount_staff_play_phrase(ex: Dictionary) -> void:
 		_active_voice_meter_adaptive = true
 		_stage_box.add_child(meter)
 		meter.set_thin_mode(small_mob)
-		meter.custom_minimum_size = Vector2(220, 44 if small_mob else 126)
+		meter.custom_minimum_size = Vector2(220, 54 if small_mob else 130)
 		meter.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 
 		_attach_tone_coach_pill(_stage_box)
 
-		var q_row := HFlowContainer.new()
-		q_row.alignment = FlowContainer.ALIGNMENT_CENTER
-		_stage_box.add_child(q_row)
 		var q_btn := Button.new()
 		q_btn.text = "Quiet Room: Tap Current Note"
-		q_btn.custom_minimum_size = Vector2(220, 44)
-		UITheme.style_soft_button(q_btn, UITheme.BG_SUBTLE, UITheme.TEXT_DARK, 14, 14)
+		q_btn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		q_btn.custom_minimum_size = Vector2(0, 50)
+		q_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		UITheme.style_soft_button(q_btn, UITheme.BG_SUBTLE, UITheme.TEXT_DARK, 15, 14)
 		q_btn.pressed.connect(func():
 			if _answered_current or not _phrase_active or _phrase_step >= _phrase_notes.size():
 				return
@@ -891,7 +904,7 @@ func _mount_staff_play_phrase(ex: Dictionary) -> void:
 				if _active_pitch_meter != null:
 					_active_pitch_meter.set_target_midi(_phrase_notes[_phrase_step], _phrase_instrument)
 		)
-		q_row.add_child(q_btn)
+		_stage_box.add_child(q_btn)
 
 		MicPitchEngine.start_listening()
 		return
@@ -925,7 +938,7 @@ func _mount_staff_play_phrase(ex: Dictionary) -> void:
 		_active_pitch_meter = meter
 		left_v.add_child(meter)
 		meter.set_thin_mode(true)
-		meter.custom_minimum_size = Vector2(220, 44)
+		meter.custom_minimum_size = Vector2(220, 54)
 		meter.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 
 		_attach_tone_coach_pill(left_v)
@@ -1712,7 +1725,7 @@ func _mount_scale_play(ex: Dictionary) -> void:
 			_active_pitch_meter = meter
 			_stage_box.add_child(meter)
 			meter.set_thin_mode(true)
-			meter.custom_minimum_size = Vector2(220, 44)
+			meter.custom_minimum_size = Vector2(220, 54)
 			meter.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		_stage_box.add_child(UITheme.make_label(
 			"Sight-Reading Mode: Visual instrument hidden! Read the scale on the staff & play your real instrument (Mic) or PC keys!",
@@ -1944,7 +1957,7 @@ func _mount_bowed_play_along(ex: Dictionary) -> void:
 	_bowed_meter.set_target_midi(_bowed_notes[0], _bowed_instrument)
 	left_v.add_child(_bowed_meter)
 	_bowed_meter.set_thin_mode(true)
-	_bowed_meter.custom_minimum_size = Vector2(220, 44)
+	_bowed_meter.custom_minimum_size = Vector2(220, 54)
 	_bowed_meter.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_attach_tone_coach_pill(left_v)
 
@@ -2118,11 +2131,11 @@ func _mount_mic_pitch(ex: Dictionary, is_melody: bool) -> void:
 	var small_mob: bool = _is_small_mobile()
 	_active_vocal_lane = lane
 	_stage_box.add_child(lane)
-	lane.custom_minimum_size = Vector2(240, 174 if small_mob else 195)
+	lane.custom_minimum_size = Vector2(240, 220 if small_mob else 215)
 	lane.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 
 	if nmode == MusicTheory.NOTATION_PITCH_BAR_ONLY:
-		# Singing: Precision Pitch Meter (44px thin on small mobile < 560px, 126px full on tablet/desktop!)
+		# Singing: Precision Pitch Meter (54px thin on small mobile < 560px, 130px full on tablet/desktop!)
 		var meter := PitchMeterWidget.new()
 		meter.instrument_id = _instrument_id
 		meter.tolerance_cents = 30.0
@@ -2131,7 +2144,7 @@ func _mount_mic_pitch(ex: Dictionary, is_melody: bool) -> void:
 		_active_voice_meter_adaptive = true
 		_stage_box.add_child(meter)
 		meter.set_thin_mode(small_mob)
-		meter.custom_minimum_size = Vector2(220, 44 if small_mob else 126)
+		meter.custom_minimum_size = Vector2(220, 54 if small_mob else 130)
 		meter.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	elif nmode == MusicTheory.NOTATION_STAFF_AND_THIN_PITCH:
 		# Variable strings (Violin/Cello): Staff notes above + sleek THIN pitch bar!
@@ -2142,7 +2155,7 @@ func _mount_mic_pitch(ex: Dictionary, is_melody: bool) -> void:
 		_active_pitch_meter = meter
 		_stage_box.add_child(meter)
 		meter.set_thin_mode(true)
-		meter.custom_minimum_size = Vector2(240, 44)
+		meter.custom_minimum_size = Vector2(240, 54)
 		meter.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	else:
 		# Set-pitch instruments: Staff notation only (no pitch bar!) — subtle mic prompt
@@ -2165,8 +2178,9 @@ func _mount_mic_pitch(ex: Dictionary, is_melody: bool) -> void:
 	var toggle_btn := Button.new()
 	toggle_btn.text = "No Mic / Quiet Room? Tap Piano Keys Instead"
 	toggle_btn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	toggle_btn.custom_minimum_size = Vector2(0, 44)
-	UITheme.style_outline_button(toggle_btn, UITheme.BORDER_SOFT, UITheme.TEXT_MUTED, 14)
+	toggle_btn.custom_minimum_size = Vector2(0, 50)
+	toggle_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	UITheme.style_soft_button(toggle_btn, UITheme.BG_SUBTLE, UITheme.TEXT_DARK, 15, 14)
 	fallback_wrap.add_child(toggle_btn)
 
 	var fallback_piano := PianoWidget.new()
@@ -2249,7 +2263,7 @@ func _mount_mic_vocal_glide(ex: Dictionary) -> void:
 	)
 	_active_vocal_lane = lane
 	_stage_box.add_child(lane)
-	lane.custom_minimum_size = Vector2(240, 174 if small_mob else 195)
+	lane.custom_minimum_size = Vector2(240, 220 if small_mob else 215)
 	lane.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 
 	var meter := PitchMeterWidget.new()
@@ -2260,22 +2274,18 @@ func _mount_mic_vocal_glide(ex: Dictionary) -> void:
 	_active_voice_meter_adaptive = true
 	_stage_box.add_child(meter)
 	meter.set_thin_mode(small_mob)
-	meter.custom_minimum_size = Vector2(220, 44 if small_mob else 126)
+	meter.custom_minimum_size = Vector2(220, 54 if small_mob else 130)
 	meter.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 
 	_attach_tone_coach_pill(_stage_box)
 
-	# Quiet-Room "Simulate Glide" tap fallback!
-	var q_row := HFlowContainer.new()
-	q_row.alignment = FlowContainer.ALIGNMENT_CENTER
-	q_row.add_theme_constant_override("h_separation", 8)
-	q_row.add_theme_constant_override("v_separation", 6)
-	_stage_box.add_child(q_row)
-
+	# Quiet-Room "Simulate Glide" tap fallback (full-width 50px bold button)!
 	var sim_btn := Button.new()
 	sim_btn.text = "Quiet Room: Simulate Glide"
-	sim_btn.custom_minimum_size = Vector2(0, 42 if small_mob else 44)
-	UITheme.style_soft_button(sim_btn, UITheme.BG_SUBTLE, UITheme.TEXT_DARK, 13 if small_mob else 14, 14)
+	sim_btn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	sim_btn.custom_minimum_size = Vector2(0, 50)
+	sim_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	UITheme.style_soft_button(sim_btn, UITheme.BG_SUBTLE, UITheme.TEXT_DARK, 15, 14)
 	sim_btn.pressed.connect(func():
 		if _answered_current:
 			return
@@ -2290,7 +2300,7 @@ func _mount_mic_vocal_glide(ex: Dictionary) -> void:
 			]
 		)
 	)
-	q_row.add_child(sim_btn)
+	_stage_box.add_child(sim_btn)
 
 	MicPitchEngine.start_listening()
 
@@ -2565,15 +2575,16 @@ func _refresh_sight_read_btn() -> void:
 	if _sight_read_btn == null:
 		return
 	var stage: int = AppState.get_cue_stage()
+	var fs: int = 15 if _is_mobile_view() else 14
 	if stage == AppState.CUE_STAGE_SIGHT_READ:
 		_sight_read_btn.text = "Sight-Read (Staff Only)"
-		UITheme.style_button(_sight_read_btn, UITheme.PURPLE, UITheme.PURPLE_SHADOW, Color.WHITE, 14, 14)
+		UITheme.style_button(_sight_read_btn, UITheme.PURPLE, UITheme.PURPLE_SHADOW, Color.WHITE, fs, 14)
 	elif stage == AppState.CUE_STAGE_BRIDGE:
 		_sight_read_btn.text = "Cues: Bridge (Black Ink)"
-		UITheme.style_soft_button(_sight_read_btn, UITheme.SKY_TINT, UITheme.BLUE_SHADOW, 14, 14)
+		UITheme.style_soft_button(_sight_read_btn, UITheme.SKY_TINT, UITheme.BLUE_SHADOW, fs, 14)
 	else:
 		_sight_read_btn.text = "Cues: Guided"
-		UITheme.style_soft_button(_sight_read_btn, UITheme.PURPLE.lerp(UITheme.BG_SURFACE, 0.86), UITheme.PURPLE_SHADOW, 14, 14)
+		UITheme.style_soft_button(_sight_read_btn, UITheme.PURPLE.lerp(UITheme.BG_SURFACE, 0.86), UITheme.PURPLE_SHADOW, fs, 14)
 
 
 func _unhandled_key_input(event: InputEvent) -> void:
