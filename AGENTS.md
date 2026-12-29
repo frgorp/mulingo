@@ -26,9 +26,11 @@ Take beginners — especially kids and self-learners — from zero musical backg
 Mulingo's visual identity is inspired by **Studio Ghibli / *Kiki's Delivery Service*** — a warm, hand-painted **Koriko seaside-bakery storybook** aesthetic.
 
 ### Visual Design Principles
-- **Warm Parchment Over Dark Spreadsheets:** Primary surfaces use sunlit parchment (`#F7F1E3`) and soft cream ivory paper (`#FFFDF7`) with warm sandstone linen borders (`#DDD0B8`) and warm espresso ink (`#3A2D28`). Avoid harsh neon colors, cold sterile grays, or video-game dark spreadsheets on standard notation screens.
+- **Warm Parchment Over Dark Spreadsheets:** Primary surfaces use sunlit parchment (`#F7F1E3`) and soft cream ivory paper (`#FFFDF7` / `BG_SURFACE` `#FFFDF9`) with warm sandstone hairline borders (`BORDER_HAIRLINE` `#E7DCC8`, `BORDER_SOFT` `#DDD0B8`), soft warm elevation shadows (`SHADOW_WARM`), and warm espresso ink (`#3A2D28`). Avoid harsh neon colors, heavy competing borders, cold sterile grays, or video-game dark spreadsheets on standard notation screens.
+- **Bundled Typography (`assets/fonts/`):** Display headings and buttons use bundled OFL **Quicksand** (`Quicksand-Bold.ttf`, `Quicksand-Medium.ttf`) and body text uses **Lato** (`Lato-Regular.ttf`, `Lato-Bold.ttf`), automatically wired in `UITheme` with ordered `SystemFont` fallbacks for CJK (`さくら`, `茉莉花`), Devanagari, Arabic, stars, arrows, and music symbols.
+- **Crisp Vector Icons & Illustrated Avatars:** Use `NavIconWidget` (`scripts/widgets/nav_icon_widget.gd`) for navigation/HUD/progression icons instead of system emoji or raw 3-letter codes, and `AvatarBadgeWidget` (`scripts/widgets/avatar_badge_widget.gd`) for circular illustrated portraits/emblems instead of `[PIP]` text.
 - **Sheet Music Feels Like Paper:** All scrolling sheet music (`SongPlayAlongWidget`), static staffs (`StaffWidget`), and Pop Lead Sheets (`PopBandStageWidget`) render on warm ivory parchment (`#FFFDF7` / `#FFFBF2`) with crisp dark ink (`#2E3545`), clean barlines, and warm honey/sage highlights. Dark twilight backdrops (`#262233` / `#262D40`) are reserved ONLY for live vocal pitch bars (`VocalPitchLaneWidget`, Karaoke, Singing pitch lane) and thin intonation gauges (`PitchMeterWidget`).
-- **Centralized Theme (`scripts/core/ui_theme.gd`):** Always reuse `UITheme` constants and helpers (`make_panel_style`, `style_button`, `style_outline_button`, `style_option_button`, `make_label`, `make_pill`). Never leave raw Godot default gray `OptionButton` or invisible-when-checked `CheckButton` styling.
+- **Centralized Theme (`scripts/core/ui_theme.gd`):** Always reuse `UITheme` constants and helpers (`make_panel_style`, `make_card_style`, `make_heading`, `style_button`, `style_outline_button`, `style_soft_button`, `style_segmented_button`, `style_nav_button`, `style_option_button`, `style_check_button`, `style_progress_bar`, `make_label`, `make_pill`). Never leave raw Godot default gray `OptionButton` or invisible-when-checked `CheckButton` styling.
 
 ### Exact Storybook Palette (`UITheme`)
 | Token | Hex | Role |
@@ -56,11 +58,16 @@ Mulingo's visual identity is inspired by **Studio Ghibli / *Kiki's Delivery Serv
 ## 3. Target Platforms & UI Layout Guidelines
 
 - **Targets:** Linux/X11 (native binary for quick validation), Windows, macOS, and Android (`export_presets.cfg`).
-- **Tablet-First Landscape (`1280×800`):** Design every primary screen to fit cleanly **above the fold at `1280×800`** without awkward scrolling. Graceful vertical scroll fallback is allowed for phones; if a trade-off is required, prioritize the landscape tablet experience.
+- **Responsive Multi-Device Breakpoints (`project.godot` uses `window/stretch/mode="disabled"` for true 1:1 logical pixels):**
+  - **Tablet Landscape (`1280×800`, primary target, `width >= 880`):** Design every primary screen to fit cleanly **above the fold at `1280×800`** without awkward scrolling or clipped action buttons. Use generous touch targets (`>= 44–48px`).
+  - **Desktop (`1440×900+`, `width >= 1240`):** Centered max-width content column with generous breathing room and keyboard shortcuts.
+  - **Mobile Portrait (`390–430px` wide, `width < 640` / compact `< 880`):** Switch cleanly to single-column stacking (`BoxContainer.vertical = true`, `HFlowContainer` toolbars, responsive modal widths `min(viewport_w - 24, max_w)`). **Zero horizontal overflow** across all screens and dialogs!
+- **Progression & Onboarding Principles:**
+  - Profiles track `daily_xp_goal` (`30 / 50 / 100 XP`), `daily_xp_by_date` (7-day calendar strip), per-instrument mastery & rank (`Starter → Explorer → Apprentice → Performer → Virtuoso → Maestro`), sequential lesson states (`completed / current / unlocked / locked`) with an optional `free_explore_mode` parent/teacher unlock toggle, and a skippable 2-step first-run `OnboardingOverlay`.
 - **Anti-Clutter Rules:**
   - **No top-level song/scale/instrument button walls.** Song selection (`Global Songbook`, `Pop Songs`, `Duet Mode`) and World Cultural Scale selection live inside the full-screen modal `SongPickerDialog` (`scripts/widgets/song_picker_dialog.gd`).
   - **Compact Instrument Picker:** Instrument switching uses the Duolingo-flag-style compact top-bar popover (`main.gd` + `InstrumentIconWidget`), never a permanent row of 9 buttons on top-level tabs.
-  - **Compact Secondary Controls:** Use warm parchment-styled `OptionButton` dropdowns (`UITheme.style_option_button`) for Section, Key, Duet per-player instruments, and Audition Timbre rather than multi-row chip walls.
+  - **Compact Secondary Controls:** Use warm parchment-styled `OptionButton` dropdowns (`UITheme.style_option_button`) and soft pill controls (`UITheme.style_soft_button`) rather than multi-row heavy-bordered chip walls.
   - **Single-Card Stages:** Keep Songbook and Pop Workshop inside a unified cream stage card rather than stacking disconnected floating boxes.
 
 ---
@@ -105,11 +112,16 @@ mulingo/
 ├── default_bus_layout.tres               # Master + Record bus (AudioEffectCapture)
 ├── export_presets.cfg                    # Linux/X11, Windows, macOS, Android export configs
 ├── scenes/main.tscn                      # Root scene mounting scripts/screens/main.gd
-├── assets/mascot/                        # Pip & Bramble storybook PNG sprites (4 moods each)
+├── assets/
+│   ├── fonts/                            # Bundled OFL Quicksand & Lato fonts + LICENSES.txt
+│   └── mascot/                           # Pip & Bramble storybook PNG sprites (4 moods each)
 ├── docs/
 │   ├── FIREBASE_SETUP.md                 # Optional Google / Firebase REST sync setup
 │   └── screenshots/                      # Up-to-date 1280x800 UI screenshots linked in README.md
-├── tools/import_youtube_song.py          # Desktop CLI helper for YouTube -> Karaoke JSON
+├── tools/
+│   ├── capture_screenshots.tscn          # Automated multi-device screenshot & layout audit scene
+│   ├── capture_screenshots.gd            # Captures Tablet/Desktop/Mobile PNGs + checks overflow/clipping
+│   └── import_youtube_song.py            # Desktop CLI helper for YouTube -> Karaoke JSON
 ├── tests/
 │   ├── test_runner.tscn                  # Headless test harness scene
 │   └── run_tests.gd                      # 2,038+ assertion automated test suite
@@ -149,6 +161,9 @@ mulingo/
     │   ├── song_picker_dialog.gd         # Full-screen modal picker (Songbook, Pop, Duets, World Scales)
     │   ├── sheet_music_import_dialog.gd  # Photo picker, OMR green-box overlay & interactive note editor
     │   ├── instrument_icon_widget.gd     # Miniature Duolingo-flag instrument icons
+    │   ├── nav_icon_widget.gd            # Procedural antialiased vector icons (nav, HUD, badges)
+    │   ├── avatar_badge_widget.gd        # Circular illustrated mascot portraits & storybook emblems
+    │   ├── onboarding_overlay.gd         # Skippable 2-step first-run instrument/goal onboarding modal
     │   ├── mascot_widget.gd              # Pip & Bramble animated storybook companions
     │   └── celebration_particles.gd      # Procedural confetti bursts
     └── screens/
@@ -193,11 +208,12 @@ godot --headless --path . res://tests/test_runner.tscn
 ```
 *(In sandboxed Linux environments where Godot is cached in `/tmp/godot_test` and `HOME` is read-only, prefix with `HOME=/tmp/godot_home XDG_DATA_HOME=/tmp/godot_home/.local/share XDG_CONFIG_HOME=/tmp/godot_home/.config`.)*
 
-### 2. Capture & Visually Inspect `1280×800` Screenshots (Linux Software GL)
-When making UI changes, render screenshots at `1280×800` using a temporary scene under `xvfb-run` + Mesa software rendering, then **open and visually inspect every PNG** for overlapping text, clipped widgets, missing font glyphs, or theme mismatches:
+### 2. Capture & Visually Inspect Multi-Device Screenshots (Linux Software GL)
+When making UI changes, run the automated screenshot & layout audit scene (`tools/capture_screenshots.tscn`) under `xvfb-run` + Mesa software rendering across **Tablet (`1280×800`)**, **Desktop (`1440×900`)**, and **Mobile (`412×915`)**, then **open and visually inspect rendered PNGs** for overlapping text, clipped widgets, horizontal overflow, missing font glyphs, or theme mismatches:
 ```bash
-LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1366x900x24" \
-  godot --rendering-driver opengl3 --audio-driver Dummy --path . res://tests/<temp_capture>.tscn
+LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1600x1000x24" \
+  godot --rendering-driver opengl3 --audio-driver Dummy --path . --resolution 1280x800 \
+  res://tools/capture_screenshots.tscn -- --out=/tmp/mulingo_tablet --profile=tablet
 ```
-- **Clean up before committing:** Always delete temporary capture `.gd`/`.tscn` scripts AND any auto-generated `docs/screenshots/*.import` files before `git add`.
-- **Keep `README.md` current:** Whenever you add features, change UI layouts, or grow the test suite, refresh affected screenshots in `docs/screenshots/` and update the feature list, file tree, and test assertion count in `README.md`.
+- **Clean up before committing:** Always delete temporary capture artifacts AND any auto-generated `docs/screenshots/*.import` files before `git add`.
+- **Keep `README.md` & `AGENTS.md` current:** Whenever you add features, change UI layouts, or grow the test suite, refresh affected screenshots in `docs/screenshots/` and update `AGENTS.md` and `README.md` (feature list, file tree, and test assertion count).
