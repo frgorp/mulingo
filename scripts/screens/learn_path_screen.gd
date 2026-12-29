@@ -11,6 +11,7 @@ extends VBoxContainer
 
 signal start_lesson(lesson: Dictionary)
 signal start_daily_pitch
+signal open_song_milestone(mode: String, song_id: String)
 
 const NARROW_BREAKPOINT := 680.0
 
@@ -36,8 +37,10 @@ var _recommended_lesson: Dictionary = {}
 
 # Path header strip controls
 var _path_hdr_box: BoxContainer
+var _path_actions_box: BoxContainer
 var _path_stars_pill: PanelContainer
 var _path_stars_lbl: Label
+var _reading_mode_btn: Button
 var _free_explore_btn: Button
 
 # Dynamic units container + responsive tracking
@@ -45,6 +48,8 @@ var _units_container: VBoxContainer
 var _winding_spacers: Array[Control] = []
 var _lesson_cta_btns: Array[Button] = []
 var _unit_hdr_boxes: Array[BoxContainer] = []
+var _milestone_boxes: Array[BoxContainer] = []
+var _milestone_cta_btns: Array[Button] = []
 var _last_narrow_state: int = -1 # -1 uninitialized, 0 wide, 1 narrow
 
 
@@ -224,6 +229,23 @@ func _build_path_header() -> void:
 	_path_stars_lbl = _path_stars_pill.get_child(0) as Label
 	left_hb.add_child(_path_stars_pill)
 
+	_path_actions_box = BoxContainer.new()
+	_path_actions_box.vertical = false
+	_path_actions_box.add_theme_constant_override("separation", 8)
+	_path_actions_box.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_path_hdr_box.add_child(_path_actions_box)
+
+	_reading_mode_btn = Button.new()
+	_reading_mode_btn.text = "Reading: Guided"
+	_reading_mode_btn.custom_minimum_size = Vector2(0, 38)
+	_reading_mode_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_reading_mode_btn.tooltip_text = "Cycle Reading Mode: Guided (Colors) -> Bridge (Black Ink) -> Sight-Read (Staff Only)"
+	_reading_mode_btn.pressed.connect(func():
+		AppState.set_cue_stage((AppState.get_cue_stage() + 1) % 3)
+		_refresh_reading_mode_btn()
+	)
+	_path_actions_box.add_child(_reading_mode_btn)
+
 	_free_explore_btn = Button.new()
 	_free_explore_btn.text = "Free Explore: OFF"
 	_free_explore_btn.custom_minimum_size = Vector2(0, 38)
@@ -231,7 +253,7 @@ func _build_path_header() -> void:
 	_free_explore_btn.pressed.connect(func():
 		AppState.set_free_explore_mode(not AppState.get_free_explore_mode())
 	)
-	_path_hdr_box.add_child(_free_explore_btn)
+	_path_actions_box.add_child(_free_explore_btn)
 
 
 func _on_resized() -> void:
@@ -258,7 +280,9 @@ func _apply_responsive_layout() -> void:
 	if _daily_goal_box != null:
 		_daily_goal_box.vertical = (w < 540.0)
 	if _path_hdr_box != null:
-		_path_hdr_box.vertical = (w < 460.0)
+		_path_hdr_box.vertical = (w < 640.0)
+	if _path_actions_box != null:
+		_path_actions_box.vertical = (w < 355.0)
 
 	for sp in _winding_spacers:
 		if is_instance_valid(sp):
@@ -271,6 +295,16 @@ func _apply_responsive_layout() -> void:
 	for btn in _lesson_cta_btns:
 		if is_instance_valid(btn):
 			btn.custom_minimum_size = Vector2(76, 42) if narrow else Vector2(96, 44)
+
+	var stack_ms := (w < 580.0)
+	for mbox in _milestone_boxes:
+		if is_instance_valid(mbox):
+			mbox.vertical = stack_ms
+
+	for mbtn in _milestone_cta_btns:
+		if is_instance_valid(mbtn):
+			mbtn.size_flags_horizontal = Control.SIZE_EXPAND_FILL if stack_ms else Control.SIZE_SHRINK_END
+			mbtn.custom_minimum_size = Vector2(0, 44) if stack_ms else Vector2(142, 44)
 
 	_last_narrow_state = 1 if narrow else 0
 
@@ -345,6 +379,7 @@ func refresh() -> void:
 
 	# Path Header Strip
 	_path_stars_lbl.text = "★ %d / %d" % [int(mastery.get("stars", 0)), int(mastery.get("max_stars", 0))]
+	_refresh_reading_mode_btn()
 	var free_explore := AppState.get_free_explore_mode()
 	_free_explore_btn.text = "Free Explore: ON" if free_explore else "Free Explore: OFF"
 	if free_explore:
@@ -355,6 +390,19 @@ func refresh() -> void:
 	# Rebuild Guided Curriculum Units
 	_rebuild_units(active_inst)
 	_apply_responsive_layout()
+
+
+func _refresh_reading_mode_btn() -> void:
+	if _reading_mode_btn == null:
+		return
+	var stage: int = AppState.get_cue_stage()
+	_reading_mode_btn.text = "Reading: %s" % AppState.get_cue_stage_label(stage)
+	if stage == AppState.CUE_STAGE_SIGHT_READ:
+		UITheme.style_soft_button(_reading_mode_btn, UITheme.PURPLE.lerp(UITheme.BG_SURFACE, 0.84), UITheme.PURPLE_SHADOW, 13, 999)
+	elif stage == AppState.CUE_STAGE_BRIDGE:
+		UITheme.style_soft_button(_reading_mode_btn, UITheme.GOLD_TINT, UITheme.ORANGE_SHADOW, 13, 999)
+	else:
+		UITheme.style_soft_button(_reading_mode_btn, UITheme.SKY_TINT, UITheme.BLUE_SHADOW, 13, 999)
 
 
 func _rebuild_seven_day_dots() -> void:
@@ -409,6 +457,8 @@ func _rebuild_units(active_inst: String) -> void:
 	_winding_spacers.clear()
 	_lesson_cta_btns.clear()
 	_unit_hdr_boxes.clear()
+	_milestone_boxes.clear()
+	_milestone_cta_btns.clear()
 
 	var units := Curriculum.get_units_for_instrument(active_inst)
 	var offset_pattern: Array[int] = [0, 1, 2, 1]
@@ -588,6 +638,108 @@ func _rebuild_units(active_inst: String) -> void:
 			play_btn.pressed.connect(func(): start_lesson.emit(lesson_copy))
 			lhb.add_child(play_btn)
 			_lesson_cta_btns.append(play_btn)
+
+		# Optional Embedded Real Song Milestone Card at the end of the Unit!
+		if unit.has("song_milestone") and typeof(unit["song_milestone"]) == TYPE_DICTIONARY:
+			var ms: Dictionary = unit["song_milestone"]
+			var ms_mode: String = str(ms.get("mode", "songbook"))
+			var ms_song_id: String = str(ms.get("song_id", ""))
+			var ms_title: String = str(ms.get("title", "Milestone Song"))
+			if not ms_song_id.is_empty():
+				_add_song_milestone_card(ms_mode, ms_song_id, ms_title)
+
+
+func _add_song_milestone_card(mode: String, song_id: String, title: String) -> void:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 0)
+	_units_container.add_child(row)
+
+	var left_sp := Control.new()
+	left_sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	left_sp.size_flags_stretch_ratio = 0.14
+	row.add_child(left_sp)
+	_winding_spacers.append(left_sp)
+
+	var mcard := PanelContainer.new()
+	mcard.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	mcard.size_flags_stretch_ratio = 2.6
+	var msb := UITheme.make_card_style(UITheme.GOLD_TINT, UITheme.YELLOW.lerp(UITheme.BORDER_SOFT, 0.35), 18, true)
+	msb.set_border_width_all(2)
+	msb.border_width_bottom = 3
+	msb.content_margin_left = 14
+	msb.content_margin_right = 14
+	msb.content_margin_top = 12
+	msb.content_margin_bottom = 12
+	mcard.add_theme_stylebox_override("panel", msb)
+	row.add_child(mcard)
+
+	var right_sp := Control.new()
+	right_sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	right_sp.size_flags_stretch_ratio = 0.14
+	row.add_child(right_sp)
+	_winding_spacers.append(right_sp)
+
+	var mbox := BoxContainer.new()
+	mbox.vertical = false
+	mbox.add_theme_constant_override("separation", 12)
+	mcard.add_child(mbox)
+	_milestone_boxes.append(mbox)
+
+	var info_hb := HBoxContainer.new()
+	info_hb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	info_hb.add_theme_constant_override("separation", 12)
+	mbox.add_child(info_hb)
+
+	var icon_badge := PanelContainer.new()
+	icon_badge.custom_minimum_size = Vector2(44, 44)
+	icon_badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var isb := StyleBoxFlat.new()
+	isb.bg_color = UITheme.RED if mode == "pop" else UITheme.ORANGE
+	isb.set_corner_radius_all(999)
+	isb.anti_aliasing = true
+	isb.set_content_margin_all(0)
+	icon_badge.add_theme_stylebox_override("panel", isb)
+	info_hb.add_child(icon_badge)
+
+	var ic_center := CenterContainer.new()
+	ic_center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	ic_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	icon_badge.add_child(ic_center)
+
+	var ic := NavIconWidget.new()
+	ic.set_icon("songs", Color.WHITE, 21.0)
+	ic_center.add_child(ic)
+
+	var tv := VBoxContainer.new()
+	tv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tv.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	tv.add_theme_constant_override("separation", 4)
+	info_hb.add_child(tv)
+
+	var pills := HFlowContainer.new()
+	pills.add_theme_constant_override("h_separation", 6)
+	pills.add_theme_constant_override("v_separation", 4)
+	tv.add_child(pills)
+	pills.add_child(UITheme.make_pill("REAL SONG MILESTONE", UITheme.RED.lerp(UITheme.BG_SURFACE, 0.85), UITheme.RED_SHADOW, 11))
+	pills.add_child(UITheme.make_pill("Pop Band Stage" if mode == "pop" else "Global Songbook", UITheme.BG_SURFACE, UITheme.TEXT_MUTED, 11))
+
+	var t_lbl := UITheme.make_heading(title, 16, UITheme.TEXT_DARK)
+	t_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tv.add_child(t_lbl)
+
+	var sub_txt := "Jam with live backing drums, chords & key transposer!" if mode == "pop" else "Put your skills to work playing a real song from the sheet!"
+	tv.add_child(UITheme.make_label(sub_txt, 12, UITheme.TEXT_MUTED))
+
+	var play_song_btn := Button.new()
+	play_song_btn.text = "PLAY SONG →"
+	play_song_btn.custom_minimum_size = Vector2(142, 44)
+	play_song_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	UITheme.style_button(play_song_btn, UITheme.RED, UITheme.RED_SHADOW, Color.WHITE, 14, 14)
+	var m_copy := mode
+	var s_copy := song_id
+	play_song_btn.pressed.connect(func(): open_song_milestone.emit(m_copy, s_copy))
+	mbox.add_child(play_song_btn)
+	_milestone_cta_btns.append(play_song_btn)
 
 
 func _make_lesson_card_style(pstate: String, ucol: Color) -> StyleBoxFlat:
