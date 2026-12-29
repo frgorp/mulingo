@@ -189,9 +189,23 @@ func get_spotlight_unit() -> Dictionary:
 	return {
 		"id": "unit_singing",
 		"title": "Singing Studio: Voice, Pitch Meter & Melodies",
-		"subtitle": "Sing into your mic, ride the pitch lane, and check the precision pitch meter!",
+		"subtitle": "Sing into your mic, ride the glowing pitch lane & sirens, and tune every phrase!",
 		"color": Color("#6D5B8F"),
+		"song_milestone": {
+			"mode": "karaoke",
+			"song_id": "twinkle",
+			"title": "Karaoke Milestone: Twinkle Starlight",
+		},
 		"lessons": [
+			{
+				"id": "sing_sirens",
+				"title": "Vocal Sirens & Smooth Pitch Glides",
+				"subtitle": "Warm up your breath and glide smoothly up and back down glowing siren curves!",
+				"xp": 35,
+				"gems": 15,
+				"icon": "GLD",
+				"generator": "sing_sirens",
+			},
 			{
 				"id": "sing_warmup",
 				"title": "Steady Note Warm-Up",
@@ -240,13 +254,22 @@ func get_badge_definitions() -> Dictionary:
 			"color": Color("#B85D7A"),
 			"icon": "VOX",
 		},
+		"vocal_glide_pro": {
+			"title": "Siren Glider",
+			"desc": "Master smooth Vocal Sirens or Chest-to-Head Register Bridges!",
+			"color": Color("#9B5DE5"),
+			"icon": "GLD",
+		},
 	}
 
 
 func get_unlocked_badges_for_session(session_id: String, _instrument_used: String) -> Array[String]:
+	var badges: Array[String] = []
 	if session_id.begins_with("sing_"):
-		return ["songbird"]
-	return []
+		badges.append("songbird")
+	if session_id == "sing_sirens" or session_id == "sing_register_bridge":
+		badges.append("vocal_glide_pro")
+	return badges
 
 
 func get_supported_generators() -> PackedStringArray:
@@ -255,11 +278,59 @@ func get_supported_generators() -> PackedStringArray:
 		"sing_solfege",
 		"sing_intervals",
 		"sing_melodies",
+		"sing_sirens",
+		"sing_agility_runs",
+		"sing_pop_hooks",
+		"sing_rhythm_phrasing",
+		"sing_register_bridge",
 	])
 
 
 func generate_lesson_exercises(gen_id: String, home_midi: int) -> Array[Dictionary]:
 	match gen_id:
+		"sing_sirens":
+			var m0: String = MusicTheory.midi_to_full_name(home_midi)
+			var m4: String = MusicTheory.midi_to_full_name(home_midi + 4)
+			var m7: String = MusicTheory.midi_to_full_name(home_midi + 7)
+			var m12: String = MusicTheory.midi_to_full_name(home_midi + 12)
+			var siren_teach: Dictionary = {
+				"title": "Relaxed Breath & Smooth Vocal Sirens",
+				"body": "Stand or sit tall, drop your shoulders, and take a calm belly breath! Hum 'Nnnn-oooo' like a gentle breeze — slide smoothly up to the peak and float back home without pushing your throat.",
+				"clef": "treble",
+				"midis": [home_midi, home_midi + 4, home_midi + 7, home_midi + 4, home_midi],
+				"key_signature": "C",
+				"time_signature": "",
+				"rhythm_symbol": "",
+				"timbre": "voice",
+			}
+			return [
+				_make_mic_glide_ex(
+					home_midi,
+					home_midi + 4,
+					home_midi,
+					"Gentle 3rd Siren: Hum smoothly from %s up to %s and glide back home!" % [m0, m4],
+					"Keep your jaw loose and hum 'Mmmm-oooo' — follow the glowing curve through Start → Peak → Home!",
+					siren_teach
+				),
+				_make_mic_glide_ex(
+					home_midi,
+					home_midi + 7,
+					home_midi,
+					"5th Vocal Rollercoaster: Glide from %s up to %s and float smoothly down!" % [m0, m7],
+					"Stay light and airy as you climb to the peak — imagine your voice floating upward like a kite!"
+				),
+				_make_mic_glide_ex(
+					home_midi,
+					home_midi + 12,
+					home_midi,
+					"Full Octave Siren! Sweep effortlessly from %s up to high %s and back home!" % [m0, m12],
+					"Don't get louder at the top — lighten your voice and let a smooth stream of air carry you over the octave!"
+				),
+				_make_mic_note_ex(
+					home_midi,
+					"Warm-Up Home Lock: Settle into a calm, steady %s ('Laaa')!" % m0
+				),
+			]
 		"sing_warmup":
 			return [
 				_make_mic_note_ex(home_midi, "Deep breath! Sing and hold %s ('Laaa')" % MusicTheory.midi_to_full_name(home_midi)),
@@ -288,6 +359,163 @@ func generate_lesson_exercises(gen_id: String, home_midi: int) -> Array[Dictiona
 				_make_mic_melody_ex([home_midi, home_midi + 2, home_midi + 4, home_midi], "Frère Jacques: Do – Re – Mi – Do!"),
 				_make_mic_melody_ex([home_midi, home_midi + 4, home_midi + 7, home_midi + 4], "Happy Songbird Arpeggio: Do – Mi – Sol – Mi!"),
 			]
+		"sing_agility_runs":
+			var agility_teach: Dictionary = {
+				"title": "Vocal Agility: Pentatonic Runs & Crisp Arpeggios",
+				"body": "Great pop & R&B runs feel light, bouncy, and clean — never heavy! Keep your breath flowing steadily while tapping each note cleanly like stepping stones.",
+				"clef": "treble",
+				"midis": [home_midi, home_midi + 4, home_midi + 7, home_midi + 4, home_midi],
+				"key_signature": "C",
+				"time_signature": "",
+				"rhythm_symbol": "",
+				"timbre": "voice",
+			}
+			var ex0: Dictionary = _make_mic_melody_ex(
+				[home_midi, home_midi + 4, home_midi + 7, home_midi + 4, home_midi],
+				"Crisp Arpeggio Bounce: Sing Do – Mi – Sol – Mi – Do!",
+				0.44,
+				"Keep each note clean and buoyant on 'La' — imagine bouncing lightly across stones!"
+			)
+			ex0["teach_card"] = agility_teach
+			return [
+				ex0,
+				_make_mic_melody_ex(
+					[home_midi, home_midi + 2, home_midi + 4, home_midi + 7, home_midi + 9, home_midi + 7],
+					"Pop Pentatonic Climb: Flow smoothly up Do – Re – Mi – Sol – La – Sol!",
+					0.42,
+					"Connect all 6 pentatonic notes in ONE smooth breath without squeezing your throat!"
+				),
+				_make_mic_melody_ex(
+					[home_midi + 9, home_midi + 7, home_midi + 4, home_midi + 2, home_midi],
+					"Smooth Descending Riff: Cascade down La – Sol – Mi – Re – Do!",
+					0.42,
+					"Keep your posture tall even as the pitch descends — don't drop your chin!"
+				),
+				_make_mic_melody_ex(
+					[home_midi, home_midi + 4, home_midi + 7, home_midi + 12, home_midi + 7, home_midi + 4, home_midi],
+					"Star Octave Arpeggio: Do – Mi – Sol – High Do – Sol – Mi – Do!",
+					0.42,
+					"Lighten up right before High Do so the top note rings bright and effortless!"
+				),
+			]
+		"sing_pop_hooks":
+			var pop_teach: Dictionary = {
+				"title": "Pop Chorus Hooks: Breath & Bright Resonance",
+				"body": "Modern pop hooks soar over the I – V – vi – IV progression! Take a silent catch-breath before each hook, smile slightly with your cheekbones for bright resonance, and land cleanly on the target bars.",
+				"clef": "treble",
+				"midis": [home_midi + 4, home_midi + 7, home_midi + 9, home_midi + 7, home_midi + 4],
+				"key_signature": "C",
+				"time_signature": "",
+				"rhythm_symbol": "",
+				"timbre": "voice",
+			}
+			var p0: Dictionary = _make_mic_melody_ex(
+				[home_midi + 4, home_midi + 7, home_midi + 9, home_midi + 7, home_midi + 4],
+				"Pop Hook 1 (Over I – V): Sing the Starlight Chorus lift (Mi – Sol – La – Sol – Mi)!",
+				0.48,
+				"Bright forward resonance! Imagine your voice ringing out toward the back of the room!"
+			)
+			p0["teach_card"] = pop_teach
+			return [
+				p0,
+				_make_mic_melody_ex(
+					[home_midi + 5, home_midi + 7, home_midi + 9, home_midi + 12],
+					"Pop Hook 2 (Pre-Chorus Build): Lift smoothly up Fa – Sol – La – High Do!",
+					0.48,
+					"Take a full, quiet breath first and let the air carry the energy up to High Do!"
+				),
+				_make_mic_melody_ex(
+					[home_midi + 9, home_midi + 7, home_midi + 5, home_midi + 4, home_midi + 2],
+					"Pop Hook 3 (Expressive vi – IV): Sing this smooth heartfelt chorus line!",
+					0.48,
+					"Keep your tone warm and connected — smooth legato vowels make pop melodies shine!"
+				),
+				_make_mic_melody_ex(
+					[home_midi + 7, home_midi + 9, home_midi + 7, home_midi + 4, home_midi + 2, home_midi],
+					"Pop Chorus Finale: Sing the anthem hook and land right on home Do!",
+					0.46,
+					"Support the final note with steady breath so it stays centered in the green zone!"
+				),
+			]
+		"sing_rhythm_phrasing":
+			return [
+				{
+					"type": "rhythm_tap",
+					"prompt": "Vocal Groove 1: Feel the Pop Backbeat — tap steady beats 1, 2, 3, 4!",
+					"hint": "Nod your head gently with the click and lock right onto every glowing beat!",
+					"bpm": 92,
+					"beats": [0.0, 1.0, 2.0, 3.0],
+					"total_beats": 4.0,
+					"timbre": "voice",
+				},
+				_make_mic_melody_ex(
+					[home_midi, home_midi + 4, home_midi + 4, home_midi + 7],
+					"Vocal Phrase 1: Sing a punchy on-the-beat pop hook (Do – Mi – Mi – Sol)!",
+					0.45,
+					"Start each note cleanly right with your breath — crisp entrances lock you into the groove!"
+				),
+				{
+					"type": "rhythm_tap",
+					"prompt": "Vocal Groove 2: Syncopated Pop Chorus Bounce (1 – 2 & – 3 – 4)!",
+					"hint": "Feel the quick upbeat lift right after beat 2 — just like a real pop chorus!",
+					"bpm": 90,
+					"beats": [0.0, 1.0, 1.5, 2.0, 3.0],
+					"total_beats": 4.0,
+					"timbre": "voice",
+				},
+				_make_mic_melody_ex(
+					[home_midi + 7, home_midi + 7, home_midi + 4, home_midi + 2, home_midi],
+					"Vocal Phrase 2: Sing the groovy chorus turnaround home (Sol – Sol – Mi – Re – Do)!",
+					0.45,
+					"Keep your breath buoyant and land warmly on the final home note!"
+				),
+			]
+		"sing_register_bridge":
+			var m0: String = MusicTheory.midi_to_full_name(home_midi)
+			var m2: String = MusicTheory.midi_to_full_name(home_midi + 2)
+			var m9: String = MusicTheory.midi_to_full_name(home_midi + 9)
+			var m12: String = MusicTheory.midi_to_full_name(home_midi + 12)
+			var m14: String = MusicTheory.midi_to_full_name(home_midi + 14)
+			var bridge_teach: Dictionary = {
+				"title": "Smooth Chest-to-Head Voice Bridge (Passaggio)",
+				"body": "Every singer has a natural bridge between warm low Chest Voice and bright floating Head Voice! Instead of pushing louder as you climb, round your lips into a soft 'Oooo' and let your voice thin out smoothly like silk.",
+				"clef": "treble",
+				"midis": [home_midi, home_midi + 7, home_midi + 12, home_midi + 7, home_midi],
+				"key_signature": "C",
+				"time_signature": "",
+				"rhythm_symbol": "",
+				"timbre": "voice",
+			}
+			return [
+				_make_mic_glide_ex(
+					home_midi + 2,
+					home_midi + 9,
+					home_midi + 2,
+					"Middle Bridge Glide: Float gently on 'Oooo' from %s up to %s and back!" % [m2, m9],
+					"Relax your tongue & jaw — soften slightly in the middle so there's zero vocal crack!",
+					bridge_teach
+				),
+				_make_mic_glide_ex(
+					home_midi,
+					home_midi + 12,
+					home_midi,
+					"Chest-to-Head Octave Bridge: Glide seamlessly from warm %s into floating %s and back!" % [m0, m12],
+					"Imagine humming through a straw — steady gentle airflow bridges chest and head voice effortlessly!"
+				),
+				_make_mic_melody_ex(
+					[home_midi, home_midi + 7, home_midi + 12, home_midi + 7, home_midi],
+					"Bridge Leaps: Sing Do – Sol – High Do – Sol – Do with a relaxed throat!",
+					0.48,
+					"Lift your soft palate (like the start of a tiny yawn) before jumping up to High Do!"
+				),
+				_make_mic_glide_ex(
+					home_midi + 2,
+					home_midi + 14,
+					home_midi + 2,
+					"Extended Head-Voice Float: Siren lightly from %s up to soaring %s and back down!" % [m2, m14],
+					"Keep the top note light, effortless, and floating — zero neck tension!"
+				),
+			]
 		_:
 			return []
 
@@ -311,15 +539,42 @@ func _make_mic_note_ex(target_midi: int, prompt: String) -> Dictionary:
 	}
 
 
-func _make_mic_melody_ex(midis: Array[int], prompt: String) -> Dictionary:
+func _make_mic_melody_ex(
+	midis: Array[int],
+	prompt: String,
+	hold_per_note: float = 0.55,
+	hint_text: String = "Listen to the melody first, then sing each glowing pitch bar in order!"
+) -> Dictionary:
 	return {
 		"type": "mic_melody_sing",
 		"prompt": prompt,
-		"hint": "Listen to the melody first, then sing each glowing pitch bar in order!",
+		"hint": hint_text,
 		"target_midis": midis,
-		"hold_per_note": 0.55,
+		"hold_per_note": hold_per_note,
 		"timbre": "voice",
 	}
+
+
+func _make_mic_glide_ex(
+	start_midi: int,
+	peak_midi: int,
+	end_midi: int,
+	prompt: String,
+	hint_text: String,
+	teach_card: Dictionary = {}
+) -> Dictionary:
+	var ex: Dictionary = {
+		"type": "mic_vocal_glide",
+		"prompt": prompt,
+		"hint": hint_text,
+		"start_midi": start_midi,
+		"peak_midi": peak_midi,
+		"end_midi": end_midi,
+		"timbre": "voice",
+	}
+	if not teach_card.is_empty():
+		ex["teach_card"] = teach_card
+	return ex
 
 
 # ==============================================================================
@@ -330,7 +585,7 @@ func _make_mic_melody_ex(midis: Array[int], prompt: String) -> Dictionary:
 
 func build_studio_pane(parent: Control, ctx: Dictionary) -> Dictionary:
 	var inst_id: String = get_id()
-	var state: Dictionary = {"mic_on": false, "free_tuner": false}
+	var state: Dictionary = {"mic_on": false, "free_tuner": false, "siren_mode": false, "siren_span_idx": 0}
 
 	var pane := VBoxContainer.new()
 	pane.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -348,7 +603,7 @@ func build_studio_pane(parent: Control, ctx: Dictionary) -> Dictionary:
 	card.add_child(cv)
 
 	var target_lbl := UITheme.make_label(
-		"Turn on the mic, pick a Solfège target note, and watch both the Pitch Lane and Pitch Meter!",
+		"Turn on the mic, pick a Solfège target note, or tap Siren Glide Warm-Up to warm up your voice!",
 		14,
 		UITheme.TEXT_MUTED
 	)
@@ -372,13 +627,15 @@ func build_studio_pane(parent: Control, ctx: Dictionary) -> Dictionary:
 	UITheme.style_soft_button(free_btn, UITheme.SKY_TINT, UITheme.BLUE_SHADOW, 14)
 	ctrl_row.add_child(free_btn)
 
+	var siren_btn := Button.new()
+	siren_btn.text = "Siren Glide Warm-Up"
+	siren_btn.custom_minimum_size = Vector2(0, 44)
+	UITheme.style_soft_button(siren_btn, Color("#F9EEF2"), UITheme.ROSE_SHADOW, 14)
+	ctrl_row.add_child(siren_btn)
+
 	# Singing ONLY: Vocal Pitch Lane + Pitch Meter (NO staff!)
 	var vocal_lane := VocalPitchLaneWidget.new()
 	vocal_lane.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	vocal_lane.all_targets_completed.connect(func():
-		AudioEngine.play_sfx_correct()
-		target_lbl.text = "AWESOME! You held that note right in tune! Pick another note below!"
-	)
 	cv.add_child(vocal_lane)
 	vocal_lane.custom_minimum_size = Vector2(0, 172)
 
@@ -389,17 +646,51 @@ func build_studio_pane(parent: Control, ctx: Dictionary) -> Dictionary:
 	cv.add_child(meter)
 	meter.custom_minimum_size = Vector2(0, 126)
 
+	vocal_lane.target_note_locked.connect(func(step_idx: int):
+		if vocal_lane.is_glide_mode() and step_idx + 1 < vocal_lane.target_midis.size():
+			meter.set_target_midi(vocal_lane.target_midis[step_idx + 1], inst_id)
+	)
+	vocal_lane.all_targets_completed.connect(func():
+		AudioEngine.play_sfx_correct()
+		if vocal_lane.is_glide_mode():
+			target_lbl.text = "SMOOTH SIREN! Voice warmed up — tap Siren Glide Warm-Up again for the next span!"
+		else:
+			target_lbl.text = "AWESOME! You held that note right in tune! Pick another note below!"
+	)
+
 	var init_vr: Dictionary = MusicTheory.get_vocal_range(AppState.get_vocal_range_id())
 	var init_home: int = int(init_vr["home_midi"])
 	vocal_lane.configure_targets([init_home], 0.8, false)
 	meter.set_target_midi(init_home, inst_id)
 
+	var on_toggle_mic: Callable = ctx.get("on_toggle_mic", Callable())
+
 	free_btn.pressed.connect(func():
 		state["free_tuner"] = true
+		state["siren_mode"] = false
 		var vr: Dictionary = MusicTheory.get_vocal_range(AppState.get_vocal_range_id())
 		vocal_lane.configure_targets([int(vr["min_midi"]), int(vr["max_midi"])], 0.6, true)
 		meter.set_target_midi(-1, inst_id)
 		target_lbl.text = "Free Vocal Tuner — sing any note or try a vocal siren glide up and down!"
+	)
+
+	siren_btn.pressed.connect(func():
+		state["free_tuner"] = false
+		state["siren_mode"] = true
+		var vr: Dictionary = MusicTheory.get_vocal_range(AppState.get_vocal_range_id())
+		var hm: int = int(vr["home_midi"])
+		var spans: Array[int] = [4, 7, 12]
+		var idx: int = int(state["siren_span_idx"]) % spans.size()
+		var span: int = spans[idx]
+		state["siren_span_idx"] = idx + 1
+		vocal_lane.configure_glide(hm, hm + span, hm)
+		meter.set_target_midi(hm, inst_id)
+		AudioEngine.play_melody([hm, hm + span, hm], 0.24, "voice", 0.22)
+		target_lbl.text = "Siren Glide Warm-Up (%s → %s → %s) — hum smoothly along the glowing curve!" % [
+			MusicTheory.midi_to_full_name(hm),
+			MusicTheory.midi_to_full_name(hm + span),
+			MusicTheory.midi_to_full_name(hm),
+		]
 	)
 
 	var solf_row := HFlowContainer.new()
@@ -413,12 +704,13 @@ func build_studio_pane(parent: Control, ctx: Dictionary) -> Dictionary:
 	for i in range(scale_steps.size()):
 		var sb := Button.new()
 		sb.text = solf_labels[i]
-		sb.custom_minimum_size = Vector2(68, 44)
+		sb.custom_minimum_size = Vector2(64, 44)
 		var step_semi: int = scale_steps[i]
 		var col: Color = MusicTheory.midi_to_color(60 + step_semi)
 		UITheme.style_button(sb, col, col.darkened(0.2), Color.WHITE, 14)
 		sb.pressed.connect(func():
 			state["free_tuner"] = false
+			state["siren_mode"] = false
 			var vr: Dictionary = MusicTheory.get_vocal_range(AppState.get_vocal_range_id())
 			var target_m: int = int(vr["home_midi"]) + step_semi
 			AudioEngine.play_note(target_m, 1.1, "voice", 0.85)
@@ -431,7 +723,6 @@ func build_studio_pane(parent: Control, ctx: Dictionary) -> Dictionary:
 		)
 		solf_row.add_child(sb)
 
-	var on_toggle_mic: Callable = ctx.get("on_toggle_mic", Callable())
 	mic_btn.pressed.connect(func():
 		state["mic_on"] = not bool(state["mic_on"])
 		mic_btn.text = "Stop Mic" if bool(state["mic_on"]) else "Start Live Singing Mic"
@@ -443,8 +734,10 @@ func build_studio_pane(parent: Control, ctx: Dictionary) -> Dictionary:
 		"root": pane,
 		"vocal_lane": vocal_lane,
 		"meter": meter,
+		"siren_btn": siren_btn,
 		"on_activate": func():
 			state["free_tuner"] = false
+			state["siren_mode"] = false
 			var vr: Dictionary = MusicTheory.get_vocal_range(AppState.get_vocal_range_id())
 			var hm: int = int(vr["home_midi"])
 			vocal_lane.configure_targets([hm], 0.8, false)
@@ -457,7 +750,10 @@ func build_studio_pane(parent: Control, ctx: Dictionary) -> Dictionary:
 				return
 			vocal_lane.feed_pitch(info, 0.05)
 			meter.feed_pitch(info),
-		"on_resize": func(_w: float): pass,
+		"on_resize": func(w: float):
+			var compact_m: bool = w > 1.0 and w < 560.0
+			meter.set_thin_mode(compact_m)
+			meter.custom_minimum_size = Vector2(0, 44 if compact_m else 126),
 	}
 
 
