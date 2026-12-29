@@ -132,7 +132,7 @@ if [[ "${APP_ID}" != *":android:"* ]]; then
 fi
 
 # Resolve tester groups / testers / release notes (note: avoid Bash built-in $GROUPS!)
-DIST_GROUPS="${TESTER_GROUPS:-${FIREBASE_DISTRIBUTION_GROUPS:-}}"
+DIST_GROUPS="${TESTER_GROUPS:-${FIREBASE_DISTRIBUTION_GROUPS:-all-testers}}"
 DIST_TESTERS="${TESTERS:-${FIREBASE_DISTRIBUTION_TESTERS:-}}"
 DIST_NOTES="${NOTES:-${FIREBASE_DISTRIBUTION_RELEASE_NOTES:-}}"
 if [ -z "${DIST_NOTES}" ]; then
@@ -163,11 +163,22 @@ if [ -n "${DIST_TESTERS}" ]; then
   ARGS+=(--testers "${DIST_TESTERS}")
 fi
 
+# Compute monotonic git-based version display (matches tools/build_apk.sh)
+COMMIT_COUNT="1"
+if command -v git >/dev/null 2>&1 && git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  COMMIT_COUNT="$(git rev-list --count HEAD 2>/dev/null || echo 1)"
+fi
+BASE_VER="$(sed -n 's/^version\/name="\([0-9]*\.[0-9]*\).*/\1/p' "${ROOT_DIR}/export_presets.cfg" 2>/dev/null | head -n 1 || true)"
+BASE_VER="${BASE_VER:-0.1}"
+DIST_VER_CODE="${VERSION_CODE:-${COMMIT_COUNT}}"
+DIST_VER_NAME="${VERSION_NAME:-${BASE_VER}.${DIST_VER_CODE}}"
+
 # Print redacted summary (never expose raw tokens or full app IDs if sensitive)
 APP_ID_MASKED="${APP_ID:0:8}...${APP_ID: -6}"
 printf '[mulingo] Firebase App Distribution summary:\n'
 printf '  CLI:           %s\n' "${FIREBASE_CMD[*]}"
 printf '  APK:           %s\n' "${APK_PATH}"
+printf '  Version:       %s (code %s)\n' "${DIST_VER_NAME}" "${DIST_VER_CODE}"
 printf '  Android App:   %s\n' "${APP_ID_MASKED}"
 printf '  Groups:        %s\n' "${DIST_GROUPS:-(none — will upload to Firebase Console only)}"
 printf '  Testers:       %s\n' "${DIST_TESTERS:-(none)}"

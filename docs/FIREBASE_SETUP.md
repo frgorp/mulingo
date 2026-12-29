@@ -210,7 +210,7 @@ You can build and push Mulingo's Android APK directly to testers' phones/tablets
    ```dotenv
    FIREBASE_ANDROID_APP_ID=1:123456789012:android:abcdef1234567890
    # Optional defaults (can be overridden per run with TESTER_GROUPS=... TESTERS=... NOTES=...)
-   FIREBASE_DISTRIBUTION_GROUPS=testers
+   FIREBASE_DISTRIBUTION_GROUPS=all-testers
    FIREBASE_DISTRIBUTION_TESTERS=
    FIREBASE_DISTRIBUTION_RELEASE_NOTES=
    ```
@@ -241,5 +241,5 @@ SKIP_BUILD=1 make distribute
 DRY_RUN=1 make distribute
 ```
 
-> **Versioning Tip:** Before shipping a major update to existing testers, bump `version/code` (e.g., `1` → `2`) and `version/name` in `export_presets.cfg` so Android & Firebase App Distribution display the new build cleanly as an upgrade.
+> **Automatic Monotonic Versioning:** `make apk` and `make distribute` automatically set Android `versionCode` to the monotonic git commit count (`git rev-list --count HEAD`, e.g. `88`) and `versionName` to `<major>.<minor>.<commit_count>` (e.g. `0.1.88`) inside the generated Gradle build — so every new commit uploads as a strictly newer build in Firebase App Distribution without dirtying `export_presets.cfg`! You can still override either value anytime via `VERSION_CODE=...` or `VERSION_NAME=...`.
 

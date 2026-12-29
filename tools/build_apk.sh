@@ -634,11 +634,30 @@ PY
 		fi
 	fi
 
+	# Resolve monotonic Android versionCode & versionName from git commit count (zero dirty git files!)
+	local commit_count="1"
+	if command -v git >/dev/null 2>&1 && git -C "$REPO_ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+		commit_count="$(git -C "$REPO_ROOT" rev-list --count HEAD 2>/dev/null || echo 1)"
+	fi
+	[[ "$commit_count" =~ ^[0-9]+$ && "$commit_count" -ge 1 ]] || commit_count="1"
+
+	local base_ver="0.1"
+	if [[ -f "$REPO_ROOT/export_presets.cfg" ]]; then
+		local raw_vn=""
+		raw_vn="$(sed -n 's/^version\/name="\([^"]*\)".*/\1/p' "$REPO_ROOT/export_presets.cfg" | head -n 1 || true)"
+		if [[ "$raw_vn" =~ ^([0-9]+\.[0-9]+) ]]; then
+			base_ver="${BASH_REMATCH[1]}"
+		fi
+	fi
+	APP_VERSION_CODE="${VERSION_CODE:-$commit_count}"
+	APP_VERSION_NAME="${VERSION_NAME:-${base_ver}.${APP_VERSION_CODE}}"
+	log "[OK]   Android Version:       ${APP_VERSION_NAME} (versionCode ${APP_VERSION_CODE})"
+
 	# Patch Gradle wrapper, config.gradle, build.gradle, and AndroidManifest.xml idempotently
-	python3 - "$build_dir" "$JAVA_MAJOR" "$web_client_id" <<'PY'
+	python3 - "$build_dir" "$JAVA_MAJOR" "$web_client_id" "$APP_VERSION_CODE" "$APP_VERSION_NAME" <<'PY'
 import os, re, sys
 
-build_dir, java_major_s, web_client_id = sys.argv[1], sys.argv[2], sys.argv[3]
+build_dir, java_major_s, web_client_id, app_ver_code, app_ver_name = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5]
 java_major = int(java_major_s) if java_major_s.isdigit() else 17
 use_j21 = java_major >= 21
 
@@ -687,6 +706,17 @@ if os.path.exists(bg):
             "        applicationId getExportPackageName()\n" + res_line + "\n",
             1
         )
+    # Inject monotonic git-based versionCode / versionName (never dirties tracked export_presets.cfg!)
+    vc_line = f'        versionCode {int(app_ver_code)} // MULINGO_VERSION_CODE'
+    vn_line = f'        versionName "{app_ver_name}" // MULINGO_VERSION_NAME'
+    if "// MULINGO_VERSION_CODE" in txt:
+        txt = re.sub(r'.*// MULINGO_VERSION_CODE.*', vc_line, txt)
+    else:
+        txt = txt.replace("        versionCode getExportVersionCode()", vc_line, 1)
+    if "// MULINGO_VERSION_NAME" in txt:
+        txt = re.sub(r'.*// MULINGO_VERSION_NAME.*', vn_line, txt)
+    else:
+        txt = txt.replace("        versionName getExportVersionName()", vn_line, 1)
     # Relax validateJavaVersion to allow JDK 17..21
     txt = txt.replace(
         "if (JavaVersion.current() != versions.javaVersion) {",
@@ -745,6 +775,7 @@ verify_apk() {
 	printf '============================================================\n'
 	printf '  Mulingo Android APK Ready!\n'
 	printf '  APK Path : %s\n' "$rel_path"
+	printf '  Version  : %s (code %s)\n' "${APP_VERSION_NAME:-0.1.1}" "${APP_VERSION_CODE:-1}"
 	printf '  APK Size : %s (%s bytes)\n' "$human" "$bytes"
 	printf '  Signed   : VERIFIED (apksigner verify passed)\n'
 	if [[ -n "$sha1" ]]; then

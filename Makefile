@@ -6,7 +6,7 @@
 
 SHELL := /usr/bin/env bash
 .DEFAULT_GOAL := help
-.PHONY: help initenv env-init apk apk-release distribute distribute-release firebase-login test linux win64 windows clean
+.PHONY: help initenv env-init apk apk-release distribute distribution distribute-release firebase-login test linux win64 windows clean
 
 BUILD_SCRIPT := ./tools/build_apk.sh
 DIST_SCRIPT  := ./tools/distribute_firebase.sh
@@ -18,7 +18,7 @@ help: ## Show available targets
 	@printf '  make initenv       Create gitignored .env from .env.example (if missing)\n'
 	@printf '  make apk           Bootstrap local toolchain, build & verify signed debug APK (builds/android/Mulingo.apk)\n'
 	@printf '  make apk-release   Build & verify signed release APK (set KEYSTORE, KEYSTORE_USER, KEYSTORE_PASS)\n'
-	@printf '  make distribute    Build debug APK & upload to Firebase App Distribution\n'
+	@printf '  make distribute    Build debug APK & upload to Firebase App Distribution (alias: make distribution)\n'
 	@printf '  make distribute-release  Build signed release APK & upload to Firebase App Distribution\n'
 	@printf '  make firebase-login      Sign into Firebase CLI (needed once before `make distribute`)\n'
 	@printf '  make test          Run the headless automated test suite (res://tests/test_runner.tscn)\n'
@@ -60,6 +60,8 @@ firebase-login: ## Authenticate Firebase CLI for App Distribution
 distribute: ## Build debug APK and upload to Firebase App Distribution
 	@chmod +x $(DIST_SCRIPT)
 	@$(DIST_SCRIPT)
+
+distribution: distribute
 
 distribute-release: ## Build signed release APK and upload to Firebase App Distribution
 	@chmod +x $(DIST_SCRIPT)
