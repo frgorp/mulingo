@@ -285,6 +285,128 @@ func _ensure_fresh_token() -> bool:
 	return false
 
 
+# Builds the Firestore REST v1 document body using Mulingo's Modular v2 schema.
+# Stores zero hardcoded instrument columns: registered_instruments and instrument_summaries
+# expand dynamically for any registered or saved instrument ID alongside lossless payload_json.
+static func build_firestore_document(save_data: Dictionary) -> Dictionary:
+	var inst_ids: Array[String] = []
+	for reg_id in InstrumentRegistry.get_all_ids():
+		var clean_reg: String = str(reg_id).strip_edges()
+		if not clean_reg.is_empty() and not inst_ids.has(clean_reg):
+			inst_ids.append(clean_reg)
+
+	var summaries: Dictionary = {} # inst_id -> { "xp": int, "sessions": int, "lessons": int }
+	var profiles_var: Variant = save_data.get("profiles", [])
+	if typeof(profiles_var) == TYPE_ARRAY:
+		for raw_p in (profiles_var as Array):
+			if typeof(raw_p) != TYPE_DICTIONARY:
+				continue
+			var p: Dictionary = raw_p as Dictionary
+			var active_inst: String = str(p.get("instrument", "")).strip_edges()
+			if not active_inst.is_empty() and not inst_ids.has(active_inst):
+				inst_ids.append(active_inst)
+
+			var played_var: Variant = p.get("instruments_played", [])
+			if typeof(played_var) == TYPE_ARRAY:
+				for raw_pi in (played_var as Array):
+					var pi: String = str(raw_pi).strip_edges()
+					if not pi.is_empty() and not inst_ids.has(pi):
+						inst_ids.append(pi)
+
+			var ip_var: Variant = p.get("instrument_progress", {})
+			var has_ip_data: bool = typeof(ip_var) == TYPE_DICTIONARY and not (ip_var as Dictionary).is_empty()
+			if has_ip_data:
+				var ip: Dictionary = ip_var as Dictionary
+				for raw_iid in ip.keys():
+					var iid: String = str(raw_iid).strip_edges()
+					if iid.is_empty():
+						continue
+					if not inst_ids.has(iid):
+						inst_ids.append(iid)
+					var entry_var: Variant = ip[raw_iid]
+					if typeof(entry_var) != TYPE_DICTIONARY:
+						continue
+					var entry: Dictionary = entry_var as Dictionary
+					var agg: Dictionary = summaries.get(iid, {"xp": 0, "sessions": 0, "lessons": 0})
+					agg["xp"] = int(agg["xp"]) + maxi(0, int(entry.get("xp", 0)))
+					agg["sessions"] = int(agg["sessions"]) + maxi(0, int(entry.get("sessions", 0)))
+					var cl_var: Variant = entry.get("completed_lessons", {})
+					if typeof(cl_var) == TYPE_DICTIONARY:
+						agg["lessons"] = int(agg["lessons"]) + (cl_var as Dictionary).size()
+					summaries[iid] = agg
+			else:
+				# Graceful fallback when summarizing a raw unmigrated v1 save
+				var fallback_inst: String = active_inst
+				if fallback_inst.is_empty() and typeof(played_var) == TYPE_ARRAY and not (played_var as Array).is_empty():
+					fallback_inst = str((played_var as Array)[0]).strip_edges()
+				if fallback_inst.is_empty():
+					fallback_inst = MusicTheory.INSTRUMENT_PIANO
+				var flat_xp: int = maxi(0, int(p.get("xp", 0)))
+				var flat_cl_var: Variant = p.get("completed_lessons", {})
+				var flat_lessons: int = (flat_cl_var as Dictionary).size() if typeof(flat_cl_var) == TYPE_DICTIONARY else 0
+				if typeof(played_var) == TYPE_ARRAY:
+					for raw_pi in (played_var as Array):
+						var pi: String = str(raw_pi).strip_edges()
+						if not pi.is_empty() and not summaries.has(pi):
+							summaries[pi] = {"xp": 0, "sessions": 0, "lessons": 0}
+				if flat_xp > 0 or flat_lessons > 0:
+					if not inst_ids.has(fallback_inst):
+						inst_ids.append(fallback_inst)
+					var agg: Dictionary = summaries.get(fallback_inst, {"xp": 0, "sessions": 0, "lessons": 0})
+					agg["xp"] = int(agg["xp"]) + flat_xp
+					agg["lessons"] = int(agg["lessons"]) + flat_lessons
+					agg["sessions"] = int(agg["sessions"]) + maxi(flat_lessons, 1 if flat_xp > 0 else 0)
+					summaries[fallback_inst] = agg
+
+	var reg_values: Array = []
+	for iid in inst_ids:
+		reg_values.append({"stringValue": iid})
+
+	var summary_fields: Dictionary = {}
+	for raw_iid in summaries.keys():
+		var iid: String = str(raw_iid)
+		var agg: Dictionary = summaries[raw_iid] as Dictionary
+		summary_fields[iid] = {
+			"mapValue": {
+				"fields": {
+					"xp": {"integerValue": str(int(agg.get("xp", 0)))},
+					"sessions": {"integerValue": str(int(agg.get("sessions", 0)))},
+					"lessons": {"integerValue": str(int(agg.get("lessons", 0)))},
+				}
+			}
+		}
+
+	return {
+		"fields": {
+			"schema_version": {"integerValue": str(AppState.SAVE_VERSION)},
+			"updated_at": {"integerValue": str(int(Time.get_unix_time_from_system()))},
+			"registered_instruments": {"arrayValue": {"values": reg_values}},
+			"instrument_summaries": {"mapValue": {"fields": summary_fields}},
+			"payload_json": {"stringValue": JSON.stringify(save_data)},
+		}
+	}
+
+
+# Cleanly extracts the AppState save dictionary from either a v1 or v2 Firestore REST document.
+static func parse_firestore_document(doc: Dictionary) -> Dictionary:
+	if doc.is_empty() or not doc.has("fields"):
+		return {}
+	var fields_var: Variant = doc.get("fields", {})
+	if typeof(fields_var) != TYPE_DICTIONARY:
+		return {}
+	var fields: Dictionary = fields_var as Dictionary
+	var json_field_var: Variant = fields.get("payload_json", {})
+	if typeof(json_field_var) != TYPE_DICTIONARY:
+		return {}
+	var payload_str: String = str((json_field_var as Dictionary).get("stringValue", ""))
+	if payload_str.is_empty():
+		return {}
+	var json := JSON.new()
+	if json.parse(payload_str) == OK and typeof(json.data) == TYPE_DICTIONARY:
+		return json.data as Dictionary
+	return {}
+
+
 # Two-way offline-first merge with Firestore document users/{uid}/mulingo/save_v1
 func sync_now() -> void:
 	if not is_configured or not is_signed_in:
@@ -301,18 +423,14 @@ func sync_now() -> void:
 	var doc_url := "https://firestore.googleapis.com/v1/projects/%s/databases/(default)/documents/users/%s/mulingo/save_v1" % [project_id, user_uid]
 	var headers := ["Authorization: Bearer " + _id_token, "Content-Type: application/json"]
 
-	# Step 1: Pull remote save if it exists
+	# Step 1: Pull remote save if it exists (handles both v1 and v2 Firestore docs)
 	_http.request(doc_url, headers, HTTPClient.METHOD_GET)
 	var get_resp: Array = await _http.request_completed
 	var remote_data: Dictionary = {}
 	if int(get_resp[1]) == 200:
-		var parsed = JSON.parse_string((get_resp[3] as PackedByteArray).get_string_from_utf8())
-		if typeof(parsed) == TYPE_DICTIONARY and parsed.has("fields"):
-			var json_field: Dictionary = parsed["fields"].get("payload_json", {})
-			var payload_str := str(json_field.get("stringValue", ""))
-			var dec = JSON.parse_string(payload_str)
-			if typeof(dec) == TYPE_DICTIONARY:
-				remote_data = dec
+		var parsed: Variant = JSON.parse_string((get_resp[3] as PackedByteArray).get_string_from_utf8())
+		if typeof(parsed) == TYPE_DICTIONARY:
+			remote_data = parse_firestore_document(parsed as Dictionary)
 
 	# Step 2: Conflict-free merge (never loses offline progress from any tablet!)
 	var merged := merge_save_data(AppState.data, remote_data)
@@ -321,13 +439,8 @@ func sync_now() -> void:
 	AppState.save_state()
 	AppState.state_changed.emit()
 
-	# Step 3: Push merged state back to Firestore
-	var doc_body := {
-		"fields": {
-			"payload_json": {"stringValue": JSON.stringify(merged)},
-			"updated_at": {"integerValue": str(Time.get_unix_time_from_system())},
-		}
-	}
+	# Step 3: Push merged v2 modular document back to Firestore (on save_v1 path for zero-loss upgrade)
+	var doc_body: Dictionary = build_firestore_document(AppState.data)
 	_http.request(doc_url, headers, HTTPClient.METHOD_PATCH, JSON.stringify(doc_body))
 	var put_resp: Array = await _http.request_completed
 	if int(put_resp[1]) == 200:
@@ -542,6 +655,179 @@ static func _merge_profile(a: Dictionary, b: Dictionary) -> Dictionary:
 		merged_cs = maxi(a_cs, b_cs)
 	out["cue_stage"] = merged_cs
 	out["hide_visual_cues"] = (merged_cs == 2)
+
+	# Conflict-free merge of modular per-instrument progress across the UNION of all local and
+	# remote instrument IDs — including unknown/future instruments not installed on this device!
+	var a_ip_var: Variant = a.get("instrument_progress", {})
+	var b_ip_var: Variant = b.get("instrument_progress", {})
+	var a_ip: Dictionary = a_ip_var as Dictionary if typeof(a_ip_var) == TYPE_DICTIONARY else {}
+	var b_ip: Dictionary = b_ip_var as Dictionary if typeof(b_ip_var) == TYPE_DICTIONARY else {}
+	var merged_ip: Dictionary = {}
+	var all_inst_ids: Array[String] = []
+	for raw_k in a_ip.keys():
+		var k: String = str(raw_k).strip_edges()
+		if not k.is_empty() and not all_inst_ids.has(k):
+			all_inst_ids.append(k)
+	for raw_k in b_ip.keys():
+		var k: String = str(raw_k).strip_edges()
+		if not k.is_empty() and not all_inst_ids.has(k):
+			all_inst_ids.append(k)
+
+	for iid in all_inst_ids:
+		var has_a: bool = a_ip.has(iid) and typeof(a_ip[iid]) == TYPE_DICTIONARY
+		var has_b: bool = b_ip.has(iid) and typeof(b_ip[iid]) == TYPE_DICTIONARY
+		if has_a and has_b:
+			merged_ip[iid] = _merge_instrument_progress_entry(
+				a_ip[iid] as Dictionary,
+				b_ip[iid] as Dictionary,
+				a_date,
+				b_date
+			)
+		elif has_a:
+			merged_ip[iid] = _normalize_instrument_progress_for_merge(a_ip[iid] as Dictionary)
+		elif has_b:
+			merged_ip[iid] = _normalize_instrument_progress_for_merge(b_ip[iid] as Dictionary)
+	out["instrument_progress"] = merged_ip
+
+	return out
+
+
+static func _clone_variant(v: Variant) -> Variant:
+	if typeof(v) == TYPE_DICTIONARY:
+		return (v as Dictionary).duplicate(true)
+	if typeof(v) == TYPE_ARRAY:
+		return (v as Array).duplicate(true)
+	return v
+
+
+static func _normalize_instrument_progress_for_merge(src: Dictionary) -> Dictionary:
+	var out: Dictionary = src.duplicate(true)
+	out["xp"] = maxi(0, int(src.get("xp", 0)))
+	out["sessions"] = maxi(0, int(src.get("sessions", 0)))
+	out["last_played_date"] = str(src.get("last_played_date", ""))
+
+	var cl_out: Dictionary = {}
+	var raw_cl: Variant = src.get("completed_lessons", {})
+	if typeof(raw_cl) == TYPE_DICTIONARY:
+		for raw_lid in (raw_cl as Dictionary).keys():
+			var lid: String = str(raw_lid)
+			var raw_l: Variant = (raw_cl as Dictionary)[raw_lid]
+			if typeof(raw_l) == TYPE_DICTIONARY:
+				var ld: Dictionary = raw_l as Dictionary
+				cl_out[lid] = {
+					"stars": maxi(0, int(ld.get("stars", 0))),
+					"best_accuracy": maxf(0.0, float(ld.get("best_accuracy", 0.0))),
+					"completions": maxi(0, int(ld.get("completions", 0))),
+				}
+	out["completed_lessons"] = cl_out
+
+	var nm_out: Dictionary = {}
+	var raw_nm: Variant = src.get("note_mastery", {})
+	if typeof(raw_nm) == TYPE_DICTIONARY:
+		for raw_mk in (raw_nm as Dictionary).keys():
+			var mkey: String = str(raw_mk)
+			var raw_me: Variant = (raw_nm as Dictionary)[raw_mk]
+			if typeof(raw_me) == TYPE_DICTIONARY:
+				var me: Dictionary = raw_me as Dictionary
+				nm_out[mkey] = {
+					"hits": maxi(0, int(me.get("hits", 0))),
+					"misses": maxi(0, int(me.get("misses", 0))),
+				}
+	out["note_mastery"] = nm_out
+
+	var raw_cs: Variant = src.get("custom_settings", {})
+	if typeof(raw_cs) == TYPE_DICTIONARY:
+		out["custom_settings"] = (raw_cs as Dictionary).duplicate(true)
+	else:
+		out["custom_settings"] = {}
+	return out
+
+
+static func _merge_instrument_progress_entry(
+	a_entry: Dictionary,
+	b_entry: Dictionary,
+	a_profile_date: String,
+	b_profile_date: String
+) -> Dictionary:
+	var a_lpd: String = str(a_entry.get("last_played_date", ""))
+	var b_lpd: String = str(b_entry.get("last_played_date", ""))
+	var b_is_newer: bool = false
+	if b_lpd != a_lpd:
+		b_is_newer = b_lpd > a_lpd
+	else:
+		b_is_newer = b_profile_date > a_profile_date
+
+	# Start with normalized copy of a_entry and preserve any extra forward-compatible fields from b_entry
+	var out: Dictionary = _normalize_instrument_progress_for_merge(a_entry)
+	var std_keys := ["xp", "sessions", "last_played_date", "completed_lessons", "note_mastery", "custom_settings"]
+	for raw_bk in b_entry.keys():
+		var bk: String = str(raw_bk)
+		if std_keys.has(bk):
+			continue
+		if not out.has(bk) or b_is_newer:
+			out[bk] = _clone_variant(b_entry[raw_bk])
+
+	out["xp"] = maxi(maxi(0, int(a_entry.get("xp", 0))), maxi(0, int(b_entry.get("xp", 0))))
+	out["sessions"] = maxi(maxi(0, int(a_entry.get("sessions", 0))), maxi(0, int(b_entry.get("sessions", 0))))
+	out["last_played_date"] = b_lpd if b_lpd > a_lpd else a_lpd
+
+	# Merge completed_lessons taking best stars, best_accuracy & completions
+	var lessons: Dictionary = out["completed_lessons"] as Dictionary
+	var b_cl_var: Variant = b_entry.get("completed_lessons", {})
+	if typeof(b_cl_var) == TYPE_DICTIONARY:
+		var b_cl: Dictionary = b_cl_var as Dictionary
+		for raw_lid in b_cl.keys():
+			var lid: String = str(raw_lid)
+			var raw_bl: Variant = b_cl[raw_lid]
+			if typeof(raw_bl) != TYPE_DICTIONARY:
+				continue
+			var bl: Dictionary = raw_bl as Dictionary
+			if not lessons.has(lid):
+				lessons[lid] = {
+					"stars": maxi(0, int(bl.get("stars", 0))),
+					"best_accuracy": maxf(0.0, float(bl.get("best_accuracy", 0.0))),
+					"completions": maxi(0, int(bl.get("completions", 0))),
+				}
+			else:
+				var al: Dictionary = lessons[lid] as Dictionary
+				al["stars"] = maxi(int(al.get("stars", 0)), int(bl.get("stars", 0)))
+				al["best_accuracy"] = maxf(float(al.get("best_accuracy", 0.0)), float(bl.get("best_accuracy", 0.0)))
+				al["completions"] = maxi(int(al.get("completions", 0)), int(bl.get("completions", 0)))
+				lessons[lid] = al
+	out["completed_lessons"] = lessons
+
+	# Merge note_mastery per MIDI key taking max hits and max misses
+	var mastery: Dictionary = out["note_mastery"] as Dictionary
+	var b_nm_var: Variant = b_entry.get("note_mastery", {})
+	if typeof(b_nm_var) == TYPE_DICTIONARY:
+		var b_nm: Dictionary = b_nm_var as Dictionary
+		for raw_mk in b_nm.keys():
+			var mkey: String = str(raw_mk)
+			var raw_be: Variant = b_nm[raw_mk]
+			if typeof(raw_be) != TYPE_DICTIONARY:
+				continue
+			var be: Dictionary = raw_be as Dictionary
+			var bh: int = maxi(0, int(be.get("hits", 0)))
+			var bm: int = maxi(0, int(be.get("misses", 0)))
+			if mastery.has(mkey):
+				var cur: Dictionary = mastery[mkey] as Dictionary
+				cur["hits"] = maxi(int(cur.get("hits", 0)), bh)
+				cur["misses"] = maxi(int(cur.get("misses", 0)), bm)
+				mastery[mkey] = cur
+			else:
+				mastery[mkey] = {"hits": bh, "misses": bm}
+	out["note_mastery"] = mastery
+
+	# Merge custom_settings: union all keys, newest-date-wins on conflicting keys
+	var merged_cs: Dictionary = (out["custom_settings"] as Dictionary).duplicate(true)
+	var b_cs_var: Variant = b_entry.get("custom_settings", {})
+	if typeof(b_cs_var) == TYPE_DICTIONARY:
+		var b_cs: Dictionary = b_cs_var as Dictionary
+		for raw_sk in b_cs.keys():
+			var skey: String = str(raw_sk)
+			if not merged_cs.has(skey) or b_is_newer:
+				merged_cs[skey] = _clone_variant(b_cs[raw_sk])
+	out["custom_settings"] = merged_cs
 
 	return out
 
