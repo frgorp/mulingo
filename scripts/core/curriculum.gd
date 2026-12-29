@@ -8,6 +8,9 @@ extends RefCounted
 #   Rhythm Theory, Harmony, and Songwriting / Composition!
 
 static func get_units_for_instrument(instrument_id: String) -> Array[Dictionary]:
+	if instrument_id == MusicTheory.INSTRUMENT_VOICE:
+		return _get_voice_units()
+
 	var units: Array[Dictionary] = []
 
 	# 1. Instrument Fundamentals, First Octave & Simple Melodies (+ Milestone Song)
@@ -34,6 +37,247 @@ static func get_units_for_instrument(instrument_id: String) -> Array[Dictionary]
 	units.append(_unit_multi_octave_mastery(instrument_id))
 
 	return units
+
+
+# Flagship 6-Unit Vocal-First Singing Course (zero guitar capo/strumming bloat,
+# progressive vocal sirens, solfege, agility runs, pop chorus hooks, world vocals & register bridges!)
+static func _get_voice_units() -> Array[Dictionary]:
+	var mod: InstrumentModule = InstrumentRegistry.get_module(MusicTheory.INSTRUMENT_VOICE)
+	var spotlight_raw: Dictionary = mod.get_spotlight_unit().duplicate(true)
+
+	# Unit 2 draws directly from VoiceModule.get_spotlight_unit() while avoiding duplicating sing_sirens (already in Unit 1)
+	var unit2_lessons: Array = []
+	for raw_l in (spotlight_raw.get("lessons", []) as Array):
+		var ld: Dictionary = raw_l
+		if str(ld.get("id", "")) != "sing_sirens":
+			unit2_lessons.append(ld)
+	var unit2: Dictionary = {
+		"id": str(spotlight_raw.get("id", "unit_singing")),
+		"title": "Unit 2: Pitch Control, Solfège & Acoustic Tone",
+		"subtitle": "Lock steady pitches in the green zone, climb Do–Re–Mi steps, nail vocal leaps & polish your tone!",
+		"color": Color("#6D5B8F"),
+		"song_milestone": {
+			"mode": "songbook",
+			"song_id": "hot_cross_groove",
+			"title": "Milestone Song: Hot Cross Groove",
+		},
+		"lessons": unit2_lessons,
+	}
+
+	var unit1: Dictionary = {
+		"id": "unit_basics",
+		"title": "Unit 1: Breath, Sirens & Find Your Voice",
+		"subtitle": "Relax your breath, glide through glowing vocal sirens, master your home octave & sing your first melodies!",
+		"color": Color("#B85D7A"),
+		"song_milestone": {
+			"mode": "karaoke",
+			"song_id": "twinkle",
+			"title": "Karaoke Milestone: Twinkle Starlight",
+		},
+		"lessons": [
+			{
+				"id": "basics_notes",
+				"title": mod.get_basics_lesson_title(),
+				"subtitle": "Get comfortable matching your core starter notes with live pitch tracking!",
+				"xp": 30,
+				"gems": 12,
+				"icon": "1ST",
+				"generator": "basics_notes",
+			},
+			{
+				"id": "sing_sirens",
+				"title": "Vocal Sirens & Smooth Pitch Glides",
+				"subtitle": "Warm up your breath and trace smooth glowing siren curves from low to high and back home!",
+				"xp": 35,
+				"gems": 15,
+				"icon": "GLD",
+				"generator": "sing_sirens",
+			},
+			{
+				"id": "basics_first_octave",
+				"title": "Master Your Home Octave",
+				"subtitle": "Build up all 8 notes of your comfortable vocal octave smoothly — up and back home!",
+				"xp": 35,
+				"gems": 15,
+				"icon": "1-8",
+				"generator": "basics_first_octave",
+			},
+			{
+				"id": "basics_simple_melodies",
+				"title": "Sing Simple Melodies",
+				"subtitle": "Sing Hot Cross Buns, Mary Had a Little Lamb, Twinkle & Ode to Joy in your home octave!",
+				"xp": 40,
+				"gems": 18,
+				"icon": "MLD",
+				"generator": "basics_simple_melodies",
+			},
+		],
+	}
+
+	var unit3: Dictionary = {
+		"id": "unit_scales_chords",
+		"title": "Unit 3: Vocal Agility, Scales & Harmony",
+		"subtitle": "Sing Major & Minor scales, crisp pentatonic runs, nimble arpeggios & conquer your Vocal Mastery Boss!",
+		"color": Color("#E3A845"),
+		"song_milestone": {
+			"mode": "karaoke",
+			"song_id": "ode_to_joy",
+			"title": "Karaoke Milestone: Ode to Joy Sing-Along",
+		},
+		"lessons": [
+			{
+				"id": "scales_major_play",
+				"title": "Major Scale Vocal Workout",
+				"subtitle": "Climb the bright Major Scale smoothly across your home octave!",
+				"xp": 40,
+				"gems": 18,
+				"icon": "MAJ",
+				"generator": "scales_major_play",
+			},
+			{
+				"id": "scales_minor_play",
+				"title": "Minor Scale Vocal Workout",
+				"subtitle": "Explore the expressive Natural Minor Scale with warm resonance!",
+				"xp": 40,
+				"gems": 18,
+				"icon": "MIN",
+				"generator": "scales_minor_play",
+			},
+			{
+				"id": "sing_agility_runs",
+				"title": "Vocal Agility, Pentatonic Runs & Arpeggios",
+				"subtitle": "Flow lightly through Do–Mi–Sol arpeggios, pop pentatonic runs & descending riffs!",
+				"xp": 45,
+				"gems": 20,
+				"icon": "RUN",
+				"generator": "sing_agility_runs",
+			},
+			{
+				"id": "scales_chord_boss",
+				"title": "Vocal Mastery Boss",
+				"subtitle": "Final scale, ear & melody challenge for your singing voice!",
+				"xp": 55,
+				"gems": 25,
+				"icon": "BOS",
+				"generator": "scales_chord_boss",
+			},
+		],
+	}
+
+	var unit4: Dictionary = {
+		"id": "unit_pop_bootcamp",
+		"title": "Unit 4: Pop Vocals, Hooks & Karaoke Phrasing",
+		"subtitle": "Sing catchy pop chorus hooks, lock into vocal grooves & master the 4-chord pop song formula!",
+		"color": Color("#C84B4B"),
+		"song_milestone": {
+			"mode": "karaoke",
+			"song_id": "starlight_chorus",
+			"title": "Karaoke Milestone: Starlight Pop Chorus",
+		},
+		"lessons": [
+			{
+				"id": "sing_pop_hooks",
+				"title": "Pop Chorus Hooks & Phrasing",
+				"subtitle": "Sing catchy I–V–vi–IV chorus hooks with energized breath & bright resonance!",
+				"xp": 45,
+				"gems": 20,
+				"icon": "POP",
+				"generator": "sing_pop_hooks",
+			},
+			{
+				"id": "sing_rhythm_phrasing",
+				"title": "Vocal Groove & Timing",
+				"subtitle": "Lock onto pop backbeats and phrase vocal melodies right in the pocket!",
+				"xp": 45,
+				"gems": 20,
+				"icon": "GRV",
+				"generator": "sing_rhythm_phrasing",
+			},
+			{
+				"id": "pop_four_chord_formula",
+				"title": "The 4-Chord Pop Formula (I – V – vi – IV)",
+				"subtitle": "Decode Nashville numbers & sing catchy phrases over the #1 progression in pop music!",
+				"xp": 45,
+				"gems": 20,
+				"icon": "I-V",
+				"generator": "pop_four_chord_formula",
+			},
+		],
+	}
+
+	var unit5: Dictionary = {
+		"id": "unit_world_scales",
+		"title": "Unit 5: World Vocal Traditions",
+		"subtitle": "Sing serene East Asian pentatonics, expressive Indian Ragas & Maqam Hijaz, and soulful Blues & Celtic melodies!",
+		"color": Color("#4A9894"),
+		"lessons": [
+			{
+				"id": "world_east_asian",
+				"title": "East Asian Vocals: Chinese Gong & Japanese Hirajoshi",
+				"subtitle": "Sing serene Chinese pentatonic & Japanese Hirajoshi / Yo vocal lines!",
+				"xp": 45,
+				"gems": 20,
+				"icon": "EAS",
+				"generator": "world_east_asian",
+			},
+			{
+				"id": "world_hijaz_raga",
+				"title": "Indian Ragas, Maqam Hijaz & Andalusian Melodies",
+				"subtitle": "Explore expressive augmented-2nd vocal scales across India, Middle East & Spain!",
+				"xp": 50,
+				"gems": 22,
+				"icon": "RAG",
+				"generator": "world_hijaz_raga",
+			},
+			{
+				"id": "world_blues_celtic",
+				"title": "Soulful Blues & Celtic Irish Dorian Vocals",
+				"subtitle": "Nail the expressive 'Blue Note' (b5) and lively Celtic vocal ornaments!",
+				"xp": 50,
+				"gems": 22,
+				"icon": "BLU",
+				"generator": "world_blues_celtic",
+			},
+		],
+	}
+
+	var unit6: Dictionary = {
+		"id": "unit_multi_octave",
+		"title": "Unit 6: Extended Vocal Range & Register Bridges",
+		"subtitle": "Connect warm chest voice to floating head voice smoothly and expand beyond a single octave!",
+		"color": Color("#6D5B8F"),
+		"lessons": [
+			{
+				"id": "sing_register_bridge",
+				"title": "Chest-to-Head Voice Smooth Bridge",
+				"subtitle": "Glide effortlessly across your vocal passaggio with a relaxed throat & buoyant breath!",
+				"xp": 50,
+				"gems": 22,
+				"icon": "BRG",
+				"generator": "sing_register_bridge",
+			},
+			{
+				"id": "multi_oct_range_explorer",
+				"title": "Extended Vocal Range Explorer",
+				"subtitle": "Connect warm low tones and bright high head-voice notes cleanly!",
+				"xp": 45,
+				"gems": 20,
+				"icon": "2X8",
+				"generator": "multi_oct_range_explorer",
+			},
+			{
+				"id": "multi_oct_2oct_scales",
+				"title": "Extended Arpeggios & Wide Vocal Scales",
+				"subtitle": "Sing wide arpeggios & extended 1.5-octave agility patterns!",
+				"xp": 55,
+				"gems": 24,
+				"icon": "2OC",
+				"generator": "multi_oct_2oct_scales",
+			},
+		],
+	}
+
+	return [unit1, unit2, unit3, unit4, unit5, unit6]
 
 
 static func find_lesson(lesson_id: String, instrument_id: String) -> Dictionary:

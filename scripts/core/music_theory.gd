@@ -839,6 +839,118 @@ const KARAOKE_SONGS := [
 			{"semi": 5, "beats": 2.5, "lyric": "you!"},
 		],
 	},
+	{
+		"id": "amazing_grace",
+		"title": "Amazing Grace",
+		"artist": "Traditional (3/4 Soulful)",
+		"bpm": 74,
+		"notes": [
+			{"semi": 0, "beats": 1.0, "lyric": "A-"},
+			{"semi": 5, "beats": 2.0, "lyric": "maz-"},
+			{"semi": 9, "beats": 0.5, "lyric": "ing"},
+			{"semi": 5, "beats": 0.5, "lyric": "~"},
+			{"semi": 9, "beats": 2.0, "lyric": "grace,"},
+			{"semi": 7, "beats": 1.0, "lyric": "how"},
+			{"semi": 5, "beats": 2.0, "lyric": "sweet"},
+			{"semi": 2, "beats": 1.0, "lyric": "the"},
+			{"semi": 0, "beats": 2.0, "lyric": "sound,"},
+			{"semi": 0, "beats": 1.0, "lyric": "that"},
+			{"semi": 5, "beats": 2.0, "lyric": "saved"},
+			{"semi": 9, "beats": 0.5, "lyric": "a"},
+			{"semi": 5, "beats": 0.5, "lyric": "~"},
+			{"semi": 9, "beats": 2.0, "lyric": "soul"},
+			{"semi": 7, "beats": 1.0, "lyric": "like"},
+			{"semi": 12, "beats": 3.0, "lyric": "me!"},
+		],
+	},
+	{
+		"id": "happy_celebration",
+		"title": "Happy Celebration Song",
+		"artist": "Mulingo Original (Octave Leap!)",
+		"bpm": 106,
+		"notes": [
+			{"semi": 0, "beats": 1.0, "lyric": "Raise"},
+			{"semi": 4, "beats": 1.0, "lyric": "your"},
+			{"semi": 7, "beats": 1.0, "lyric": "voice"},
+			{"semi": 7, "beats": 1.0, "lyric": "and"},
+			{"semi": 9, "beats": 1.5, "lyric": "sing"},
+			{"semi": 7, "beats": 0.5, "lyric": "out"},
+			{"semi": 4, "beats": 2.0, "lyric": "bright!"},
+			{"semi": 0, "beats": 1.0, "lyric": "Jump"},
+			{"semi": 12, "beats": 2.0, "lyric": "up"},
+			{"semi": 11, "beats": 1.0, "lyric": "high"},
+			{"semi": 9, "beats": 1.0, "lyric": "in-"},
+			{"semi": 7, "beats": 1.0, "lyric": "to"},
+			{"semi": 9, "beats": 1.0, "lyric": "the"},
+			{"semi": 12, "beats": 2.0, "lyric": "light!"},
+			{"semi": 9, "beats": 1.0, "lyric": "Cel-"},
+			{"semi": 7, "beats": 1.0, "lyric": "e-"},
+			{"semi": 4, "beats": 1.0, "lyric": "brate"},
+			{"semi": 2, "beats": 1.0, "lyric": "to-"},
+			{"semi": 0, "beats": 2.0, "lyric": "day!"},
+		],
+	},
+	{
+		"id": "sakura_vocal",
+		"title": "Sakura, Sakura (Vocal)",
+		"artist": "Traditional Japanese",
+		"bpm": 80,
+		"notes": [
+			{"semi": 9, "beats": 1.0, "lyric": "Sa-"},
+			{"semi": 9, "beats": 1.0, "lyric": "ku-"},
+			{"semi": 11, "beats": 2.0, "lyric": "ra,"},
+			{"semi": 9, "beats": 1.0, "lyric": "sa-"},
+			{"semi": 9, "beats": 1.0, "lyric": "ku-"},
+			{"semi": 11, "beats": 2.0, "lyric": "ra,"},
+			{"semi": 9, "beats": 1.0, "lyric": "ya-"},
+			{"semi": 11, "beats": 1.0, "lyric": "yo-"},
+			{"semi": 12, "beats": 1.0, "lyric": "i"},
+			{"semi": 11, "beats": 1.0, "lyric": "no"},
+			{"semi": 9, "beats": 1.0, "lyric": "so-"},
+			{"semi": 11, "beats": 0.5, "lyric": "ra"},
+			{"semi": 9, "beats": 0.5, "lyric": "~"},
+			{"semi": 5, "beats": 2.0, "lyric": "wa,"},
+			{"semi": 4, "beats": 1.0, "lyric": "mi-"},
+			{"semi": 0, "beats": 1.0, "lyric": "wa-"},
+			{"semi": 4, "beats": 1.0, "lyric": "ta-"},
+			{"semi": 5, "beats": 1.0, "lyric": "su"},
+			{"semi": 4, "beats": 1.0, "lyric": "ka-"},
+			{"semi": 4, "beats": 1.0, "lyric": "gi-"},
+			{"semi": 0, "beats": 2.0, "lyric": "ri!"},
+		],
+	},
+	{
+		"id": "starlight_chorus",
+		"title": "Starlight Pop Chorus",
+		"artist": "Mulingo Pop Studio",
+		"bpm": 110,
+		"notes": [
+			{"semi": 4, "beats": 0.5, "lyric": "We're"},
+			{"semi": 7, "beats": 1.0, "lyric": "chas-"},
+			{"semi": 7, "beats": 0.5, "lyric": "ing"},
+			{"semi": 9, "beats": 1.0, "lyric": "star-"},
+			{"semi": 7, "beats": 1.0, "lyric": "light"},
+			{"semi": 4, "beats": 1.0, "lyric": "through"},
+			{"semi": 2, "beats": 1.0, "lyric": "the"},
+			{"semi": 4, "beats": 2.0, "lyric": "sky,"},
+			{"semi": 4, "beats": 0.5, "lyric": "turn"},
+			{"semi": 7, "beats": 1.0, "lyric": "up"},
+			{"semi": 7, "beats": 0.5, "lyric": "the"},
+			{"semi": 12, "beats": 1.5, "lyric": "mu-"},
+			{"semi": 11, "beats": 0.5, "lyric": "sic,"},
+			{"semi": 9, "beats": 1.0, "lyric": "watch"},
+			{"semi": 7, "beats": 1.0, "lyric": "us"},
+			{"semi": 7, "beats": 2.0, "lyric": "fly!"},
+			{"semi": 9, "beats": 1.0, "lyric": "Ev-"},
+			{"semi": 9, "beats": 0.5, "lyric": "ry"},
+			{"semi": 7, "beats": 0.5, "lyric": "note"},
+			{"semi": 5, "beats": 1.0, "lyric": "we"},
+			{"semi": 4, "beats": 1.0, "lyric": "sing"},
+			{"semi": 2, "beats": 1.0, "lyric": "shines"},
+			{"semi": 4, "beats": 1.0, "lyric": "so"},
+			{"semi": 0, "beats": 2.0, "lyric": "bright!"},
+		],
+	},
 ]
 
 
@@ -1337,6 +1449,17 @@ static func trumpet_valves(concert_midi: int) -> Dictionary:
 
 static func get_vocal_range(range_id: String) -> Dictionary:
 	return VOCAL_RANGES.get(range_id, VOCAL_RANGES["soprano"])
+
+
+# Maps a learner's natural comfortable hummed note cleanly to "low", "alto", or "soprano"
+static func detect_vocal_range_for_midi(midi_float: float) -> String:
+	if midi_float <= 0.0:
+		return "soprano"
+	if midi_float < 53.5:
+		return "low"
+	if midi_float < 59.5:
+		return "alto"
+	return "soprano"
 
 
 static func interval_name(semitones: int) -> String:
