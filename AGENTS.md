@@ -101,9 +101,10 @@ This rule is enforced across `SongbookScreen`, `PopStageScreen`, `DuetScreen`, `
    - Display **ONLY the pitch bar** (`SongPlayAlongWidget` vocal lane, `VocalPitchLaneWidget`, Karaoke lane, and/or full `PitchMeterWidget`) — **NO sheet music staff**.
    - **MUST always clearly display the target note name & solfège** (e.g., `NOTE: G4 (Sol)`) and heard note somewhere prominent inside the pitch bar view.
 
-### B. Sight-Reading Mode (`hide_visual_cues`)
-- Toggleable globally in `ProfileScreen`, inside lessons (`LessonSessionScreen`), in `SongbookScreen`, `PopStageScreen`, and per-player in `DuetScreen`.
-- Hides on-screen keyboards, fretboard guides, finger tapes, and rainbow note labels; renders classic black-ink sheet music (`color_notes = false`) while listening via microphone or blind PC keyboard input.
+### B. 3-Stage Reading Scaffolding (`cue_stage`) & Sight-Reading Mode (`hide_visual_cues`)
+- **Graduated 3-Stage Scaffolding (`AppState.cue_stage`):** `0 = Guided` (rainbow note colors + note labels + instrument guides) → `1 = Bridge` (classic black-ink sheet music without color/letter crutches while keeping the instrument visible) → `2 = Sight-Read` (`hide_visual_cues = true`, hiding keyboards/fretboards/finger tapes so learners read straight from black-ink sheet music via microphone, USB/Bluetooth MIDI keyboard, or blind PC keyboard input).
+- Staff-reading lessons set `"force_black_ink": true` so beginners read staff line/space positions rather than matching Boomwhacker colors, and `AppState` tracks per-note accuracy (`note_mastery`) to target weak notes in the Sight-Reading Sprint.
+- **Authentic Vector Sheet Engraving (`StaffWidget`, `SongPlayAlongWidget`):** Uses 100% procedural vector primitives (zero Unicode glyph tofu risk) for key signatures (`C/G/D/A/F/Bb/Eb` + relative minors), time signatures (`4/4`, `3/4`, `6/8`), sharps/flats/naturals (`MusicTheory.midi_to_staff_step_in_key`), quarter/half/whole/eighth rests, curved ties, beamed eighth-note groups, and simultaneous two-hand Grand Staff notation (`lh_events`).
 
 ### C. Offline-First Persistence & Zero Native Plugin Dependencies
 - Local save paths:
@@ -112,7 +113,8 @@ This rule is enforced across `SongbookScreen`, `PopStageScreen`, `DuetScreen`, `
   - `user://compositions/` — user-composed melodies (`CompositionEvaluator`).
   - `user://karaoke_songs/` — imported YouTube/LRC/VTT karaoke charts (`YouTubeImporter`).
 - Optional Google/Firebase sync (`CloudSync`) uses pure GDScript `HTTPRequest` REST calls — never require C++ GDExtensions or mandatory online auth.
-- Built-in Sheet Music Photo OMR (`SheetMusicScanner`) is pure GDScript (`Image` luminance thresholding → horizontal staff projection → connected-component notehead detection → Clef/Key MIDI mapping) with zero external network APIs.
+- Built-in Sheet Music Photo OMR (`SheetMusicScanner`) and offline **MusicXML (`.musicxml` / `.mxl`) + Standard MIDI (`.mid`)** parser (`SheetFileImporter`) are 100% pure GDScript with zero external network APIs.
+- Native USB/Bluetooth MIDI keyboard input (`MidiInputEngine` autoload via Godot 4 `InputEventMIDI`) provides zero-latency polyphonic note/chord detection safely guarded for headless environments.
 
 ### D. Procedural Audio, Mic Pitch Engine & Acoustic Tone Coach
 - All 9 instrument timbres + drum kit (`kick`, `snare`, `hihat`) + pop `bass` + UI SFX are procedurally synthesized in `AudioEngine` (`AudioStreamGenerator`) — zero external audio samples required.
@@ -144,17 +146,19 @@ mulingo/
 │   └── run_tests.gd                      # 2,038+ assertion automated test suite
 └── scripts/
     ├── autoload/
-    │   ├── app_state.gd                  # Multi-profile persistence, streaks, XP, gems, badges, prefs
+    │   ├── app_state.gd                  # Multi-profile persistence, daily goals, 3-stage cues, note mastery
     │   ├── audio_engine.gd               # Procedural synth for 9 instruments, pop band drums/bass, SFX
-    │   ├── mic_pitch_engine.gd           # AudioEffectCapture mic reader + YinDetector wrapper
+    │   ├── mic_pitch_engine.gd           # AudioEffectCapture mic reader + YinDetector + AcousticCoach
+    │   ├── midi_input_engine.gd          # Native USB/Bluetooth MIDI keyboard input (InputEventMIDI)
     │   └── cloud_sync.gd                 # Offline-first Google Sign-In + Firebase Firestore REST sync
     ├── core/
-    │   ├── music_theory.gd               # Notes, 9 instruments, 3-tier notation rules, scales, 9 world scales, chords, Capo
+    │   ├── music_theory.gd               # Notes, 9 instruments, 3-tier policy, key signatures, flat/natural spelling
     │   ├── ui_theme.gd                   # Ghibli storybook palette & Control/OptionButton styling helpers
-    │   ├── curriculum.gd                 # Progressive units (including Multi-Octave, Pop Bootcamp, World Scales)
-    │   ├── exercise_generator.gd         # Generates exercises for all 9 instruments & Daily Pitch
-    │   ├── songbook_catalog.gd           # 18 global songs (Lv 1-4, 8+ cultures) + merged imported sheet photos
+    │   ├── curriculum.gd                 # Literacy-first units (Staff & Rhythm in Units 3-4) + Song Milestones
+    │   ├── exercise_generator.gd         # Teach-First cards, Play-From-Staff, Keys/Rests, Sprint & Daily Pitch
+    │   ├── songbook_catalog.gd           # Global Songbook across 4 levels, cultures & imported sheets
     │   ├── sheet_music_scanner.gd        # Pure GDScript offline OMR photo scanner & user://imported_songs.json
+    │   ├── sheet_file_importer.gd        # Pure GDScript offline MusicXML (.musicxml/.mxl) & MIDI (.mid) parser
     │   ├── pop_song_catalog.gd           # 5 multi-section Pop songs (Verse/Pre-Chorus/Chorus) & melodies
     │   ├── duet_catalog.gd               # 7 Duet pieces + Free Jam x Easy/Medium/Hard x all 9 instruments
     │   ├── composition_evaluator.gd      # Happy/Sad/Festive/Spooky melody evaluator & local song save

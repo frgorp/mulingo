@@ -26,6 +26,7 @@ buses/default_bus_layout="res://default_bus_layout.tres"
 AppState="*res://scripts/autoload/app_state.gd"
 AudioEngine="*res://scripts/autoload/audio_engine.gd"
 MicPitchEngine="*res://scripts/autoload/mic_pitch_engine.gd"
+MidiInputEngine="*res://scripts/autoload/midi_input_engine.gd"
 CloudSync="*res://scripts/autoload/cloud_sync.gd"
 
 [display]
