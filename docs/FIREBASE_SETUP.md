@@ -86,6 +86,18 @@ FIREBASE_WEB_APP_ID=
 4. Run `make initenv` and copy **Web API Key** (`FIREBASE_API_KEY`) and **Project ID** (`FIREBASE_PROJECT_ID`) from **Project Settings → General** into your gitignored `.env` (or per-platform `FIREBASE_ANDROID_*` / `FIREBASE_WINDOWS_*` / `FIREBASE_LINUX_*` / `FIREBASE_MACOS_*` overrides).
 5. Open Mulingo → tap your profile button → **Family Cloud Sync (Google via Firebase)** → tap **Sign in with Google**. Mulingo opens a local `http://localhost:<port>/login` bridge page running Firebase's own Web Auth SDK (`signInWithPopup` → Firebase's auto-authorized `https://<project_id>.firebaseapp.com/__/auth/handler` URI, with automatic redirect fallback), so there is **zero `redirect_uri_mismatch`** and **zero Google Cloud Console OAuth setup**. All learner profiles merge conflict-free across devices!
 
+### Native Android Google Sign-In (No Browser Callback!)
+On Android, Mulingo bundles a native Godot 4.3 Android plugin (`MulingoAndroidAuth` via AndroidX Credential Manager) that opens Android's native Google Account bottom-sheet directly inside the app — zero browser tabs and zero `localhost` callbacks!
+
+To enable Native Android Google Sign-In on your Android build (`make apk` / `make distribute`):
+1. **Add your APK's SHA-1 fingerprint in Firebase Console:**
+   - Run `make apk` — it prints your keystore's exact **`SHA-1`** at the bottom of the build summary.
+   - In **Firebase Console → Project Settings → Your apps → Android (`com.mulingo.app`) → Add fingerprint**, paste that `SHA-1` and save.
+2. **Provide the Firebase Web Client ID (pick either option — zero Google Cloud Console needed!):**
+   - **Option A (Easiest):** Click **Download `google-services.json`** in Firebase Console (after adding SHA-1) and place it at the repo root (`google-services.json`, already gitignored!). `make apk` automatically extracts the Web Client ID (`client_type: 3`) into the APK.
+   - **Option B (`.env`):** Copy the **Web client ID** (`*.apps.googleusercontent.com`) from **Firebase Console → Authentication → Sign-in method → Google → Web SDK configuration** into `FIREBASE_GOOGLE_WEB_CLIENT_ID=` in your `.env`.
+3. Rebuild & deploy with `make apk` (or `make distribute`)!
+
 ---
 
 ## 3. Modular Firestore v2 Schema (Zero Hardcoded Instrument Columns)
@@ -182,3 +194,52 @@ Inside `user://mulingo_save.json` (and `payload_json`), every profile stores a d
 - **Automatic v1 → v2 Backfill:** When `AppState._migrate_profiles()` loads a v1 save, it sets `version = 2`, creates `instrument_progress`, and idempotently backfills legacy `instruments_played`, `completed_lessons`, `xp`, and `note_mastery` without deleting or breaking any legacy fields.
 - **Zero Migrations or Rule Changes:** Adding a new `InstrumentModule` (e.g., Saxophone, Erhu, Harp, Banjo) requires no database migration, no hardcoded column list in `CloudSync`, and no updates to Firestore Security Rules — its `instrument_id` automatically appears under `registered_instruments`, `instrument_summaries.<instrument_id>`, and each profile's `instrument_progress.<instrument_id>`.
 - **Forward-Compatible Conflict-Free Merge:** `CloudSync.merge_save_data()` merges `instrument_progress` across the **union** of all local and remote instrument IDs — including unknown or future instrument IDs not yet installed on an older device — preserving every entry with max `xp` and `sessions`, latest `last_played_date`, per-lesson best `stars`/`best_accuracy`/`completions`, per-MIDI max `hits`/`misses`, and newest-date-wins `custom_settings` merging.
+
+---
+
+## 4. Android APK Distribution via Firebase App Distribution (`make distribute`)
+
+You can build and push Mulingo's Android APK directly to testers' phones/tablets via **Firebase App Distribution** with a single command (`make distribute`).
+
+### One-Time Setup
+1. **Register the Android App in Firebase Console:**
+   - Open **Project Settings → General → Your apps → Add app → Android**.
+   - Enter Android package name: **`com.mulingo.app`** (matches `export_presets.cfg`).
+   - Copy the generated **App ID** (looks like `1:123456789012:android:abcdef1234567890`).
+2. **Add the Android App ID to your gitignored `.env`:**
+   ```dotenv
+   FIREBASE_ANDROID_APP_ID=1:123456789012:android:abcdef1234567890
+   # Optional defaults (can be overridden per run with TESTER_GROUPS=... TESTERS=... NOTES=...)
+   FIREBASE_DISTRIBUTION_GROUPS=all-testers
+   FIREBASE_DISTRIBUTION_TESTERS=
+   FIREBASE_DISTRIBUTION_RELEASE_NOTES=
+   ```
+3. **Enable App Distribution in Firebase Console:**
+   - Go to **Release & Monitor → App Distribution → Get started**.
+   - Under **Testers & Groups**, create a group (e.g., `testers` or `family`) and invite tester emails.
+4. **Sign into the Firebase CLI once:**
+   ```bash
+   make firebase-login
+   ```
+   *(Uses a globally installed `firebase` CLI if present, or automatically falls back to `npx --yes firebase-tools` via Node.js.)*
+
+### Distributing New Builds
+```bash
+# Build debug APK (builds/android/Mulingo.apk) & upload to Firebase App Distribution
+make distribute
+
+# Build signed release APK & upload (requires KEYSTORE / KEYSTORE_USER / KEYSTORE_PASS)
+make distribute-release
+
+# Override groups, testers, or release notes on the fly (defaults to latest git commit):
+TESTER_GROUPS="family,testers" NOTES="Added interactive Dizi sight-reading!" make distribute
+
+# Upload an already-built APK without rebuilding:
+SKIP_BUILD=1 make distribute
+
+# Validate .env & preview the upload summary without uploading:
+DRY_RUN=1 make distribute
+```
+
+> **Automatic Monotonic Versioning:** `make apk` and `make distribute` automatically set Android `versionCode` to the monotonic git commit count (`git rev-list --count HEAD`, e.g. `88`) and `versionName` to `<major>.<minor>.<commit_count>` (e.g. `0.1.88`) inside the generated Gradle build — so every new commit uploads as a strictly newer build in Firebase App Distribution without dirtying `export_presets.cfg`! You can still override either value anytime via `VERSION_CODE=...` or `VERSION_NAME=...`.
+

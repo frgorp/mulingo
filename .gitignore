@@ -15,6 +15,8 @@ firebase_config.json
 google-services.json
 
 # Builds & exports
+android/build/
+android/.build_version
 builds/
 *.apk
 *.aab

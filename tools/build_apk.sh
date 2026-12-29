@@ -256,9 +256,9 @@ templates_present() {
 	case "$kind" in
 		android)
 			if [[ "$RELEASE" == "1" ]]; then
-				[[ -f "$TEMPLATE_DIR/android_release.apk" ]]
+				[[ -f "$TEMPLATE_DIR/android_release.apk" && -f "$TEMPLATE_DIR/android_source.zip" ]]
 			else
-				[[ -f "$TEMPLATE_DIR/android_debug.apk" ]]
+				[[ -f "$TEMPLATE_DIR/android_debug.apk" && -f "$TEMPLATE_DIR/android_source.zip" ]]
 			fi
 			;;
 		linux)
@@ -392,39 +392,77 @@ ensure_android_sdk() {
 	ensure_adb_in_sdk "$ANDROID_SDK_DIR"
 }
 
+is_gradle_compatible_jdk() {
+	local dir="$1"
+	[[ -x "$dir/bin/java" && -x "$dir/bin/javac" && -x "$dir/bin/keytool" && -x "$dir/bin/jlink" ]] || return 1
+	local maj=""
+	maj="$("$dir/bin/java" -version 2>&1 | awk -F'"' '/version/ {split($2,a,"."); print a[1]; exit}')"
+	[[ "$maj" == "17" || "$maj" == "21" ]]
+}
+
 detect_java_sdk() {
-	if [[ -n "${JAVA_HOME:-}" && -x "$JAVA_HOME/bin/keytool" && -x "$JAVA_HOME/bin/java" ]]; then
+	# Prefer a full JDK 17 or 21 (with javac + jlink) for Godot 4.3 Gradle builds.
+	# If the host only has JDK 25+ or a JRE without jlink, auto-cache portable Temurin JDK 17!
+	if [[ -n "${JAVA_HOME:-}" ]] && is_gradle_compatible_jdk "$JAVA_HOME"; then
 		JAVA_SDK_PATH="$(resolve_realpath "$JAVA_HOME")"
-	elif [[ "$HOST_OS" == "macos" && -x "/usr/libexec/java_home" ]]; then
+	else
+		local jcand=""
+		for jcand in \
+			"$CACHE_DIR/jdk-17" \
+			/usr/lib/jvm/java-17-openjdk-amd64 \
+			/usr/lib/jvm/java-17-openjdk-arm64 \
+			/usr/lib/jvm/java-21-openjdk-amd64 \
+			/usr/lib/jvm/java-21-openjdk-arm64 \
+			/usr/lib/jvm/java-1.17.0-openjdk-amd64 \
+			/usr/lib/jvm/java-1.21.0-openjdk-amd64; do
+			if is_gradle_compatible_jdk "$jcand"; then
+				JAVA_SDK_PATH="$(resolve_realpath "$jcand")"
+				break
+			fi
+		done
+	fi
+
+	if [[ -z "${JAVA_SDK_PATH:-}" && "$HOST_OS" == "macos" && -x "/usr/libexec/java_home" ]]; then
 		local mac_jh=""
-		mac_jh="$(/usr/libexec/java_home 2>/dev/null || true)"
-		if [[ -n "$mac_jh" && -x "$mac_jh/bin/keytool" ]]; then
+		mac_jh="$(/usr/libexec/java_home -v 17 2>/dev/null || /usr/libexec/java_home -v 21 2>/dev/null || true)"
+		if [[ -n "$mac_jh" ]] && is_gradle_compatible_jdk "$mac_jh"; then
 			JAVA_SDK_PATH="$(resolve_realpath "$mac_jh")"
 		fi
 	fi
 
 	if [[ -z "${JAVA_SDK_PATH:-}" ]]; then
-		local tool_bin=""
-		for tool in keytool javac java; do
-			if command -v "$tool" >/dev/null 2>&1; then
-				tool_bin="$(resolve_realpath "$(command -v "$tool")")"
-				local candidate_home
-				candidate_home="$(dirname "$(dirname "$tool_bin")")"
-				if [[ -x "$candidate_home/bin/keytool" && -x "$candidate_home/bin/java" ]]; then
-					JAVA_SDK_PATH="$candidate_home"
-					break
-				fi
-			fi
-		done
-	fi
+		local jdk_os="linux"
+		[[ "$HOST_OS" == "macos" ]] && jdk_os="mac"
+		local jdk_arch="x64"
+		[[ "$HOST_ARCH" == "arm64" ]] && jdk_arch="aarch64"
+		local jdk_url="https://api.adoptium.net/v3/binary/latest/17/ga/${jdk_os}/${jdk_arch}/jdk/hotspot/normal/eclipse"
+		local archive="$CACHE_DIR/downloads/temurin-jdk17-${jdk_os}-${jdk_arch}.tar.gz"
+		local tmp_dir="$CACHE_DIR/downloads/jdk17_extract_$$"
+		local target_dir="$CACHE_DIR/jdk-17"
 
-	[[ -n "${JAVA_SDK_PATH:-}" && -x "$JAVA_SDK_PATH/bin/keytool" && -x "$JAVA_SDK_PATH/bin/java" ]] || \
-		die "JDK (java + keytool) not found. Install OpenJDK 17+ (e.g. 'sudo apt install openjdk-17-jdk' or 'brew install openjdk@17') or set JAVA_HOME."
+		log "No full JDK 17/21 (with javac + jlink) found locally — caching portable Temurin JDK 17 into $target_dir..."
+		download_file "$jdk_url" "$archive"
+		rm -rf "$tmp_dir" "$target_dir"
+		mkdir -p "$tmp_dir"
+		tar -xzf "$archive" -C "$tmp_dir"
+		local extracted_home=""
+		if [[ "$HOST_OS" == "macos" ]]; then
+			extracted_home="$(find "$tmp_dir" -maxdepth 3 -type d -name Home | head -n 1 || true)"
+		else
+			extracted_home="$(find "$tmp_dir" -mindepth 1 -maxdepth 1 -type d | head -n 1 || true)"
+		fi
+		[[ -n "$extracted_home" ]] && is_gradle_compatible_jdk "$extracted_home" || die "Failed to unpack Temurin JDK 17 from $jdk_url"
+		mv "$extracted_home" "$target_dir"
+		rm -rf "$tmp_dir" "$archive"
+		JAVA_SDK_PATH="$(resolve_realpath "$target_dir")"
+	fi
 
 	KEYTOOL_BIN="$JAVA_SDK_PATH/bin/keytool"
 	export JAVA_HOME="$JAVA_SDK_PATH"
 	export PATH="$JAVA_SDK_PATH/bin:$PATH"
-	log "Using Java SDK: $JAVA_SDK_PATH"
+	JAVA_MAJOR="$("$JAVA_SDK_PATH/bin/java" -version 2>&1 | awk -F'"' '/version/ {split($2,a,"."); print a[1]; exit}')"
+	JAVA_MAJOR="${JAVA_MAJOR:-17}"
+	log "Using Java SDK: $JAVA_SDK_PATH (JDK ${JAVA_MAJOR})"
 }
 
 ensure_keystore() {
@@ -535,6 +573,179 @@ EOF
 	log "Configured Godot Android export settings: $settings_file"
 }
 
+prepare_android_gradle_build() {
+	local build_dir="$REPO_ROOT/android/build"
+	local src_zip="$TEMPLATE_DIR/android_source.zip"
+	[[ -f "$src_zip" ]] || die "Godot Android Gradle source template missing: $src_zip"
+
+	local marker="$build_dir/.mulingo_template_ver"
+	if [[ ! -f "$marker" || "$(cat "$marker" 2>/dev/null || true)" != "${GODOT_TEMPLATE_VERSION}-v4" ]]; then
+		log "Extracting Godot ${GODOT_TEMPLATE_VERSION} Android Gradle template into android/build/..."
+		rm -rf "$build_dir"
+		mkdir -p "$build_dir"
+		unzip -qo "$src_zip" -d "$build_dir"
+		printf '%s' "${GODOT_TEMPLATE_VERSION}-v4" > "$marker"
+	fi
+	printf '%s\n' "${GODOT_TEMPLATE_VERSION}" > "$REPO_ROOT/android/.build_version"
+
+	# Always sync our native Android Credential Manager plugin Java source
+	local plugin_src="$REPO_ROOT/android/mulingo_auth/src/com/mulingo/auth/MulingoAndroidAuthPlugin.java"
+	local plugin_dst="$build_dir/src/com/mulingo/auth/MulingoAndroidAuthPlugin.java"
+	[[ -f "$plugin_src" ]] || die "Missing native Android Auth plugin source: $plugin_src"
+	mkdir -p "$(dirname "$plugin_dst")"
+	cp -f "$plugin_src" "$plugin_dst"
+
+	# Resolve Web Client ID (client_type=3) from gitignored google-services.json or .env
+	local web_client_id=""
+	local web_client_src=""
+	if [[ -f "$REPO_ROOT/google-services.json" ]] && command -v python3 >/dev/null 2>&1; then
+		web_client_id="$(python3 - "$REPO_ROOT/google-services.json" <<'PY'
+import json, sys
+try:
+    with open(sys.argv[1], 'r', encoding='utf-8') as f:
+        data = json.load(f)
+    for cl in data.get('client', []):
+        for oc in cl.get('oauth_client', []):
+            if oc.get('client_type') == 3 and oc.get('client_id'):
+                print(oc['client_id'].strip())
+                raise SystemExit(0)
+        for oc in cl.get('services', {}).get('appinvite_service', {}).get('other_platform_oauth_client', []):
+            if oc.get('client_type') == 3 and oc.get('client_id'):
+                print(oc['client_id'].strip())
+                raise SystemExit(0)
+except Exception:
+    pass
+PY
+)"
+		[[ -n "$web_client_id" ]] && web_client_src="google-services.json"
+	fi
+
+	if [[ -z "$web_client_id" ]]; then
+		local env_wcid="${FIREBASE_ANDROID_GOOGLE_WEB_CLIENT_ID:-${FIREBASE_GOOGLE_WEB_CLIENT_ID:-}}"
+		if [[ -z "$env_wcid" && -f "$REPO_ROOT/.env.android" ]]; then
+			env_wcid="$(grep -E '^(export )?FIREBASE_(ANDROID_)?GOOGLE_WEB_CLIENT_ID=' "$REPO_ROOT/.env.android" 2>/dev/null | tail -n 1 | cut -d= -f2- | tr -d '"\r'\'' ' || true)"
+		fi
+		if [[ -z "$env_wcid" && -f "$REPO_ROOT/.env" ]]; then
+			env_wcid="$(grep -E '^(export )?FIREBASE_(ANDROID_)?GOOGLE_WEB_CLIENT_ID=' "$REPO_ROOT/.env" 2>/dev/null | tail -n 1 | cut -d= -f2- | tr -d '"\r'\'' ' || true)"
+		fi
+		if [[ -n "$env_wcid" ]]; then
+			web_client_id="$env_wcid"
+			web_client_src=".env"
+		fi
+	fi
+
+	# Resolve monotonic Android versionCode & versionName from git commit count (zero dirty git files!)
+	local commit_count="1"
+	if command -v git >/dev/null 2>&1 && git -C "$REPO_ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+		commit_count="$(git -C "$REPO_ROOT" rev-list --count HEAD 2>/dev/null || echo 1)"
+	fi
+	[[ "$commit_count" =~ ^[0-9]+$ && "$commit_count" -ge 1 ]] || commit_count="1"
+
+	local base_ver="0.1"
+	if [[ -f "$REPO_ROOT/export_presets.cfg" ]]; then
+		local raw_vn=""
+		raw_vn="$(sed -n 's/^version\/name="\([^"]*\)".*/\1/p' "$REPO_ROOT/export_presets.cfg" | head -n 1 || true)"
+		if [[ "$raw_vn" =~ ^([0-9]+\.[0-9]+) ]]; then
+			base_ver="${BASH_REMATCH[1]}"
+		fi
+	fi
+	APP_VERSION_CODE="${VERSION_CODE:-$commit_count}"
+	APP_VERSION_NAME="${VERSION_NAME:-${base_ver}.${APP_VERSION_CODE}}"
+	log "[OK]   Android Version:       ${APP_VERSION_NAME} (versionCode ${APP_VERSION_CODE})"
+
+	# Patch Gradle wrapper, config.gradle, build.gradle, and AndroidManifest.xml idempotently
+	python3 - "$build_dir" "$JAVA_MAJOR" "$web_client_id" "$APP_VERSION_CODE" "$APP_VERSION_NAME" <<'PY'
+import os, re, sys
+
+build_dir, java_major_s, web_client_id, app_ver_code, app_ver_name = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5]
+java_major = int(java_major_s) if java_major_s.isdigit() else 17
+use_j21 = java_major >= 21
+
+# 1. Gradle wrapper -> 8.7 (supports JDK 17 and JDK 21)
+wp = os.path.join(build_dir, "gradle", "wrapper", "gradle-wrapper.properties")
+if os.path.exists(wp):
+    txt = open(wp, "r", encoding="utf-8").read()
+    txt = re.sub(r"gradle-[0-9.]+-bin\.zip", "gradle-8.7-bin.zip", txt)
+    open(wp, "w", encoding="utf-8").write(txt)
+
+# 2. config.gradle -> AGP 8.4.2, Kotlin 1.9.22, minSdk 24, matching Java version
+cg = os.path.join(build_dir, "config.gradle")
+if os.path.exists(cg):
+    txt = open(cg, "r", encoding="utf-8").read()
+    txt = txt.replace("androidGradlePlugin: '8.2.0'", "androidGradlePlugin: '8.4.2'")
+    txt = txt.replace("kotlinVersion      : '1.9.20'", "kotlinVersion      : '1.9.22'")
+    txt = txt.replace("minSdk             : 21", "minSdk             : 24")
+    if use_j21:
+        txt = txt.replace("JavaVersion.VERSION_17", "JavaVersion.VERSION_21")
+    open(cg, "w", encoding="utf-8").write(txt)
+
+# 3. build.gradle -> AndroidX Credential Manager + GoogleID deps, relaxed Java check, mulingo_web_client_id string res
+bg = os.path.join(build_dir, "build.gradle")
+if os.path.exists(bg):
+    txt = open(bg, "r", encoding="utf-8").read()
+    dep_marker = "// MULINGO_NATIVE_AUTH_DEPS"
+    if dep_marker not in txt:
+        deps = """    // MULINGO_NATIVE_AUTH_DEPS
+    implementation 'androidx.credentials:credentials:1.3.0'
+    implementation 'androidx.credentials:credentials-play-services-auth:1.3.0'
+    implementation 'com.google.android.libraries.identity.googleid:googleid:1.1.1'
+"""
+        txt = txt.replace(
+            '    implementation "androidx.core:core-splashscreen:$versions.splashscreenVersion"\n',
+            '    implementation "androidx.core:core-splashscreen:$versions.splashscreenVersion"\n' + deps,
+            1
+        )
+    # Inject or update mulingo_web_client_id resValue cleanly
+    safe_id = web_client_id.replace("\\", "").replace('"', "").replace("'", "").strip()
+    res_line = f'        resValue "string", "mulingo_web_client_id", "{safe_id}" // MULINGO_WEB_CLIENT_ID'
+    if "// MULINGO_WEB_CLIENT_ID" in txt:
+        txt = re.sub(r'.*// MULINGO_WEB_CLIENT_ID.*', res_line, txt)
+    else:
+        txt = txt.replace(
+            "        applicationId getExportPackageName()\n",
+            "        applicationId getExportPackageName()\n" + res_line + "\n",
+            1
+        )
+    # Inject monotonic git-based versionCode / versionName (never dirties tracked export_presets.cfg!)
+    vc_line = f'        versionCode {int(app_ver_code)} // MULINGO_VERSION_CODE'
+    vn_line = f'        versionName "{app_ver_name}" // MULINGO_VERSION_NAME'
+    if "// MULINGO_VERSION_CODE" in txt:
+        txt = re.sub(r'.*// MULINGO_VERSION_CODE.*', vc_line, txt)
+    else:
+        txt = txt.replace("        versionCode getExportVersionCode()", vc_line, 1)
+    if "// MULINGO_VERSION_NAME" in txt:
+        txt = re.sub(r'.*// MULINGO_VERSION_NAME.*', vn_line, txt)
+    else:
+        txt = txt.replace("        versionName getExportVersionName()", vn_line, 1)
+    # Relax validateJavaVersion to allow JDK 17..21
+    txt = txt.replace(
+        "if (JavaVersion.current() != versions.javaVersion) {",
+        "if (!JavaVersion.current().isCompatibleWith(JavaVersion.VERSION_17)) {"
+    )
+    open(bg, "w", encoding="utf-8").write(txt)
+
+# 4. AndroidManifest.xml -> Register Godot v2 plugin MulingoAndroidAuth
+mf = os.path.join(build_dir, "AndroidManifest.xml")
+if os.path.exists(mf):
+    txt = open(mf, "r", encoding="utf-8").read()
+    meta_marker = 'org.godotengine.plugin.v2.MulingoAndroidAuth'
+    if meta_marker not in txt:
+        meta = (
+            '        <meta-data\n'
+            '            android:name="org.godotengine.plugin.v2.MulingoAndroidAuth"\n'
+            '            android:value="com.mulingo.auth.MulingoAndroidAuthPlugin" />\n'
+        )
+        txt = txt.replace("        <activity", meta + "\n        <activity", 1)
+        open(mf, "w", encoding="utf-8").write(txt)
+PY
+
+	if [[ -n "$web_client_id" ]]; then
+		log "[OK]   Native Android Auth:   MulingoAndroidAuth bundled (Web Client ID from ${web_client_src})"
+	else
+		log "[INFO] Native Android Auth:   MulingoAndroidAuth bundled (drop google-services.json in repo root or set FIREBASE_GOOGLE_WEB_CLIENT_ID in .env)"
+	fi
+}
+
 verify_apk() {
 	local apk="$1"
 	[[ -s "$apk" ]] || die "Exported APK is missing or empty: $apk"
@@ -557,12 +768,19 @@ verify_apk() {
 	human="$(du -h "$apk" | awk '{print $1}')"
 	local rel_path="${apk#"$REPO_ROOT"/}"
 
+	local sha1=""
+	sha1="$("$KEYTOOL_BIN" -list -v -keystore "$KEYSTORE_PATH" -storepass "$KEYSTORE_PASS" -alias "$KEYSTORE_USER" 2>/dev/null | sed -n 's/^[[:space:]]*SHA1:[[:space:]]*//p' | head -n 1 || true)"
+
 	printf '\n'
 	printf '============================================================\n'
 	printf '  Mulingo Android APK Ready!\n'
 	printf '  APK Path : %s\n' "$rel_path"
+	printf '  Version  : %s (code %s)\n' "${APP_VERSION_NAME:-0.1.1}" "${APP_VERSION_CODE:-1}"
 	printf '  APK Size : %s (%s bytes)\n' "$human" "$bytes"
 	printf '  Signed   : VERIFIED (apksigner verify passed)\n'
+	if [[ -n "$sha1" ]]; then
+		printf '  SHA-1    : %s\n' "$sha1"
+	fi
 	printf '  Sideload : adb install -r %s\n' "$rel_path"
 	printf '============================================================\n'
 }
@@ -802,6 +1020,7 @@ main() {
 	ensure_android_sdk
 	detect_java_sdk
 	ensure_keystore
+	prepare_android_gradle_build
 	configure_godot_editor_settings
 
 	mkdir -p "$(dirname "$OUT_APK")"
