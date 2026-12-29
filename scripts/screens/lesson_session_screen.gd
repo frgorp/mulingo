@@ -2,12 +2,9 @@ class_name LessonSessionScreen
 extends Control
 
 # Full interactive Duolingo-style Lesson & Daily Pitch Training player!
-# Supports all 11 exercise types:
-#   multiple_choice, piano_find, piano_chord_build, guitar_string_find, guitar_chord_build,
-#   rhythm_tap, mic_pitch_match, mic_melody_sing,
-#   bowed_play_along (Violin/Cello teacher intonation + optional metronome!),
-#   chord_progression (Piano & Guitar chord combinations trainer!),
-#   scale_play (Major & Natural Minor scales step-by-step!).
+# Supports all 12 exercise types (including Play-From-Staff black-ink phrases),
+# pre-exercise Teach-First cards, 3-Stage Reading Scaffolding (Guided -> Bridge -> Sight-Read),
+# end-of-lesson Quick Review for missed items, and native USB/Bluetooth MIDI input!
 
 signal session_closed(completed: bool)
 signal celebration_requested
@@ -30,6 +27,29 @@ var _combo: int = 0
 var _answered_current: bool = false
 var _using_piano_fallback: bool = false
 var _fallback_melody_step: int = 0
+
+# Pre-Exercise Teach-First & Mistake Quick Review state
+var _teach_card_shown_for_idx: Dictionary = {}
+var _showing_teach_card: bool = false
+var _missed_exercises: Array[Dictionary] = []
+var _missed_ex_indices: Dictionary = {}
+var _in_mistake_review: bool = false
+var _review_pill: PanelContainer
+
+# Play-From-Staff ("staff_play_phrase") interactive state
+var _phrase_active: bool = false
+var _phrase_instrument: String = MusicTheory.INSTRUMENT_PIANO
+var _phrase_notes: Array[int] = []
+var _phrase_durations: Array[float] = []
+var _phrase_step: int = 0
+var _phrase_mic_hold: float = 0.0
+var _phrase_exact_octave: bool = false
+var _phrase_staff: StaffWidget
+var _phrase_progress_lbl: Label
+var _phrase_status_lbl: Label
+var _phrase_bowed: BowedStringWidget
+var _phrase_wind: WindFingeringWidget
+var _phrase_trumpet: TrumpetValveWidget
 
 # Bowed Play-Along (Violin/Cello) teacher state
 var _bowed_active: bool = false
@@ -118,6 +138,8 @@ func _ready() -> void:
 	resized.connect(_update_responsive_body)
 	_update_responsive_body()
 	MicPitchEngine.pitch_updated.connect(_on_mic_pitch)
+	if MidiInputEngine != null and not MidiInputEngine.note_on.is_connected(_on_midi_note_on):
+		MidiInputEngine.note_on.connect(_on_midi_note_on)
 
 
 func _effective_width() -> float:
@@ -211,8 +233,15 @@ func start_session(
 	_correct_count = 0
 	_attempts_count = 0
 	_combo = 0
+	_teach_card_shown_for_idx.clear()
+	_showing_teach_card = false
+	_missed_exercises.clear()
+	_missed_ex_indices.clear()
+	_in_mistake_review = false
+	if _review_pill != null:
+		_review_pill.visible = false
 	_summary_overlay.visible = false
-	_load_current_exercise()
+	_show_exercise()
 
 
 func _build_ui() -> void:
@@ -255,6 +284,11 @@ func _build_ui() -> void:
 	_combo_lbl = _combo_pill.get_child(0) as Label
 	_combo_pill.visible = false
 	top_hb.add_child(_combo_pill)
+
+	_review_pill = UITheme.make_pill("Quick Review", UITheme.GOLD_TINT, UITheme.ORANGE_SHADOW, 12)
+	_review_pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_review_pill.visible = false
+	top_hb.add_child(_review_pill)
 
 	_hearts_pill = UITheme.make_pill("♥ 5", Color("#FCECEC"), UITheme.RED, 14)
 	_hearts_pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -384,6 +418,8 @@ func _build_ui() -> void:
 
 
 func _exit_session() -> void:
+	_showing_teach_card = false
+	_phrase_active = false
 	_bowed_active = false
 	_bowed_metro_running = false
 	_wb_active = false
@@ -393,15 +429,34 @@ func _exit_session() -> void:
 	session_closed.emit(false)
 
 
+func is_showing_teach_card() -> bool:
+	return _showing_teach_card
+
+
+func dismiss_teach_card() -> void:
+	if not _showing_teach_card:
+		return
+	_showing_teach_card = false
+	AudioEngine.stop_all()
+	_show_exercise()
+
+
 func _update_top_bar() -> void:
 	_progress_bar.max_value = maxf(1.0, float(_exercises.size()))
 	_progress_bar.value = float(_ex_index)
+	UITheme.style_progress_bar(_progress_bar, UITheme.ORANGE if _in_mistake_review else UITheme.GREEN)
 	_hearts_lbl.text = "♥ %d" % _hearts
 	_combo_pill.visible = _combo >= 2
 	_combo_lbl.text = "x%d!" % _combo
+	if _review_pill != null:
+		_review_pill.visible = _in_mistake_review
 
 
 func _load_current_exercise() -> void:
+	_show_exercise()
+
+
+func _show_exercise() -> void:
 	MicPitchEngine.stop_listening()
 	AudioEngine.stop_all()
 	_active_piano = null
@@ -413,6 +468,19 @@ func _load_current_exercise() -> void:
 	_sight_read_mic_target = -1
 	_sight_read_mic_hold = 0.0
 	_sight_read_mode_kind = ""
+	_showing_teach_card = false
+	_phrase_active = false
+	_phrase_notes.clear()
+	_phrase_durations.clear()
+	_phrase_step = 0
+	_phrase_mic_hold = 0.0
+	_phrase_exact_octave = false
+	_phrase_staff = null
+	_phrase_progress_lbl = null
+	_phrase_status_lbl = null
+	_phrase_bowed = null
+	_phrase_wind = null
+	_phrase_trumpet = null
 	_bowed_active = false
 	_bowed_metro_running = false
 	_wb_active = false
@@ -438,18 +506,36 @@ func _load_current_exercise() -> void:
 	for c in _stage_box.get_children():
 		c.queue_free()
 
+	if _ex_index >= _exercises.size():
+		if not _in_mistake_review and not _missed_exercises.is_empty():
+			_in_mistake_review = true
+			for raw_m in _missed_exercises:
+				var missed_copy: Dictionary = raw_m
+				_exercises.append(missed_copy)
+			_missed_exercises.clear()
+		else:
+			_update_top_bar()
+			_finish_session()
+			return
+
 	_update_top_bar()
 
-	if _ex_index >= _exercises.size():
-		_finish_session()
+	var ex: Dictionary = _exercises[_ex_index]
+
+	# Pre-Exercise "Teach First" Card — introduce concept with sight & sound before quizzing!
+	if ex.has("teach_card") and typeof(ex["teach_card"]) == TYPE_DICTIONARY and not (ex["teach_card"] as Dictionary).is_empty() and not _teach_card_shown_for_idx.has(_ex_index):
+		_teach_card_shown_for_idx[_ex_index] = true
+		_showing_teach_card = true
+		_mount_teach_card(ex["teach_card"] as Dictionary, ex)
 		return
 
-	var ex: Dictionary = _exercises[_ex_index]
 	var ex_type: String = str(ex.get("type", "multiple_choice"))
 	_refresh_sight_read_btn()
+	_hint_btn.visible = true
 	_sight_read_btn.visible = ex_type in [
 		"piano_find", "piano_chord_build", "guitar_chord_build", "ukulele_chord_build",
-		"chord_progression", "scale_play", "bowed_play_along", "wind_brass_play"
+		"chord_progression", "scale_play", "bowed_play_along", "wind_brass_play",
+		"staff_play_phrase"
 	]
 
 	_prompt_lbl.text = str(ex.get("prompt", ""))
@@ -460,13 +546,16 @@ func _load_current_exercise() -> void:
 
 	var has_audio := ex.has("audio_note") or ex.has("audio_melody") or ex.has("audio_chord") or ex.has("audio_guitar_chord") or ex.has("audio_ukulele_chord") or ex_type in [
 		"piano_find", "piano_chord_build", "guitar_chord_build", "ukulele_chord_build", "mic_pitch_match",
-		"mic_melody_sing", "bowed_play_along", "wind_brass_play", "chord_progression", "scale_play"
+		"mic_melody_sing", "bowed_play_along", "wind_brass_play", "chord_progression", "scale_play",
+		"staff_play_phrase"
 	]
 	_listen_btn.visible = has_audio
 
 	match ex_type:
 		"multiple_choice":
 			_mount_multiple_choice(ex)
+		"staff_play_phrase":
+			_mount_staff_play_phrase(ex)
 		"piano_find":
 			_mount_piano_find(ex)
 		"piano_chord_build":
@@ -496,11 +585,93 @@ func _load_current_exercise() -> void:
 		"compose_melody":
 			_mount_compose_melody(ex)
 
-	if has_audio and ex_type != "bowed_play_along":
+	if has_audio and ex_type != "bowed_play_along" and ex_type != "staff_play_phrase":
 		get_tree().create_timer(0.22).timeout.connect(func():
-			if is_inside_tree() and not _answered_current and not _summary_overlay.visible:
+			if is_inside_tree() and not _answered_current and not _showing_teach_card and not _summary_overlay.visible:
 				_play_current_prompt_audio()
 		)
+
+
+func _should_color_staff(ex: Dictionary) -> bool:
+	if bool(ex.get("force_black_ink", false)):
+		return false
+	return AppState.should_use_color_notes()
+
+
+func _mount_teach_card(tc: Dictionary, ex: Dictionary) -> void:
+	var is_mob := _is_mobile_view()
+	_mascot.set_character(AppState.get_companion_id())
+	_mascot.set_mood("happy")
+	_prompt_lbl.text = "Quick Guide — Look & listen before we practice!"
+	_listen_btn.visible = false
+	_hint_btn.visible = false
+	_sight_read_btn.visible = false
+	_hint_lbl.visible = false
+
+	var tc_title: String = str(tc.get("title", "Quick Lesson"))
+	var tc_body: String = str(tc.get("body", ""))
+	var tc_clef: String = str(tc.get("clef", "treble"))
+	var tc_key: String = str(tc.get("key_signature", "C"))
+	var tc_time: String = str(tc.get("time_signature", ""))
+	var tc_rhythm: String = str(tc.get("rhythm_symbol", ""))
+	var tc_timbre: String = str(tc.get("timbre", ex.get("timbre", "piano")))
+	var tc_midis: Array = tc.get("midis", [])
+	var tc_flats: bool = bool(MusicTheory.KEY_SIGNATURES.get(tc_key, {}).get("prefer_flats", false))
+
+	var pills := HFlowContainer.new()
+	pills.add_theme_constant_override("h_separation", 8)
+	pills.add_theme_constant_override("v_separation", 6)
+	_stage_box.add_child(pills)
+
+	pills.add_child(UITheme.make_pill("LEARN FIRST", UITheme.SKY_TINT, UITheme.BLUE_SHADOW, 12))
+	if tc_key != "C" and MusicTheory.KEY_SIGNATURES.has(tc_key):
+		var k_label: String = str(MusicTheory.KEY_SIGNATURES[tc_key].get("label", tc_key))
+		pills.add_child(UITheme.make_pill("Key: %s" % k_label, UITheme.GOLD_TINT, UITheme.ORANGE_SHADOW, 12))
+	if not tc_time.is_empty():
+		pills.add_child(UITheme.make_pill("%s Time" % tc_time, UITheme.BG_SUBTLE, UITheme.TEXT_MUTED, 12))
+
+	_stage_box.add_child(UITheme.make_heading(tc_title, 19 if is_mob else 22, UITheme.TEXT_DARK))
+	if not tc_body.is_empty():
+		_stage_box.add_child(UITheme.make_label(tc_body, 14 if is_mob else 15, UITheme.TEXT_MUTED))
+
+	var staff := StaffWidget.new()
+	staff.color_notes = _should_color_staff(ex)
+	if not tc_rhythm.is_empty():
+		staff.show_rhythm_symbol(tc_rhythm)
+	else:
+		staff.show_phrase(tc_midis, [], tc_clef, tc_key, tc_time, tc_flats)
+	_stage_box.add_child(staff)
+	staff.custom_minimum_size = Vector2(240, 184 if tc_clef == "grand" else (146 if is_mob else 166))
+	staff.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+
+	var action_box := BoxContainer.new()
+	action_box.vertical = _effective_width() < 560.0
+	action_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	action_box.add_theme_constant_override("separation", 12)
+	_stage_box.add_child(action_box)
+	_responsive_splits.append(action_box)
+
+	var hear_btn := Button.new()
+	hear_btn.text = "Hear Example"
+	hear_btn.custom_minimum_size = Vector2(158, 48)
+	UITheme.style_soft_button(hear_btn, UITheme.SKY_TINT, UITheme.BLUE_SHADOW, 15, 14)
+	var midis_copy: Array = tc_midis.duplicate()
+	hear_btn.pressed.connect(func():
+		AudioEngine.stop_all()
+		if not midis_copy.is_empty():
+			AudioEngine.play_melody(midis_copy, 0.46, tc_timbre, 0.42)
+		else:
+			AudioEngine.play_note(60, 0.8, tc_timbre)
+	)
+	action_box.add_child(hear_btn)
+
+	var go_btn := Button.new()
+	go_btn.text = "Got It — Let's Practice →"
+	go_btn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	go_btn.custom_minimum_size = Vector2(240, 50)
+	UITheme.style_button(go_btn, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, 16, 16)
+	go_btn.pressed.connect(dismiss_teach_card)
+	action_box.add_child(go_btn)
 
 
 func _play_current_prompt_audio() -> void:
@@ -539,6 +710,8 @@ func _play_current_prompt_audio() -> void:
 				AudioEngine.play_chord(MusicTheory.PIANO_CHORDS[sym]["midis"], 1.4, "piano", 0.03)
 	elif ex_type == "scale_play":
 		AudioEngine.play_melody(ex["target_midis"], 0.34, timbre, 0.32)
+	elif ex_type == "staff_play_phrase":
+		AudioEngine.play_melody(_phrase_notes, 0.48, timbre, 0.44)
 	elif ex_type == "bowed_play_along" or ex_type == "wind_brass_play":
 		AudioEngine.play_melody(ex["target_midis"], 0.48, timbre, 0.44)
 	elif ex_type == "mic_pitch_match":
@@ -552,11 +725,16 @@ func _mount_multiple_choice(ex: Dictionary) -> void:
 	if ex.has("staff_midis") or ex.has("rhythm_symbol"):
 		var staff := StaffWidget.new()
 		var sclef := str(ex.get("staff_clef", "treble"))
-		staff.color_notes = AppState.get_color_keys_enabled()
-		if ex.has("rhythm_symbol"):
-			staff.show_rhythm_symbol(str(ex["rhythm_symbol"]))
+		staff.color_notes = _should_color_staff(ex)
+		var rsym: String = str(ex.get("rhythm_symbol", ""))
+		if not rsym.is_empty():
+			staff.show_rhythm_symbol(rsym)
 		else:
-			staff.show_notes(ex["staff_midis"], sclef)
+			var ksig: String = str(ex.get("key_signature", "C"))
+			var tsig: String = str(ex.get("time_signature", ""))
+			var pflats: bool = bool(ex.get("prefer_flats", false))
+			var durs: Array = ex.get("durations", [])
+			staff.show_phrase(ex["staff_midis"], durs, sclef, ksig, tsig, pflats)
 		_stage_box.add_child(staff)
 		staff.custom_minimum_size = Vector2(240, 184 if sclef == "grand" else (142 if is_mob else 160))
 		staff.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -612,12 +790,357 @@ func _mount_multiple_choice(ex: Dictionary) -> void:
 		grid.add_child(btn)
 
 
+func _mount_staff_play_phrase(ex: Dictionary) -> void:
+	var is_mob := _is_mobile_view()
+	_phrase_active = true
+	_phrase_instrument = str(ex.get("instrument_id", _instrument_id))
+	_phrase_notes.clear()
+	_phrase_durations.clear()
+	var raw_notes: Array = ex.get("notes", ex.get("target_midis", []))
+	var raw_durs: Array = ex.get("durations", [])
+	for i in range(raw_notes.size()):
+		var nm: int = int(raw_notes[i])
+		if nm >= 0:
+			_phrase_notes.append(nm)
+			_phrase_durations.append(float(raw_durs[i]) if i < raw_durs.size() else 1.0)
+	if _phrase_notes.is_empty():
+		_phrase_notes.append(60)
+		_phrase_durations.append(1.0)
+
+	_phrase_step = 0
+	_phrase_mic_hold = 0.0
+	var lo_m: int = _phrase_notes[0]
+	var hi_m: int = _phrase_notes[0]
+	for nm in _phrase_notes:
+		lo_m = mini(lo_m, nm)
+		hi_m = maxi(hi_m, nm)
+	_phrase_exact_octave = (hi_m - lo_m) > 12
+
+	var clef: String = str(ex.get("clef", ex.get("staff_clef", "treble")))
+	var key_sig: String = str(ex.get("key_signature", "C"))
+	var time_sig: String = str(ex.get("time_signature", "4/4"))
+	var prefer_flats: bool = bool(ex.get("prefer_flats", false))
+	var cue_stage: int = AppState.get_cue_stage()
+	var hide_cues: bool = AppState.get_hide_visual_cues()
+	var nmode: String = MusicTheory.get_notation_mode(_phrase_instrument)
+
+	# Calm header pills strip: Note progress + Key Signature + Input cue (never reveals note letters!)
+	var meta_row := HFlowContainer.new()
+	meta_row.alignment = FlowContainer.ALIGNMENT_CENTER
+	meta_row.add_theme_constant_override("h_separation", 8)
+	meta_row.add_theme_constant_override("v_separation", 6)
+	_stage_box.add_child(meta_row)
+
+	var prog_pill := UITheme.make_pill("Note 1 / %d" % _phrase_notes.size(), UITheme.SKY_TINT, UITheme.BLUE_SHADOW, 13)
+	_phrase_progress_lbl = prog_pill.get_child(0) as Label
+	meta_row.add_child(prog_pill)
+
+	if key_sig != "C" and MusicTheory.KEY_SIGNATURES.has(key_sig):
+		var klbl: String = str(MusicTheory.KEY_SIGNATURES[key_sig].get("label", key_sig))
+		meta_row.add_child(UITheme.make_pill("Key: %s" % klbl, UITheme.GOLD_TINT, UITheme.ORANGE_SHADOW, 12))
+
+	if nmode == MusicTheory.NOTATION_PITCH_BAR_ONLY:
+		# Tier 3: Singing ONLY -> Vocal Pitch Bar + Full Pitch Meter (NO sheet music staff!)
+		var lane := VocalPitchLaneWidget.new()
+		lane.visible = true
+		lane.configure_targets(_phrase_notes, 0.50, false)
+		lane.target_note_locked.connect(func(step_idx: int):
+			if step_idx >= 0 and step_idx < _phrase_notes.size():
+				AppState.record_note_attempt(_phrase_notes[step_idx], true)
+			_phrase_step = step_idx + 1
+			if _phrase_step < _phrase_notes.size():
+				if _phrase_progress_lbl != null:
+					_phrase_progress_lbl.text = "Note %d / %d" % [_phrase_step + 1, _phrase_notes.size()]
+				if _active_pitch_meter != null:
+					_active_pitch_meter.set_target_midi(_phrase_notes[_phrase_step], _phrase_instrument)
+		)
+		lane.all_targets_completed.connect(func():
+			if _answered_current:
+				return
+			_phrase_active = false
+			MicPitchEngine.stop_listening()
+			_handle_answer(true, "Super singing! You matched all %d phrase notes!" % _phrase_notes.size())
+		)
+		_active_vocal_lane = lane
+		_stage_box.add_child(lane)
+		lane.custom_minimum_size = Vector2(260, 188)
+		lane.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+
+		var meter := PitchMeterWidget.new()
+		meter.instrument_id = _phrase_instrument
+		meter.tolerance_cents = 32.0
+		meter.set_target_midi(_phrase_notes[0], _phrase_instrument)
+		_active_pitch_meter = meter
+		_stage_box.add_child(meter)
+		meter.custom_minimum_size = Vector2(240, 126)
+		meter.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+
+		_attach_tone_coach_pill(_stage_box)
+
+		var q_row := HFlowContainer.new()
+		q_row.alignment = FlowContainer.ALIGNMENT_CENTER
+		_stage_box.add_child(q_row)
+		var q_btn := Button.new()
+		q_btn.text = "Quiet Room: Tap Current Note"
+		q_btn.custom_minimum_size = Vector2(220, 44)
+		UITheme.style_soft_button(q_btn, UITheme.BG_SUBTLE, UITheme.TEXT_DARK, 14, 14)
+		q_btn.pressed.connect(func():
+			if _answered_current or not _phrase_active or _phrase_step >= _phrase_notes.size():
+				return
+			var cur_m: int = _phrase_notes[_phrase_step]
+			AudioEngine.play_note(cur_m, 0.7, "voice", 0.85)
+			AppState.record_note_attempt(cur_m, true)
+			_phrase_step += 1
+			if _active_vocal_lane != null:
+				_active_vocal_lane.current_step = _phrase_step
+				_active_vocal_lane.queue_redraw()
+			if _phrase_step >= _phrase_notes.size():
+				_phrase_active = false
+				MicPitchEngine.stop_listening()
+				_handle_answer(true, "Awesome! You completed all %d vocal phrase notes!" % _phrase_notes.size())
+			else:
+				if _phrase_progress_lbl != null:
+					_phrase_progress_lbl.text = "Note %d / %d" % [_phrase_step + 1, _phrase_notes.size()]
+				if _active_pitch_meter != null:
+					_active_pitch_meter.set_target_midi(_phrase_notes[_phrase_step], _phrase_instrument)
+		)
+		q_row.add_child(q_btn)
+
+		MicPitchEngine.start_listening()
+		return
+
+	if nmode == MusicTheory.NOTATION_STAFF_AND_THIN_PITCH:
+		# Tier 2: Variable Strings (Violin / Cello) -> Black-Ink Staff + 44px Thin Pitch Bar + BowedStringWidget!
+		var split := BoxContainer.new()
+		split.vertical = (_effective_width() < 720.0)
+		split.add_theme_constant_override("separation", 14)
+		_stage_box.add_child(split)
+		_responsive_splits.append(split)
+
+		var left_v := VBoxContainer.new()
+		left_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		left_v.size_flags_stretch_ratio = 1.25
+		left_v.add_theme_constant_override("separation", 10)
+		split.add_child(left_v)
+
+		_phrase_staff = StaffWidget.new()
+		_phrase_staff.color_notes = _should_color_staff(ex)
+		_phrase_staff.show_phrase(_phrase_notes, _phrase_durations, clef, key_sig, time_sig, prefer_flats)
+		_phrase_staff.set_phrase_progress(0, 0)
+		left_v.add_child(_phrase_staff)
+		_phrase_staff.custom_minimum_size = Vector2(220, 152 if is_mob else 168)
+		_phrase_staff.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+
+		var meter := PitchMeterWidget.new()
+		meter.instrument_id = _phrase_instrument
+		meter.tolerance_cents = 26.0
+		meter.set_target_midi(_phrase_notes[0], _phrase_instrument)
+		_active_pitch_meter = meter
+		left_v.add_child(meter)
+		meter.set_thin_mode(true)
+		meter.custom_minimum_size = Vector2(220, 44)
+		meter.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+
+		_attach_tone_coach_pill(left_v)
+
+		_phrase_bowed = BowedStringWidget.new()
+		_phrase_bowed.set_instrument(_phrase_instrument)
+		_phrase_bowed.set_target_note(_phrase_notes[0])
+		_phrase_bowed.show_finger_tapes = (cue_stage == AppState.CUE_STAGE_GUIDED)
+		_phrase_bowed.visible = not hide_cues
+		_phrase_bowed.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_phrase_bowed.size_flags_stretch_ratio = 0.85
+		_phrase_bowed.note_tapped.connect(func(midi: int): _on_phrase_note_input(midi, "tap"))
+		split.add_child(_phrase_bowed)
+		_phrase_bowed.custom_minimum_size = Vector2(210, 240)
+
+		_phrase_status_lbl = UITheme.make_label(
+			"Read the highlighted black-ink note and play into your mic — or use the quiet-room tap below!",
+			13, UITheme.TEXT_MUTED, HORIZONTAL_ALIGNMENT_CENTER
+		)
+		_stage_box.add_child(_phrase_status_lbl)
+
+		var q_wrap := HFlowContainer.new()
+		q_wrap.alignment = FlowContainer.ALIGNMENT_CENTER
+		_stage_box.add_child(q_wrap)
+		var q_tap := Button.new()
+		q_tap.text = "Quiet Room: Play Highlighted Note"
+		q_tap.custom_minimum_size = Vector2(236, 44)
+		UITheme.style_soft_button(q_tap, UITheme.BG_SUBTLE, UITheme.TEXT_DARK, 14, 14)
+		q_tap.pressed.connect(func():
+			if _phrase_active and _phrase_step < _phrase_notes.size():
+				var cur_m: int = _phrase_notes[_phrase_step]
+				AudioEngine.play_note(cur_m, 0.75, _phrase_instrument, 0.85)
+				_on_phrase_note_input(cur_m, "tap")
+		)
+		q_wrap.add_child(q_tap)
+
+		MicPitchEngine.start_listening()
+		return
+
+	# Tier 1: Set-Pitch Instruments (Piano, Guitar, Ukulele, Flute, Dizi, Trumpet) -> Black-Ink Staff ONLY (NO pitch bar!)
+	_phrase_staff = StaffWidget.new()
+	_phrase_staff.color_notes = _should_color_staff(ex)
+	_phrase_staff.show_phrase(_phrase_notes, _phrase_durations, clef, key_sig, time_sig, prefer_flats)
+	_phrase_staff.set_phrase_progress(0, 0)
+	_stage_box.add_child(_phrase_staff)
+	_phrase_staff.custom_minimum_size = Vector2(240, 184 if clef == "grand" else (146 if is_mob else 166))
+	_phrase_staff.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+
+	_attach_tone_coach_pill(_stage_box)
+
+	var status_init: String = "Sight-Read Mode: Instrument hidden! Play the highlighted note via Mic, USB/Bluetooth MIDI, or PC keys (A–L)." if hide_cues else "Read the highlighted black-ink note from the staff and play it below (or via Mic / USB MIDI)!"
+	_phrase_status_lbl = UITheme.make_label(
+		status_init,
+		13, UITheme.PURPLE_SHADOW if hide_cues else UITheme.TEXT_MUTED, HORIZONTAL_ALIGNMENT_CENTER
+	)
+	_stage_box.add_child(_phrase_status_lbl)
+
+	if _phrase_instrument == MusicTheory.INSTRUMENT_GUITAR:
+		var gf := GuitarFretboardWidget.new()
+		gf.mode = "free_play"
+		gf.set_fret_window(1, 5)
+		gf.visible = not hide_cues
+		gf.chord_title = "Read the staff above & tap the matching Guitar fret!"
+		_active_guitar = gf
+		_stage_box.add_child(gf)
+		gf.custom_minimum_size = Vector2(240, 236)
+		gf.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		gf.string_fret_tapped.connect(func(_s: int, _f: int, midi: int): _on_phrase_note_input(midi, "tap"))
+	elif _phrase_instrument == MusicTheory.INSTRUMENT_UKULELE:
+		var uf := UkuleleFretboardWidget.new()
+		uf.mode = "free_play"
+		uf.set_fret_window(1, 5)
+		uf.visible = not hide_cues
+		uf.chord_title = "Read the staff above & tap the matching Ukulele fret!"
+		_active_ukulele = uf
+		_stage_box.add_child(uf)
+		uf.custom_minimum_size = Vector2(220, 236)
+		uf.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		uf.string_fret_tapped.connect(func(_s: int, _f: int, midi: int): _on_phrase_note_input(midi, "tap"))
+	elif _phrase_instrument in [MusicTheory.INSTRUMENT_FLUTE, MusicTheory.INSTRUMENT_DIZI]:
+		_phrase_wind = WindFingeringWidget.new()
+		_phrase_wind.set_instrument(_phrase_instrument)
+		_phrase_wind.show_fingering = (cue_stage == AppState.CUE_STAGE_GUIDED)
+		_phrase_wind.set_target_note(_phrase_notes[0])
+		_phrase_wind.visible = not hide_cues
+		_phrase_wind.note_played.connect(func(midi: int): _on_phrase_note_input(midi, "tap"))
+		_stage_box.add_child(_phrase_wind)
+		_phrase_wind.custom_minimum_size = Vector2(260, 158)
+		_phrase_wind.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	elif _phrase_instrument == MusicTheory.INSTRUMENT_TRUMPET:
+		_phrase_trumpet = TrumpetValveWidget.new()
+		_phrase_trumpet.mode = "interactive" if not hide_cues else "diagram"
+		_phrase_trumpet.show_guide = (cue_stage == AppState.CUE_STAGE_GUIDED)
+		_phrase_trumpet.set_target_note(_phrase_notes[0], false)
+		_phrase_trumpet.visible = not hide_cues
+		_phrase_trumpet.note_blown.connect(func(midi: int, _v: Array):
+			if _answered_current or not _phrase_active:
+				return
+			if _phrase_trumpet.mode == "interactive":
+				if _phrase_trumpet.matches_target():
+					_on_phrase_note_input(midi, "tap")
+				else:
+					AppState.record_note_attempt(_phrase_notes[_phrase_step], false)
+					AudioEngine.play_sfx_wrong()
+					_mascot.set_mood("oops")
+					_phrase_status_lbl.text = "Check the brass valves (%s) and try again!" % str(MusicTheory.trumpet_valves(_phrase_notes[_phrase_step])["combo"])
+			else:
+				_on_phrase_note_input(midi, "tap")
+		)
+		_stage_box.add_child(_phrase_trumpet)
+		_phrase_trumpet.custom_minimum_size = Vector2(260, 168)
+		_phrase_trumpet.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+
+		if not hide_cues:
+			var blow_row := HFlowContainer.new()
+			blow_row.alignment = FlowContainer.ALIGNMENT_CENTER
+			_stage_box.add_child(blow_row)
+			var blow_btn := Button.new()
+			blow_btn.text = "BLOW TRUMPET & CHECK"
+			blow_btn.custom_minimum_size = Vector2(226, 46)
+			UITheme.style_button(blow_btn, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, 15)
+			blow_btn.pressed.connect(func(): _phrase_trumpet.blow_current())
+			blow_row.add_child(blow_btn)
+	else:
+		# Piano (default set-pitch keyboard)
+		var p_start: int = 60
+		var p_end: int = 76
+		if lo_m < 60:
+			p_start = clampi(lo_m - posmod(lo_m, 12), 36, 60)
+			p_end = clampi(maxi(p_start + 16, hi_m + 4), 60, 84)
+		elif hi_m > 76:
+			p_end = clampi(hi_m + 4, 76, 88)
+			p_start = clampi(p_end - 16, 48, 60)
+		var piano := PianoWidget.new()
+		piano.set_range(p_start, p_end)
+		piano.color_keys = AppState.should_use_color_notes()
+		piano.show_labels = (cue_stage == AppState.CUE_STAGE_GUIDED)
+		piano.keyboard_input_enabled = true
+		piano.visible = not hide_cues
+		_active_piano = piano
+		_stage_box.add_child(piano)
+		piano.custom_minimum_size = Vector2(280, 174 if is_mob else 212)
+		piano.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		piano.note_pressed.connect(func(midi: int): _on_phrase_note_input(midi, "tap"))
+
+	MicPitchEngine.start_listening()
+
+
+func _on_phrase_note_input(midi: int, source: String) -> void:
+	if _answered_current or not _phrase_active or _phrase_step >= _phrase_notes.size():
+		return
+	var target_midi: int = _phrase_notes[_phrase_step]
+	var matched: bool = (midi == target_midi) or ((not _phrase_exact_octave) and posmod(midi, 12) == posmod(target_midi, 12))
+	if matched:
+		AppState.record_note_attempt(target_midi, true)
+		if _active_piano != null:
+			_active_piano.highlight_wrong.clear()
+			_active_piano.highlight_correct = [midi]
+			_active_piano.queue_redraw()
+		if source != "tap":
+			AudioEngine.play_sfx_tap()
+		_mascot.set_mood("happy")
+		_phrase_step += 1
+		_phrase_mic_hold = 0.0
+		if _phrase_staff != null:
+			_phrase_staff.set_phrase_progress(_phrase_step if _phrase_step < _phrase_notes.size() else -1, _phrase_step)
+		if _phrase_step >= _phrase_notes.size():
+			_phrase_active = false
+			MicPitchEngine.stop_listening()
+			_handle_answer(true, "Sight-reading star! You read and played all %d notes straight from the staff!" % _phrase_notes.size())
+			return
+		var next_m: int = _phrase_notes[_phrase_step]
+		if _phrase_progress_lbl != null:
+			_phrase_progress_lbl.text = "Note %d / %d" % [_phrase_step + 1, _phrase_notes.size()]
+		if _phrase_status_lbl != null:
+			_phrase_status_lbl.text = "Nice! %s nailed — now read the next highlighted note!" % MusicTheory.midi_to_full_name(target_midi)
+		if _active_pitch_meter != null:
+			_active_pitch_meter.set_target_midi(next_m, _phrase_instrument)
+		if _phrase_bowed != null:
+			_phrase_bowed.set_target_note(next_m)
+		if _phrase_wind != null:
+			_phrase_wind.set_target_note(next_m)
+		if _phrase_trumpet != null:
+			_phrase_trumpet.set_target_note(next_m, _phrase_trumpet.mode != "interactive")
+	else:
+		AppState.record_note_attempt(target_midi, false)
+		AudioEngine.play_sfx_wrong()
+		_mascot.set_mood("thinking")
+		if _active_piano != null:
+			_active_piano.highlight_wrong = [midi]
+			_active_piano.queue_redraw()
+		if _phrase_status_lbl != null:
+			_phrase_status_lbl.text = "That was %s — look closely at the highlighted note on the staff and try again!" % MusicTheory.midi_to_note_name(midi)
+
+
 func _mount_piano_find(ex: Dictionary) -> void:
 	var target_midi: int = int(ex["target_midi"])
 	var ear_only: bool = bool(ex.get("ear_only", false))
 	var exact_octave: bool = bool(ex.get("exact_octave", false))
 	var p_start: int = int(ex.get("piano_start_midi", 60))
 	var p_end: int = int(ex.get("piano_end_midi", 76))
+	var cue_stage: int = AppState.get_cue_stage()
 	var hide_cues: bool = AppState.get_hide_visual_cues()
 	var is_mob := _is_mobile_view()
 
@@ -631,7 +1154,7 @@ func _mount_piano_find(ex: Dictionary) -> void:
 		staff.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 
 		_stage_box.add_child(UITheme.make_label(
-			"Sight-Reading Mode: On-screen keyboard hidden! Read the note on the staff and play your real instrument (Mic) or PC keyboard (A-L), or tap 'Show Keys & Cues' above.",
+			"Sight-Read Mode: On-screen keyboard hidden! Read the note on the staff and play via Mic, USB/Bluetooth MIDI, or PC keyboard (A–L).",
 			13, UITheme.PURPLE_SHADOW, HORIZONTAL_ALIGNMENT_CENTER
 		))
 		_attach_tone_coach_pill(_stage_box)
@@ -642,53 +1165,62 @@ func _mount_piano_find(ex: Dictionary) -> void:
 
 	var piano := PianoWidget.new()
 	piano.set_range(p_start, p_end)
-	piano.color_keys = AppState.get_color_keys_enabled() and not hide_cues
-	piano.show_labels = (not ear_only) and (not hide_cues)
+	piano.color_keys = AppState.should_use_color_notes()
+	piano.show_labels = (not ear_only) and (cue_stage == AppState.CUE_STAGE_GUIDED)
 	piano.keyboard_input_enabled = true
 	piano.visible = not (hide_cues and not ear_only)
-	if not ear_only and not hide_cues:
+	if not ear_only and cue_stage == AppState.CUE_STAGE_GUIDED:
 		piano.set_guides([target_midi])
 	_active_piano = piano
 	_stage_box.add_child(piano)
 	piano.custom_minimum_size = Vector2(280, 182 if is_mob else 230)
 	piano.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 
-	piano.note_pressed.connect(func(midi: int):
-		if _answered_current:
-			return
-		var match_ok := (midi == target_midi) or ((not exact_octave) and posmod(midi, 12) == posmod(target_midi, 12) and not ear_only)
-		if match_ok:
-			piano.highlight_correct = [midi]
-			piano.queue_redraw()
-			_handle_answer(true, "Yes! That's %s (%s)!" % [MusicTheory.midi_to_full_name(target_midi), MusicTheory.midi_to_solfege(target_midi)])
-		else:
-			piano.highlight_wrong = [midi]
-			piano.highlight_correct = [target_midi]
-			piano.queue_redraw()
-			var wrong_lbl := MusicTheory.midi_to_full_name(midi) if exact_octave else MusicTheory.midi_to_note_name(midi)
-			_handle_answer(false, "You pressed %s — the target note was %s!" % [wrong_lbl, MusicTheory.midi_to_full_name(target_midi)])
-	)
+	piano.note_pressed.connect(func(midi: int): _check_piano_find_midi(midi, ex))
+
+
+func _check_piano_find_midi(midi: int, ex: Dictionary) -> void:
+	if _answered_current:
+		return
+	var target_midi: int = int(ex["target_midi"])
+	var ear_only: bool = bool(ex.get("ear_only", false))
+	var exact_octave: bool = bool(ex.get("exact_octave", false))
+	var match_ok := (midi == target_midi) or ((not exact_octave) and posmod(midi, 12) == posmod(target_midi, 12) and not ear_only)
+	if match_ok:
+		if _active_piano != null:
+			_active_piano.highlight_correct = [midi]
+			_active_piano.queue_redraw()
+		_handle_answer(true, "Yes! That's %s (%s)!" % [MusicTheory.midi_to_full_name(target_midi), MusicTheory.midi_to_solfege(target_midi)])
+	else:
+		if _active_piano != null:
+			_active_piano.highlight_wrong = [midi]
+			_active_piano.highlight_correct = [target_midi]
+			_active_piano.queue_redraw()
+		var wrong_lbl := MusicTheory.midi_to_full_name(midi) if exact_octave else MusicTheory.midi_to_note_name(midi)
+		_handle_answer(false, "You pressed %s — the target note was %s!" % [wrong_lbl, MusicTheory.midi_to_full_name(target_midi)])
 
 
 func _mount_piano_chord_build(ex: Dictionary) -> void:
 	var target_midis: Array = ex["target_midis"]
+	var cue_stage: int = AppState.get_cue_stage()
 	var hide_cues: bool = AppState.get_hide_visual_cues()
-	var show_guide: bool = bool(ex.get("show_guide", true)) and not hide_cues
+	var show_guide: bool = bool(ex.get("show_guide", true)) and (cue_stage == AppState.CUE_STAGE_GUIDED)
 	var chord_sym: String = str(ex["chord_symbol"])
 	var is_mob := _is_mobile_view()
 
 	var staff := StaffWidget.new()
-	staff.color_notes = AppState.get_color_keys_enabled() and not hide_cues
+	staff.color_notes = _should_color_staff(ex)
 	staff.show_notes(target_midis, "treble")
 	_stage_box.add_child(staff)
 	staff.custom_minimum_size = Vector2(240, 124 if is_mob else 148)
 	staff.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 
 	var piano := PianoWidget.new()
-	piano.color_keys = AppState.get_color_keys_enabled() and not hide_cues
-	piano.show_labels = not hide_cues
+	piano.color_keys = AppState.should_use_color_notes()
+	piano.show_labels = (cue_stage == AppState.CUE_STAGE_GUIDED)
 	piano.chord_select_mode = true
 	piano.keyboard_input_enabled = true
+	piano.visible = not hide_cues
 	if show_guide:
 		piano.set_guides(target_midis)
 	_active_piano = piano
@@ -1022,13 +1554,15 @@ func _mount_chord_progression(ex: Dictionary) -> void:
 		)
 		urow.add_child(unext_b)
 	else:
+		var cue_st: int = AppState.get_cue_stage()
 		var hide_c := AppState.get_hide_visual_cues()
 		var piano := PianoWidget.new()
-		piano.color_keys = AppState.get_color_keys_enabled() and not hide_c
-		piano.show_labels = not hide_c
+		piano.color_keys = AppState.should_use_color_notes()
+		piano.show_labels = (cue_st == AppState.CUE_STAGE_GUIDED)
 		piano.chord_select_mode = true
 		piano.keyboard_input_enabled = true
-		if not hide_c:
+		piano.visible = not hide_c
+		if cue_st == AppState.CUE_STAGE_GUIDED:
 			piano.set_guides(MusicTheory.PIANO_CHORDS[str(_combo_chords[0])]["midis"])
 		_active_piano = piano
 		_stage_box.add_child(piano)
@@ -1120,7 +1654,7 @@ func _mount_scale_play(ex: Dictionary) -> void:
 		sc_clef = "bass"
 
 	var staff := StaffWidget.new()
-	staff.color_notes = AppState.get_color_keys_enabled() and not hide_cues
+	staff.color_notes = _should_color_staff(ex)
 	staff.show_notes(_scale_notes.slice(0, mini(16, _scale_notes.size())), sc_clef)
 	_stage_box.add_child(staff)
 	staff.custom_minimum_size = Vector2(240, 174 if sc_clef == "grand" else (136 if hide_cues else 124))
@@ -1200,13 +1734,14 @@ func _mount_scale_play(ex: Dictionary) -> void:
 	else:
 		var p_start: int = int(ex.get("piano_start_midi", 60))
 		var p_end: int = int(ex.get("piano_end_midi", 76))
+		var cue_st: int = AppState.get_cue_stage()
 		var piano := PianoWidget.new()
 		piano.visible = not hide_cues
 		piano.set_range(p_start, p_end)
-		piano.color_keys = AppState.get_color_keys_enabled() and not hide_cues
-		piano.show_labels = not hide_cues
+		piano.color_keys = AppState.should_use_color_notes()
+		piano.show_labels = (cue_st == AppState.CUE_STAGE_GUIDED)
 		piano.keyboard_input_enabled = true
-		if not hide_cues:
+		if cue_st == AppState.CUE_STAGE_GUIDED:
 			piano.set_guides([_scale_notes[0]])
 		_active_piano = piano
 		_stage_box.add_child(piano)
@@ -1366,7 +1901,7 @@ func _mount_bowed_play_along(ex: Dictionary) -> void:
 	split.add_child(left_v)
 
 	_bowed_staff = StaffWidget.new()
-	_bowed_staff.color_notes = AppState.get_color_keys_enabled() and not hide_bowed_cues
+	_bowed_staff.color_notes = _should_color_staff(ex)
 	_bowed_staff.show_notes([_bowed_notes[0]], str(ex.get("clef", "treble")))
 	left_v.add_child(_bowed_staff)
 	_bowed_staff.custom_minimum_size = Vector2(220, 172 if hide_bowed_cues else 160)
@@ -1526,7 +2061,7 @@ func _mount_mic_pitch(ex: Dictionary, is_melody: bool) -> void:
 	if nmode != MusicTheory.NOTATION_PITCH_BAR_ONLY:
 		# Set-pitch & variable string instruments read real musical notation!
 		staff_ref = StaffWidget.new()
-		staff_ref.color_notes = AppState.get_color_keys_enabled() and not AppState.get_hide_visual_cues()
+		staff_ref.color_notes = _should_color_staff(ex)
 		staff_ref.show_notes(targets, clef)
 		_stage_box.add_child(staff_ref)
 		staff_ref.custom_minimum_size = Vector2(240, 174 if clef == "grand" else 150)
@@ -1683,7 +2218,28 @@ func _process(delta: float) -> void:
 
 
 func _on_mic_pitch(info: Dictionary) -> void:
-	if _answered_current:
+	if _answered_current or _showing_teach_card:
+		return
+
+	if _phrase_active and _phrase_step < _phrase_notes.size() and MusicTheory.get_notation_mode(_phrase_instrument) != MusicTheory.NOTATION_PITCH_BAR_ONLY:
+		if _active_pitch_meter != null:
+			_active_pitch_meter.feed_pitch(info)
+		if _phrase_bowed != null:
+			_phrase_bowed.feed_live_pitch(info)
+		if _active_tone_pill != null:
+			_active_tone_pill.feed_pitch(_phrase_instrument, _phrase_notes[_phrase_step], info)
+		if bool(info.get("detected", false)):
+			var p_target: int = _phrase_notes[_phrase_step]
+			var p_midi_f: float = float(info.get("midi_float", -1.0))
+			var p_tol: float = 28.0 if MusicTheory.uses_thin_pitch_bar(_phrase_instrument) else 38.0
+			var p_oct_eq: bool = (not _phrase_exact_octave) and (not MusicTheory.uses_thin_pitch_bar(_phrase_instrument))
+			if MusicTheory.pitch_matches_target(p_midi_f, p_target, p_tol, p_oct_eq):
+				_phrase_mic_hold += 0.05
+				if _phrase_mic_hold >= 0.32:
+					_phrase_mic_hold = 0.0
+					_on_phrase_note_input(p_target, "mic")
+			else:
+				_phrase_mic_hold = maxf(0.0, _phrase_mic_hold - 0.02)
 		return
 
 	if _bowed_active and _bowed_step < _bowed_notes.size():
@@ -1790,7 +2346,7 @@ func _mount_wind_brass_play(ex: Dictionary) -> void:
 		np_row.add_child(pill)
 
 	_wb_staff = StaffWidget.new()
-	_wb_staff.color_notes = AppState.get_color_keys_enabled() and not hide_cues
+	_wb_staff.color_notes = _should_color_staff(ex)
 	_wb_staff.show_notes([_wb_notes[0]], "treble")
 	_stage_box.add_child(_wb_staff)
 	_wb_staff.custom_minimum_size = Vector2(240, 140 if hide_cues else 124)
@@ -1882,22 +2438,135 @@ func _advance_wb_note() -> void:
 
 
 func _toggle_sight_reading_cues() -> void:
-	AppState.set_hide_visual_cues(not AppState.get_hide_visual_cues())
+	var next_stage: int = (AppState.get_cue_stage() + 1) % 3
+	AppState.set_cue_stage(next_stage)
 	_refresh_sight_read_btn()
-	if not _answered_current and _ex_index < _exercises.size():
-		_load_current_exercise()
+	if not _answered_current and not _showing_teach_card and _ex_index < _exercises.size():
+		_show_exercise()
 
 
 func _refresh_sight_read_btn() -> void:
 	if _sight_read_btn == null:
 		return
-	var hidden := AppState.get_hide_visual_cues()
-	if hidden:
-		_sight_read_btn.text = "Show Keys & Cues"
+	var stage: int = AppState.get_cue_stage()
+	if stage == AppState.CUE_STAGE_SIGHT_READ:
+		_sight_read_btn.text = "Sight-Read (Staff Only)"
 		UITheme.style_button(_sight_read_btn, UITheme.PURPLE, UITheme.PURPLE_SHADOW, Color.WHITE, 14, 14)
+	elif stage == AppState.CUE_STAGE_BRIDGE:
+		_sight_read_btn.text = "Cues: Bridge (Black Ink)"
+		UITheme.style_soft_button(_sight_read_btn, UITheme.SKY_TINT, UITheme.BLUE_SHADOW, 14, 14)
 	else:
-		_sight_read_btn.text = "Hide Keys & Cues"
+		_sight_read_btn.text = "Cues: Guided"
 		UITheme.style_soft_button(_sight_read_btn, UITheme.PURPLE.lerp(UITheme.BG_SURFACE, 0.86), UITheme.PURPLE_SHADOW, 14, 14)
+
+
+func _unhandled_key_input(event: InputEvent) -> void:
+	if not is_visible_in_tree() or _answered_current or _showing_teach_card or _summary_overlay.visible:
+		return
+	if _ex_index >= _exercises.size():
+		return
+	# When on-screen piano is visible, PianoWidget handles PC keys directly; only catch keys when hidden (Sight-Read mode!)
+	if _active_piano != null and _active_piano.is_visible_in_tree():
+		return
+	if event is InputEventKey and event.pressed and not event.echo:
+		var kev := event as InputEventKey
+		if PianoWidget.PC_KEY_MAP.has(kev.keycode):
+			var midi: int = int(PianoWidget.PC_KEY_MAP[kev.keycode])
+			var ex: Dictionary = _exercises[_ex_index]
+			var ex_type: String = str(ex.get("type", ""))
+			if ex_type == "staff_play_phrase" and _phrase_active:
+				AudioEngine.play_note(midi, 0.65, str(ex.get("timbre", "piano")), 0.85)
+				_on_phrase_note_input(midi, "key")
+				get_viewport().set_input_as_handled()
+			elif ex_type == "piano_find":
+				AudioEngine.play_note(midi, 0.65, "piano", 0.85)
+				_check_piano_find_midi(midi, ex)
+				get_viewport().set_input_as_handled()
+			elif ex_type == "scale_play" and _scale_step < _scale_notes.size():
+				AudioEngine.play_note(midi, 0.65, str(ex.get("timbre", "piano")), 0.85)
+				_handle_scale_midi_input(midi, ex)
+				get_viewport().set_input_as_handled()
+
+
+func _on_midi_note_on(midi: int, velocity: float, _channel: int) -> void:
+	if not is_visible_in_tree() or _answered_current or _showing_teach_card or _summary_overlay.visible:
+		return
+	if _ex_index >= _exercises.size():
+		return
+
+	var ex: Dictionary = _exercises[_ex_index]
+	var ex_type: String = str(ex.get("type", ""))
+	var timbre: String = str(ex.get("timbre", "piano"))
+	var vel_clamped: float = clampf(velocity, 0.35, 1.0)
+
+	if _active_piano != null:
+		_active_piano.flash_note(midi, 0.35)
+
+	match ex_type:
+		"piano_find":
+			AudioEngine.play_note(midi, 0.7, "piano", vel_clamped)
+			_check_piano_find_midi(midi, ex)
+		"piano_chord_build":
+			AudioEngine.play_note(midi, 0.7, "piano", vel_clamped)
+			var active_midis: Array[int] = MidiInputEngine.get_active_midis()
+			if _active_piano != null:
+				_active_piano.set_selected(active_midis)
+			var target_midis: Array = ex.get("target_midis", [])
+			if _piano_matches_chord(active_midis, target_midis):
+				var chord_sym: String = str(ex.get("chord_symbol", ""))
+				AudioEngine.play_chord(target_midis, 1.4, "piano", 0.03)
+				if _active_piano != null:
+					_active_piano.highlight_correct.clear()
+					for tm in target_midis:
+						_active_piano.highlight_correct.append(int(tm))
+					_active_piano.queue_redraw()
+				_handle_answer(true, "Beautiful %s chord via MIDI! %s" % [chord_sym, str(ex.get("hint", ""))])
+		"scale_play":
+			AudioEngine.play_note(midi, 0.65, timbre, vel_clamped)
+			_handle_scale_midi_input(midi, ex)
+		"chord_progression":
+			AudioEngine.play_note(midi, 0.65, timbre, vel_clamped)
+			if _combo_step < _combo_chords.size():
+				var inst_id: String = str(ex.get("instrument_id", MusicTheory.INSTRUMENT_PIANO))
+				var sym: String = str(_combo_chords[_combo_step])
+				var active_midis: Array[int] = MidiInputEngine.get_active_midis()
+				if _active_piano != null:
+					_active_piano.set_selected(active_midis)
+				var target_midis: Array = []
+				if MusicTheory.PIANO_CHORDS.has(sym):
+					target_midis = MusicTheory.PIANO_CHORDS[sym]["midis"]
+				elif inst_id == MusicTheory.INSTRUMENT_GUITAR:
+					target_midis = MusicTheory.guitar_chord_midis(sym)
+				elif inst_id == MusicTheory.INSTRUMENT_UKULELE:
+					target_midis = MusicTheory.ukulele_chord_midis(sym)
+				if not target_midis.is_empty() and _piano_matches_chord(active_midis, target_midis):
+					AudioEngine.play_chord(target_midis, 1.3, timbre, 0.03)
+					_advance_chord_combo(inst_id)
+		"staff_play_phrase":
+			if _phrase_active:
+				AudioEngine.play_note(midi, 0.65, timbre, vel_clamped)
+				_on_phrase_note_input(midi, "midi")
+
+
+func _handle_scale_midi_input(midi: int, ex: Dictionary) -> void:
+	if _answered_current or _scale_step >= _scale_notes.size():
+		return
+	var inst_id: String = str(ex.get("instrument_id", MusicTheory.INSTRUMENT_PIANO))
+	var lo_m: int = _scale_notes[0]
+	var hi_m: int = _scale_notes[0]
+	for nm in _scale_notes:
+		lo_m = mini(lo_m, nm)
+		hi_m = maxi(hi_m, nm)
+	var is_multi_oct: bool = (hi_m - lo_m) > 12
+	var expected: int = _scale_notes[_scale_step]
+	var ok: bool = (midi == expected) or ((not is_multi_oct) and posmod(midi, 12) == posmod(expected, 12))
+	if ok:
+		_advance_scale_step(inst_id)
+	else:
+		if _active_piano != null:
+			_active_piano.highlight_wrong = [midi]
+			_active_piano.queue_redraw()
+		AudioEngine.play_sfx_wrong()
 
 
 func _attach_tone_coach_pill(parent: Control) -> ToneCoachPill:
@@ -1913,6 +2582,7 @@ func _attach_tone_coach_pill(parent: Control) -> ToneCoachPill:
 func _handle_answer(is_correct: bool, detail_msg: String) -> void:
 	_answered_current = true
 	_attempts_count += 1
+	_phrase_active = false
 	_bowed_active = false
 	_bowed_metro_running = false
 	_wb_active = false
@@ -1920,6 +2590,25 @@ func _handle_answer(is_correct: bool, detail_msg: String) -> void:
 	if _active_tone_pill != null:
 		_active_tone_pill.reset()
 	MicPitchEngine.stop_listening()
+
+	# Record per-note mastery & queue missed exercise for end-of-lesson Quick Review
+	if _ex_index < _exercises.size():
+		var cur_ex: Dictionary = _exercises[_ex_index]
+		if str(cur_ex.get("type", "")) != "staff_play_phrase":
+			if cur_ex.has("target_midi"):
+				AppState.record_note_attempt(int(cur_ex["target_midi"]), is_correct)
+			elif cur_ex.has("audio_note"):
+				AppState.record_note_attempt(int(cur_ex["audio_note"]), is_correct)
+			elif cur_ex.has("staff_midis"):
+				var sm: Array = cur_ex["staff_midis"]
+				if sm.size() == 1:
+					AppState.record_note_attempt(int(sm[0]), is_correct)
+
+		if not is_correct and not _in_mistake_review and not _missed_ex_indices.has(_ex_index):
+			_missed_ex_indices[_ex_index] = true
+			var missed_copy: Dictionary = cur_ex.duplicate(true)
+			missed_copy.erase("teach_card")
+			_missed_exercises.append(missed_copy)
 
 	if is_correct:
 		_correct_count += 1
@@ -1953,7 +2642,7 @@ func _handle_answer(is_correct: bool, detail_msg: String) -> void:
 
 func _on_continue() -> void:
 	_ex_index += 1
-	_load_current_exercise()
+	_show_exercise()
 
 
 func _finish_session() -> void:
