@@ -59,7 +59,9 @@ const SMALL_MOBILE_BREAKPOINT := 560.0
 var _stage_card: PanelContainer
 var _stage_vbox: VBoxContainer
 var _hdr_box: BoxContainer
-var _hdr_actions: HFlowContainer
+var _hdr_actions: BoxContainer
+var _hdr_row1: HBoxContainer
+var _hdr_row2: HBoxContainer
 var _song_title_lbl: Label
 var _song_meta_lbl: Label
 var _choose_song_btn: Button
@@ -68,6 +70,7 @@ var _record_btn: Button
 var _options_btn: Button
 var _options_container: VBoxContainer
 var _options_import_btn: Button
+var _demo_btn: Button
 var _options_expanded: bool = false
 var _was_narrow_mobile: int = -1
 var _view_btn: Button
@@ -84,6 +87,8 @@ var _tone_pill: ToneCoachPill
 var _result_card: PanelContainer
 var _result_inner: VBoxContainer
 var _inst_stage: VBoxContainer
+var _voice_btn_box: BoxContainer
+var _voice_action_btns: Array[Button] = []
 var _stage_split: BoxContainer
 var _stage_side: Control
 var _stage_side_w: float = 250.0
@@ -215,10 +220,18 @@ func _sync_options_visibility(narrow_mob: bool) -> void:
 	if _options_btn != null:
 		_options_btn.visible = narrow_mob
 		_options_btn.text = "⚙ Options ▴" if _options_expanded else "⚙ Options ▾"
+		_options_btn.custom_minimum_size = Vector2(0, 48 if narrow_mob else 38)
+		var opt_fs: int = 15 if narrow_mob else 13
 		if _options_expanded:
-			UITheme.style_soft_button(_options_btn, UITheme.SKY_TINT, UITheme.BLUE_SHADOW, 13)
+			UITheme.style_soft_button(_options_btn, UITheme.SKY_TINT, UITheme.BLUE_SHADOW, opt_fs)
 		else:
-			UITheme.style_soft_button(_options_btn, UITheme.BG_SUBTLE, UITheme.TEXT_DARK, 13)
+			UITheme.style_soft_button(_options_btn, UITheme.BG_SUBTLE, UITheme.TEXT_DARK, opt_fs)
+		if narrow_mob:
+			for st_name in ["normal", "hover", "pressed", "focus", "disabled"]:
+				var sb := _options_btn.get_theme_stylebox(st_name) as StyleBoxFlat
+				if sb != null:
+					sb.content_margin_left = 12
+					sb.content_margin_right = 12
 	if _options_container != null:
 		_options_container.visible = (not narrow_mob) or _options_expanded
 	if _import_btn != null:
@@ -232,47 +245,93 @@ func _apply_voice_mobile_layout(narrow_mob: bool) -> void:
 	var is_voice: bool = (InstrumentRegistry.get_module(inst_id).get_notation_mode() == MusicTheory.NOTATION_PITCH_BAR_ONLY)
 	if _song_meta_lbl != null:
 		_song_meta_lbl.visible = not (narrow_mob and is_voice)
+	if _inst_stage != null:
+		_inst_stage.add_theme_constant_override("separation", 5 if narrow_mob else 8)
 	if _meter != null and is_voice:
 		var use_thin: bool = narrow_mob or _hide_cues
 		if _meter.thin_mode != use_thin:
 			_meter.set_thin_mode(use_thin)
-		_meter.custom_minimum_size = Vector2(0, 44 if use_thin else 126)
+		_meter.custom_minimum_size = Vector2(0, (54 if narrow_mob else 44) if use_thin else 126)
 	if _play_lane != null and is_voice:
-		_play_lane.custom_minimum_size = Vector2(0, 158.0 if narrow_mob else 176.0)
+		_play_lane.custom_minimum_size = Vector2(0, 220.0 if narrow_mob else 176.0)
+	if is_instance_valid(_voice_btn_box):
+		_voice_btn_box.vertical = narrow_mob
+		_voice_btn_box.alignment = BoxContainer.ALIGNMENT_BEGIN if narrow_mob else BoxContainer.ALIGNMENT_CENTER
+		_voice_btn_box.add_theme_constant_override("separation", 5 if narrow_mob else 10)
+		for i in range(_voice_action_btns.size()):
+			var vb: Button = _voice_action_btns[i]
+			if not is_instance_valid(vb):
+				continue
+			vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL if narrow_mob else Control.SIZE_SHRINK_CENTER
+			vb.custom_minimum_size = Vector2(0, 48 if narrow_mob else 44)
+			var vfs: int = 15 if narrow_mob else 13
+			if i == 0:
+				UITheme.style_soft_button(vb, Color("#F1ECF7"), UITheme.PURPLE_SHADOW, vfs)
+			else:
+				UITheme.style_soft_button(vb, UITheme.BG_SUBTLE, UITheme.TEXT_DARK if narrow_mob else UITheme.TEXT_MUTED, vfs)
+
+
+func _refresh_song_header_text(narrow_mob: bool) -> void:
+	if _song_title_lbl == null or _song_meta_lbl == null:
+		return
+	var song: Dictionary = SongbookCatalog.get_song(_song_id)
+	var rec_inst_id: String = str(song.get("recommended_inst", MusicTheory.INSTRUMENT_PIANO))
+	var rec_name: String = InstrumentRegistry.get_module(rec_inst_id).get_display_name()
+	if narrow_mob:
+		_song_title_lbl.text = "%s · Lv %d" % [str(song["title"]), int(song["level"])]
+		_song_title_lbl.add_theme_font_size_override("font_size", 20)
+		_song_meta_lbl.text = "%s · Great on %s" % [str(song["scale_tag"]), rec_name]
+		_song_meta_lbl.add_theme_font_size_override("font_size", 14)
+	else:
+		_song_title_lbl.text = "%s  —  %s (Lv %d)" % [str(song["title"]), str(song["culture"]), int(song["level"])]
+		_song_title_lbl.add_theme_font_size_override("font_size", 19)
+		_song_meta_lbl.text = "%s  |  Great on %s (playable on all %d instruments) — %s" % [str(song["scale_tag"]), rec_name, InstrumentRegistry.get_all_ids().size(), str(song["story"])]
+		_song_meta_lbl.add_theme_font_size_override("font_size", 13)
 
 
 func _refresh_play_btn_label(narrow_mob: bool) -> void:
 	if _play_btn == null:
 		return
-	var btn_h: float = 38.0 if narrow_mob else 42.0
+	var btn_h: float = 52.0 if narrow_mob else 42.0
+	var btn_w: float = 0.0 if narrow_mob else 142.0
+	var fs: int = 17 if narrow_mob else 14
+	_play_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL if narrow_mob else Control.SIZE_SHRINK_BEGIN
 	if _is_playing:
 		_play_btn.text = "■ STOP"
-		_play_btn.custom_minimum_size = Vector2(96 if narrow_mob else 142, btn_h)
-		UITheme.style_button(_play_btn, UITheme.RED, UITheme.RED_SHADOW, Color.WHITE, 13 if narrow_mob else 14)
+		_play_btn.custom_minimum_size = Vector2(btn_w, btn_h)
+		UITheme.style_button(_play_btn, UITheme.RED, UITheme.RED_SHADOW, Color.WHITE, fs)
 	else:
 		_play_btn.text = "▶ PLAY" if narrow_mob else "▶ PLAY SONG"
-		_play_btn.custom_minimum_size = Vector2(96 if narrow_mob else 142, btn_h)
-		UITheme.style_button(_play_btn, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, 13 if narrow_mob else 14)
+		_play_btn.custom_minimum_size = Vector2(btn_w, btn_h)
+		UITheme.style_button(_play_btn, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, fs)
 
 
-func _sync_flow_min_width(flow: HFlowContainer, single_row: bool) -> void:
-	if flow == null:
-		return
-	if not single_row:
-		flow.custom_minimum_size.x = 0.0
-		flow.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		return
-	var h_sep: int = flow.get_theme_constant("h_separation")
-	var total_w: float = 0.0
-	var count: int = 0
-	for child in flow.get_children():
-		if child is Control and (child as Control).visible:
-			if count > 0:
-				total_w += float(h_sep)
-			total_w += (child as Control).get_combined_minimum_size().x
-			count += 1
-	flow.custom_minimum_size.x = total_w
-	flow.size_flags_horizontal = Control.SIZE_SHRINK_END
+func _refresh_drawer_button_sizing(narrow_mob: bool) -> void:
+	var dh: float = 46.0 if narrow_mob else 38.0
+	var dfs: int = 15 if narrow_mob else 13
+	if _options_import_btn != null:
+		_options_import_btn.custom_minimum_size = Vector2(0, dh)
+		UITheme.style_soft_button(_options_import_btn, Color("#F1ECF7"), UITheme.PURPLE_SHADOW, dfs)
+	if _demo_btn != null:
+		_demo_btn.custom_minimum_size = Vector2(0, dh)
+		UITheme.style_soft_button(_demo_btn, UITheme.BG_SUBTLE, UITheme.TEXT_DARK, dfs)
+	if _mode_btn != null:
+		_mode_btn.custom_minimum_size = Vector2(0, dh)
+		if _wait_mode:
+			UITheme.style_soft_button(_mode_btn, UITheme.SKY_TINT, UITheme.TEAL_SHADOW, dfs)
+		else:
+			UITheme.style_soft_button(_mode_btn, UITheme.SAGE_TINT, UITheme.GREEN_SHADOW, dfs)
+	if _band_btn != null:
+		_band_btn.custom_minimum_size = Vector2(0, dh)
+		if _band_on:
+			UITheme.style_soft_button(_band_btn, UITheme.GOLD_TINT, UITheme.ORANGE_SHADOW, dfs)
+		else:
+			UITheme.style_soft_button(_band_btn, UITheme.BG_SUBTLE, UITheme.TEXT_MUTED, dfs)
+	_refresh_view_btn()
+	_refresh_hand_btn()
+	_refresh_speed_btn()
+	_refresh_loop_btn()
+	_refresh_cue_btn()
 
 
 func _update_responsive_layout() -> void:
@@ -288,36 +347,48 @@ func _update_responsive_layout() -> void:
 
 	if _stage_card != null:
 		var st_sb := UITheme.make_card_style(UITheme.BG_SURFACE, UITheme.BORDER_HAIRLINE, 18 if narrow_mob else 20, true)
-		st_sb.content_margin_top = 8 if narrow_mob else 12
-		st_sb.content_margin_bottom = 8 if narrow_mob else 12
+		st_sb.content_margin_top = 6 if narrow_mob else 12
+		st_sb.content_margin_bottom = 6 if narrow_mob else 12
 		st_sb.content_margin_left = 10 if narrow_mob else 14
 		st_sb.content_margin_right = 10 if narrow_mob else 14
 		_stage_card.add_theme_stylebox_override("panel", st_sb)
 	if _stage_vbox != null:
-		_stage_vbox.add_theme_constant_override("separation", 7 if narrow_mob else 10)
-	if _song_title_lbl != null:
-		_song_title_lbl.add_theme_font_size_override("font_size", 16 if narrow_mob else 19)
+		_stage_vbox.add_theme_constant_override("separation", 5 if narrow_mob else 10)
+	_refresh_song_header_text(narrow_mob)
 
-	var btn_h: float = 38.0 if narrow_mob else 42.0
+	var btn_h: float = 48.0 if narrow_mob else 42.0
 	if _choose_song_btn != null:
 		var cnt: int = SongbookCatalog.get_all_songs().size()
 		_choose_song_btn.text = "Songs (%d) ▾" % cnt if narrow_mob else "Choose Song (%d) ▾" % cnt
 		_choose_song_btn.custom_minimum_size = Vector2(0, btn_h)
-		UITheme.style_button(_choose_song_btn, UITheme.BLUE, UITheme.BLUE_SHADOW, Color.WHITE, 13 if narrow_mob else 14)
+		_choose_song_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL if narrow_mob else Control.SIZE_SHRINK_BEGIN
+		UITheme.style_button(_choose_song_btn, UITheme.BLUE, UITheme.BLUE_SHADOW, Color.WHITE, 16 if narrow_mob else 14)
 	if _record_btn != null:
 		_record_btn.custom_minimum_size = Vector2(0, btn_h)
-	if _options_btn != null:
-		_options_btn.custom_minimum_size = Vector2(0, btn_h)
+		UITheme.style_soft_button(_record_btn, Color("#F9EEF2"), UITheme.ROSE_SHADOW, 15 if narrow_mob else 13)
+		if narrow_mob:
+			for st_name in ["normal", "hover", "pressed", "focus", "disabled"]:
+				var rsb := _record_btn.get_theme_stylebox(st_name) as StyleBoxFlat
+				if rsb != null:
+					rsb.content_margin_left = 12
+					rsb.content_margin_right = 12
 	_refresh_play_btn_label(narrow_mob)
+	_refresh_drawer_button_sizing(narrow_mob)
 
 	var compact_hdr: bool = (w < 820.0)
 	if _hdr_box != null:
 		_hdr_box.vertical = compact_hdr
-		_hdr_box.add_theme_constant_override("separation", 6 if narrow_mob else 10)
+		_hdr_box.add_theme_constant_override("separation", 4 if narrow_mob else 10)
 	if _hdr_actions != null:
-		_hdr_actions.add_theme_constant_override("h_separation", 6 if narrow_mob else 8)
-		_hdr_actions.add_theme_constant_override("v_separation", 6)
-	_sync_flow_min_width(_hdr_actions, not compact_hdr)
+		_hdr_actions.vertical = narrow_mob
+		_hdr_actions.size_flags_horizontal = Control.SIZE_EXPAND_FILL if narrow_mob else (Control.SIZE_SHRINK_BEGIN if compact_hdr else Control.SIZE_SHRINK_END)
+		_hdr_actions.add_theme_constant_override("separation", 4 if narrow_mob else 8)
+	if _hdr_row1 != null:
+		_hdr_row1.size_flags_horizontal = Control.SIZE_EXPAND_FILL if narrow_mob else Control.SIZE_SHRINK_BEGIN
+		_hdr_row1.add_theme_constant_override("separation", 8)
+	if _hdr_row2 != null:
+		_hdr_row2.size_flags_horizontal = Control.SIZE_EXPAND_FILL if narrow_mob else Control.SIZE_SHRINK_BEGIN
+		_hdr_row2.add_theme_constant_override("separation", 8)
 
 	var stack_stage: bool = (w < 720.0)
 	if is_instance_valid(_stage_split):
@@ -328,6 +399,12 @@ func _update_responsive_layout() -> void:
 		_wind.custom_minimum_size.x = 240.0 if narrow_mob else 360.0
 	if is_instance_valid(_trumpet):
 		_trumpet.custom_minimum_size.x = 240.0 if narrow_mob else 360.0
+	if _play_lane != null:
+		var inst_m: InstrumentModule = InstrumentRegistry.get_module(AppState.get_active_instrument())
+		if inst_m.get_notation_mode() != MusicTheory.NOTATION_PITCH_BAR_ONLY:
+			var clef: String = _play_lane.get_active_clef()
+			var sheet_h: float = (206.0 if clef == "grand" else 184.0) if narrow_mob else (190.0 if clef == "grand" else 166.0)
+			_play_lane.custom_minimum_size = Vector2(0, sheet_h)
 	_apply_voice_mobile_layout(narrow_mob)
 	_sync_piano_range()
 
@@ -370,11 +447,16 @@ func _build_ui() -> void:
 	_song_meta_lbl = UITheme.make_label("", 13, UITheme.TEXT_MUTED)
 	tv.add_child(_song_meta_lbl)
 
-	_hdr_actions = HFlowContainer.new()
+	_hdr_actions = BoxContainer.new()
+	_hdr_actions.vertical = false
 	_hdr_actions.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	_hdr_actions.add_theme_constant_override("h_separation", 8)
-	_hdr_actions.add_theme_constant_override("v_separation", 6)
+	_hdr_actions.add_theme_constant_override("separation", 8)
 	_hdr_box.add_child(_hdr_actions)
+
+	_hdr_row1 = HBoxContainer.new()
+	_hdr_row1.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_hdr_row1.add_theme_constant_override("separation", 8)
+	_hdr_actions.add_child(_hdr_row1)
 
 	_choose_song_btn = Button.new()
 	_choose_song_btn.text = "Choose Song (22) ▾"
@@ -382,7 +464,7 @@ func _build_ui() -> void:
 	_choose_song_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	UITheme.style_button(_choose_song_btn, UITheme.BLUE, UITheme.BLUE_SHADOW, Color.WHITE, 14)
 	_choose_song_btn.pressed.connect(func(): choose_song_requested.emit(_song_id))
-	_hdr_actions.add_child(_choose_song_btn)
+	_hdr_row1.add_child(_choose_song_btn)
 
 	_import_btn = Button.new()
 	_import_btn.text = "+ Import Sheet"
@@ -390,7 +472,7 @@ func _build_ui() -> void:
 	_import_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	UITheme.style_soft_button(_import_btn, Color("#F1ECF7"), UITheme.PURPLE_SHADOW, 13)
 	_import_btn.pressed.connect(func(): import_sheet_requested.emit())
-	_hdr_actions.add_child(_import_btn)
+	_hdr_row1.add_child(_import_btn)
 
 	_record_btn = Button.new()
 	_record_btn.text = "● Record"
@@ -399,20 +481,12 @@ func _build_ui() -> void:
 	_record_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	UITheme.style_soft_button(_record_btn, Color("#F9EEF2"), UITheme.ROSE_SHADOW, 13)
 	_record_btn.pressed.connect(func(): record_melody_requested.emit())
-	_hdr_actions.add_child(_record_btn)
+	_hdr_row1.add_child(_record_btn)
 
-	_options_btn = Button.new()
-	_options_btn.text = "⚙ Options ▾"
-	_options_btn.tooltip_text = "Show or hide tempo, loop, backing band & reading cue options"
-	_options_btn.custom_minimum_size = Vector2(0, 38)
-	_options_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	_options_btn.visible = false
-	UITheme.style_soft_button(_options_btn, UITheme.BG_SUBTLE, UITheme.TEXT_DARK, 13)
-	_options_btn.pressed.connect(func():
-		set_options_expanded(not _options_expanded)
-		AudioEngine.play_sfx_tap()
-	)
-	_hdr_actions.add_child(_options_btn)
+	_hdr_row2 = HBoxContainer.new()
+	_hdr_row2.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_hdr_row2.add_theme_constant_override("separation", 8)
+	_hdr_actions.add_child(_hdr_row2)
 
 	_play_btn = Button.new()
 	_play_btn.text = "▶ PLAY SONG"
@@ -420,7 +494,20 @@ func _build_ui() -> void:
 	_play_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	UITheme.style_button(_play_btn, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, 14)
 	_play_btn.pressed.connect(_toggle_play)
-	_hdr_actions.add_child(_play_btn)
+	_hdr_row2.add_child(_play_btn)
+
+	_options_btn = Button.new()
+	_options_btn.text = "⚙ Options ▾"
+	_options_btn.tooltip_text = "Show or hide tempo, loop, backing band & reading cue options"
+	_options_btn.custom_minimum_size = Vector2(0, 48)
+	_options_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_options_btn.visible = false
+	UITheme.style_soft_button(_options_btn, UITheme.BG_SUBTLE, UITheme.TEXT_DARK, 15)
+	_options_btn.pressed.connect(func():
+		set_options_expanded(not _options_expanded)
+		AudioEngine.play_sfx_tap()
+	)
+	_hdr_row2.add_child(_options_btn)
 
 	# Row 2: Collapsible Secondary Practice Controls (auto-collapsed on mobile < 560px, always expanded >= 560px)
 	_options_container = VBoxContainer.new()
@@ -442,12 +529,12 @@ func _build_ui() -> void:
 	_options_import_btn.pressed.connect(func(): import_sheet_requested.emit())
 	ctrl_row.add_child(_options_import_btn)
 
-	var demo_btn := Button.new()
-	demo_btn.text = "Hear Demo"
-	demo_btn.custom_minimum_size = Vector2(0, 38)
-	UITheme.style_soft_button(demo_btn, UITheme.BG_SUBTLE, UITheme.TEXT_DARK, 13)
-	demo_btn.pressed.connect(_play_demo)
-	ctrl_row.add_child(demo_btn)
+	_demo_btn = Button.new()
+	_demo_btn.text = "Hear Demo"
+	_demo_btn.custom_minimum_size = Vector2(0, 38)
+	UITheme.style_soft_button(_demo_btn, UITheme.BG_SUBTLE, UITheme.TEXT_DARK, 13)
+	_demo_btn.pressed.connect(_play_demo)
+	ctrl_row.add_child(_demo_btn)
 
 	_view_btn = Button.new()
 	_view_btn.custom_minimum_size = Vector2(0, 38)
@@ -478,11 +565,13 @@ func _build_ui() -> void:
 	UITheme.style_soft_button(_mode_btn, UITheme.SKY_TINT, UITheme.TEAL_SHADOW, 13)
 	_mode_btn.pressed.connect(func():
 		_wait_mode = not _wait_mode
+		var narrow_m: bool = (_effective_width() < SMALL_MOBILE_BREAKPOINT)
+		var m_fs: int = 15 if narrow_m else 13
 		_mode_btn.text = "Mode: Wait For Me" if _wait_mode else "Mode: Play Along"
 		if _wait_mode:
-			UITheme.style_soft_button(_mode_btn, UITheme.SKY_TINT, UITheme.TEAL_SHADOW, 13)
+			UITheme.style_soft_button(_mode_btn, UITheme.SKY_TINT, UITheme.TEAL_SHADOW, m_fs)
 		else:
-			UITheme.style_soft_button(_mode_btn, UITheme.SAGE_TINT, UITheme.GREEN_SHADOW, 13)
+			UITheme.style_soft_button(_mode_btn, UITheme.SAGE_TINT, UITheme.GREEN_SHADOW, m_fs)
 		_sync_notation_widgets()
 	)
 	ctrl_row.add_child(_mode_btn)
@@ -516,11 +605,13 @@ func _build_ui() -> void:
 	UITheme.style_soft_button(_band_btn, UITheme.GOLD_TINT, UITheme.ORANGE_SHADOW, 13)
 	_band_btn.pressed.connect(func():
 		_band_on = not _band_on
+		var narrow_m: bool = (_effective_width() < SMALL_MOBILE_BREAKPOINT)
+		var b_fs: int = 15 if narrow_m else 13
 		_band_btn.text = "Band: ON" if _band_on else "Band: OFF"
 		if _band_on:
-			UITheme.style_soft_button(_band_btn, UITheme.GOLD_TINT, UITheme.ORANGE_SHADOW, 13)
+			UITheme.style_soft_button(_band_btn, UITheme.GOLD_TINT, UITheme.ORANGE_SHADOW, b_fs)
 		else:
-			UITheme.style_soft_button(_band_btn, UITheme.BG_SUBTLE, UITheme.TEXT_MUTED, 13)
+			UITheme.style_soft_button(_band_btn, UITheme.BG_SUBTLE, UITheme.TEXT_MUTED, b_fs)
 	)
 	ctrl_row.add_child(_band_btn)
 
@@ -582,67 +673,82 @@ func _build_ui() -> void:
 func _refresh_view_btn() -> void:
 	if _view_btn == null:
 		return
+	var narrow_mob: bool = (_effective_width() < SMALL_MOBILE_BREAKPOINT)
+	var fs: int = 15 if narrow_mob else 13
+	_view_btn.custom_minimum_size = Vector2(0, 46 if narrow_mob else 38)
 	var eff_mode: String = get_view_mode()
 	if eff_mode == "page":
 		_view_btn.text = "View: Page"
-		UITheme.style_soft_button(_view_btn, UITheme.SKY_TINT, UITheme.BLUE_SHADOW, 13)
+		UITheme.style_soft_button(_view_btn, UITheme.SKY_TINT, UITheme.BLUE_SHADOW, fs)
 	else:
 		_view_btn.text = "View: Scroll"
-		UITheme.style_soft_button(_view_btn, UITheme.BG_SUBTLE, UITheme.TEXT_DARK, 13)
+		UITheme.style_soft_button(_view_btn, UITheme.BG_SUBTLE, UITheme.TEXT_DARK, fs)
 
 
 func _refresh_hand_btn() -> void:
 	if _hand_btn == null:
 		return
+	var narrow_mob: bool = (_effective_width() < SMALL_MOBILE_BREAKPOINT)
+	var fs: int = 15 if narrow_mob else 13
+	_hand_btn.custom_minimum_size = Vector2(0, 46 if narrow_mob else 38)
 	match _hand_mode:
 		"rh":
 			_hand_btn.text = "Hands: RH"
-			UITheme.style_soft_button(_hand_btn, UITheme.SKY_TINT, UITheme.BLUE_SHADOW, 13)
+			UITheme.style_soft_button(_hand_btn, UITheme.SKY_TINT, UITheme.BLUE_SHADOW, fs)
 		"lh":
 			_hand_btn.text = "Hands: LH"
-			UITheme.style_soft_button(_hand_btn, UITheme.SAGE_TINT, UITheme.GREEN_SHADOW, 13)
+			UITheme.style_soft_button(_hand_btn, UITheme.SAGE_TINT, UITheme.GREEN_SHADOW, fs)
 		_:
 			_hand_btn.text = "Hands: Both"
-			UITheme.style_soft_button(_hand_btn, Color("#F1ECF7"), UITheme.PURPLE_SHADOW, 13)
+			UITheme.style_soft_button(_hand_btn, Color("#F1ECF7"), UITheme.PURPLE_SHADOW, fs)
 
 
 func _refresh_speed_btn() -> void:
 	if _speed_btn == null:
 		return
+	var narrow_mob: bool = (_effective_width() < SMALL_MOBILE_BREAKPOINT)
+	var fs: int = 15 if narrow_mob else 13
+	_speed_btn.custom_minimum_size = Vector2(0, 46 if narrow_mob else 38)
 	_speed_btn.text = "Speed: %d%%" % int(round(_speed_mult * 100.0))
 	if _speed_mult < 0.95:
-		UITheme.style_soft_button(_speed_btn, UITheme.GOLD_TINT, UITheme.ORANGE_SHADOW, 13)
+		UITheme.style_soft_button(_speed_btn, UITheme.GOLD_TINT, UITheme.ORANGE_SHADOW, fs)
 	else:
-		UITheme.style_soft_button(_speed_btn, UITheme.BG_SUBTLE, UITheme.TEXT_DARK, 13)
+		UITheme.style_soft_button(_speed_btn, UITheme.BG_SUBTLE, UITheme.TEXT_DARK, fs)
 
 
 func _refresh_loop_btn() -> void:
 	if _loop_btn == null:
 		return
+	var narrow_mob: bool = (_effective_width() < SMALL_MOBILE_BREAKPOINT)
+	var fs: int = 15 if narrow_mob else 13
+	_loop_btn.custom_minimum_size = Vector2(0, 46 if narrow_mob else 38)
 	if _has_valid_loop():
 		if _loop_start_bar == _loop_end_bar:
 			_loop_btn.text = "Loop: Bar %d ✕" % (_loop_start_bar + 1)
 		else:
 			_loop_btn.text = "Loop: Bars %d–%d ✕" % [_loop_start_bar + 1, _loop_end_bar + 1]
-		UITheme.style_soft_button(_loop_btn, Color("#EAF4F3"), UITheme.TEAL_SHADOW, 13)
+		UITheme.style_soft_button(_loop_btn, Color("#EAF4F3"), UITheme.TEAL_SHADOW, fs)
 	else:
 		_loop_btn.text = "Loop: Off"
-		UITheme.style_soft_button(_loop_btn, UITheme.BG_SUBTLE, UITheme.TEXT_DARK, 13)
+		UITheme.style_soft_button(_loop_btn, UITheme.BG_SUBTLE, UITheme.TEXT_DARK, fs)
 
 
 func _refresh_cue_btn() -> void:
 	if _cue_btn == null:
 		return
+	var narrow_mob: bool = (_effective_width() < SMALL_MOBILE_BREAKPOINT)
+	var fs: int = 15 if narrow_mob else 13
+	_cue_btn.custom_minimum_size = Vector2(0, 46 if narrow_mob else 38)
 	var stage: int = clampi(_cue_stage, AppState.CUE_STAGE_GUIDED, AppState.CUE_STAGE_SIGHT_READ)
 	if stage == AppState.CUE_STAGE_SIGHT_READ:
 		_cue_btn.text = "Sight-Read"
-		UITheme.style_button(_cue_btn, UITheme.PURPLE, UITheme.PURPLE_SHADOW, Color.WHITE, 13, 12)
+		UITheme.style_button(_cue_btn, UITheme.PURPLE, UITheme.PURPLE_SHADOW, Color.WHITE, fs, 12)
 	elif stage == AppState.CUE_STAGE_BRIDGE:
 		_cue_btn.text = "Cues: Bridge"
-		UITheme.style_soft_button(_cue_btn, UITheme.GOLD_TINT, UITheme.ORANGE_SHADOW, 13)
+		UITheme.style_soft_button(_cue_btn, UITheme.GOLD_TINT, UITheme.ORANGE_SHADOW, fs)
 	else:
 		_cue_btn.text = "Cues: Guided"
-		UITheme.style_soft_button(_cue_btn, UITheme.SAGE_TINT, UITheme.GREEN_SHADOW, 13)
+		UITheme.style_soft_button(_cue_btn, UITheme.SAGE_TINT, UITheme.GREEN_SHADOW, fs)
 
 
 func _refresh_toolbar_visibility() -> void:
@@ -794,11 +900,7 @@ func _select_song(song_id: String) -> void:
 	_trouble_bars.clear()
 	_bar_errors.clear()
 
-	var song: Dictionary = SongbookCatalog.get_song(song_id)
-	var rec_inst_id: String = str(song.get("recommended_inst", MusicTheory.INSTRUMENT_PIANO))
-	var rec_name: String = InstrumentRegistry.get_module(rec_inst_id).get_display_name()
-	_song_title_lbl.text = "%s  —  %s (Lv %d)" % [str(song["title"]), str(song["culture"]), int(song["level"])]
-	_song_meta_lbl.text = "%s  |  Great on %s (playable on all %d instruments) — %s" % [str(song["scale_tag"]), rec_name, InstrumentRegistry.get_all_ids().size(), str(song["story"])]
+	_refresh_song_header_text(_effective_width() < SMALL_MOBILE_BREAKPOINT)
 	_reload_song_events()
 	_update_choose_song_label()
 
@@ -838,7 +940,7 @@ func _reload_song_events() -> void:
 
 	var clef: String = _play_lane.get_active_clef()
 	var narrow_mob: bool = (_effective_width() < SMALL_MOBILE_BREAKPOINT)
-	var lane_h: float = (158.0 if narrow_mob else 176.0) if mod.get_notation_mode() == MusicTheory.NOTATION_PITCH_BAR_ONLY else (190.0 if clef == "grand" else 166.0)
+	var lane_h: float = (220.0 if narrow_mob else 176.0) if mod.get_notation_mode() == MusicTheory.NOTATION_PITCH_BAR_ONLY else ((206.0 if clef == "grand" else 184.0) if narrow_mob else (190.0 if clef == "grand" else 166.0))
 	_play_lane.custom_minimum_size = Vector2(0, lane_h)
 	_apply_voice_mobile_layout(narrow_mob)
 	_sync_piano_range()
@@ -915,6 +1017,8 @@ func _rebuild_instrument_stage() -> void:
 	_trumpet = null
 	_staff = null
 	_meter = null
+	_voice_btn_box = null
+	_voice_action_btns.clear()
 	_stage_split = null
 	_stage_side = null
 	if _tone_pill != null:
@@ -938,13 +1042,14 @@ func _rebuild_instrument_stage() -> void:
 	# Strictly enforces 3-tier instrument notation policy (NEVER add _meter for set-pitch instruments!).
 	if _hide_cues:
 		if nmode == MusicTheory.NOTATION_PITCH_BAR_ONLY:
+			var narrow_m: bool = (_effective_width() < SMALL_MOBILE_BREAKPOINT)
 			_meter = PitchMeterWidget.new()
 			_meter.instrument_id = inst_id
 			_meter.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			_inst_stage.add_child(_meter)
 			_meter.set_thin_mode(true)
-			_meter.custom_minimum_size = Vector2(0, 44)
-			_inst_stage.add_child(UITheme.make_label("Sing into your mic and match the glowing pitch bar above!", 13, UITheme.PURPLE_SHADOW, HORIZONTAL_ALIGNMENT_CENTER))
+			_meter.custom_minimum_size = Vector2(0, 54 if narrow_m else 44)
+			_inst_stage.add_child(UITheme.make_label("Sing into your mic and match the glowing pitch bar above!", 14 if narrow_m else 13, UITheme.PURPLE_SHADOW, HORIZONTAL_ALIGNMENT_CENTER))
 		elif nmode == MusicTheory.NOTATION_STAFF_AND_THIN_PITCH:
 			_meter = PitchMeterWidget.new()
 			_meter.instrument_id = inst_id
@@ -978,6 +1083,28 @@ func _rebuild_instrument_stage() -> void:
 	_stage_split = handles.get("stage_split") as BoxContainer
 	_stage_side = handles.get("stage_side") as Control
 	_stage_side_w = float(handles.get("side_w", 250.0))
+	# Upgrade Singing action buttons ("Hear Target Note" / "Quiet Room: Advance Note")
+	# into a responsive BoxContainer so narrow mobile gets spacious full-width 48px buttons!
+	if nmode == MusicTheory.NOTATION_PITCH_BAR_ONLY:
+		var flow_node: HFlowContainer = null
+		for child in _inst_stage.get_children():
+			if child is HFlowContainer:
+				flow_node = child as HFlowContainer
+				break
+		if flow_node != null:
+			_voice_btn_box = BoxContainer.new()
+			_voice_btn_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			_inst_stage.add_child(_voice_btn_box)
+			var btns_to_move: Array[Button] = []
+			for fc in flow_node.get_children():
+				if fc is Button:
+					btns_to_move.append(fc as Button)
+			for b in btns_to_move:
+				flow_node.remove_child(b)
+				_voice_btn_box.add_child(b)
+				_voice_action_btns.append(b)
+			_inst_stage.remove_child(flow_node)
+			flow_node.queue_free()
 	if _piano != null:
 		_sync_piano_range()
 

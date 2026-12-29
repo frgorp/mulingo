@@ -110,9 +110,10 @@ func _get_resolved_beats_per_bar() -> int:
 
 func get_layout_metrics() -> Dictionary:
 	var narrow := is_narrow_layout()
+	var is_mob := size.x < 520.0
 	var is_vocal: bool = InstrumentRegistry.get_module(instrument_id).get_notation_mode() == MusicTheory.NOTATION_PITCH_BAR_ONLY
 	if is_vocal:
-		var top_h := 30.0 if narrow else 0.0
+		var top_h := (36.0 if is_mob else 30.0) if narrow else 0.0
 		var left_w := 0.0 if narrow else 172.0
 		var track_x := 8.0 if narrow else left_w
 		var track_w := maxf(140.0, size.x - track_x - (8.0 if narrow else 12.0))
@@ -132,10 +133,10 @@ func get_layout_metrics() -> Dictionary:
 			"px_per_beat": px_per_beat,
 		}
 	else:
-		var top_h := 24.0 if narrow else 0.0
+		var top_h := (28.0 if is_mob else 24.0) if narrow else 0.0
 		var left_w := 0.0 if narrow else 146.0
-		var staff_left := 12.0 if narrow else (left_w + 14.0)
-		var staff_right := size.x - (10.0 if narrow else 16.0)
+		var staff_left := 10.0 if narrow else (left_w + 14.0)
+		var staff_right := size.x - (8.0 if narrow else 16.0)
 		var ks_count: int = int(MusicTheory.get_key_signature_info(key_signature).get("count", 0))
 		var resolved_ts: String = _get_resolved_time_signature()
 		var has_ts: bool = (not resolved_ts.is_empty()) and resolved_ts.contains("/")
@@ -266,7 +267,9 @@ func get_active_clef() -> String:
 
 
 func _draw() -> void:
-	var font := ThemeDB.fallback_font
+	var font: Font = UITheme.get_body_bold_font()
+	if font == null:
+		font = ThemeDB.fallback_font
 	if InstrumentRegistry.get_module(instrument_id).get_notation_mode() == MusicTheory.NOTATION_PITCH_BAR_ONLY:
 		_draw_vocal_pitch_bar(font)
 	else:
@@ -283,6 +286,7 @@ func _draw_scrolling_sheet_music(font: Font) -> void:
 
 	var metrics := get_layout_metrics()
 	var is_narrow: bool = bool(metrics["is_narrow"])
+	var is_mob: bool = size.x < 520.0
 	var top_strip_h: float = float(metrics["top_strip_h"])
 	var left_w: float = float(metrics["left_w"])
 	var lvl_col := UITheme.GREEN if level_num == 1 else (UITheme.BLUE if level_num == 2 else (UITheme.ORANGE if level_num == 3 else UITheme.RED))
@@ -294,17 +298,19 @@ func _draw_scrolling_sheet_music(font: Font) -> void:
 	var has_ts: bool = (not resolved_ts.is_empty()) and resolved_ts.contains("/")
 
 	if is_narrow:
-		# Sleek compact top metadata strip (~24px) giving the scrolling staff almost the FULL width!
+		# Sleek compact top metadata strip giving the scrolling staff almost the FULL width!
 		draw_rect(Rect2(3.0, 3.0, size.x - 6.0, top_strip_h), Color("#F4ECDC"), true)
 		draw_rect(Rect2(3.0, 3.0, 5.0, top_strip_h), lvl_col, true)
 		draw_line(Vector2(3.0, 3.0 + top_strip_h), Vector2(size.x - 3.0, 3.0 + top_strip_h), UITheme.BORDER_SOFT, 1.2)
 		if font != null:
+			var meta_fs: int = 13 if is_mob else 11
+			var meta_y: float = 21.5 if is_mob else 19.0
 			var clef_short := "GRAND" if clef == "grand" else ("BASS" if clef == "bass" else "TREBLE")
 			var left_meta := "Lv %d · Hits %d/%d" % [level_num, hits, events.size()]
 			if combo >= 2:
 				left_meta += " · x%d!" % combo
-			draw_string(font, Vector2(14.0, 19.0), left_meta, HORIZONTAL_ALIGNMENT_LEFT, size.x - 84.0, 11, UITheme.TEXT_DARK)
-			draw_string(font, Vector2(size.x - 76.0, 19.0), clef_short, HORIZONTAL_ALIGNMENT_RIGHT, 66.0, 11, UITheme.BLUE_SHADOW)
+			draw_string(font, Vector2(14.0, meta_y), left_meta, HORIZONTAL_ALIGNMENT_LEFT, size.x - 92.0, meta_fs, UITheme.TEXT_DARK)
+			draw_string(font, Vector2(size.x - 84.0, meta_y), clef_short, HORIZONTAL_ALIGNMENT_RIGHT, 74.0, meta_fs, UITheme.BLUE_SHADOW)
 	else:
 		# Left Storybook Info Strip
 		draw_rect(Rect2(4.0, 4.0, left_w - 8.0, size.y - 8.0), Color("#F4ECDC"), true)
@@ -336,8 +342,10 @@ func _draw_scrolling_sheet_music(font: Font) -> void:
 
 	var is_grand := (clef == "grand")
 	var line_gap := 12.0
-	if is_narrow:
-		line_gap = clampf(canvas_h * 0.056, 7.5, 9.5) if is_grand else clampf(canvas_h * 0.082, 9.5, 13.0)
+	if is_mob:
+		line_gap = clampf(canvas_h * 0.064, 10.0, 11.5) if is_grand else clampf(canvas_h * 0.095, 11.0, 14.5)
+	elif is_narrow:
+		line_gap = clampf(canvas_h * 0.056, 8.5, 10.0) if is_grand else clampf(canvas_h * 0.088, 10.5, 13.5)
 	else:
 		line_gap = clampf(size.y * 0.068, 8.5, 11.5) if is_grand else clampf(size.y * 0.088, 11.5, 15.0)
 	var staff_h := line_gap * 4.0
@@ -347,18 +355,18 @@ func _draw_scrolling_sheet_music(font: Font) -> void:
 	var bot_bass := 0.0
 	var top_single := 0.0
 	var bot_single := 0.0
-	var chord_y := (canvas_top + 15.0) if is_narrow else 15.0
+	var chord_y := (canvas_top + (18.0 if is_mob else 15.0)) if is_narrow else 15.0
 	var clef_cx := staff_left + (11.0 if is_narrow else 18.0)
 	var ks_x0 := staff_left + (33.0 if is_narrow else 44.0)
 	var ks_dx := 7.0 if is_narrow else 11.0
 	var ts_pad := 8.5 if is_narrow else 11.5
 
 	if is_grand:
-		var gap_between := line_gap * (2.2 if (is_narrow or size.y < 196.0) else 2.6)
+		var gap_between := line_gap * (1.75 if is_mob else (2.2 if (is_narrow or size.y < 196.0) else 2.6))
 		var total_h := staff_h * 2.0 + gap_between
-		var avail_top := chord_y + (6.0 if is_narrow else 8.0)
-		var avail_bot := size.y - (22.0 if show_note_labels else 10.0)
-		top_treble = avail_top + maxf(0.0, (avail_bot - avail_top - total_h) * 0.5)
+		var avail_top := chord_y + (4.0 if is_mob else (6.0 if is_narrow else 8.0))
+		var avail_bot := size.y - ((30.0 if is_mob else 22.0) if show_note_labels else 10.0)
+		top_treble = avail_top + maxf(0.0, (avail_bot - avail_top - total_h) * (0.38 if is_mob else 0.5))
 		bot_treble = top_treble + staff_h
 		top_bass = bot_treble + gap_between
 		bot_bass = top_bass + staff_h
@@ -372,8 +380,8 @@ func _draw_scrolling_sheet_music(font: Font) -> void:
 		for i in range(5):
 			var ty := top_treble + float(i) * line_gap
 			var by := top_bass + float(i) * line_gap
-			draw_line(Vector2(staff_left, ty), Vector2(staff_right, ty), Color(ink.r, ink.g, ink.b, 0.68), 1.4)
-			draw_line(Vector2(staff_left, by), Vector2(staff_right, by), Color(ink.r, ink.g, ink.b, 0.68), 1.4)
+			draw_line(Vector2(staff_left, ty), Vector2(staff_right, ty), Color(ink.r, ink.g, ink.b, 0.72), 1.6 if is_mob else 1.4)
+			draw_line(Vector2(staff_left, by), Vector2(staff_right, by), Color(ink.r, ink.g, ink.b, 0.72), 1.6 if is_mob else 1.4)
 
 		_draw_clef_glyph(clef_cx, top_treble, line_gap, "treble")
 		_draw_clef_glyph(clef_cx, top_bass, line_gap, "bass")
@@ -388,13 +396,13 @@ func _draw_scrolling_sheet_music(font: Font) -> void:
 			StaffWidget.draw_time_signature(self, resolved_ts, ts_cx, top_bass, line_gap, ink)
 	else:
 		var avail_top := chord_y + (8.0 if is_narrow else 10.0)
-		var avail_bot := size.y - (24.0 if show_note_labels else 14.0)
+		var avail_bot := size.y - ((28.0 if is_mob else 24.0) if show_note_labels else 14.0)
 		top_single = avail_top + maxf(0.0, (avail_bot - avail_top - staff_h) * 0.44)
 		bot_single = top_single + staff_h
-		draw_line(Vector2(staff_left, top_single), Vector2(staff_left, bot_single), ink, 2.6)
+		draw_line(Vector2(staff_left, top_single), Vector2(staff_left, bot_single), ink, 2.8 if is_mob else 2.6)
 		for i in range(5):
 			var ly := top_single + float(i) * line_gap
-			draw_line(Vector2(staff_left, ly), Vector2(staff_right, ly), Color(ink.r, ink.g, ink.b, 0.72), 1.5)
+			draw_line(Vector2(staff_left, ly), Vector2(staff_right, ly), Color(ink.r, ink.g, ink.b, 0.76), 1.7 if is_mob else 1.5)
 		_draw_clef_glyph(clef_cx, top_single, line_gap, clef)
 
 		var after_ks: float = StaffWidget.draw_key_signature(self, clef, key_signature, ks_x0, bot_single, line_gap, ink, ks_dx)
@@ -531,8 +539,9 @@ func _draw_event_stream(
 		return
 
 	var ink := INK_COLOR
-	var note_font_sz := 10 if is_narrow else 11
-	var chord_font_sz := 11 if is_narrow else 12
+	var is_mob := size.x < 520.0
+	var note_font_sz := 14 if is_mob else (12 if is_narrow else 11)
+	var chord_font_sz := 14 if is_mob else 12
 	var last_chord_drawn := ""
 	var last_chord_end_x := -9999.0
 	var last_label_end_x := -9999.0
@@ -873,23 +882,24 @@ func _draw_staff_note(
 	var is_eighth := dur <= 0.62
 	var is_dotted := (absf(dur - 1.5) < 0.15) or (absf(dur - 3.0) < 0.15) or (absf(dur - 0.75) < 0.1)
 
-	var rx := line_gap * (0.62 if is_whole else 0.54)
-	var ry := line_gap * 0.40
+	var rx := line_gap * ((0.68 if is_whole else 0.60) if size.x < 520.0 else (0.62 if is_whole else 0.54))
+	var ry := line_gap * (0.45 if size.x < 520.0 else 0.40)
 	_draw_notehead_oval(Vector2(nx, ny), rx, ry, col, not is_hollow)
 
 	# Stem & Eighth-note Flag (omitted on whole notes or beamed groups)
 	if not is_whole and not skip_stem:
 		var stem_len := line_gap * 2.85
+		var stem_w := 2.3 if size.x < 520.0 else 2.0
 		if step < 4:
 			var sx := nx + rx * 0.88
 			var tip := Vector2(sx, ny - stem_len)
-			draw_line(Vector2(sx, ny), tip, col, 2.0, true)
+			draw_line(Vector2(sx, ny), tip, col, stem_w, true)
 			if is_eighth:
 				StaffWidget.draw_eighth_flag(self, tip, -1.0, line_gap, col)
 		else:
 			var sx := nx - rx * 0.88
 			var tip := Vector2(sx, ny + stem_len)
-			draw_line(Vector2(sx, ny), tip, col, 2.0, true)
+			draw_line(Vector2(sx, ny), tip, col, stem_w, true)
 			if is_eighth:
 				StaffWidget.draw_eighth_flag(self, tip, 1.0, line_gap, col)
 
@@ -919,8 +929,8 @@ func _draw_staff_chord(
 	var is_hollow := dur >= 1.75
 	var is_eighth := dur <= 0.62
 	var is_dotted := (absf(dur - 1.5) < 0.15) or (absf(dur - 3.0) < 0.15) or (absf(dur - 0.75) < 0.1)
-	var rx := line_gap * (0.62 if is_whole else 0.54)
-	var ry := line_gap * 0.40
+	var rx := line_gap * ((0.68 if is_whole else 0.60) if size.x < 520.0 else (0.62 if is_whole else 0.54))
+	var ry := line_gap * (0.45 if size.x < 520.0 else 0.40)
 
 	var notes_info: Array[Dictionary] = []
 	var min_step: int = 999
@@ -1055,6 +1065,7 @@ func _draw_vocal_pitch_bar(font: Font) -> void:
 
 	var metrics := get_layout_metrics()
 	var is_narrow: bool = bool(metrics["is_narrow"])
+	var is_mob: bool = size.x < 520.0
 	var top_strip_h: float = float(metrics["top_strip_h"])
 	var left_w: float = float(metrics["left_w"])
 	var track_x: float = float(metrics["track_x"])
@@ -1077,14 +1088,16 @@ func _draw_vocal_pitch_bar(font: Font) -> void:
 
 	var lane := Rect2(track_x, 8.0, track_w, size.y - 16.0)
 	if is_narrow:
-		# Compact top vocal metadata strip preserving prominent NOTE + Solfege & HEARD readout!
+		# Prominent top vocal metadata strip preserving big NOTE + Solfege & HEARD readout!
 		draw_rect(Rect2(4.0, 4.0, size.x - 8.0, top_strip_h), Color("#342D45"), true)
 		draw_rect(Rect2(4.0, 4.0, 5.0, top_strip_h), lvl_col, true)
 		if font != null:
+			var hdr_fs: int = 15 if is_mob else 13
+			var hdr_y: float = 4.0 + top_strip_h * 0.5 + 5.5
 			var note_txt := "NOTE: %s (%s)" % [cur_note_str, cur_solf_str]
-			draw_string(font, Vector2(14.0, 23.0), note_txt, HORIZONTAL_ALIGNMENT_LEFT, size.x * 0.48, 12, Color("#FFE28A"))
-			draw_string(font, Vector2(size.x * 0.48, 23.0), "HEARD: %s" % heard_str, HORIZONTAL_ALIGNMENT_CENTER, size.x * 0.30, 11, Color("#B9E3C6"))
-			draw_string(font, Vector2(size.x - 68.0, 23.0), "%d/%d" % [hits, events.size()], HORIZONTAL_ALIGNMENT_RIGHT, 58.0, 11, Color("#EFE6D5"))
+			draw_string(font, Vector2(13.0, hdr_y), note_txt, HORIZONTAL_ALIGNMENT_LEFT, size.x * 0.48, hdr_fs, Color("#FFE28A"))
+			draw_string(font, Vector2(size.x * 0.48, hdr_y), "HEARD: %s" % heard_str, HORIZONTAL_ALIGNMENT_CENTER, size.x * 0.34, hdr_fs, Color("#B9E3C6"))
+			draw_string(font, Vector2(size.x - 58.0, hdr_y), "%d/%d" % [hits, events.size()], HORIZONTAL_ALIGNMENT_RIGHT, 48.0, 13 if is_mob else 12, Color("#EFE6D5"))
 		lane = Rect2(track_x, 4.0 + top_strip_h + 4.0, track_w, maxf(84.0, size.y - top_strip_h - 14.0))
 	else:
 		# Left Info Strip (Always displays the active singing Note + Solfege!)
@@ -1146,14 +1159,18 @@ func _draw_vocal_pitch_bar(font: Font) -> void:
 	var hi_f := float(hi_m + 2)
 	var span := maxf(8.0, hi_f - lo_f)
 
-	var chord_y := lane.position.y + 15.0
-	var notes_top := lane.position.y + 22.0
-	var notes_h := maxf(54.0, lane.size.y - 28.0)
-	var block_h := 24.0
+	var chord_y := lane.position.y + (18.0 if is_mob else 15.0)
+	var notes_top := lane.position.y + (26.0 if is_mob else 22.0)
+	var notes_h := maxf(54.0, lane.size.y - (32.0 if is_mob else 28.0))
+	var block_h := 30.0 if is_mob else 24.0
+	var chord_fs: int = 15 if is_mob else 12
+	var bar_lbl_fs: int = 15 if is_mob else 12
+	var axis_fs: int = 13 if is_mob else 9
+	var axis_gap: float = 20.0 if is_mob else 16.0
 	var last_chord_drawn := ""
 	var last_chord_end_x := -9999.0
 
-	# Subtle natural-note horizontal pitch ruler so rising & falling voice height is crystal clear!
+	# Natural-note horizontal pitch ruler so rising & falling voice height is crystal clear!
 	var last_grid_y := 99999.0
 	for gm in range(int(ceil(lo_f)), int(floor(hi_f)) + 1):
 		if MusicTheory.is_black_key(gm):
@@ -1163,12 +1180,13 @@ func _draw_vocal_pitch_bar(font: Font) -> void:
 		draw_line(
 			Vector2(lane.position.x, gy),
 			Vector2(lane.end.x, gy),
-			Color(1.0, 0.97, 0.90, 0.14 if is_c else 0.06),
+			Color(1.0, 0.97, 0.90, 0.16 if is_c else 0.08),
 			1.0
 		)
-		if font != null and absf(gy - last_grid_y) >= 16.0:
+		if font != null and absf(gy - last_grid_y) >= axis_gap:
 			last_grid_y = gy
-			draw_string(font, Vector2(lane.position.x + 4.0, gy + 3.5), MusicTheory.midi_to_full_name(gm), HORIZONTAL_ALIGNMENT_LEFT, 32.0, 9, Color(0.72, 0.76, 0.88, 0.55))
+			var axis_col := Color("#D7E1F7") if (is_mob and is_c) else (Color("#A6B4D2") if is_mob else Color(0.72, 0.76, 0.88, 0.55))
+			draw_string(font, Vector2(lane.position.x + 4.0, gy + 4.5), MusicTheory.midi_to_full_name(gm), HORIZONTAL_ALIGNMENT_LEFT, 36.0, axis_fs, axis_col)
 
 	var active_target_y: float = -1.0
 	var active_target_midi: int = -1
@@ -1180,7 +1198,7 @@ func _draw_vocal_pitch_bar(font: Font) -> void:
 		var eb: float = float(ev.get("beat", 0.0))
 		var dur: float = _event_dur(ev)
 		var x1 := hit_x + (eb - display_beat) * px_per_beat
-		var bw := maxf(28.0 if is_narrow else 34.0, dur * px_per_beat - 5.0)
+		var bw := maxf(32.0 if is_mob else (28.0 if is_narrow else 34.0), dur * px_per_beat - 5.0)
 		var x2 := x1 + bw
 		if x2 < lane.position.x or x1 > lane.end.x:
 			continue
@@ -1193,11 +1211,11 @@ func _draw_vocal_pitch_bar(font: Font) -> void:
 
 		var ch := str(ev.get("chord", ""))
 		if font != null and not ch.is_empty() and ch != last_chord_drawn and x1 >= lane.position.x:
-			var ch_w := font.get_string_size(ch, HORIZONTAL_ALIGNMENT_LEFT, -1, 11 if is_narrow else 12).x
+			var ch_w := font.get_string_size(ch, HORIZONTAL_ALIGNMENT_LEFT, -1, chord_fs).x
 			if cx1 + 2.0 >= last_chord_end_x + 6.0 and cx1 + 2.0 + ch_w <= lane.end.x - 4.0:
 				last_chord_drawn = ch
 				last_chord_end_x = cx1 + 2.0 + ch_w
-				draw_string(font, Vector2(cx1 + 2.0, chord_y), ch, HORIZONTAL_ALIGNMENT_LEFT, ch_w + 6.0, 11 if is_narrow else 12, Color("#F3D78B"))
+				draw_string(font, Vector2(cx1 + 2.0, chord_y), ch, HORIZONTAL_ALIGNMENT_LEFT, ch_w + 6.0, chord_fs, Color("#F3D78B"))
 
 		var m: int = int(ev.get("midi", 60))
 		var center_y := _vocal_midi_to_y(float(m), lo_f, span, notes_top, notes_h, block_h)
@@ -1215,17 +1233,24 @@ func _draw_vocal_pitch_bar(font: Font) -> void:
 		if is_cur:
 			active_target_y = center_y
 			active_target_midi = m
-		draw_rect(br, UITheme.YELLOW if is_cur else Color(1, 1, 1, 0.6), false, 3.0 if is_cur else 1.5)
+		draw_rect(br, UITheme.YELLOW if is_cur else Color(1, 1, 1, 0.65), false, 3.0 if is_cur else 1.5)
 
 		if font != null and cw >= 26.0:
 			var txt := str(ev.get("label", MusicTheory.midi_to_full_name(m)))
-			draw_string(font, Vector2(br.position.x + 5.0, br.position.y + 17.0), txt, HORIZONTAL_ALIGNMENT_LEFT, cw - 8.0, 12, Color.WHITE)
+			var lbl_x := br.position.x + 5.0
+			if is_cur and _voice_alpha > 0.05 and absf(br.position.x - hit_x) < 16.0:
+				var cleared_x := hit_x + (15.0 if is_mob else 11.0)
+				if cleared_x + 22.0 < br.end.x:
+					lbl_x = cleared_x
+			draw_string(font, Vector2(lbl_x, br.position.y + (20.5 if is_mob else 17.0)), txt, HORIZONTAL_ALIGNMENT_LEFT, maxf(16.0, br.end.x - lbl_x - 3.0), bar_lbl_fs, Color.WHITE)
 
 	# Glowing Gold Target / Playhead Line (drawn behind live voice dot so the dot always shines clearly on top!)
-	draw_line(Vector2(hit_x, lane.position.y), Vector2(hit_x, lane.end.y), Color(UITheme.YELLOW.r, UITheme.YELLOW.g, UITheme.YELLOW.b, 0.30 + hit_flash * 0.45), 6.0 + hit_flash * 6.0)
-	draw_line(Vector2(hit_x, lane.position.y), Vector2(hit_x, lane.end.y), UITheme.YELLOW, 2.4)
+	draw_line(Vector2(hit_x, lane.position.y), Vector2(hit_x, lane.end.y), Color(UITheme.YELLOW.r, UITheme.YELLOW.g, UITheme.YELLOW.b, 0.30 + hit_flash * 0.45), 6.5 + hit_flash * 6.0)
+	draw_line(Vector2(hit_x, lane.position.y), Vector2(hit_x, lane.end.y), UITheme.YELLOW, 2.8 if is_mob else 2.4)
 
 	# Live Glowing Voice Pitch Line & Rising/Falling Dot right at the playhead!
+	var curve_glow_w: float = 9.5 if is_mob else 7.5
+	var curve_core_w: float = 4.0 if is_mob else 3.2
 	var n_trail := _pitch_trail.size()
 	if n_trail >= 2:
 		var trail_w := clampf(hit_x - lane.position.x - 6.0, 44.0, 190.0)
@@ -1247,8 +1272,8 @@ func _draw_vocal_pitch_bar(font: Font) -> void:
 			var b_on := bool(b.get("on_target", false))
 			var b_dir := int(b.get("dir", 0))
 			var seg_col := Color("#6EEB83") if b_on else (Color("#FFB86C") if b_dir > 0 else Color("#7CE8FF"))
-			draw_line(Vector2(maxf(lane.position.x, x1), y1), Vector2(x2, y2), Color(seg_col.r, seg_col.g, seg_col.b, 0.28 * fade), 7.5, true)
-			draw_line(Vector2(maxf(lane.position.x, x1), y1), Vector2(x2, y2), Color(seg_col.r, seg_col.g, seg_col.b, 0.96 * fade), 3.2, true)
+			draw_line(Vector2(maxf(lane.position.x, x1), y1), Vector2(x2, y2), Color(seg_col.r, seg_col.g, seg_col.b, 0.30 * fade), curve_glow_w, true)
+			draw_line(Vector2(maxf(lane.position.x, x1), y1), Vector2(x2, y2), Color(seg_col.r, seg_col.g, seg_col.b, 0.98 * fade), curve_core_w, true)
 
 	if _voice_alpha > 0.02 and _smooth_voice_midi >= 0.0:
 		var py := _vocal_midi_to_y(_smooth_voice_midi, lo_f, span, notes_top, notes_h, block_h)
@@ -1270,26 +1295,28 @@ func _draw_vocal_pitch_bar(font: Font) -> void:
 		var hx_end := minf(lane.end.x - 4.0, hit_x + px_per_beat * 1.4)
 		var hx := maxf(lane.position.x + 4.0, hit_x - 28.0)
 		while hx < hx_end:
-			draw_line(Vector2(hx, py), Vector2(minf(hx_end, hx + 6.0), py), Color(v_col.r, v_col.g, v_col.b, 0.34 * av), 1.5)
+			draw_line(Vector2(hx, py), Vector2(minf(hx_end, hx + 6.0), py), Color(v_col.r, v_col.g, v_col.b, 0.36 * av), 1.8 if is_mob else 1.5)
 			hx += 11.0
 
 		# Vertical tether + arrow toward target note bar when off-pitch
 		if active_target_y >= 0.0 and not on_cur and absf(py - active_target_y) > 8.0:
-			draw_line(Vector2(hit_x, py), Vector2(hit_x, active_target_y), Color(v_col.r, v_col.g, v_col.b, 0.45 * av), 2.0, true)
+			draw_line(Vector2(hit_x, py), Vector2(hit_x, active_target_y), Color(v_col.r, v_col.g, v_col.b, 0.45 * av), 2.4 if is_mob else 2.0, true)
 			var adir := -1.0 if active_target_y < py else 1.0
-			var tip_y := py + adir * 13.5
+			var tip_y := py + adir * (17.0 if is_mob else 13.5)
 			var arrow_tri := PackedVector2Array([
-				Vector2(hit_x, tip_y + adir * 5.5),
-				Vector2(hit_x - 4.5, tip_y),
-				Vector2(hit_x + 4.5, tip_y),
+				Vector2(hit_x, tip_y + adir * 6.0),
+				Vector2(hit_x - 5.0, tip_y),
+				Vector2(hit_x + 5.0, tip_y),
 			])
 			draw_colored_polygon(arrow_tri, Color(v_col.r, v_col.g, v_col.b, 0.92 * av))
 
 		# Luminous Live Voice Dot
-		var halo_r := 11.5 + 1.5 * sin(_voice_pulse * 8.0)
-		draw_circle(Vector2(hit_x, py), halo_r, Color(v_col.r, v_col.g, v_col.b, 0.30 * av))
-		draw_circle(Vector2(hit_x, py), 7.2, Color(v_col.r, v_col.g, v_col.b, 0.98 * av))
-		draw_circle(Vector2(hit_x, py), 3.4, Color(1.0, 1.0, 1.0, 0.98 * av))
+		var dot_r: float = 11.0 if is_mob else 7.2
+		var core_r: float = 4.8 if is_mob else 3.4
+		var halo_r := (16.5 if is_mob else 11.5) + 1.8 * sin(_voice_pulse * 8.0)
+		draw_circle(Vector2(hit_x, py), halo_r, Color(v_col.r, v_col.g, v_col.b, 0.32 * av))
+		draw_circle(Vector2(hit_x, py), dot_r, Color(v_col.r, v_col.g, v_col.b, 0.98 * av))
+		draw_circle(Vector2(hit_x, py), core_r, Color(1.0, 1.0, 1.0, 0.98 * av))
 
 	_draw_count_in_overlay(font)
 
