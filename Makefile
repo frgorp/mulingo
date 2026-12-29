@@ -6,7 +6,7 @@
 
 SHELL := /usr/bin/env bash
 .DEFAULT_GOAL := help
-.PHONY: help initenv env-init test analyze apk apk-release distribute distribution distribute-release firebase-login linux win64 windows web run clean
+.PHONY: help initenv env-init test analyze apk apk-release distribute distribution distribute-release distribute-debug firebase-login linux win64 windows web run clean
 
 BUILD_SCRIPT := ./tools/build_apk.sh
 DIST_SCRIPT  := ./tools/distribute_firebase.sh
@@ -19,8 +19,8 @@ help: ## Show available targets
 	@printf '  make analyze             Run `flutter analyze` static checks\n'
 	@printf '  make apk                 Build signed debug Android APK (builds/android/Mulingo.apk)\n'
 	@printf '  make apk-release         Build release Android APK (builds/android/Mulingo.apk)\n'
-	@printf '  make distribute          Build debug APK & upload to Firebase App Distribution\n'
-	@printf '  make distribute-release  Build release APK & upload to Firebase App Distribution\n'
+	@printf '  make distribute          Build release (prod) APK & upload to Firebase App Distribution\n'
+	@printf '  make distribute-debug    Build debug APK & upload to Firebase App Distribution\n'
 	@printf '  make firebase-login      Sign into Firebase CLI (needed once before `make distribute`)\n'
 	@printf '  make linux               Build native Linux desktop bundle\n'
 	@printf '  make win64               Build native Windows x64 bundle (run on Windows)\n'
@@ -62,15 +62,17 @@ firebase-login: ## Authenticate Firebase CLI for App Distribution
 	@chmod +x $(DIST_SCRIPT)
 	@$(DIST_SCRIPT) --login
 
-distribute: ## Build debug APK and upload to Firebase App Distribution
+distribute: ## Build release (prod) APK and upload to Firebase App Distribution
 	@chmod +x $(DIST_SCRIPT)
-	@$(DIST_SCRIPT)
+	@RELEASE=1 $(DIST_SCRIPT)
 
 distribution: distribute
 
-distribute-release: ## Build release APK and upload to Firebase App Distribution
+distribute-release: distribute
+
+distribute-debug: ## Build debug APK and upload to Firebase App Distribution
 	@chmod +x $(DIST_SCRIPT)
-	@RELEASE=1 $(DIST_SCRIPT)
+	@RELEASE=0 $(DIST_SCRIPT)
 
 linux: ## Build native Linux desktop bundle
 	@set -euo pipefail; \

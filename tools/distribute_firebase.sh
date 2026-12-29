@@ -2,8 +2,8 @@
 # Build (unless SKIP_BUILD=1) and upload Mulingo's Android APK to Firebase App Distribution.
 #
 # Usage:
-#   make distribute                                  # Build debug APK & distribute
-#   make distribute-release                          # Build release APK & distribute
+#   make distribute                                  # Build release (prod) APK & distribute
+#   make distribute-debug                            # Build debug APK & distribute
 #   SKIP_BUILD=1 make distribute                     # Upload existing builds/android/Mulingo.apk
 #   TESTER_GROUPS="family" NOTES="Dizi update" make distribute
 #   DRY_RUN=1 make distribute                        # Validate config & print command without uploading
@@ -16,7 +16,7 @@ cd "${ROOT_DIR}"
 MODE="distribute"
 DRY_RUN="${DRY_RUN:-0}"
 SKIP_BUILD="${SKIP_BUILD:-0}"
-RELEASE="${RELEASE:-0}"
+RELEASE="${RELEASE:-1}"
 APK_PATH="${APK:-${OUT_APK:-builds/android/Mulingo.apk}}"
 
 for arg in "$@"; do
@@ -33,6 +33,9 @@ for arg in "$@"; do
     --release)
       RELEASE=1
       ;;
+    --debug)
+      RELEASE=0
+      ;;
     --help|-h)
       cat <<'EOF'
 Usage: tools/distribute_firebase.sh [options]
@@ -41,7 +44,8 @@ Options:
   --login        Run interactive `firebase login` (global `firebase` or `npx firebase-tools`)
   --dry-run      Validate .env / Firebase App ID and print upload command without uploading
   --skip-build   Upload existing APK without rebuilding
-  --release      Build signed release APK (RELEASE=1) before uploading
+  --release      Build release (prod) APK before uploading (default)
+  --debug        Build debug APK (RELEASE=0) before uploading
 
 Environment overrides:
   FIREBASE_ANDROID_APP_ID   Firebase Android App ID (1:<num>:android:<hex>) from .env or shell
@@ -177,6 +181,7 @@ DIST_VER_NAME="${VERSION_NAME:-${BASE_VER}.${DIST_VER_CODE}}"
 APP_ID_MASKED="${APP_ID:0:8}...${APP_ID: -6}"
 printf '[mulingo] Firebase App Distribution summary:\n'
 printf '  CLI:           %s\n' "${FIREBASE_CMD[*]}"
+printf '  Build Mode:    %s\n' "$([ "${RELEASE}" = "1" ] && echo "release (prod)" || echo "debug")"
 printf '  APK:           %s\n' "${APK_PATH}"
 printf '  Version:       %s (code %s)\n' "${DIST_VER_NAME}" "${DIST_VER_CODE}"
 printf '  Android App:   %s\n' "${APP_ID_MASKED}"
