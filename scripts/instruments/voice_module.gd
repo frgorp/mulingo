@@ -629,6 +629,23 @@ func build_studio_pane(parent: Control, ctx: Dictionary) -> Dictionary:
 	UITheme.style_soft_button(siren_btn, Color("#F9EEF2"), UITheme.ROSE_SHADOW, 14)
 	ctrl_row.add_child(siren_btn)
 
+	# 1-tap home-key ear anchor so the singer locks onto Do before singing
+	var anchor_btn := Button.new()
+	anchor_btn.text = "Key Anchor (Do-Mi-Sol-Do)"
+	anchor_btn.custom_minimum_size = Vector2(0, 44)
+	UITheme.style_soft_button(anchor_btn, UITheme.GOLD_TINT, UITheme.YELLOW_SHADOW, 14)
+	anchor_btn.pressed.connect(func():
+		var vr_a: Dictionary = MusicTheory.get_vocal_range(AppState.get_vocal_range_id())
+		var root_a: int = int(vr_a["home_midi"])
+		VocalCoachAnalyzer.play_tonal_anchor(root_a)
+		target_lbl.text = "Key Anchor: %s home key (Do–Mi–Sol–Do) — now sing your home Do!" % MusicTheory.midi_to_full_name(root_a)
+	)
+	ctrl_row.add_child(anchor_btn)
+
+	# Live Vocal Coach (stability / scoop / drift) feeding a subtle badge inside the pitch lane
+	var coach := VocalCoachAnalyzer.new()
+	var coach_state: Dictionary = {"tick": 0.0, "last_us": 0}
+
 	# Singing ONLY: Vocal Pitch Lane + Pitch Meter (NO staff!)
 	var vocal_lane := VocalPitchLaneWidget.new()
 	vocal_lane.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -664,6 +681,8 @@ func build_studio_pane(parent: Control, ctx: Dictionary) -> Dictionary:
 	free_btn.pressed.connect(func():
 		state["free_tuner"] = true
 		state["siren_mode"] = false
+		coach.reset()
+		vocal_lane.clear_coach_hint()
 		var vr: Dictionary = MusicTheory.get_vocal_range(AppState.get_vocal_range_id())
 		vocal_lane.configure_targets([int(vr["min_midi"]), int(vr["max_midi"])], 0.6, true)
 		meter.set_target_midi(-1, inst_id)
@@ -673,6 +692,8 @@ func build_studio_pane(parent: Control, ctx: Dictionary) -> Dictionary:
 	siren_btn.pressed.connect(func():
 		state["free_tuner"] = false
 		state["siren_mode"] = true
+		coach.reset()
+		vocal_lane.clear_coach_hint()
 		var vr: Dictionary = MusicTheory.get_vocal_range(AppState.get_vocal_range_id())
 		var hm: int = int(vr["home_midi"])
 		var spans: Array[int] = [4, 7, 12]
@@ -707,6 +728,8 @@ func build_studio_pane(parent: Control, ctx: Dictionary) -> Dictionary:
 		sb.pressed.connect(func():
 			state["free_tuner"] = false
 			state["siren_mode"] = false
+			coach.reset()
+			vocal_lane.clear_coach_hint()
 			var vr: Dictionary = MusicTheory.get_vocal_range(AppState.get_vocal_range_id())
 			var target_m: int = int(vr["home_midi"]) + step_semi
 			AudioEngine.play_note(target_m, 1.1, "voice", 0.85)
@@ -722,6 +745,8 @@ func build_studio_pane(parent: Control, ctx: Dictionary) -> Dictionary:
 	mic_btn.pressed.connect(func():
 		state["mic_on"] = not bool(state["mic_on"])
 		mic_btn.text = "Stop Mic" if bool(state["mic_on"]) else "Start Live Singing Mic"
+		coach.reset()
+		vocal_lane.clear_coach_hint()
 		if on_toggle_mic.is_valid():
 			on_toggle_mic.call(inst_id, bool(state["mic_on"]))
 	)
@@ -731,21 +756,52 @@ func build_studio_pane(parent: Control, ctx: Dictionary) -> Dictionary:
 		"vocal_lane": vocal_lane,
 		"meter": meter,
 		"siren_btn": siren_btn,
+		"anchor_btn": anchor_btn,
+		"coach": coach,
 		"on_activate": func():
 			state["free_tuner"] = false
 			state["siren_mode"] = false
+			coach.reset()
+			vocal_lane.clear_coach_hint()
 			var vr: Dictionary = MusicTheory.get_vocal_range(AppState.get_vocal_range_id())
 			var hm: int = int(vr["home_midi"])
 			vocal_lane.configure_targets([hm], 0.8, false)
 			meter.set_target_midi(hm, inst_id),
 		"on_deactivate": func():
 			state["mic_on"] = false
+			coach.reset()
+			vocal_lane.clear_coach_hint()
 			mic_btn.text = "Start Live Singing Mic",
 		"on_mic_pitch": func(info: Dictionary):
 			if not bool(state["mic_on"]):
 				return
 			vocal_lane.feed_pitch(info, 0.05)
-			meter.feed_pitch(info),
+			meter.feed_pitch(info)
+			# Live Vocal Coach: targeted notes use the active bar, Free Tuner uses hysteresis hold
+			var now_us: int = Time.get_ticks_usec()
+			var last_us: int = int(coach_state["last_us"])
+			var dt: float = clampf(float(now_us - last_us) / 1000000.0, 0.01, 0.12) if last_us > 0 else 0.05
+			coach_state["last_us"] = now_us
+			if bool(state["siren_mode"]):
+				return
+			var det: bool = bool(info.get("detected", false))
+			var mf: float = float(info.get("midi_float", -1.0)) if det else -1.0
+			var rms_v: float = float(info.get("rms", -1.0))
+			if bool(state["free_tuner"]) or vocal_lane.free_tuner_mode:
+				coach.feed_free_sample(mf, rms_v, dt)
+			elif vocal_lane.current_step < vocal_lane.target_midis.size():
+				var tgt: int = vocal_lane.target_midis[vocal_lane.current_step]
+				var cents_v: float = MusicTheory.signed_cents_error(mf, tgt) if det else 0.0
+				coach.feed_sample(tgt, mf, cents_v, rms_v, dt, vocal_lane.current_step)
+			coach_state["tick"] = float(coach_state["tick"]) + dt
+			if float(coach_state["tick"]) >= 0.5:
+				coach_state["tick"] = 0.0
+				var hint: Dictionary = coach.get_live_hint()
+				var badge: String = str(hint.get("badge", ""))
+				if badge.is_empty():
+					vocal_lane.clear_coach_hint()
+				else:
+					vocal_lane.set_coach_hint(badge, hint.get("color", Color.WHITE) as Color),
 		"on_resize": func(w: float):
 			var compact_m: bool = w > 1.0 and w < 560.0
 			meter.set_thin_mode(compact_m)
