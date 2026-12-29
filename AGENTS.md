@@ -1,0 +1,203 @@
+# AGENTS.md — Mulingo Maintainer & Contributor Guide
+
+This file provides essential context, product principles, visual design guidelines, architectural invariants, and verification workflows for AI agents and developers maintaining **Mulingo**.
+
+---
+
+## 1. App Purpose & Product Vision
+
+**Mulingo** is an AI-generated, kid-friendly, gamified **"Duolingo for music theory"** built in **Godot 4.3+ (`GL Compatibility`)** using pure GDScript and procedural audio/UI.
+
+> **Required Attribution:** Always preserve the `> **Note: AI-Generated Project**` callout at the top of `README.md`.
+
+### Core Mission
+Take beginners — especially kids and self-learners — from zero musical background all the way to:
+1. **Daily Pitch & Ear Training:** Live microphone pitch matching + quiet-room tap fallbacks so practice works anywhere.
+2. **Reading Real Sheet Music (Multi-Octave & Sight-Reading):** Graduate beyond single-octave color cues to multi-octave Grand/Treble/Bass staffs, ledger lines, and `Hide Cues` / `Staff Only` sight-reading mode.
+3. **Playing Real Pop Music & Global Cultural Songs:** Break up dry scale drills with a 18+ song Global Songbook across 4 skill levels and 8+ cultures, a Pop Song Workshop (Verse/Pre-Chorus/Chorus lead sheets, live synthesized backing drums/bass, Island Strum & Piano comping grooves, Key Transposer & Capo calculator), and an offline Sheet Music Photo OMR importer.
+4. **Instrument-Specific Mastery (9 Instruments):** Tailored interactive widgets, fingerings, chord combos, and synthesized audio for **Piano, Guitar, Ukulele, Violin, Cello, Concert Flute, Chinese Bamboo Dizi, 3-Valve Bb Trumpet, and Singing (Voice)**.
+5. **Music Theory → Composition & 2-Player Duets:** Guided theory lessons leading to hands-on melody composition (*Happy / Sad / Festive / Spooky*), cultural world scales (9 traditions), Singing Karaoke with trouble-note coaching & YouTube/lyrics import, and standalone split-screen 2-player Duet Mode with independent per-player instrument and difficulty.
+6. **Offline-First & Kid-Safe Gamification:** Works 100% offline by default (`user://mulingo_save.json`) with optional Google Sign-In / Firebase Firestore REST sync (`cloud_sync.gd`), streaks, XP, gems, 1–3 star ratings, friendly hearts, confetti celebrations, and unlockable badges.
+
+---
+
+## 2. Art Style, Color Palette & Companions
+
+Mulingo's visual identity is inspired by **Studio Ghibli / *Kiki's Delivery Service*** — a warm, hand-painted **Koriko seaside-bakery storybook** aesthetic.
+
+### Visual Design Principles
+- **Warm Parchment Over Dark Spreadsheets:** Primary surfaces use sunlit parchment (`#F7F1E3`) and soft cream ivory paper (`#FFFDF7`) with warm sandstone linen borders (`#DDD0B8`) and warm espresso ink (`#3A2D28`). Avoid harsh neon colors, cold sterile grays, or video-game dark spreadsheets on standard notation screens.
+- **Sheet Music Feels Like Paper:** All scrolling sheet music (`SongPlayAlongWidget`), static staffs (`StaffWidget`), and Pop Lead Sheets (`PopBandStageWidget`) render on warm ivory parchment (`#FFFDF7` / `#FFFBF2`) with crisp dark ink (`#2E3545`), clean barlines, and warm honey/sage highlights. Dark twilight backdrops (`#262233` / `#262D40`) are reserved ONLY for live vocal pitch bars (`VocalPitchLaneWidget`, Karaoke, Singing pitch lane) and thin intonation gauges (`PitchMeterWidget`).
+- **Centralized Theme (`scripts/core/ui_theme.gd`):** Always reuse `UITheme` constants and helpers (`make_panel_style`, `style_button`, `style_outline_button`, `style_option_button`, `make_label`, `make_pill`). Never leave raw Godot default gray `OptionButton` or invisible-when-checked `CheckButton` styling.
+
+### Exact Storybook Palette (`UITheme`)
+| Token | Hex | Role |
+| :--- | :--- | :--- |
+| `BG_MAIN` | `#F7F1E3` | Warm sunlit parchment app background |
+| `BG_CARD` | `#FFFDF7` | Soft cream ivory cards & sheet music |
+| `BORDER_SOFT` | `#DDD0B8` | Warm sandstone linen borders |
+| `TEXT_DARK` | `#3A2D28` | Warm espresso primary text |
+| `TEXT_MUTED` | `#7B6B60` | Warm toasted walnut secondary text |
+| `RED` / `RED_SHADOW` | `#C84B4B` / `#9A3232` | Kiki's bow crimson (primary accents, Violin, Chorus) |
+| `BLUE` / `BLUE_SHADOW` | `#4E89AE` / `#356585` | Koriko seaside sky blue (Piano, Verse, actions) |
+| `GREEN` / `GREEN_SHADOW` | `#5A9367` / `#3F6F4A` | Meadow sage green (Play, Correct, In-Tune) |
+| `ORANGE` / `ORANGE_SHADOW` | `#D97E4A` / `#AD5B2D` | Bakery terracotta (Guitar, Streaks, Down Strum) |
+| `YELLOW` / `YELLOW_SHADOW` | `#E3A845` / `#B67F24` | Sunlit honey gold (Playhead, Stars, XP) |
+| `PURPLE` / `PURPLE_SHADOW` | `#6D5B8F` / `#4D3D6C` | Twilight indigo-plum (Cello, Sight-Reading, Import) |
+| `TEAL` / `TEAL_SHADOW` | `#4A9894` / `#33706D` | Mediterranean seafoam teal (Ukulele, Wait Mode) |
+| `ROSE` / `ROSE_SHADOW` | `#B85D7A` / `#8D3F58` | Dusty storybook rose (Singing, Karaoke) |
+
+### Original Copyright-Safe Companions
+- **Pip** the Little Black Music Cat (`assets/mascot/pip_{idle,happy→excited,singing,thinking}.png`) and **Bramble** the Woodland Melody Spirit (`assets/mascot/bramble_{idle,excited,singing,thinking}.png`).
+- **Copyright rule:** Never re-introduce copyrighted characters (e.g., Duolingo owl, Invader Zim / GIR). Keep mascots original, warm, friendly, and storybook-illustrated (never uncanny/creepy). Users can tap `MascotWidget` to swap companions or drop custom PNGs into `user://custom_mascot/`.
+
+---
+
+## 3. Target Platforms & UI Layout Guidelines
+
+- **Targets:** Linux/X11 (native binary for quick validation), Windows, macOS, and Android (`export_presets.cfg`).
+- **Tablet-First Landscape (`1280×800`):** Design every primary screen to fit cleanly **above the fold at `1280×800`** without awkward scrolling. Graceful vertical scroll fallback is allowed for phones; if a trade-off is required, prioritize the landscape tablet experience.
+- **Anti-Clutter Rules:**
+  - **No top-level song/scale/instrument button walls.** Song selection (`Global Songbook`, `Pop Songs`, `Duet Mode`) and World Cultural Scale selection live inside the full-screen modal `SongPickerDialog` (`scripts/widgets/song_picker_dialog.gd`).
+  - **Compact Instrument Picker:** Instrument switching uses the Duolingo-flag-style compact top-bar popover (`main.gd` + `InstrumentIconWidget`), never a permanent row of 9 buttons on top-level tabs.
+  - **Compact Secondary Controls:** Use warm parchment-styled `OptionButton` dropdowns (`UITheme.style_option_button`) for Section, Key, Duet per-player instruments, and Audition Timbre rather than multi-row chip walls.
+  - **Single-Card Stages:** Keep Songbook and Pop Workshop inside a unified cream stage card rather than stacking disconnected floating boxes.
+
+---
+
+## 4. Core Architectural Invariants (DO NOT BREAK)
+
+### A. 3-Tier Instrument Notation Policy (`MusicTheory.get_notation_mode`)
+This rule is enforced across `SongbookScreen`, `PopStageScreen`, `DuetScreen`, `LessonSessionScreen`, and `PracticeStudioScreen`:
+1. **Set-Pitch Instruments (`Piano`, `Guitar`, `Ukulele`, `Flute`, `Dizi`, `Trumpet`) → `NOTATION_STAFF_ONLY`:**
+   - Display **normal sheet music notation** (Treble, Bass, or automatic Grand Staff with real noteheads, stems, flags, dots, ledger lines, accidentals, barlines).
+   - **NEVER display a pitch bar or chunky `PitchMeterWidget`** for set-pitch instruments (even in Sight-Reading mode — keep mic listening active silently in the background).
+2. **Variable String Instruments (`Violin`, `Cello`) → `NOTATION_STAFF_AND_THIN_PITCH`:**
+   - Display **BOTH** normal sheet music notation (Treble for Violin, Bass for Cello) **AND** a sleek **thin pitch bar** (`PitchMeterWidget.set_thin_mode(true)`, `44px` tall single-row gauge).
+3. **Singing (`Voice`) ONLY → `NOTATION_PITCH_BAR_ONLY`:**
+   - Display **ONLY the pitch bar** (`SongPlayAlongWidget` vocal lane, `VocalPitchLaneWidget`, Karaoke lane, and/or full `PitchMeterWidget`) — **NO sheet music staff**.
+   - **MUST always clearly display the target note name & solfège** (e.g., `NOTE: G4 (Sol)`) and heard note somewhere prominent inside the pitch bar view.
+
+### B. Sight-Reading Mode (`hide_visual_cues`)
+- Toggleable globally in `ProfileScreen`, inside lessons (`LessonSessionScreen`), in `SongbookScreen`, `PopStageScreen`, and per-player in `DuetScreen`.
+- Hides on-screen keyboards, fretboard guides, finger tapes, and rainbow note labels; renders classic black-ink sheet music (`color_notes = false`) while listening via microphone or blind PC keyboard input.
+
+### C. Offline-First Persistence & Zero Native Plugin Dependencies
+- Local save paths:
+  - `user://mulingo_save.json` — multi-profile progress, XP, gems, streaks, badges, settings (`AppState`).
+  - `user://imported_songs.json` — songs scanned via built-in offline OMR (`SheetMusicScanner`).
+  - `user://compositions/` — user-composed melodies (`CompositionEvaluator`).
+  - `user://karaoke_songs/` — imported YouTube/LRC/VTT karaoke charts (`YouTubeImporter`).
+- Optional Google/Firebase sync (`CloudSync`) uses pure GDScript `HTTPRequest` REST calls — never require C++ GDExtensions or mandatory online auth.
+- Built-in Sheet Music Photo OMR (`SheetMusicScanner`) is pure GDScript (`Image` luminance thresholding → horizontal staff projection → connected-component notehead detection → Clef/Key MIDI mapping) with zero external network APIs.
+
+### D. Procedural Audio & Mic Pitch Engine
+- All 9 instrument timbres + drum kit (`kick`, `snare`, `hihat`) + pop `bass` + UI SFX are procedurally synthesized in `AudioEngine` (`AudioStreamGenerator`) — zero external audio samples required.
+- Live pitch detection uses the stateless YIN algorithm (`YinDetector`) fed by `MicPitchEngine` via the silent `Record` audio bus (`default_bus_layout.tres`). Every mic exercise must preserve a quiet-room tap/key fallback.
+
+---
+
+## 5. Codebase Map
+
+```text
+mulingo/
+├── project.godot                         # 1280x800 landscape, GL Compatibility, 4 autoloads
+├── default_bus_layout.tres               # Master + Record bus (AudioEffectCapture)
+├── export_presets.cfg                    # Linux/X11, Windows, macOS, Android export configs
+├── scenes/main.tscn                      # Root scene mounting scripts/screens/main.gd
+├── assets/mascot/                        # Pip & Bramble storybook PNG sprites (4 moods each)
+├── docs/
+│   ├── FIREBASE_SETUP.md                 # Optional Google / Firebase REST sync setup
+│   └── screenshots/                      # Up-to-date 1280x800 UI screenshots linked in README.md
+├── tools/import_youtube_song.py          # Desktop CLI helper for YouTube -> Karaoke JSON
+├── tests/
+│   ├── test_runner.tscn                  # Headless test harness scene
+│   └── run_tests.gd                      # 2,038+ assertion automated test suite
+└── scripts/
+    ├── autoload/
+    │   ├── app_state.gd                  # Multi-profile persistence, streaks, XP, gems, badges, prefs
+    │   ├── audio_engine.gd               # Procedural synth for 9 instruments, pop band drums/bass, SFX
+    │   ├── mic_pitch_engine.gd           # AudioEffectCapture mic reader + YinDetector wrapper
+    │   └── cloud_sync.gd                 # Offline-first Google Sign-In + Firebase Firestore REST sync
+    ├── core/
+    │   ├── music_theory.gd               # Notes, 9 instruments, 3-tier notation rules, scales, 9 world scales, chords, Capo
+    │   ├── ui_theme.gd                   # Ghibli storybook palette & Control/OptionButton styling helpers
+    │   ├── curriculum.gd                 # Progressive units (including Multi-Octave, Pop Bootcamp, World Scales)
+    │   ├── exercise_generator.gd         # Generates exercises for all 9 instruments & Daily Pitch
+    │   ├── songbook_catalog.gd           # 18 global songs (Lv 1-4, 8+ cultures) + merged imported sheet photos
+    │   ├── sheet_music_scanner.gd        # Pure GDScript offline OMR photo scanner & user://imported_songs.json
+    │   ├── pop_song_catalog.gd           # 5 multi-section Pop songs (Verse/Pre-Chorus/Chorus) & melodies
+    │   ├── duet_catalog.gd               # 7 Duet pieces + Free Jam x Easy/Medium/Hard x all 9 instruments
+    │   ├── composition_evaluator.gd      # Happy/Sad/Festive/Spooky melody evaluator & local song save
+    │   ├── yin_detector.gd               # Stateless YIN fundamental frequency estimator
+    │   └── youtube_importer.gd           # YouTube URL (yt-dlp/ffmpeg) & LRC/VTT/plain lyrics importer
+    ├── widgets/
+    │   ├── song_play_along_widget.gd     # Scrolling Sheet Music (non-vocal) OR Vocal Pitch Bar (Singing only)
+    │   ├── pop_band_stage_widget.gd      # Warm parchment 4-bar Pop Lead Sheet + 8-slot Groove Coach
+    │   ├── staff_widget.gd               # Treble / Bass / Grand musical staff & rhythm symbol renderer
+    │   ├── pitch_meter_widget.gd         # Full Singing pitch meter + sleek 44px thin_mode for Violin/Cello
+    │   ├── vocal_pitch_lane_widget.gd    # Real-time singing pitch ribbon & target lock bars
+    │   ├── duet_timeline_widget.gd       # Synchronized 2-lane Duet timeline with HARMONY! indicator
+    │   ├── piano_widget.gd               # Interactive 2-octave Piano (C2-C7 shiftable, PC key input)
+    │   ├── guitar_fretboard_widget.gd    # 6-string Guitar fretboard (open & upper-neck frets 1-12)
+    │   ├── ukulele_fretboard_widget.gd   # 4-string Hawaiian koa Ukulele fretboard
+    │   ├── bowed_string_widget.gd        # Violin & Cello ebony fingerboard (1st-4th pos, Suzuki tapes)
+    │   ├── wind_fingering_widget.gd      # Silver Concert Flute & 6-Hole Chinese Bamboo Dizi diagrams
+    │   ├── trumpet_valve_widget.gd       # Interactive 3-Valve Bb Trumpet & lip-partial trainer
+    │   ├── rhythm_pad_widget.gd          # Count-in & tap-the-beat drum pad
+    │   ├── melody_composer_widget.gd     # 3-octave rainbow piano-roll + live staff composer
+    │   ├── song_picker_dialog.gd         # Full-screen modal picker (Songbook, Pop, Duets, World Scales)
+    │   ├── sheet_music_import_dialog.gd  # Photo picker, OMR green-box overlay & interactive note editor
+    │   ├── instrument_icon_widget.gd     # Miniature Duolingo-flag instrument icons
+    │   ├── mascot_widget.gd              # Pip & Bramble animated storybook companions
+    │   └── celebration_particles.gd      # Procedural confetti bursts
+    └── screens/
+        ├── main.gd                       # Top HUD, compact instrument popover, 8-tab nav, modal overlays
+        ├── learn_path_screen.gd          # Winding Duolingo-style curriculum map
+        ├── songs_hub_screen.gd           # Unified Songs Hub (Global Songbook + Pop Band & Capo Jam)
+        ├── songbook_screen.gd            # Global Songbook play-along stage
+        ├── pop_stage_screen.gd           # Pop Song Workshop, Backing Band & Capo Transposer
+        ├── daily_pitch_screen.gd         # Daily Pitch Training hub & vocal mic tester
+        ├── theory_screen.gd              # Theory Track, World Cultural Scales & Melody Composer Lab
+        ├── duet_screen.gd                # Standalone 2-player split-screen Duet Mode
+        ├── karaoke_screen.gd             # Singing Karaoke, Trouble-Note Coach & YouTube/Lyrics Importer
+        ├── practice_studio_screen.gd     # 9-instrument free-play & reference studio
+        ├── lesson_session_screen.gd      # Interactive exercise runner (all exercise types + Sight-Reading)
+        ├── badges_screen.gd              # XP/level progress & 24+ unlockable badges
+        └── profile_screen.gd             # Multi-profile picker, Sight-Reading pref & Family Cloud Sync
+```
+
+---
+
+## 6. Godot 4.3+ Coding Conventions & Known Gotchas
+
+1. **Strict GDScript Type Inference on Untyped Arrays:**
+   - Godot 4.3 errors if you use `:=` directly on an untyped `Array` element or multiply a `for x in [...]` variable without annotation. Always annotate explicitly: `var mv: int = int(m)`, `var ch: String = str(ev["chord"])`.
+2. **`BoxContainer` vs `HBoxContainer.vertical`:**
+   - In Godot 4.3, `HBoxContainer` cannot toggle `.vertical = true` dynamically — use `BoxContainer.new()` with `vertical = false` when switching between horizontal (tablet) and vertical (phone) split layouts (see `duet_screen.gd`).
+3. **`CheckButton` / `OptionButton` Theme Overrides:**
+   - Always style `OptionButton` via `UITheme.style_option_button(...)`.
+   - For `CheckButton` on light cream cards, explicitly override `font_color`, `font_pressed_color`, `font_hover_color`, `font_hover_pressed_color`, and `font_focus_color` to `UITheme.TEXT_DARK` so checked labels never turn white-on-cream.
+4. **System Font / Unicode Glyphs in Headless Linux:**
+   - Avoid characters that may be missing from standard Linux fallback fonts (for example, Korean Hangul rendered as tofu boxes in headless captures, whereas Latin, Japanese Kana, and common Chinese Hanzi rendered cleanly). Always visually inspect rendered screenshots for missing glyph boxes!
+5. **Zero Script/Runtime Errors:**
+   - Every change must boot cleanly via `--headless --import --quit` and pass `res://tests/test_runner.tscn` with **0 failed assertions** and **0 script errors**.
+
+---
+
+## 7. Testing, Visual QA & Release Workflow
+
+### 1. Run the Automated Headless Test Suite
+```bash
+godot --headless --path . res://tests/test_runner.tscn
+```
+*(In sandboxed Linux environments where Godot is cached in `/tmp/godot_test` and `HOME` is read-only, prefix with `HOME=/tmp/godot_home XDG_DATA_HOME=/tmp/godot_home/.local/share XDG_CONFIG_HOME=/tmp/godot_home/.config`.)*
+
+### 2. Capture & Visually Inspect `1280×800` Screenshots (Linux Software GL)
+When making UI changes, render screenshots at `1280×800` using a temporary scene under `xvfb-run` + Mesa software rendering, then **open and visually inspect every PNG** for overlapping text, clipped widgets, missing font glyphs, or theme mismatches:
+```bash
+LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1366x900x24" \
+  godot --rendering-driver opengl3 --audio-driver Dummy --path . res://tests/<temp_capture>.tscn
+```
+- **Clean up before committing:** Always delete temporary capture `.gd`/`.tscn` scripts AND any auto-generated `docs/screenshots/*.import` files before `git add`.
+- **Keep `README.md` current:** Whenever you add features, change UI layouts, or grow the test suite, refresh affected screenshots in `docs/screenshots/` and update the feature list, file tree, and test assertion count in `README.md`.
