@@ -418,6 +418,7 @@ func _rebuild_instrument_grid() -> void:
 
 		_inst_cards[inst_id] = {
 			"card": card,
+			"pad": pad,
 			"badge": badge,
 			"title": name_lbl,
 			"sub": tag_lbl,
@@ -522,6 +523,7 @@ func _build_step_2(parent: Control) -> void:
 
 		_companion_cards[cid] = {
 			"card": card,
+			"pad": pad,
 			"mascot": mascot,
 			"badge": badge,
 			"title": title_lbl,
@@ -830,15 +832,16 @@ func _update_responsive_layout() -> void:
 	if vp.x <= 1.0 or vp.y <= 1.0:
 		vp = Vector2(1280.0, 800.0)
 
+	var is_small_mobile := vp.x < 560.0
 	var is_narrow_mobile := vp.x < 640.0
 	var is_portrait_scaled := (not is_narrow_mobile) and (vp.y > vp.x * 1.15)
 	var is_mobile := is_narrow_mobile or is_portrait_scaled
 	var is_compact := vp.x < 880.0
 	var s := 1.65 if is_portrait_scaled else 1.0
 
-	var margin_x := 20.0 if is_narrow_mobile else (56.0 if is_portrait_scaled else (40.0 if is_compact else 64.0))
+	var margin_x := 16.0 if is_small_mobile else (20.0 if is_narrow_mobile else (56.0 if is_portrait_scaled else (40.0 if is_compact else 64.0)))
 	var margin_y := 24.0 if is_narrow_mobile else (96.0 if is_portrait_scaled else 48.0)
-	var max_w := 392.0 if is_narrow_mobile else (1200.0 if is_portrait_scaled else (840.0 if is_compact else 940.0))
+	var max_w := 544.0 if is_narrow_mobile else (1200.0 if is_portrait_scaled else (840.0 if is_compact else 940.0))
 	var ideal_h := (580.0 if _step == 1 else 712.0)
 	if is_narrow_mobile:
 		ideal_h = vp.y - margin_y
@@ -849,10 +852,18 @@ func _update_responsive_layout() -> void:
 	var card_h := clampf(minf(vp.y - margin_y, ideal_h), 360.0, maxf(360.0, vp.y - margin_y))
 	_card.custom_minimum_size = Vector2(card_w, card_h)
 
+	var card_sb := UITheme.make_panel_style(UITheme.BG_MAIN, UITheme.BORDER_SOFT, 20 if is_small_mobile else 22, 2, 6)
+	if is_small_mobile:
+		card_sb.content_margin_left = 14
+		card_sb.content_margin_right = 14
+		card_sb.content_margin_top = 12
+		card_sb.content_margin_bottom = 12
+	_card.add_theme_stylebox_override("panel", card_sb)
+
 	if _card_vbox != null:
-		_card_vbox.add_theme_constant_override("separation", int(round(12.0 * s)))
+		_card_vbox.add_theme_constant_override("separation", int(round((10.0 if is_small_mobile else 12.0) * s)))
 	if _step_pill_lbl != null:
-		_step_pill_lbl.add_theme_font_size_override("font_size", int(round((12.0 if is_narrow_mobile else 13.0) * s)))
+		_step_pill_lbl.add_theme_font_size_override("font_size", int(round((14.0 if is_small_mobile else 13.0) * s)))
 
 	if _inst_grid != null:
 		_inst_grid.columns = 2 if is_mobile else 3
@@ -860,37 +871,46 @@ func _update_responsive_layout() -> void:
 		_inst_grid.add_theme_constant_override("v_separation", int(round((8.0 if is_narrow_mobile else 12.0) * s)))
 
 	if _hero_mascot != null:
-		var ms := (52.0 if is_narrow_mobile else 68.0) * s
+		var ms := (54.0 if is_narrow_mobile else 68.0) * s
 		_hero_mascot.custom_minimum_size = Vector2(ms, ms)
 
-	var title_fs := int(round((19.0 if is_narrow_mobile else 24.0) * s))
-	var sub_fs := int(round((12.0 if is_narrow_mobile else 14.0) * s))
-	var sec_fs := int(round((14.0 if is_narrow_mobile else 15.0) * s))
+	var title_fs := int(round((22.0 if is_small_mobile else 24.0) * s))
+	var sub_fs := int(round((15.0 if is_small_mobile else 14.0) * s))
+	var sec_fs := int(round((16.0 if is_small_mobile else 15.0) * s))
+	var bold_font := UITheme.get_display_font()
 	if _step1_title != null:
+		_step1_title.add_theme_font_override("font", bold_font)
 		_step1_title.add_theme_font_size_override("font_size", title_fs)
 	if _step1_sub != null:
 		_step1_sub.add_theme_font_size_override("font_size", sub_fs)
 	if _step2_title != null:
+		_step2_title.add_theme_font_override("font", bold_font)
 		_step2_title.add_theme_font_size_override("font_size", title_fs)
 	if _step2_sub != null:
 		_step2_sub.add_theme_font_size_override("font_size", sub_fs)
-	if _comp_hdr != null:
-		_comp_hdr.add_theme_font_size_override("font_size", sec_fs)
-	if _goal_hdr != null:
-		_goal_hdr.add_theme_font_size_override("font_size", sec_fs)
-	if _name_hdr != null:
-		_name_hdr.add_theme_font_size_override("font_size", sec_fs)
+	for sec_lbl in [_comp_hdr, _goal_hdr, _name_hdr]:
+		if sec_lbl != null:
+			sec_lbl.add_theme_font_override("font", bold_font)
+			sec_lbl.add_theme_font_size_override("font_size", sec_fs)
 
 	for key in _inst_cards.keys():
 		var entry: Dictionary = _inst_cards[key]
 		var icard: PanelContainer = entry["card"]
-		icard.custom_minimum_size = Vector2(0, (88.0 if is_narrow_mobile else 86.0) * s)
+		icard.custom_minimum_size = Vector2(0, (92.0 if is_small_mobile else 86.0) * s)
+		if entry.has("pad"):
+			var ipad: MarginContainer = entry["pad"]
+			var pad_x := 10 if is_small_mobile else 12
+			ipad.add_theme_constant_override("margin_left", pad_x)
+			ipad.add_theme_constant_override("margin_right", pad_x)
+			ipad.add_theme_constant_override("margin_top", 8 if is_small_mobile else 10)
+			ipad.add_theme_constant_override("margin_bottom", 8 if is_small_mobile else 10)
 		var ititle: Label = entry["title"]
+		ititle.add_theme_font_override("font", bold_font)
 		ititle.add_theme_font_size_override("font_size", int(round((15.0 if is_narrow_mobile else 17.0) * s)))
 		var isub: Label = entry["sub"]
-		isub.add_theme_font_size_override("font_size", int(round((11.0 if is_narrow_mobile else 12.0) * s)))
+		isub.add_theme_font_size_override("font_size", int(round((13.0 if is_small_mobile else 12.0) * s)))
 		var iicon: InstrumentIconWidget = entry["icon"]
-		iicon.custom_minimum_size = Vector2((30.0 if is_narrow_mobile else 36.0) * s, (22.0 if is_narrow_mobile else 26.0) * s)
+		iicon.custom_minimum_size = Vector2((28.0 if is_small_mobile else 36.0) * s, (22.0 if is_small_mobile else 26.0) * s)
 		var ibadge: PanelContainer = entry["badge"]
 		if ibadge.get_child_count() > 0 and ibadge.get_child(0) is Label:
 			(ibadge.get_child(0) as Label).add_theme_font_size_override("font_size", int(round(12.0 * s)))
@@ -902,20 +922,28 @@ func _update_responsive_layout() -> void:
 	for cid in _companion_cards.keys():
 		var entry: Dictionary = _companion_cards[cid]
 		var ccard: PanelContainer = entry["card"]
-		ccard.custom_minimum_size = Vector2(0, (80.0 if is_narrow_mobile else 78.0) * s)
+		ccard.custom_minimum_size = Vector2(0, (86.0 if is_small_mobile else 78.0) * s)
+		if entry.has("pad"):
+			var cpad: MarginContainer = entry["pad"]
+			var cpad_x := 10 if is_small_mobile else 12
+			cpad.add_theme_constant_override("margin_left", cpad_x)
+			cpad.add_theme_constant_override("margin_right", cpad_x)
 		var mascot: MascotWidget = entry["mascot"]
-		var cms := (48.0 if is_narrow_mobile else 56.0) * s
+		var cms := (46.0 if is_small_mobile else 56.0) * s
 		mascot.custom_minimum_size = Vector2(cms, cms)
 		var ctitle: Label = entry["title"]
-		ctitle.add_theme_font_size_override("font_size", int(round((14.0 if is_narrow_mobile else 16.0) * s)))
+		ctitle.add_theme_font_override("font", bold_font)
+		ctitle.add_theme_font_size_override("font_size", int(round((15.0 if is_narrow_mobile else 16.0) * s)))
 		var crole: Label = entry["role"]
-		crole.add_theme_font_size_override("font_size", int(round((11.0 if is_narrow_mobile else 12.0) * s)))
+		crole.add_theme_font_size_override("font_size", int(round((13.0 if is_small_mobile else 12.0) * s)))
 		var csub: Label = entry["sub"]
 		csub.visible = not is_narrow_mobile
 		csub.add_theme_font_size_override("font_size", int(round(11.0 * s)))
 		var cbadge: PanelContainer = entry["badge"]
 		if cbadge.get_child_count() > 0 and cbadge.get_child(0) is Label:
-			(cbadge.get_child(0) as Label).add_theme_font_size_override("font_size", int(round(11.0 * s)))
+			var cbl := cbadge.get_child(0) as Label
+			cbl.text = "★" if is_small_mobile else "Chosen"
+			cbl.add_theme_font_size_override("font_size", int(round(11.0 * s)))
 
 	if _goal_row != null:
 		_goal_row.vertical = is_mobile
@@ -923,33 +951,37 @@ func _update_responsive_layout() -> void:
 	for gxp in _goal_cards.keys():
 		var entry: Dictionary = _goal_cards[gxp]
 		var gcard: PanelContainer = entry["card"]
-		gcard.custom_minimum_size = Vector2(0, (64.0 if is_narrow_mobile else 76.0) * s)
+		gcard.custom_minimum_size = Vector2(0, (72.0 if is_small_mobile else 76.0) * s)
 		var gtitle: Label = entry["title"]
-		gtitle.add_theme_font_size_override("font_size", int(round((15.0 if is_narrow_mobile else 16.0) * s)))
+		gtitle.add_theme_font_override("font", bold_font)
+		gtitle.add_theme_font_size_override("font_size", int(round((16.0 if is_small_mobile else 16.0) * s)))
 		var gsub: Label = entry["sub"]
-		gsub.add_theme_font_size_override("font_size", int(round(12.0 * s)))
+		gsub.add_theme_font_size_override("font_size", int(round((14.0 if is_small_mobile else 12.0) * s)))
 		var gbadge: PanelContainer = entry["badge"]
 		if gbadge.get_child_count() > 0 and gbadge.get_child(0) is Label:
 			(gbadge.get_child(0) as Label).add_theme_font_size_override("font_size", int(round(11.0 * s)))
 
 	if _name_input != null:
-		_name_input.custom_minimum_size = Vector2(0, 44.0 * s)
+		_name_input.custom_minimum_size = Vector2(0, (48.0 if is_small_mobile else 44.0) * s)
 		_name_input.add_theme_font_size_override("font_size", int(round(16.0 * s)))
 
 	if _footer_hint != null:
-		_footer_hint.visible = (not is_mobile) or (_step == 2)
+		_footer_hint.visible = (not is_small_mobile) and ((not is_mobile) or (_step == 2))
 		_footer_hint.add_theme_font_size_override("font_size", int(round(14.0 * s)))
 		_update_footer_hint_text()
 	if _primary_btn != null:
-		_primary_btn.custom_minimum_size = Vector2((168.0 if is_narrow_mobile else 196.0) * s, 46.0 * s)
-		_primary_btn.add_theme_font_size_override("font_size", int(round(16.0 * s)))
-		if is_mobile and _step == 1:
+		var cta_h := (54.0 if is_small_mobile else 46.0) * s
+		var cta_fs := int(round((17.0 if is_small_mobile else 16.0) * s))
+		_primary_btn.custom_minimum_size = Vector2((0.0 if is_small_mobile else 196.0) * s, cta_h)
+		_primary_btn.add_theme_font_size_override("font_size", cta_fs)
+		if is_small_mobile or (is_mobile and _step == 1):
 			_primary_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		else:
 			_primary_btn.size_flags_horizontal = Control.SIZE_SHRINK_END
 	if _back_btn != null:
-		_back_btn.custom_minimum_size = Vector2((92.0 if is_narrow_mobile else 108.0) * s, 46.0 * s)
+		var back_h := (54.0 if is_small_mobile else 46.0) * s
+		_back_btn.custom_minimum_size = Vector2((96.0 if is_small_mobile else 108.0) * s, back_h)
 		_back_btn.add_theme_font_size_override("font_size", int(round(15.0 * s)))
 	if _skip_btn != null:
-		_skip_btn.custom_minimum_size = Vector2((104.0 if is_narrow_mobile else 116.0) * s, 36.0 * s)
-		_skip_btn.add_theme_font_size_override("font_size", int(round(13.0 * s)))
+		_skip_btn.custom_minimum_size = Vector2((108.0 if is_small_mobile else 116.0) * s, (44.0 if is_small_mobile else 36.0) * s)
+		_skip_btn.add_theme_font_size_override("font_size", int(round((14.0 if is_small_mobile else 13.0) * s)))

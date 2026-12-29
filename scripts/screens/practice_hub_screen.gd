@@ -55,7 +55,7 @@ func _ready() -> void:
 		var b := Button.new()
 		b.text = str(m["label"])
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		b.custom_minimum_size = Vector2(0, 38)
+		b.custom_minimum_size = Vector2(0, 44)
 		b.pressed.connect(func(): select_mode(mid))
 		_mode_btns[mid] = {
 			"btn": b,
@@ -95,9 +95,12 @@ func _effective_width() -> float:
 
 
 func _update_responsive_tabs() -> void:
-	var compact_bar: bool = (_effective_width() < 480.0)
-	var font_sz: int = 13 if compact_bar else 14
-	var h_pad: int = 8 if compact_bar else 14
+	var eff_w: float = _effective_width()
+	var small_mob: bool = (eff_w < 560.0)
+	var ultra_narrow: bool = (eff_w < 400.0)
+	var font_sz: int = 15 if ultra_narrow else (16 if small_mob else 14)
+	var btn_h: float = 48.0 if small_mob else 42.0
+	var h_pad: int = 6 if ultra_narrow else (10 if small_mob else 14)
 
 	for key in _mode_btns.keys():
 		var mid: String = str(key)
@@ -105,8 +108,11 @@ func _update_responsive_tabs() -> void:
 		var btn: Button = entry["btn"] as Button
 		var accent: Color = entry["color"] as Color
 		var is_active: bool = (mid == _active_mode)
-		btn.text = str(entry["short"]) if compact_bar else str(entry["label"])
+		btn.text = str(entry["short"]) if small_mob else str(entry["label"])
+		btn.custom_minimum_size = Vector2(0, btn_h)
 		UITheme.style_segmented_button(btn, is_active, accent, font_sz)
+		if small_mob:
+			btn.add_theme_font_override("font", UITheme.get_display_font())
 		for st_name in ["normal", "hover", "pressed", "focus", "disabled"]:
 			var sb := btn.get_theme_stylebox(st_name) as StyleBoxFlat
 			if sb != null:
