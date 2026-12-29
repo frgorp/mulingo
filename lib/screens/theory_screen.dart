@@ -1,5 +1,5 @@
-// Dedicated Music Theory & Composition Hub (port of `scripts/screens/theory_screen.gd`
-// + the transport / save controls of `scripts/widgets/melody_composer_widget.gd`).
+// Dedicated Music Theory & Composition Hub (Melody Composer, World Cultural
+// Scales, and Theory Path).
 //
 // Combines:
 //  1. Melody Composer — Happy / Sad / Festive / Spooky / Free mood challenges, warm
@@ -35,6 +35,7 @@ import '../widgets/staff_widget.dart';
 import '../widgets/trumpet_valve_widget.dart';
 import '../widgets/wind_fingering_widget.dart';
 import 'navigation_callbacks.dart';
+import 'screen_helpers.dart';
 
 class TheoryScreen extends StatefulWidget {
   const TheoryScreen({
@@ -65,7 +66,7 @@ class TheoryScreen extends StatefulWidget {
   final MulingoRouter router;
   final String initialSubtab;
 
-  /// Confetti hook (GDScript `celebration_requested`).
+  /// Confetti celebration hook when a composed melody passes or exports.
   final VoidCallback? onCelebrationRequested;
 
   /// Where composed songs are persisted (defaults to `SheetMusicScanner.importedPath`).
@@ -154,7 +155,7 @@ class TheoryScreenState extends State<TheoryScreen> {
     setState(() => _subtab = tabId);
   }
 
-  /// Stops any composer playback (GDScript `stop_all`).
+  /// Stops any active composer playback.
   void stopAll() => stopPlayback();
 
   // ===========================================================================
@@ -624,7 +625,7 @@ class TheoryScreenState extends State<TheoryScreen> {
         for (final cid in CompositionEvaluator.challengeOrder)
           StorybookSegmentedButton(
             key: Key('theory_challenge_$cid'),
-            label: cid == 'free' ? 'Free Songwriter' : '${cid[0].toUpperCase()}${cid.substring(1)} Melody',
+            label: cid == 'free' ? 'Free Songwriter' : '${capitalizeFirst(cid)} Melody',
             active: cid == _challengeId,
             accent: (CompositionEvaluator.challenges[cid]!['accent'] as Color?) ?? UITheme.yellow,
             fontSize: 13,
@@ -680,7 +681,7 @@ class TheoryScreenState extends State<TheoryScreen> {
         ),
         StorybookOutlineButton(
           key: const Key('composer_timbre_btn'),
-          label: 'Sound: ${_timbre[0].toUpperCase()}${_timbre.substring(1)}',
+          label: 'Sound: ${capitalizeFirst(_timbre)}',
           onPressed: _cycleTimbre,
         ),
         StorybookOutlineButton(
@@ -810,12 +811,7 @@ class TheoryScreenState extends State<TheoryScreen> {
           else
             Row(children: [Expanded(child: tip), const SizedBox(width: 8), guidePills]),
           const SizedBox(height: 6),
-          Container(
-            decoration: BoxDecoration(
-              color: UITheme.bgCard,
-              border: Border.all(color: UITheme.borderSoft, width: 1.2),
-              borderRadius: BorderRadius.circular(4),
-            ),
+          staffPaperFrame(
             child: StaffWidget(
               key: const Key('composer_staff'),
               midis: placed,
@@ -986,8 +982,8 @@ class TheoryScreenState extends State<TheoryScreen> {
                 for (int i = 0; i < _savedComps.length; i++)
                   StorybookSoftButton(
                     key: Key('composer_saved_$i'),
-                    label: '${_savedComps[i]['title'] ?? 'Song'} (${_cap('${_savedComps[i]['mood'] ?? 'free'}')})',
-                    tintBg: const Color(0xFFF1ECF7),
+                    label: '${_savedComps[i]['title'] ?? 'Song'} (${capitalizeFirst('${_savedComps[i]['mood'] ?? 'free'}')})',
+                    tintBg: UITheme.purpleTint,
                     textColor: UITheme.purpleShadow,
                     fontSize: 13,
                     height: 40,
@@ -999,8 +995,6 @@ class TheoryScreenState extends State<TheoryScreen> {
       ),
     );
   }
-
-  static String _cap(String s) => s.isEmpty ? s : '${s[0].toUpperCase()}${s.substring(1)}';
 
   // ---------------------------------------------------------------------------
   // World Scales pane
@@ -1022,7 +1016,7 @@ class TheoryScreenState extends State<TheoryScreen> {
         Text('${ws['culture']}  —  ${ws['name']}',
             key: const Key('world_title'), style: UITheme.displayStyle(size: w < 560 ? 17 : 19)),
         const SizedBox(height: 2),
-        Text('Scale Pattern: ${ws['formula']}   |   Sound: ${_cap(tim)}',
+        Text('Scale Pattern: ${ws['formula']}   |   Sound: ${capitalizeFirst(tim)}',
             style: UITheme.bodyStyle(size: 13, color: UITheme.orangeShadow)),
       ],
     );
@@ -1064,7 +1058,7 @@ class TheoryScreenState extends State<TheoryScreen> {
         StorybookSoftButton(
           key: const Key('world_quiz_btn'),
           label: 'World Ear Quiz!',
-          tintBg: const Color(0xFFF1ECF7),
+          tintBg: UITheme.purpleTint,
           textColor: UITheme.purpleShadow,
           fontSize: 13,
           height: 40,
@@ -1159,12 +1153,7 @@ class TheoryScreenState extends State<TheoryScreen> {
             Row(children: [Expanded(child: story), const SizedBox(width: 10), soundDropdown]),
           const SizedBox(height: 8),
           if (!isVoice) ...[
-            Container(
-              decoration: BoxDecoration(
-                color: UITheme.bgCard,
-                border: Border.all(color: UITheme.borderSoft, width: 1.2),
-                borderRadius: BorderRadius.circular(4),
-              ),
+            staffPaperFrame(
               child: StaffWidget(
                 key: const Key('world_staff'),
                 midis: midis,
@@ -1217,13 +1206,8 @@ class TheoryScreenState extends State<TheoryScreen> {
         height: 155,
       );
     }
-    return Container(
+    return staffPaperFrame(
       key: const Key('world_instrument_box'),
-      decoration: BoxDecoration(
-        color: UITheme.bgCard,
-        border: Border.all(color: UITheme.borderSoft, width: 1.2),
-        borderRadius: BorderRadius.circular(4),
-      ),
       padding: const EdgeInsets.all(6),
       child: inner,
     );
@@ -1280,7 +1264,7 @@ class TheoryScreenState extends State<TheoryScreen> {
 
   Widget _buildLessonCard(Map<String, dynamic> lesson, Color ucol, int stars, bool stackRows) {
     final lid = '${lesson['id']}';
-    final starStr = List.generate(3, (i) => i < stars ? '★' : '☆').join();
+    final starStr = formatStars(stars);
     final pill = Container(
       width: 56,
       height: 44,

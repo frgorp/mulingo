@@ -4,9 +4,10 @@ import '../core/ui_theme.dart';
 import 'daily_pitch_screen.dart';
 import 'navigation_callbacks.dart';
 import 'practice_studio_screen.dart';
+import 'screen_helpers.dart';
 import 'sight_reading_sprint_screen.dart';
 
-/// Unified "Practice" Hub (1:1 port of Godot `PracticeHubScreen`) combining:
+/// Unified "Practice" Hub combining:
 ///  1. Daily Pitch  (ear training, live mic pitch drills & vocal warm-ups)
 ///  2. Sight-Read   (60s Sight-Reading Sprint & Weak-Notes Focus Trainer)
 ///  3. Free Studio  (9-instrument sandbox, chords, scales & intonation tools)
@@ -115,34 +116,24 @@ class PracticeHubScreenState extends State<PracticeHubScreen> {
     final ultraNarrow = w < 400.0;
     final fontSize = ultraNarrow ? 15.0 : (smallMob ? 16.0 : 14.0);
     final btnH = smallMob ? 48.0 : 42.0;
-    return Container(
+    return storybookSegmentedTray(
       key: const Key('practice_hub_tabs'),
       padding: const EdgeInsets.all(5),
-      decoration: BoxDecoration(
-        color: const Color(0xFFEDE4D5),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: UITheme.borderHairline),
-      ),
-      child: Row(
-        children: [
-          for (var i = 0; i < PracticeHubScreen.modeDefs.length; i++) ...[
-            if (i > 0) const SizedBox(width: 6),
-            Expanded(
-              child: StorybookSegmentedButton(
-                key: Key('practice_tab_${PracticeHubScreen.modeDefs[i]['id']}'),
-                label: (smallMob ? PracticeHubScreen.modeDefs[i]['short'] : PracticeHubScreen.modeDefs[i]['label'])
-                    as String,
-                active: i == _activeIndex,
-                accent: PracticeHubScreen.modeDefs[i]['color'] as Color,
-                fontSize: fontSize,
-                height: btnH,
-                expand: true,
-                onPressed: () => selectIndex(i),
-              ),
-            ),
-          ],
-        ],
-      ),
+      gap: 6,
+      children: [
+        for (var i = 0; i < PracticeHubScreen.modeDefs.length; i++)
+          StorybookSegmentedButton(
+            key: Key('practice_tab_${PracticeHubScreen.modeDefs[i]['id']}'),
+            label: (smallMob ? PracticeHubScreen.modeDefs[i]['short'] : PracticeHubScreen.modeDefs[i]['label'])
+                as String,
+            active: i == _activeIndex,
+            accent: PracticeHubScreen.modeDefs[i]['color'] as Color,
+            fontSize: fontSize,
+            height: btnH,
+            expand: true,
+            onPressed: () => selectIndex(i),
+          ),
+      ],
     );
   }
 

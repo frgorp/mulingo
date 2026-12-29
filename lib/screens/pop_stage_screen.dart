@@ -1,5 +1,4 @@
 // Interactive Pop Song Workshop & Backing Band Screen ("Pop Band" tab).
-// 1:1 port of `scripts/screens/pop_stage_screen.gd`.
 //
 // Bridges beginners from isolated drills -> playing full multi-section pop songs:
 //  - Verse / Pre-Chorus / Chorus chord charts + Nashville Roman numerals (I, V, vi, IV)
@@ -46,10 +45,10 @@ import '../widgets/pop_band_stage_widget.dart';
 import '../widgets/song_picker_dialog.dart';
 import '../widgets/staff_widget.dart';
 import '../widgets/trumpet_valve_widget.dart';
-import '../widgets/ukulele_fretboard_widget.dart';
 import '../widgets/vocal_pitch_lane_widget.dart';
 import '../widgets/wind_fingering_widget.dart';
 import 'navigation_callbacks.dart';
+import 'screen_helpers.dart';
 
 class PopStageScreen extends StatefulWidget {
   const PopStageScreen({
@@ -64,10 +63,10 @@ class PopStageScreen extends StatefulWidget {
   /// Pop song shown on first build (any `PopSongCatalog.songs` id).
   final String initialSongId;
 
-  /// Fired when a full song is completed (Godot `celebration_requested`), e.g. confetti.
+  /// Fired when a full song is completed (e.g. confetti burst in the shell).
   final VoidCallback? onCelebrationRequested;
 
-  // Responsive breakpoints (Godot parity, measured on the screen's own width).
+  // Responsive breakpoints measured on the screen's own width.
   static const double compactHeaderWidth = 680.0;
   static const double narrowCapoWidth = 540.0;
   static const double stackStageWidth = 720.0;
@@ -174,12 +173,11 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
     _midiSub?.cancel();
     if (_ticker.isActive) _ticker.stop();
     _ticker.dispose();
-    if (_isPlaying) AudioEngine.instance.stopAll(notify: false);
+    final wasPlaying = _isPlaying;
+    final stopMic = _micStarted;
     _isPlaying = false;
-    if (_micStarted) {
-      _micStarted = false;
-      MicPitchEngine.instance.stopListening();
-    }
+    _micStarted = false;
+    teardownLiveAudio(stopMic: stopMic, stopAudio: wasPlaying, notifyAudio: false);
     _meter.dispose();
     _vocal.dispose();
     super.dispose();
@@ -200,7 +198,7 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
     _syncTargets();
   }
 
-  /// Godot `refresh()`: re-reads the active instrument / cue stage from AppState.
+  /// Re-reads the active instrument and cue stage from AppState.
   void refresh() => _onAppStateChanged();
 
   // ===========================================================================
@@ -378,16 +376,14 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
 
   void stopPopJam({bool notify = true}) {
     final wasPlaying = _isPlaying;
+    final stopMic = _micStarted;
     _isPlaying = false;
     _countInNum = 0;
     _countInBeats = 0.0;
     _slotIdx = -1;
     if (_ticker.isActive) _ticker.stop();
-    if (_micStarted) {
-      _micStarted = false;
-      MicPitchEngine.instance.stopListening();
-    }
-    if (wasPlaying) AudioEngine.instance.stopAll(notify: false);
+    _micStarted = false;
+    teardownLiveAudio(stopMic: stopMic, stopAudio: wasPlaying, notifyAudio: false);
     if (notify && mounted) setState(() {});
   }
 
@@ -952,30 +948,14 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
       text: _bandOn ? UITheme.orangeShadow : UITheme.textMuted,
     );
 
-    final Widget cueBtn;
-    final stage = _cueStage.clamp(AppState.cueStageGuided, AppState.cueStageSightRead);
-    if (stage == AppState.cueStageSightRead) {
-      cueBtn = StorybookButton(
-        key: const Key('pop_cues'),
-        label: 'Sight-Read',
-        onPressed: cycleCueStage,
-        fillColor: UITheme.purple,
-        shadowColor: UITheme.purpleShadow,
-        fontSize: 13,
-        radius: 12,
-        height: 40,
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-      );
-    } else {
-      final bridge = stage == AppState.cueStageBridge;
-      cueBtn = _softBtn(
-        bridge ? 'Cues: Bridge' : 'Cues: Guided',
-        cycleCueStage,
-        key: const Key('pop_cues'),
-        tint: bridge ? UITheme.goldTint : UITheme.sageTint,
-        text: bridge ? UITheme.orangeShadow : UITheme.greenShadow,
-      );
-    }
+    final cueBtn = buildCueStageButton(
+      key: const Key('pop_cues'),
+      cueStage: _cueStage,
+      onPressed: cycleCueStage,
+      height: 40,
+      fontSize: 13,
+      radius: 12,
+    );
 
     if (narrowCapo) {
       return Column(
@@ -1066,14 +1046,14 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
       height: 44,
     );
     const mascot = MascotWidget(mood: 'excited', size: 68, tappable: false);
-    return Container(
+    return StorybookCard(
       key: const Key('pop_result_card'),
+      color: const Color(0xFFFFF9EA),
+      borderColor: UITheme.yellow,
+      borderWidth: 2,
+      radius: 16,
+      elevated: false,
       padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: const Color(0xFFFFF9EA),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: UITheme.yellow, width: 2),
-      ),
       child: w < 600
           ? Column(
               mainAxisSize: MainAxisSize.min,
@@ -1190,27 +1170,17 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
             ? '$chordSym (Capo $_transposeSemis → $shape)'
             : (info != null ? '${info['name']} ($shape)' : chordSym);
       }
-      final board = isGuitar
-          ? GuitarFretboardWidget(
-              key: _fretKey,
-              mode: FretboardMode.diagramView,
-              targetChord: shape,
-              capoFret: capo,
-              title: title,
-              showStringNames: guided,
-              onStrumDirection: _onFretboardStrummed,
-              height: 196,
-            )
-          : UkuleleFretboardWidget(
-              key: _fretKey,
-              mode: FretboardMode.diagramView,
-              targetChord: shape,
-              capoFret: capo,
-              title: title,
-              showStringNames: guided,
-              onStrumDirection: _onFretboardStrummed,
-              height: 196,
-            );
+      final board = buildFrettedBoard(
+        key: _fretKey,
+        instrumentId: inst,
+        mode: FretboardMode.diagramView,
+        targetChord: shape,
+        capoFret: capo,
+        title: title,
+        showStringNames: guided,
+        onStrumDirection: _onFretboardStrummed,
+        height: 196,
+      );
       final downCol = isGuitar ? UITheme.orange : UITheme.teal;
       final downShadow = isGuitar ? UITheme.orangeShadow : UITheme.tealShadow;
       final side = Column(
@@ -1315,22 +1285,15 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
 
   /// Side-by-side stage split (stacks vertically below 720dp).
   Widget _split(bool stack, Widget main, Widget side,
-      {required double sideWidth, required double gap, required bool sideExpands}) {
-    if (stack) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [main, SizedBox(height: gap > 12 ? 10 : 8), side],
+      {required double sideWidth, required double gap, required bool sideExpands}) =>
+      responsiveSplit(
+        stacked: stack,
+        primary: main,
+        secondary: side,
+        gap: gap,
+        stackedGap: gap > 12 ? 10 : 8,
+        secondaryWidth: sideExpands ? null : sideWidth,
       );
-    }
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.center,
-      children: [
-        Expanded(child: main),
-        SizedBox(width: gap),
-        if (sideExpands) Expanded(child: side) else SizedBox(width: sideWidth, child: side),
-      ],
-    );
-  }
 
   Widget _strumRow(double w, Widget a, Widget b) {
     if (w < PopStageScreen.stackStrumWidth) {

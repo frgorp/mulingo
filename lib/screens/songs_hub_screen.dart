@@ -6,11 +6,11 @@ import 'duet_screen.dart';
 import 'karaoke_screen.dart';
 import 'navigation_callbacks.dart';
 import 'pop_stage_screen.dart';
+import 'screen_helpers.dart';
 import 'songbook_screen.dart';
 
 // ==============================================================================
-// Unified "Songs" hub (1:1 port of `scripts/screens/songs_hub_screen.gd`)
-// hosting all 4 play-along & social music modes:
+// Unified "Songs" hub hosting all 4 play-along & social music modes:
 //  1. Songbook   (22+ songs across Lv 1-4 & 8+ cultures + Sheet Photo OMR)
 //  2. Pop Band   (Verse / Pre-Chorus / Chorus backing band, grooves & Capo)
 //  3. Karaoke    (live singing pitch lane, trouble-note coach & YouTube import)
@@ -219,22 +219,9 @@ class SongsHubScreenState extends State<SongsHubScreen> {
             MulingoRouter.songsSubKaraoke,
             MulingoRouter.songsSubDuet,
           ];
-    return Container(
+    return storybookSegmentedTray(
       key: const Key('songs_hub_tray'),
-      padding: const EdgeInsets.all(4),
-      decoration: BoxDecoration(
-        color: const Color(0xFFEDE4D5),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: UITheme.borderHairline, width: 1),
-      ),
-      child: Row(
-        children: [
-          for (var i = 0; i < order.length; i++) ...[
-            if (i > 0) const SizedBox(width: 4),
-            Expanded(child: _buildTab(order[i], narrow)),
-          ],
-        ],
-      ),
+      children: [for (final idx in order) _buildTab(idx, narrow)],
     );
   }
 

@@ -12,19 +12,18 @@ import '../services/midi_input_engine.dart';
 import '../state/app_state.dart';
 import '../widgets/avatar_badge_widget.dart';
 import '../widgets/instrument_icon_widget.dart';
+import 'screen_helpers.dart';
 
 /// Multi-profile learner switcher, preferences (Display Size, Daily XP Goal,
 /// Companion, Reading Scaffolding, Practice Setup, Free Explore, Audio Mix,
 /// MIDI), Family Cloud Sync, Offline Backup & Restore, and profile creator.
-///
-/// 1:1 Flutter port of Godot `scripts/screens/profile_screen.gd`.
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key, this.onClose, this.onQuickSetup});
 
-  /// Fired by the green "Done" button (Godot `closed` signal).
+  /// Fired by the green "Done" button.
   final VoidCallback? onClose;
 
-  /// Fired by "Run Quick Setup" (Godot `quick_setup_requested` signal).
+  /// Fired by "Run Quick Setup".
   final VoidCallback? onQuickSetup;
 
   @override
@@ -92,7 +91,6 @@ class ProfileScreenState extends State<ProfileScreen> {
   static const List<String> _vocalRangeIds = ['soprano', 'alto', 'low'];
 
   static const Color _offPillColor = Color(0xFFE5DCCB);
-  static const Color _restoreTint = Color(0xFFF1ECF7);
   static const Color _removeTint = Color(0xFFFCEEEA);
 
   final TextEditingController _nameCtrl = TextEditingController();
@@ -338,35 +336,7 @@ class ProfileScreenState extends State<ProfileScreen> {
         child: child,
       );
 
-  Widget _grid(List<Widget> children, int cols, {double gap = 8}) {
-    if (cols <= 1) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          for (var i = 0; i < children.length; i++) ...[
-            if (i > 0) SizedBox(height: gap),
-            children[i],
-          ],
-        ],
-      );
-    }
-    final rows = <Widget>[];
-    for (var i = 0; i < children.length; i += cols) {
-      final cells = <Widget>[];
-      for (var j = 0; j < cols; j++) {
-        if (j > 0) cells.add(SizedBox(width: gap));
-        final idx = i + j;
-        cells.add(Expanded(
-            child: idx < children.length ? children[idx] : const SizedBox.shrink()));
-      }
-      if (rows.isNotEmpty) rows.add(SizedBox(height: gap));
-      rows.add(Row(crossAxisAlignment: CrossAxisAlignment.start, children: cells));
-    }
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: rows);
-  }
-
-  /// Segmented choice: filled accent when selected, ivory hairline otherwise
-  /// (mirrors `style_segmented_button` + BG_SURFACE override in the .gd).
+  /// Segmented choice: filled accent when selected, ivory hairline otherwise.
   Widget _choiceButton({
     required Key key,
     required String label,
@@ -641,10 +611,7 @@ class ProfileScreenState extends State<ProfileScreen> {
         children: [
           _heading('Switch Player', _cardFs),
           _vgap(10),
-          for (var i = 0; i < rows.length; i++) ...[
-            if (i > 0) _vgap(8),
-            rows[i],
-          ],
+          ...spacedWidgets(rows, gap: 8),
           _vgap(12),
           _body('Rename Active Player', size: _isMobile ? 15 : 14),
           _vgap(6),
@@ -692,7 +659,7 @@ class ProfileScreenState extends State<ProfileScreen> {
         _vgap(8),
         _body(scaleSel.desc, key: const Key('ui_scale_desc_lbl')),
         _vgap(8),
-        _grid([
+        storybookGrid([
           for (final c in _uiScaleChoices)
             _choiceButton(
               key: Key('ui_scale_btn_${c.id}'),
@@ -716,7 +683,7 @@ class ProfileScreenState extends State<ProfileScreen> {
       children: [
         _body('Daily Practice Goal', size: _isMobile ? 15 : 14),
         _vgap(6),
-        _grid([
+        storybookGrid([
           for (final g in _goalChoices)
             _choiceButton(
               key: Key('goal_btn_${g.id}'),
@@ -740,7 +707,7 @@ class ProfileScreenState extends State<ProfileScreen> {
       children: [
         _body('Musical Companion (6 Storybook Friends)', size: _isMobile ? 15 : 14),
         _vgap(6),
-        _grid([for (final c in _companionChoices) _companionButton(c, c.id == curComp)],
+        storybookGrid([for (final c in _companionChoices) _companionButton(c, c.id == curComp)],
             compCols),
       ],
     );
@@ -756,7 +723,7 @@ class ProfileScreenState extends State<ProfileScreen> {
         _vgap(8),
         _body(stageSel.desc, size: _isMobile ? 15 : 12, key: const Key('cue_stage_desc_lbl')),
         _vgap(8),
-        _grid([
+        storybookGrid([
           for (final c in _cueStageChoices)
             _choiceButton(
               key: Key('cue_stage_btn_${c.id}'),
@@ -783,7 +750,7 @@ class ProfileScreenState extends State<ProfileScreen> {
         _vgap(8),
         _body(pmSel.desc, key: const Key('practice_mode_desc_lbl')),
         _vgap(8),
-        _grid([
+        storybookGrid([
           for (final c in _practiceInputChoices)
             _choiceButton(
               key: Key('practice_mode_btn_${c.id}'),
@@ -830,7 +797,7 @@ class ProfileScreenState extends State<ProfileScreen> {
           size: _isMobile ? 15 : 12,
         ),
         _vgap(8),
-        _grid([
+        storybookGrid([
           for (final rid in _vocalRangeIds)
             _choiceButton(
               key: Key('vocal_range_btn_$rid'),
@@ -1045,7 +1012,7 @@ class ProfileScreenState extends State<ProfileScreen> {
           ],
         ),
         _vgap(8),
-        _grid(cells, _vpW >= 680 ? 3 : 1),
+        storybookGrid(cells, _vpW >= 680 ? 3 : 1),
       ],
     ));
   }
@@ -1239,7 +1206,7 @@ class ProfileScreenState extends State<ProfileScreen> {
         : StorybookSoftButton(
             key: const Key('backup_restore_toggle'),
             label: 'Restore / Merge Backup',
-            tintBg: _restoreTint,
+            tintBg: UITheme.purpleTint,
             textColor: UITheme.purpleShadow,
             fontSize: fs,
             radius: 12,

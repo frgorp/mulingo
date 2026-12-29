@@ -1,5 +1,4 @@
-// 60-Second Sight-Reading Sprint & Weak-Notes Focus Trainer
-// (1:1 port of `scripts/screens/sight_reading_sprint_screen.gd`).
+// 60-Second Sight-Reading Sprint & Weak-Notes Focus Trainer.
 //
 // Enforces Mulingo's 3-Tier Instrument Notation Policy (AGENTS.md §4A):
 //   - Set-Pitch Instruments (Piano, Guitar, Ukulele, Flute, Dizi, Trumpet):
@@ -44,10 +43,10 @@ import '../widgets/pitch_meter_widget.dart';
 import '../widgets/staff_widget.dart';
 import '../widgets/tone_coach_pill.dart';
 import '../widgets/trumpet_valve_widget.dart';
-import '../widgets/ukulele_fretboard_widget.dart';
 import '../widgets/vocal_pitch_lane_widget.dart';
 import '../widgets/wind_fingering_widget.dart';
 import 'navigation_callbacks.dart';
+import 'screen_helpers.dart';
 
 /// 60-second Sight-Reading Sprint & Weak-Notes Focus drill.
 class SightReadingSprintScreen extends StatefulWidget {
@@ -175,15 +174,11 @@ class _SummaryPill {
 
 /// Public state so hubs can call [stopSprint] / [refresh] via a GlobalKey.
 class SightReadingSprintScreenState extends State<SightReadingSprintScreen> {
-  static const Color _modeTrayBg = Color(0xFFEDE4D5);
-  static const Color _purpleTint = Color(0xFFF1ECF7);
-  static const Color _orangeSoft = Color(0xFFFBF0E6);
-  static const Color _roseSoft = Color(0xFFF9EEF2);
   static const Color _missTint = Color(0xFFFCEEEA);
   static const Color _missFlash = Color(0xFFFDF3EF);
   static const Duration _tick = Duration(milliseconds: 100);
 
-  /// Best sprint score per instrument (kept for the app session, like Godot).
+  /// Best sprint score per instrument for the active app session.
   static final Map<String, int> _bestScores = {};
 
   // Session state
@@ -293,7 +288,7 @@ class SightReadingSprintScreenState extends State<SightReadingSprintScreen> {
   }
 
   // ---------------------------------------------------------------------------
-  // Public API (Godot parity)
+  // Public API
   // ---------------------------------------------------------------------------
 
   String get mode => _mode;
@@ -786,8 +781,8 @@ class SightReadingSprintScreenState extends State<SightReadingSprintScreen> {
     final pills = <_SummaryPill>[
       _SummaryPill('Score: $_score / $_attempts', UITheme.sageTint, UITheme.greenShadow),
       _SummaryPill('Accuracy: ${(acc * 100).round()}%', UITheme.skyTint, UITheme.blueShadow),
-      _SummaryPill('Speed: ${npm.round()} /min', _purpleTint, UITheme.purpleShadow),
-      if (_bestStreak >= 2) _SummaryPill('Best Streak: x$_bestStreak', _orangeSoft, UITheme.orangeShadow),
+      _SummaryPill('Speed: ${npm.round()} /min', UITheme.purpleTint, UITheme.purpleShadow),
+      if (_bestStreak >= 2) _SummaryPill('Best Streak: x$_bestStreak', UITheme.orangeTint, UITheme.orangeShadow),
       if (_attempts > 0) _SummaryPill('+$xpEarned XP', UITheme.yellow, UITheme.textDark),
     ];
 
@@ -906,9 +901,6 @@ class SightReadingSprintScreenState extends State<SightReadingSprintScreen> {
     );
   }
 
-  /// Scales a pill down (never clips/overflows) when it is wider than its row.
-  static Widget _fit(Widget pill) => FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: pill);
-
   EdgeInsets get _cardPadding => _isSmallMobile
       ? const EdgeInsets.all(10)
       : const EdgeInsets.symmetric(horizontal: 18, vertical: 16);
@@ -978,22 +970,22 @@ class SightReadingSprintScreenState extends State<SightReadingSprintScreen> {
             spacing: 8,
             runSpacing: 6,
             children: [
-              _fit(StorybookPill(
+              fitPill(StorybookPill(
                 key: const Key('sprint_best_pill'),
                 text: 'Best: $best',
                 backgroundColor: UITheme.goldTint,
                 textColor: UITheme.yellowShadow,
                 fontSize: hdrPillFs,
               )),
-              _fit(StorybookPill(
+              fitPill(StorybookPill(
                 key: const Key('sprint_focus_pill'),
                 text: 'Focus: ${weakNames.isNotEmpty ? weakNames.join(' · ') : 'All Clear'}',
-                backgroundColor: _orangeSoft,
+                backgroundColor: UITheme.orangeTint,
                 textColor: UITheme.orangeShadow,
                 fontSize: hdrPillFs,
               )),
               if (midi.isConnected)
-                _fit(StorybookPill(
+                fitPill(StorybookPill(
                   key: const Key('sprint_midi_pill'),
                   text: midiLabel,
                   backgroundColor: UITheme.skyTint,
@@ -1009,35 +1001,24 @@ class SightReadingSprintScreenState extends State<SightReadingSprintScreen> {
 
   Widget _buildModeTray() {
     final small = _isSmallMobile;
-    Widget modeBtn(String id, String label, Color color) {
-      final btn = StorybookSegmentedButton(
-        key: Key('sprint_mode_$id'),
-        label: label,
-        active: _mode == id,
-        onPressed: () => _selectSprintMode(id),
-        accent: color,
-        fontSize: small ? 15 : 13,
-        height: small ? 46 : 34,
-        expand: small,
-      );
-      return small ? Expanded(child: btn) : btn;
-    }
+    Widget modeBtn(String id, String label, Color color) => StorybookSegmentedButton(
+          key: Key('sprint_mode_$id'),
+          label: label,
+          active: _mode == id,
+          onPressed: () => _selectSprintMode(id),
+          accent: color,
+          fontSize: small ? 15 : 13,
+          height: small ? 46 : 34,
+          expand: small,
+        );
 
-    return Container(
-      padding: const EdgeInsets.all(4),
-      decoration: BoxDecoration(
-        color: _modeTrayBg,
-        borderRadius: BorderRadius.circular(13),
-        border: Border.all(color: UITheme.borderHairline, width: 1),
-      ),
-      child: Row(
-        mainAxisSize: small ? MainAxisSize.max : MainAxisSize.min,
-        children: [
-          modeBtn('sprint', '60s Sprint', UITheme.orange),
-          const SizedBox(width: 4),
-          modeBtn('weak', small ? 'Weak Notes' : 'Weak Notes Focus', UITheme.teal),
-        ],
-      ),
+    return storybookSegmentedTray(
+      radius: 13,
+      expand: small,
+      children: [
+        modeBtn('sprint', '60s Sprint', UITheme.orange),
+        modeBtn('weak', small ? 'Weak Notes' : 'Weak Notes Focus', UITheme.teal),
+      ],
     );
   }
 
@@ -1134,7 +1115,7 @@ class SightReadingSprintScreenState extends State<SightReadingSprintScreen> {
       runSpacing: 6,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        _fit(StorybookPill(
+        fitPill(StorybookPill(
           key: const Key('sprint_timer_pill'),
           text: timerText,
           backgroundColor: tBg,
@@ -1142,7 +1123,7 @@ class SightReadingSprintScreenState extends State<SightReadingSprintScreen> {
           fontSize: small ? 15 : 14,
           padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
         )),
-        _fit(StorybookPill(
+        fitPill(StorybookPill(
           key: const Key('sprint_score_pill'),
           text: 'Score: $_score',
           backgroundColor: UITheme.sageTint,
@@ -1150,15 +1131,15 @@ class SightReadingSprintScreenState extends State<SightReadingSprintScreen> {
           fontSize: statFs,
           padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
         )),
-        _fit(StorybookPill(
+        fitPill(StorybookPill(
           key: const Key('sprint_mastered_pill'),
           text: masteredPillText,
-          backgroundColor: _purpleTint,
+          backgroundColor: UITheme.purpleTint,
           textColor: UITheme.purpleShadow,
           fontSize: statFs,
           padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
         )),
-        _fit(StorybookPill(
+        fitPill(StorybookPill(
           key: const Key('sprint_speed_pill'),
           text: speedText,
           backgroundColor: UITheme.skyTint,
@@ -1167,7 +1148,7 @@ class SightReadingSprintScreenState extends State<SightReadingSprintScreen> {
           padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
         )),
         if (_streak >= 2)
-          _fit(StorybookPill(
+          fitPill(StorybookPill(
             key: const Key('sprint_streak_pill'),
             text: 'x$_streak!',
             backgroundColor: UITheme.orange,
@@ -1242,7 +1223,7 @@ class SightReadingSprintScreenState extends State<SightReadingSprintScreen> {
                   key: const Key('sprint_instrument_toggle'),
                   label: SightReadingSprintScreen.instrumentToggleLabel(inst),
                   onPressed: _toggleInstrumentInput,
-                  tintBg: _purpleTint,
+                  tintBg: UITheme.purpleTint,
                   textColor: UITheme.purpleShadow,
                   fontSize: fs,
                   radius: 12,
@@ -1288,7 +1269,7 @@ class SightReadingSprintScreenState extends State<SightReadingSprintScreen> {
           Container(
             padding: EdgeInsets.symmetric(horizontal: small ? 10 : 14, vertical: 8),
             decoration: BoxDecoration(
-              color: _roseSoft,
+              color: UITheme.roseTint,
               borderRadius: BorderRadius.circular(small ? 12 : 14),
               border: Border.all(color: UITheme.rose, width: 1),
             ),
@@ -1331,12 +1312,7 @@ class SightReadingSprintScreenState extends State<SightReadingSprintScreen> {
       key: const Key('sprint_staff_notation'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Container(
-          decoration: BoxDecoration(
-            color: UITheme.bgCard,
-            border: Border.all(color: UITheme.borderSoft, width: 1.2),
-            borderRadius: BorderRadius.circular(4),
-          ),
+        staffPaperFrame(
           padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
           child: StaffWidget(
             key: const Key('sprint_staff'),
@@ -1401,7 +1377,7 @@ class SightReadingSprintScreenState extends State<SightReadingSprintScreen> {
             children: [
               Text(_summaryTitle, style: UITheme.displayStyle(size: 20)),
               if (_summaryNewBest)
-                _fit(const StorybookPill(
+                fitPill(const StorybookPill(
                   key: Key('sprint_new_best_pill'),
                   text: 'NEW BEST!',
                   backgroundColor: UITheme.orange,
@@ -1415,7 +1391,7 @@ class SightReadingSprintScreenState extends State<SightReadingSprintScreen> {
             runSpacing: 6,
             children: [
               for (final p in _summaryPills)
-                _fit(StorybookPill(text: p.text, backgroundColor: p.bg, textColor: p.fg, fontSize: 13)),
+                fitPill(StorybookPill(text: p.text, backgroundColor: p.bg, textColor: p.fg, fontSize: 13)),
             ],
           ),
           const SizedBox(height: 10),
@@ -1497,19 +1473,6 @@ class SightReadingSprintScreenState extends State<SightReadingSprintScreen> {
           expand: true,
         );
 
-    final letters = SightReadingSprintScreen.noteLetters;
-    final rows = <Widget>[];
-    for (var start = 0; start < letters.length; start += columns) {
-      final cells = <Widget>[];
-      for (var c = 0; c < columns; c++) {
-        if (c > 0) cells.add(SizedBox(width: gap));
-        final idx = start + c;
-        cells.add(Expanded(child: idx < letters.length ? noteBtn(letters[idx]) : const SizedBox.shrink()));
-      }
-      if (rows.isNotEmpty) rows.add(SizedBox(height: gap));
-      rows.add(Row(crossAxisAlignment: CrossAxisAlignment.start, children: cells));
-    }
-
     return Column(
       key: const Key('sprint_note_pad'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1525,7 +1488,12 @@ class SightReadingSprintScreenState extends State<SightReadingSprintScreen> {
           ],
         ),
         const SizedBox(height: 8),
-        ...rows,
+        storybookGrid(
+          [for (final letter in SightReadingSprintScreen.noteLetters) noteBtn(letter)],
+          columns,
+          hGap: gap,
+          vGap: gap,
+        ),
       ],
     );
   }
@@ -1541,21 +1509,14 @@ class SightReadingSprintScreenState extends State<SightReadingSprintScreen> {
 
     switch (inst) {
       case MusicTheory.instrumentGuitar:
-        return GuitarFretboardWidget(
-          key: const Key('sprint_guitar'),
-          mode: FretboardMode.stringFind,
-          startFret: 1,
-          numFrets: midi >= 68 ? 7 : 5,
-          title: '',
-          onStringFretTapped: _onFretboardNoteTapped,
-          height: 214,
-        );
       case MusicTheory.instrumentUkulele:
-        return UkuleleFretboardWidget(
-          key: const Key('sprint_ukulele'),
+        final isUke = inst == MusicTheory.instrumentUkulele;
+        return buildFrettedBoard(
+          key: Key(isUke ? 'sprint_ukulele' : 'sprint_guitar'),
+          instrumentId: inst,
           mode: FretboardMode.stringFind,
           startFret: 1,
-          numFrets: midi >= 74 ? 7 : 5,
+          numFrets: midi >= (isUke ? 74 : 68) ? 7 : 5,
           title: '',
           onStringFretTapped: _onFretboardNoteTapped,
           height: 214,

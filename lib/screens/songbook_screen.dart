@@ -15,7 +15,6 @@ import '../services/mic_pitch_engine.dart';
 import '../services/midi_input_engine.dart';
 import '../state/app_state.dart';
 import '../widgets/bowed_string_widget.dart';
-import '../widgets/guitar_fretboard_widget.dart';
 import '../widgets/mascot_widget.dart';
 import '../widgets/piano_widget.dart';
 import '../widgets/pitch_meter_widget.dart';
@@ -25,13 +24,12 @@ import '../widgets/song_picker_dialog.dart';
 import '../widgets/song_play_along_widget.dart';
 import '../widgets/tone_coach_pill.dart';
 import '../widgets/trumpet_valve_widget.dart';
-import '../widgets/ukulele_fretboard_widget.dart';
 import '../widgets/wind_fingering_widget.dart';
 import 'navigation_callbacks.dart';
+import 'screen_helpers.dart';
 
 // ==============================================================================
-// Global Songbook — 22+ playable songs across 4 levels & 8+ world cultures
-// (1:1 port of `scripts/screens/songbook_screen.gd`).
+// Global Songbook — 22+ playable songs across 4 levels & 8+ world cultures.
 //
 // Unified cream storybook stage card: song header + Choose Song / Import /
 // Record / PLAY, collapsible secondary practice strip (`⚙ Options ▾` drawer on
@@ -81,8 +79,6 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
   static const double stitchSpeed = 0.85;
 
   // --- Song / practice state -------------------------------------------------------
-  final int _levelFilter = 0;
-  final String _regionFilter = 'all';
   String _songId = 'hot_cross_groove';
   bool _waitMode = true;
   double _speedMult = 1.0;
@@ -205,7 +201,7 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
     _micSub?.cancel();
     _midiSub?.cancel();
     if (_isPlaying || MicPitchEngine.instance.isListening) {
-      MicPitchEngine.instance.stopListening();
+      teardownLiveAudio(stopMic: true);
     }
     _ticker.dispose();
     _lane.dispose();
@@ -382,14 +378,7 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
         if (eb < startBeat - 0.02 || eb >= endBeat - 0.02 || NotationKit.isRestEvent(ev)) continue;
         final dur = (NotationKit.eventDur(ev) * secPerBeat * 0.9).clamp(0.16, 2.2).toDouble();
         final delay = (eb - startBeat) * secPerBeat;
-        final ms = NotationKit.eventMidis(ev);
-        if (ms.length >= 2) {
-          for (final m in ms) {
-            AudioEngine.instance.playNote(m, duration: dur, timbre: tim, volume: vol * 0.7, delay: delay);
-          }
-        } else if (ms.length == 1) {
-          AudioEngine.instance.playNote(ms.first, duration: dur, timbre: tim, volume: vol, delay: delay);
-        }
+        _playEventSound(ev, duration: dur, timbre: tim, volume: vol, delay: delay);
       }
     }
 
@@ -929,8 +918,7 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
     _lane.isRunning = false;
     _lane.countInNum = 0;
     _tone.reset();
-    if (MicPitchEngine.instance.isListening) MicPitchEngine.instance.stopListening();
-    if (wasActive) AudioEngine.instance.stopAll();
+    teardownLiveAudio(stopMic: MicPitchEngine.instance.isListening, stopAudio: wasActive);
     _syncTicker();
     if (mounted && wasActive) setState(() {});
   }
@@ -994,58 +982,82 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
     _syncTicker();
   }
 
+  void _playEventSound(
+    Map<String, dynamic> ev, {
+    required double duration,
+    required String timbre,
+    required double volume,
+    double strumStep = 0.01,
+    double delay = 0.0,
+  }) {
+    final ms = NotationKit.eventMidis(ev);
+    if (ms.isEmpty) return;
+    final audio = AudioEngine.instance;
+    if (ms.length >= 2) {
+      if (delay > 0.0) {
+        for (final m in ms) {
+          audio.playNote(m, duration: duration, timbre: timbre, volume: volume * 0.7, delay: delay);
+        }
+      } else {
+        audio.playChord(ms, duration: duration, timbre: timbre, strumStep: strumStep);
+      }
+    } else {
+      audio.playNote(ms.first, duration: duration, timbre: timbre, volume: volume, delay: delay);
+    }
+  }
+
+  void _recordMistake(Map<String, dynamic> ev, int midi, {bool countChunkWrong = false}) {
+    _combo = 0;
+    if (countChunkWrong) {
+      _lane.combo = 0;
+      _chunkPassWrong++;
+    }
+    final bar = _num(ev['bar'], 0).toInt();
+    _barErrors[bar] = (_barErrors[bar] ?? 0) + 1;
+    AppState.instance.recordNoteAttempt(midi, false);
+  }
+
   void _fireDemoEventsAt(double beatNow) {
     final mod = InstrumentRegistry.getModule(_inst);
     final tim = mod.timbre;
     final song = SongbookCatalog.getSong(_songId);
     final secPerBeat = 60.0 / math.max(45.0, _num(song['bpm'], 96) * _speedMult);
-    final audio = AudioEngine.instance;
-    if (_handMode != 'lh' || _lhEvents.isEmpty) {
-      for (var i = 0; i < _events.length; i++) {
-        if (_demoRhTriggered.contains(i)) continue;
-        final ev = _events[i];
+
+    void triggerTrack(
+      List<Map<String, dynamic>> list,
+      Set<int> triggered, {
+      required double minDur,
+      required double maxDur,
+      required double volume,
+      required double strumStep,
+      required bool trackActive,
+    }) {
+      for (var i = 0; i < list.length; i++) {
+        if (triggered.contains(i)) continue;
+        final ev = list[i];
         final eb = NotationKit.eventBeat(ev);
         if (eb < _demoBeat - 0.5) {
-          _demoRhTriggered.add(i);
+          triggered.add(i);
           continue;
         }
         if (eb <= beatNow + 0.02) {
-          _demoRhTriggered.add(i);
-          _activeIdx = i;
+          triggered.add(i);
+          if (trackActive) _activeIdx = i;
           if (!NotationKit.isRestEvent(ev)) {
-            final dur = (NotationKit.eventDur(ev) * secPerBeat * 0.92).clamp(0.16, 2.2).toDouble();
-            final ms = NotationKit.eventMidis(ev);
-            if (ms.length >= 2) {
-              audio.playChord(ms, duration: dur, timbre: tim, strumStep: 0.01);
-            } else if (ms.length == 1) {
-              audio.playNote(ms.first, duration: dur, timbre: tim, volume: 0.82);
-            }
+            final dur = (NotationKit.eventDur(ev) * secPerBeat * 0.92).clamp(minDur, maxDur).toDouble();
+            _playEventSound(ev, duration: dur, timbre: tim, volume: volume, strumStep: strumStep);
           }
         }
       }
     }
+
+    if (_handMode != 'lh' || _lhEvents.isEmpty) {
+      triggerTrack(_events, _demoRhTriggered,
+          minDur: 0.16, maxDur: 2.2, volume: 0.82, strumStep: 0.01, trackActive: true);
+    }
     if (mod.supportsTwoHand && _lhEvents.isNotEmpty && _handMode != 'rh') {
-      for (var j = 0; j < _lhEvents.length; j++) {
-        if (_demoLhTriggered.contains(j)) continue;
-        final ev = _lhEvents[j];
-        final lb = NotationKit.eventBeat(ev);
-        if (lb < _demoBeat - 0.5) {
-          _demoLhTriggered.add(j);
-          continue;
-        }
-        if (lb <= beatNow + 0.02) {
-          _demoLhTriggered.add(j);
-          if (!NotationKit.isRestEvent(ev)) {
-            final dur = (NotationKit.eventDur(ev) * secPerBeat * 0.92).clamp(0.18, 2.4).toDouble();
-            final ms = NotationKit.eventMidis(ev);
-            if (ms.length >= 2) {
-              audio.playChord(ms, duration: dur, timbre: tim, strumStep: 0.012);
-            } else if (ms.length == 1) {
-              audio.playNote(ms.first, duration: dur, timbre: tim, volume: 0.62);
-            }
-          }
-        }
-      }
+      triggerTrack(_lhEvents, _demoLhTriggered,
+          minDur: 0.18, maxDur: 2.4, volume: 0.62, strumStep: 0.012, trackActive: false);
     }
   }
 
@@ -1155,21 +1167,13 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
         if (ev['guide_played'] != true && _currentBeat >= lb) {
           ev['guide_played'] = true;
           if (ev['hit'] != true && (_handMode == 'both' || _handMode == 'lh' || _bandOn)) {
-            final ms = NotationKit.eventMidis(ev);
             final d = (NotationKit.eventDur(ev) * secPerBeat * 0.85).clamp(0.2, 2.0).toDouble();
-            if (ms.length >= 2) {
-              audio.playChord(ms, duration: d, timbre: tim, strumStep: 0.01);
-            } else if (ms.length == 1) {
-              audio.playNote(ms.first, duration: d, timbre: tim, volume: 0.4);
-            }
+            _playEventSound(ev, duration: d, timbre: tim, volume: 0.4);
           }
         }
         if (lhOnly && ev['hit'] != true && ev['missed'] != true && _currentBeat > lb + 0.65) {
           ev['missed'] = true;
-          _combo = 0;
-          final bar = _num(ev['bar'], 0).toInt();
-          _barErrors[bar] = (_barErrors[bar] ?? 0) + 1;
-          AppState.instance.recordNoteAttempt(NotationKit.eventMidi(ev, 48), false);
+          _recordMistake(ev, NotationKit.eventMidi(ev, 48));
           if (j == _lhActiveIdx) {
             _lhActiveIdx = _skipRestsFrom(_lhEvents, _lhActiveIdx + 1);
             guidesChanged = true;
@@ -1197,10 +1201,7 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
       }
       if (!lhOnly && ev['hit'] != true && ev['missed'] != true && _currentBeat > eb + 0.65) {
         ev['missed'] = true;
-        _combo = 0;
-        final bar = _num(ev['bar'], 0).toInt();
-        _barErrors[bar] = (_barErrors[bar] ?? 0) + 1;
-        AppState.instance.recordNoteAttempt(NotationKit.eventMidi(ev), false);
+        _recordMistake(ev, NotationKit.eventMidi(ev));
         if (i == _activeIdx) {
           _activeIdx = _skipRestsFrom(_events, _activeIdx + 1);
           guidesChanged = true;
@@ -1269,12 +1270,7 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
       final ok = targets.any((t) => midi == t || MusicTheory.posMod(midi, 12) == MusicTheory.posMod(t, 12));
       final primary = targets.isNotEmpty ? targets.first : 48;
       if (!ok) {
-        _combo = 0;
-        _lane.combo = 0;
-        _chunkPassWrong++;
-        final bar = _num(lhEv['bar'], 0).toInt();
-        _barErrors[bar] = (_barErrors[bar] ?? 0) + 1;
-        app.recordNoteAttempt(primary, false);
+        _recordMistake(lhEv, primary, countChunkWrong: true);
         return;
       }
       lhEv['hit'] = true;
@@ -1342,12 +1338,7 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
     }
 
     if (!ok) {
-      _combo = 0;
-      _lane.combo = 0;
-      _chunkPassWrong++;
-      final bar = _num(target['bar'], 0).toInt();
-      _barErrors[bar] = (_barErrors[bar] ?? 0) + 1;
-      app.recordNoteAttempt(targetM, false);
+      _recordMistake(target, targetM, countChunkWrong: true);
       return;
     }
 
@@ -1365,12 +1356,7 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
           if ((NotationKit.eventBeat(lh) - targetBeat).abs() < 0.12) {
             if (lh['hit'] != true) {
               lh['hit'] = true;
-              final ms = NotationKit.eventMidis(lh);
-              if (ms.length >= 2) {
-                audio.playChord(ms, duration: 0.65, timbre: timbre, strumStep: 0.012);
-              } else if (ms.length == 1) {
-                audio.playNote(ms.first, duration: 0.65, timbre: timbre, volume: 0.55);
-              }
+              _playEventSound(lh, duration: 0.65, timbre: timbre, volume: 0.55, strumStep: 0.012);
             }
             soundedLh = true;
             break;
@@ -1469,8 +1455,7 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
   }
 
   void _pickNextSong() {
-    var list = SongbookCatalog.filterSongs(_levelFilter, _regionFilter);
-    if (list.isEmpty) list = SongbookCatalog.getAllSongs();
+    final list = SongbookCatalog.getAllSongs();
     var idx = 0;
     for (var i = 0; i < list.length; i++) {
       if ('${list[i]['id']}' == _songId) {
@@ -1627,12 +1612,7 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             mainAxisSize: MainAxisSize.min,
-            children: [
-              for (var i = 0; i < children.length; i++) ...[
-                if (i > 0) SizedBox(height: gap),
-                children[i],
-              ],
-            ],
+            children: spacedWidgets(children, gap: gap),
           ),
         ),
       );
@@ -1830,23 +1810,15 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
     }
     btns.add(_soft('songbook_band', _bandOn ? 'Band: ON' : 'Band: OFF', () => _setState(() => _bandOn = !_bandOn),
         _bandOn ? UITheme.goldTint : UITheme.bgSubtle, _bandOn ? UITheme.orangeShadow : UITheme.textMuted, narrow));
-    if (_cueStage >= AppState.cueStageSightRead) {
-      btns.add(StorybookButton(
-        key: const Key('songbook_cues'),
-        label: 'Sight-Read',
-        onPressed: _onCueBtn,
-        fillColor: UITheme.purple,
-        shadowColor: UITheme.purpleShadow,
-        fontSize: narrow ? 15 : 13,
-        radius: 12,
-        height: narrow ? 46 : 38,
-        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 5),
-      ));
-    } else {
-      final bridge = _cueStage == AppState.cueStageBridge;
-      btns.add(_soft('songbook_cues', bridge ? 'Cues: Bridge' : 'Cues: Guided', _onCueBtn,
-          bridge ? UITheme.goldTint : UITheme.sageTint, bridge ? UITheme.orangeShadow : UITheme.greenShadow, narrow));
-    }
+    btns.add(buildCueStageButton(
+      key: const Key('songbook_cues'),
+      cueStage: _cueStage,
+      onPressed: _onCueBtn,
+      fontSize: narrow ? 15 : 13,
+      height: narrow ? 46 : 38,
+      radius: 12,
+      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 6),
+    ));
     if (isVoice) {
       final label = _keyAuto
           ? (_keyShift == 0 ? 'Key: Auto' : 'Key: Auto (${_keyShift > 0 ? '+' : ''}$_keyShift)')
@@ -2025,18 +1997,14 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
     final sep = narrow ? 5.0 : 8.0;
 
     if (_hideCues) {
-      if (nmode == MusicTheory.notationPitchBarOnly) {
+      if (nmode != MusicTheory.notationStaffOnly) {
+        final msg = nmode == MusicTheory.notationPitchBarOnly
+            ? 'Sing into your mic and match the glowing pitch bar above!'
+            : 'Sight-Reading Mode: Read the black-ink sheet music above & watch the thin intonation bar!';
         return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           PitchMeterWidget(key: const Key('songbook_meter'), controller: _meter, thinMode: true),
           SizedBox(height: sep),
-          _centerNote('Sing into your mic and match the glowing pitch bar above!', narrow),
-        ]);
-      }
-      if (nmode == MusicTheory.notationStaffAndThinPitch) {
-        return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          PitchMeterWidget(key: const Key('songbook_meter'), controller: _meter, thinMode: true),
-          SizedBox(height: sep),
-          _centerNote('Sight-Reading Mode: Read the black-ink sheet music above & watch the thin intonation bar!', narrow),
+          _centerNote(msg, narrow),
         ]);
       }
       return _centerNote(
@@ -2101,29 +2069,18 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
         final chord = '${cur?['chord'] ?? 'C'}';
         final label = '${cur?['label'] ?? (tm >= 0 ? MusicTheory.midiToFullName(tm) : '')}';
         final title = guided ? 'Next: $label (Chord: $chord)' : 'Chord: $chord';
-        final board = inst == MusicTheory.instrumentGuitar
-            ? GuitarFretboardWidget(
-                key: const Key('songbook_guitar'),
-                title: title,
-                showStringNames: guided,
-                startFret: 1,
-                numFrets: 5,
-                onStringFretTapped: (s, f, midi) => _handlePlayedMidi(midi),
-                onStrummed: (_) => _strumCurrentChord(),
-                autoPlayAudio: true,
-                height: 195,
-              )
-            : UkuleleFretboardWidget(
-                key: const Key('songbook_ukulele'),
-                title: title,
-                showStringNames: guided,
-                startFret: 1,
-                numFrets: 5,
-                onStringFretTapped: (s, f, midi) => _handlePlayedMidi(midi),
-                onStrummed: (_) => _strumCurrentChord(),
-                autoPlayAudio: true,
-                height: 195,
-              );
+        final board = buildFrettedBoard(
+          key: Key(inst == MusicTheory.instrumentGuitar ? 'songbook_guitar' : 'songbook_ukulele'),
+          instrumentId: inst,
+          title: title,
+          showStringNames: guided,
+          startFret: 1,
+          numFrets: 5,
+          onStringFretTapped: (s, f, midi) => _handlePlayedMidi(midi),
+          onStrummed: (_) => _strumCurrentChord(),
+          autoPlayAudio: true,
+          height: 195,
+        );
         final side = Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2143,18 +2100,14 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
             ),
           ],
         );
-        if (w < 720.0) {
-          return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            board,
-            SizedBox(height: sep),
-            side,
-          ]);
-        }
-        return Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
-          Expanded(child: board),
-          const SizedBox(width: 12),
-          SizedBox(width: 250, child: side),
-        ]);
+        return responsiveSplit(
+          stacked: w < 720.0,
+          primary: board,
+          secondary: side,
+          gap: 12,
+          stackedGap: sep,
+          secondaryWidth: 250,
+        );
       case MusicTheory.instrumentFlute:
       case MusicTheory.instrumentDizi:
         return Center(
@@ -2204,7 +2157,7 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
   Widget _buildResultCard(double w) {
     final r = _result!;
     final stars = (r['stars'] as int).clamp(0, 3);
-    final starStr = List.generate(3, (i) => i < stars ? '★' : '☆').join(' ');
+    final starStr = formatStars(stars, separator: ' ');
     final timing = r['timing'] as Map<String, dynamic>;
     final drillStart = r['drill_start'] as int;
     final drillEnd = r['drill_end'] as int;
@@ -2255,19 +2208,13 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
       ),
     ]);
     final vertical = w < 640.0;
-    return Container(
+    return StorybookCard(
       key: const Key('songbook_result_card'),
+      color: const Color(0xFFFFF9EA),
+      borderColor: UITheme.yellow,
+      borderWidth: 2,
+      radius: 16,
       padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: const Color(0xFFFFF9EA),
-        borderRadius: BorderRadius.circular(16),
-        border: Border(
-          top: const BorderSide(color: UITheme.yellow, width: 2),
-          left: const BorderSide(color: UITheme.yellow, width: 2),
-          right: const BorderSide(color: UITheme.yellow, width: 2),
-          bottom: BorderSide(color: UITheme.yellow, width: 3),
-        ),
-      ),
       child: vertical
           ? Column(mainAxisSize: MainAxisSize.min, children: [
               const MascotWidget(mood: 'excited', size: 64, tappable: false),

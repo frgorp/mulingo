@@ -1,5 +1,4 @@
-// Progression-first Koriko storybook Learn Path home screen
-// (1:1 port of `scripts/screens/learn_path_screen.gd`).
+// Progression-first Koriko storybook Learn Path home screen.
 //
 // - Calm "Up Next" Continue Hero Card: companion mascot, `<Instrument> · <Rank> · <N>%`
 //   pill, Daily XP Goal bar, 7-day practice dots, START/CONTINUE LESSON CTA,
@@ -12,6 +11,7 @@
 
 import 'package:flutter/material.dart';
 
+import '../core/map_utils.dart';
 import '../core/music_theory.dart';
 import '../core/ui_theme.dart';
 import '../data/curriculum.dart';
@@ -21,6 +21,7 @@ import '../state/app_state.dart';
 import '../widgets/mascot_widget.dart';
 import '../widgets/nav_icon_widget.dart';
 import 'navigation_callbacks.dart';
+import 'screen_helpers.dart';
 
 class LearnPathScreen extends StatelessWidget {
   const LearnPathScreen({super.key, this.router = const MulingoRouter()});
@@ -72,7 +73,7 @@ class LearnPathScreen extends StatelessWidget {
       router.openKaraokeSong(lesson['karaoke_song_id'].toString());
       return;
     }
-    router.startLesson(_deepCopy(lesson), instrumentId: instrumentId);
+    router.startLesson(deepCopyMap(lesson), instrumentId: instrumentId);
   }
 
   void _openMilestone(String mode, String songId) {
@@ -85,16 +86,6 @@ class LearnPathScreen extends StatelessWidget {
       default:
         router.openSongbookSong(songId);
     }
-  }
-
-  static Map<String, dynamic> _deepCopy(Map<String, dynamic> m) {
-    dynamic copy(dynamic v) {
-      if (v is Map) return <String, dynamic>{for (final e in v.entries) e.key.toString(): copy(e.value)};
-      if (v is List) return [for (final x in v) copy(x)];
-      return v;
-    }
-
-    return copy(m) as Map<String, dynamic>;
   }
 
   // ---------------------------------------------------------------------------
@@ -375,12 +366,12 @@ class LearnPathScreen extends StatelessWidget {
   Widget _buildUnitHeader(Map<String, dynamic> unit, int uIdx, Color ucol, Map<String, dynamic> uprog, bool mastered,
       bool narrow, bool smallMob) {
     final Widget pill = mastered
-        ? const _FitPill(StorybookPill(
+        ? fitPill(const StorybookPill(
             text: 'UNIT MASTERED ★',
             backgroundColor: UITheme.goldTint,
             textColor: UITheme.yellowShadow,
           ))
-        : _FitPill(StorybookPill(
+        : fitPill(StorybookPill(
             text: '${uprog['completed']} / ${uprog['total']} lessons · '
                 '${uprog['stars']} / ${uprog['max_stars']} ★',
             backgroundColor: UITheme.bgSurface,
@@ -524,14 +515,14 @@ class _HeroCard extends StatelessWidget {
                 spacing: 8,
                 runSpacing: 6,
                 children: [
-                  _FitPill(StorybookPill(
+                  fitPill(StorybookPill(
                     key: const Key('hero_rank_pill'),
                     text: '$instrumentName · ${mastery['rank_title'] ?? 'Starter'} · $rankPct%',
                     backgroundColor: UITheme.tintSurface(instrumentColor, 0.85),
                     textColor: UITheme.darken(instrumentColor, 0.24),
                   )),
                   if (goalDone)
-                    const _FitPill(StorybookPill(
+                    fitPill(const StorybookPill(
                       key: Key('hero_goal_badge'),
                       text: 'Daily Goal Met',
                       backgroundColor: UITheme.sageTint,
@@ -768,10 +759,10 @@ class _LessonCard extends StatelessWidget {
 
     Widget? meta;
     if (state == 'current') {
-      meta = _FitPill(StorybookPill(text: 'UP NEXT', backgroundColor: ucol, fontSize: 12));
+      meta = fitPill(StorybookPill(text: 'UP NEXT', backgroundColor: ucol, fontSize: 12));
     } else if (state == 'completed') {
       meta = Text(
-        List.generate(3, (s) => s < stars ? '★' : '☆').join(),
+        formatStars(stars),
         key: Key('lesson_stars_$lid'),
         style: UITheme.bodyStyle(size: 15, color: UITheme.yellowShadow),
       );
@@ -978,13 +969,13 @@ class _MilestoneCard extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Wrap(spacing: 6, runSpacing: 4, children: [
-                _FitPill(StorybookPill(
+                fitPill(StorybookPill(
                   text: karaoke ? 'KARAOKE MILESTONE' : 'REAL SONG MILESTONE',
                   backgroundColor: UITheme.tintSurface(accent, 0.85),
                   textColor: accentShadow,
                   fontSize: 12,
                 )),
-                _FitPill(StorybookPill(
+                fitPill(StorybookPill(
                   text: modeTxt,
                   backgroundColor: UITheme.bgSurface,
                   textColor: UITheme.textMuted,
@@ -1026,15 +1017,4 @@ class _MilestoneCard extends StatelessWidget {
             ]),
     );
   }
-}
-
-/// Pill that scales down (never overflows) inside narrow phone layouts.
-class _FitPill extends StatelessWidget {
-  const _FitPill(this.child);
-
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) =>
-      FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: child);
 }

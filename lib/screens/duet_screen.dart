@@ -1,6 +1,4 @@
 // Standalone 2-Player Split-Screen Duet Mode.
-// 1:1 port of `scripts/screens/duet_screen.gd` (+ each instrument module's
-// `build_duet_stage`, implemented here as private stage builders).
 //
 // - Two instruments play at once: side-by-side on >= 880dp, stacked on mobile.
 // - Each player independently picks their Instrument (all 9), Difficulty
@@ -37,12 +35,12 @@ import '../widgets/pitch_meter_widget.dart';
 import '../widgets/song_picker_dialog.dart';
 import '../widgets/staff_widget.dart';
 import '../widgets/trumpet_valve_widget.dart';
-import '../widgets/ukulele_fretboard_widget.dart';
 import '../widgets/vocal_pitch_lane_widget.dart';
 import '../widgets/wind_fingering_widget.dart';
 import 'navigation_callbacks.dart';
+import 'screen_helpers.dart';
 
-/// Mutable per-player duet state (GDScript `_p1` / `_p2` dictionaries).
+/// Mutable per-player duet state for Player 1 and Player 2.
 class _DuetPlayer {
   _DuetPlayer({
     required this.num,
@@ -110,7 +108,7 @@ class DuetScreen extends StatefulWidget {
 
   final MulingoRouter router;
 
-  /// GDScript `celebration_requested` signal (confetti in the shell).
+  /// Fired on duet completion to trigger a confetti burst in the shell.
   final VoidCallback? onCelebrationRequested;
 
   static const List<String> chordPalette = ['C', 'G', 'Am', 'F', 'Dm', 'Em', 'D'];
@@ -308,7 +306,7 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
     _midiSub?.cancel();
     if (_micStarted) {
       _micStarted = false;
-      MicPitchEngine.instance.stopListening();
+      teardownLiveAudio(stopMic: true);
     }
     _p1.dispose();
     _p2.dispose();
@@ -390,14 +388,12 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
 
   void _stopDuetInternal() {
     final wasPlaying = _isPlaying;
+    final stopMic = _micStarted;
     _isPlaying = false;
+    _micStarted = false;
     if (_ticker.isActive) _ticker.stop();
-    if (_micStarted) {
-      _micStarted = false;
-      MicPitchEngine.instance.stopListening();
-    }
+    teardownLiveAudio(stopMic: stopMic, stopAudio: wasPlaying);
     if (wasPlaying) {
-      AudioEngine.instance.stopAll();
       if (_p1.mood == 'singing') _p1.mood = 'idle';
       if (_p2.mood == 'singing') _p2.mood = 'idle';
     }
@@ -850,7 +846,7 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
 
   Widget _buildResultCard(double w) {
     final stars = (_result['stars'] as int?) ?? 1;
-    final starStr = [for (var i = 0; i < 3; i++) i < stars ? '★' : '☆'].join(' ');
+    final starStr = formatStars(stars, separator: ' ');
     final p1Acc = ((_result['p1_acc'] as double?) ?? 0.0) * 100.0;
     final p2Acc = ((_result['p2_acc'] as double?) ?? 0.0) * 100.0;
     String part(_DuetPlayer p, double acc) =>
@@ -1064,7 +1060,7 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
   }
 
   // ---------------------------------------------------------------------------
-  // Instrument stages (ports of each module's `build_duet_stage`)
+  // Per-instrument duet stages
   // ---------------------------------------------------------------------------
 
   List<int> _upcomingMidis(_DuetPlayer p, int fallback) {
@@ -1111,14 +1107,7 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
     );
   }
 
-  List<Widget> _gap(List<Widget> children) {
-    final out = <Widget>[];
-    for (var i = 0; i < children.length; i++) {
-      if (i > 0) out.add(const SizedBox(height: 8));
-      out.add(children[i]);
-    }
-    return out;
-  }
+  List<Widget> _gap(List<Widget> children) => spacedWidgets(children, gap: 8);
 
   List<Widget> _buildStage(_DuetPlayer p, double paneW) {
     final mod = p.module;
@@ -1247,7 +1236,7 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
               AudioEngine.instance.playNote(m, duration: 0.75, timbre: 'voice', volume: 0.85);
               _onPlayerNoteInput(p.num, m, '');
             },
-            tintBg: const Color(0xFFF9EEF2),
+            tintBg: UITheme.roseTint,
             textColor: UITheme.roseShadow,
             fontSize: 13,
             height: 44,
@@ -1272,19 +1261,13 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
     final stackChord = paneW < 430.0;
     final targetChord = _targetChord(p);
 
-    final board = isUke
-        ? UkuleleFretboardWidget(
-            key: p.fretKey,
-            mode: FretboardMode.diagramView,
-            targetChord: p.activeChord,
-            height: 184,
-          )
-        : GuitarFretboardWidget(
-            key: p.fretKey,
-            mode: FretboardMode.diagramView,
-            targetChord: p.activeChord,
-            height: 184,
-          );
+    final board = buildFrettedBoard(
+      key: p.fretKey,
+      instrumentId: p.inst,
+      mode: FretboardMode.diagramView,
+      targetChord: p.activeChord,
+      height: 184,
+    );
 
     final side = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1320,19 +1303,12 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
       ],
     );
 
-    if (stackChord) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [board, const SizedBox(height: 8), side],
-      );
-    }
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Expanded(child: board),
-        const SizedBox(width: 8),
-        Expanded(child: side),
-      ],
+    return responsiveSplit(
+      stacked: stackChord,
+      primary: board,
+      secondary: side,
+      gap: 8,
+      rowAlignment: CrossAxisAlignment.start,
     );
   }
 

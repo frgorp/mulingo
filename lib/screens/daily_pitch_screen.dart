@@ -12,8 +12,9 @@ import '../state/app_state.dart';
 import '../widgets/mascot_widget.dart';
 import '../widgets/vocal_pitch_lane_widget.dart';
 import 'navigation_callbacks.dart';
+import 'screen_helpers.dart';
 
-/// Daily Pitch Training Hub (1:1 port of Godot `DailyPitchScreen`):
+/// Daily Pitch Training Hub:
 /// - Daily pitch status + today's Daily XP Goal pill.
 /// - 3 training modes (Daily Pitch Mix, Live Mic & Singing, Quiet Ear Training).
 /// - Vocal range buckets + 2-step Personal Range Calibration (LOW hum -> HIGH hum,
@@ -124,7 +125,6 @@ class DailyPitchScreen extends StatefulWidget {
 }
 
 class DailyPitchScreenState extends State<DailyPitchScreen> {
-  static const Color _plumTint = Color(0xFFF1ECF7);
   static const Duration _tick = Duration(milliseconds: 50);
 
   final VocalPitchLaneController _lane = VocalPitchLaneController();
@@ -195,7 +195,7 @@ class DailyPitchScreenState extends State<DailyPitchScreen> {
     _pitchSub?.cancel();
     AppState.instance.removeListener(_onAppStateChanged);
     if (_testingMic || _micMode.isNotEmpty) {
-      MicPitchEngine.instance.stopListening();
+      teardownLiveAudio(stopMic: true);
     }
     _lane.onAllCompleted = null;
     _lane.dispose();
@@ -260,7 +260,7 @@ class DailyPitchScreenState extends State<DailyPitchScreen> {
     _warmupNextDelay = 0.0;
     _timer?.cancel();
     _timer = null;
-    if (wasActive) MicPitchEngine.instance.stopListening();
+    if (wasActive) teardownLiveAudio(stopMic: true);
     _laneVisible = false;
     if (mounted) setState(() {});
   }
@@ -853,7 +853,7 @@ class DailyPitchScreenState extends State<DailyPitchScreen> {
     {
       'id': 'mic',
       'tag': 'LIVE MIC',
-      'tag_bg': _plumTint,
+      'tag_bg': UITheme.purpleTint,
       'tag_fg': UITheme.purpleShadow,
       'title': 'Live Mic & Singing Pitch',
       'desc': 'Sing or play notes into your mic along the glowing pitch lane! (+55 XP)',
@@ -892,12 +892,7 @@ class DailyPitchScreenState extends State<DailyPitchScreen> {
     }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        for (var i = 0; i < cards.length; i++) ...[
-          if (i > 0) SizedBox(height: narrow ? 12 : 14),
-          cards[i],
-        ],
-      ],
+      children: spacedWidgets(cards, gap: narrow ? 12 : 14),
     );
   }
 
@@ -942,22 +937,6 @@ class DailyPitchScreenState extends State<DailyPitchScreen> {
     );
   }
 
-  /// Lays [children] out in rows of [columns] equal-width cells.
-  Widget _grid(List<Widget> children, int columns, {double spacing = 8}) {
-    final rows = <Widget>[];
-    for (var i = 0; i < children.length; i += columns) {
-      final cells = <Widget>[];
-      for (var c = 0; c < columns; c++) {
-        if (c > 0) cells.add(SizedBox(width: spacing));
-        final idx = i + c;
-        cells.add(Expanded(child: idx < children.length ? children[idx] : const SizedBox.shrink()));
-      }
-      if (rows.isNotEmpty) rows.add(SizedBox(height: spacing));
-      rows.add(Row(crossAxisAlignment: CrossAxisAlignment.start, children: cells));
-    }
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: rows);
-  }
-
   Widget _buildMicCard(double w, bool narrow) {
     final app = AppState.instance;
     final btnH = narrow ? 48.0 : 44.0;
@@ -994,18 +973,12 @@ class DailyPitchScreenState extends State<DailyPitchScreen> {
         ? Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             heading,
             const SizedBox(height: 8),
-            for (var i = 0; i < warmupBtns.length; i++) ...[
-              if (i > 0) const SizedBox(height: 8),
-              warmupBtns[i],
-            ],
+            ...spacedWidgets(warmupBtns, gap: 8),
           ])
         : Row(children: [
             Expanded(child: heading),
             const SizedBox(width: 10),
-            for (var i = 0; i < warmupBtns.length; i++) ...[
-              if (i > 0) const SizedBox(width: 8),
-              warmupBtns[i],
-            ],
+            ...spacedWidgets(warmupBtns, gap: 8, axis: Axis.horizontal),
           ]);
 
     final pr = app.getPersonalVocalRange();
@@ -1087,7 +1060,7 @@ class DailyPitchScreenState extends State<DailyPitchScreen> {
       StorybookSoftButton(
         key: const Key('daily_reference_note'),
         label: 'Play Reference Note',
-        tintBg: _plumTint,
+        tintBg: UITheme.purpleTint,
         textColor: UITheme.purpleShadow,
         fontSize: fs,
         height: btnH,
@@ -1118,13 +1091,13 @@ class DailyPitchScreenState extends State<DailyPitchScreen> {
           const SizedBox(height: 10),
           rangeLbl,
           const SizedBox(height: 10),
-          _grid(rangeBtns, rangeCols),
+          storybookGrid(rangeBtns, rangeCols),
           if (detecting) ...[
             const SizedBox(height: 8),
             _buildQuietCalibrationRow(narrow),
           ],
           const SizedBox(height: 10),
-          _grid(testBtns, testCols),
+          storybookGrid(testBtns, testCols),
           if (_statusText.isNotEmpty) ...[
             const SizedBox(height: 10),
             Text(
@@ -1166,7 +1139,7 @@ class DailyPitchScreenState extends State<DailyPitchScreen> {
               StorybookSoftButton(
                 key: Key('daily_calib_note_$m'),
                 label: MusicTheory.midiToFullName(m),
-                tintBg: low ? UITheme.skyTint : _plumTint,
+                tintBg: low ? UITheme.skyTint : UITheme.purpleTint,
                 textColor: low ? UITheme.blueShadow : UITheme.purpleShadow,
                 fontSize: 14,
                 height: 44,
@@ -1218,7 +1191,7 @@ class DailyPitchScreenState extends State<DailyPitchScreen> {
           const SizedBox(height: 12),
           Text('Interval Mnemonics', style: UITheme.displayStyle(size: 16, color: UITheme.blueShadow)),
           const SizedBox(height: 8),
-          _grid([
+          storybookGrid([
             for (final iv in MusicTheory.intervalMnemonics)
               _labCard(
                 key: Key('daily_interval_${iv['semis']}'),
@@ -1235,7 +1208,7 @@ class DailyPitchScreenState extends State<DailyPitchScreen> {
           const SizedBox(height: 14),
           Text('Chord Quality Lab', style: UITheme.displayStyle(size: 16, color: UITheme.purpleShadow)),
           const SizedBox(height: 8),
-          _grid([
+          storybookGrid([
             for (final ch in MusicTheory.chordQualityLab)
               _labCard(
                 key: Key('daily_chord_${ch['id']}'),
@@ -1244,7 +1217,7 @@ class DailyPitchScreenState extends State<DailyPitchScreen> {
                 line1: '${ch['feel']}',
                 line2: '',
                 accent: UITheme.purple,
-                tint: _plumTint,
+                tint: UITheme.purpleTint,
                 active: _labLastPlayed == 'chord:${ch['id']}',
                 onTap: () => playChordQuality(ch['id'] as String),
               ),

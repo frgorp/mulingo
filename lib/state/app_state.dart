@@ -4,13 +4,14 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
+import '../core/map_utils.dart';
 import '../core/music_theory.dart';
 import '../core/ui_theme.dart';
 
 /// Offline-first multi-profile local persistence & gamification state manager.
-/// Exact SAVE_VERSION = 2 schema parity with Godot `AppState` (strict per-instrument
-/// progress, SM-2 SRS `skill_memory`, Practice Input Modes, personal vocal range,
-/// 7-day calendar, 6 storybook companions, and conflict-free offline backup).
+/// Uses the SAVE_VERSION = 2 schema with strict per-instrument progress, SM-2 SRS
+/// `skill_memory`, Practice Input Modes, personal vocal range, 7-day calendar,
+/// 6 storybook companions, and conflict-free offline backup.
 class AppState extends ChangeNotifier {
   static final AppState instance = AppState();
 
@@ -522,7 +523,7 @@ class AppState extends ChangeNotifier {
       if (!hasAnyIpNoteMastery && flatNm.isNotEmpty) {
         ip.putIfAbsent(primaryInst, makeEmptyInstrumentProgress);
         (ip[primaryInst] as Map<String, dynamic>)['note_mastery'] =
-            jsonDecode(jsonEncode(flatNm));
+            deepCopyMap(flatNm);
       }
 
       p['instrument_progress'] = ip;

@@ -9,8 +9,9 @@ import '../widgets/avatar_badge_widget.dart';
 import '../widgets/instrument_icon_widget.dart';
 import '../widgets/nav_icon_widget.dart';
 import 'navigation_callbacks.dart';
+import 'screen_helpers.dart';
 
-/// "Progress & Trophies" hub — 1:1 port of `scripts/screens/badges_screen.gd`.
+/// "Progress & Trophies" hub:
 ///
 ///  - Card 1: Musician Overview (AvatarBadgeWidget, Level XP bar, Daily Goal
 ///    bar, Profiles & Settings CTA)
@@ -38,7 +39,7 @@ class BadgesScreen extends StatelessWidget {
   }
 
   /// Computes the memory-strength rows + summary for [instrumentId]
-  /// (weakest first), mirroring Godot `_refresh_memory_card`.
+  /// (weakest skills first).
   static Map<String, dynamic> computeMemorySummary(String instrumentId,
       {int? nowUnix}) {
     final app = AppState.instance;
@@ -193,29 +194,6 @@ class _BadgesBody extends StatelessWidget {
             ? UITheme.bodyBoldStyle(size: size, color: color)
             : UITheme.bodyStyle(size: size, color: color),
       );
-
-  /// GridContainer-style grid: fixed [columns], equal-width cells.
-  Widget _grid(List<Widget> children, int columns,
-      {double hGap = 10, double vGap = 10}) {
-    final cols = math.max(1, columns);
-    final rows = <Widget>[];
-    for (int i = 0; i < children.length; i += cols) {
-      final cells = <Widget>[];
-      for (int c = 0; c < cols; c++) {
-        if (c > 0) cells.add(SizedBox(width: hGap));
-        final idx = i + c;
-        cells.add(Expanded(
-          child: idx < children.length ? children[idx] : const SizedBox(),
-        ));
-      }
-      if (rows.isNotEmpty) rows.add(SizedBox(height: vGap));
-      rows.add(Row(crossAxisAlignment: CrossAxisAlignment.start, children: cells));
-    }
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: rows,
-    );
-  }
 
   // ---------------------------------------------------------------------------
   // Card 1: Musician Overview & Daily Goal
@@ -417,7 +395,7 @@ class _BadgesBody extends StatelessWidget {
             children: dayTiles,
           ),
           const SizedBox(height: 14),
-          _grid(_buildStatTiles(p), statCols),
+          storybookGrid(_buildStatTiles(p), statCols, hGap: 10, vGap: 10),
         ],
       ),
     );
@@ -592,9 +570,7 @@ class _BadgesBody extends StatelessWidget {
     final mod = InstrumentRegistry.getModuleOrNull(activeInst);
     final instName = mod != null
         ? (mod.getMetadata()['name'] ?? activeInst).toString()
-        : (activeInst.isEmpty
-            ? activeInst
-            : activeInst[0].toUpperCase() + activeInst.substring(1));
+        : capitalizeFirst(activeInst);
 
     final summary = BadgesScreen.computeMemorySummary(activeInst);
     final rows = (summary['rows'] as List).cast<Map<String, dynamic>>();
@@ -671,9 +647,11 @@ class _BadgesBody extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 12),
-            _grid(
+            storybookGrid(
               [for (int i = 0; i < itemCount; i++) _memoryRow(rows[i])],
               cols,
+              hGap: 10,
+              vGap: 10,
             ),
           ] else ...[
             const SizedBox(height: 12),
@@ -783,7 +761,7 @@ class _BadgesBody extends StatelessWidget {
               'Your rank, completed lessons, and stars across all instruments.',
               13),
           const SizedBox(height: 12),
-          _grid(
+          storybookGrid(
             [for (final iid in shown) _masteryTile(iid, iid == activeInst)],
             cols,
             hGap: 12,
@@ -919,7 +897,7 @@ class _BadgesBody extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 12),
-          _grid(
+          storybookGrid(
             [
               for (final bid in ordered)
                 _trophyTile(bid, catalog[bid]!, owned.contains(bid)),
