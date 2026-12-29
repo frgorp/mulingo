@@ -18,6 +18,17 @@ var _tip: String = "Play or sing a steady note into your microphone."
 var _status_color: Color = UITheme.TEXT_MUTED
 var _rms: float = 0.0
 
+# Smoothed live acoustic technique coaching state
+var _tone_active: bool = false
+var _tone_issue: String = "good"
+var _tone_severity: String = "good"
+var _tone_badge: String = ""
+var _tone_tip: String = ""
+var _tone_color: Color = UITheme.GREEN
+var _pending_issue: String = ""
+var _pending_count: int = 0
+var _good_streak: int = 0
+
 
 func _ready() -> void:
 	custom_minimum_size = Vector2(260, 44) if thin_mode else Vector2(300, 126)
@@ -32,13 +43,74 @@ func set_thin_mode(enabled: bool) -> void:
 func set_target_midi(midi: int, inst_id: String = "") -> void:
 	target_midi = midi
 	if not inst_id.is_empty():
+		if inst_id != instrument_id:
+			reset_tone_coach()
 		instrument_id = inst_id
 	queue_redraw()
+
+
+func reset_tone_coach() -> void:
+	_tone_active = false
+	_tone_issue = "good"
+	_tone_severity = "good"
+	_tone_badge = ""
+	_tone_tip = ""
+	_tone_color = UITheme.GREEN
+	_pending_issue = ""
+	_pending_count = 0
+	_good_streak = 0
+
+
+func get_tone_advice() -> Dictionary:
+	return {
+		"active": _tone_active,
+		"issue": _tone_issue,
+		"severity": _tone_severity,
+		"badge": _tone_badge,
+		"tip": _tone_tip,
+		"color": _tone_color,
+	}
+
+
+func _update_tone_coach(info: Dictionary) -> void:
+	var hist_raw: Variant = info.get("acoustic_history", [])
+	var hist: Array = (hist_raw as Array) if hist_raw is Array else []
+	var advice: Dictionary = AcousticCoach.evaluate_technique(instrument_id, target_midi, info, hist)
+	var issue: String = str(advice.get("issue", "good"))
+	var sev: String = str(advice.get("severity", "good"))
+
+	if sev != "good":
+		_good_streak = 0
+		if issue == _pending_issue:
+			_pending_count += 1
+		else:
+			_pending_issue = issue
+			_pending_count = 1
+		if AcousticCoach.is_strong_issue(advice) or _pending_count >= 2:
+			_tone_active = true
+			_tone_issue = issue
+			_tone_severity = sev
+			_tone_badge = str(advice.get("badge", ""))
+			_tone_tip = str(advice.get("tip", ""))
+			var col_raw: Variant = advice.get("color", UITheme.ORANGE)
+			_tone_color = (col_raw as Color) if col_raw is Color else UITheme.ORANGE
+	else:
+		_pending_issue = ""
+		_pending_count = 0
+		_good_streak += 1
+		if _good_streak >= 2:
+			_tone_active = false
+			_tone_issue = issue
+			_tone_severity = "good"
+			_tone_badge = ""
+			_tone_tip = ""
+			_tone_color = UITheme.GREEN
 
 
 func feed_pitch(info: Dictionary) -> void:
 	_detected = bool(info.get("detected", false))
 	_rms = float(info.get("rms", 0.0))
+	_update_tone_coach(info)
 
 	if not _detected:
 		_heard_name = "--"
@@ -73,8 +145,9 @@ func _process(delta: float) -> void:
 func _draw() -> void:
 	var font := ThemeDB.fallback_font
 	var rect := Rect2(Vector2.ZERO, size)
+	var border_col: Color = _status_color if _detected else (_tone_color if _tone_active else Color("#47516B"))
 	draw_rect(rect, Color("#262D40"), true)
-	draw_rect(rect, _status_color if _detected else Color("#47516B"), false, 2.0 if thin_mode else 2.5)
+	draw_rect(rect, border_col, false, 2.0 if thin_mode else 2.5)
 
 	if thin_mode:
 		_draw_thin_bar(font)
@@ -134,17 +207,44 @@ func _draw() -> void:
 		draw_string(font, Vector2(pad_x, meter_y + meter_h + 16.0), "IN TUNE" if compact else "IN TUNE (0c)", HORIZONTAL_ALIGNMENT_CENTER, meter_w, 11 if compact else 12, Color("#A6F572"))
 		draw_string(font, Vector2(size.x - pad_x - 100.0, meter_y + meter_h + 16.0), "SHARP ▶" if compact else "SHARP (+50c) ▶", HORIZONTAL_ALIGNMENT_RIGHT, 100.0, 11 if compact else 12, Color("#FFB36B"))
 
-		# Teacher tip at bottom
-		draw_string(font, Vector2(pad_x, size.y - 10.0), _tip, HORIZONTAL_ALIGNMENT_CENTER, meter_w, 11 if compact else 13, Color("#DDE6F7"))
+		# Bottom coach line: show live acoustic pill + gentle tip when active, else intonation tip
+		if _tone_active and not _tone_badge.is_empty():
+			var pill_font_size: int = 10 if compact else 11
+			var tip_font_size: int = 11 if compact else 12
+			var badge_sz: Vector2 = font.get_string_size(_tone_badge, HORIZONTAL_ALIGNMENT_LEFT, -1, pill_font_size)
+			var pill_w: float = clampf(badge_sz.x + 16.0, 68.0, 134.0)
+			var pill_h: float = 19.0
+			var pill_y: float = size.y - pill_h - 5.0
+			var pill_rect := Rect2(pad_x, pill_y, pill_w, pill_h)
+			_draw_rounded_pill(pill_rect, pill_h * 0.5, _tone_color)
+			draw_string(font, Vector2(pad_x, pill_y + 13.5), _tone_badge, HORIZONTAL_ALIGNMENT_CENTER, pill_w, pill_font_size, Color.WHITE)
+
+			var tip_x: float = pad_x + pill_w + 8.0
+			var tip_w: float = maxf(60.0, size.x - pad_x - tip_x)
+			var fitted_tip: String = _fit_text(font, _tone_tip, tip_font_size, tip_w)
+			draw_string(font, Vector2(tip_x, pill_y + 14.0), fitted_tip, HORIZONTAL_ALIGNMENT_LEFT, tip_w, tip_font_size, Color("#FFF1D6"))
+		else:
+			var tip_fs: int = 11 if compact else 13
+			var fitted_base: String = _fit_text(font, _tip, tip_fs, meter_w)
+			draw_string(font, Vector2(pad_x, size.y - 10.0), fitted_base, HORIZONTAL_ALIGNMENT_CENTER, meter_w, tip_fs, Color("#DDE6F7"))
 
 
 func _draw_thin_bar(font: Font) -> void:
 	# Sleek, single-row inline intonation bar (44px tall) for Violin & Cello alongside sheet music!
 	var pad_x := 12.0
 	var left_w := 92.0 if size.x >= 360.0 else 66.0
-	var right_w := 124.0 if size.x >= 360.0 else 86.0
+	var show_badge: bool = _tone_active and not _tone_badge.is_empty()
+	var badge_w: float = 0.0
+	if show_badge and font != null:
+		badge_w = clampf(font.get_string_size(_tone_badge, HORIZONTAL_ALIGNMENT_LEFT, -1, 10).x + 14.0, 74.0, 114.0)
+
+	var wide_with_badge: bool = show_badge and size.x >= 520.0
+	var status_w := 124.0 if size.x >= 360.0 else 86.0
+	var right_w: float = (status_w + badge_w + 8.0) if wide_with_badge else (maxf(status_w, badge_w + 4.0) if show_badge else status_w)
+
 	var bar_x := pad_x + left_w + 10.0
-	var bar_w := maxf(80.0, size.x - bar_x - right_w - pad_x - 10.0)
+	var right_gap: float = 20.0 if show_badge else 14.0
+	var bar_w := maxf(64.0, size.x - bar_x - right_w - pad_x - right_gap)
 	var bar_h := 11.0
 	var bar_y := (size.y - bar_h) * 0.5
 
@@ -173,4 +273,52 @@ func _draw_thin_bar(font: Font) -> void:
 		draw_string(font, Vector2(bar_x + bar_w + 3.0, mid_text_y - 1.0), "♯", HORIZONTAL_ALIGNMENT_LEFT, 12.0, 12, Color("#FFB36B"))
 
 		var status_str := "%s · %s" % [_heard_name, "IN TUNE" if absf(_raw_cents) <= tolerance_cents else ("FLAT" if _raw_cents < 0.0 else "SHARP")] if _detected else "Pitch Ready"
-		draw_string(font, Vector2(size.x - pad_x - right_w, mid_text_y), status_str, HORIZONTAL_ALIGNMENT_RIGHT, right_w, 12, _status_color if _detected else Color("#B9C7E4"))
+		if show_badge and wide_with_badge:
+			var pill_h := 20.0
+			var pill_y := (size.y - pill_h) * 0.5
+			var pill_x := size.x - pad_x - status_w - badge_w - 8.0
+			_draw_rounded_pill(Rect2(pill_x, pill_y, badge_w, pill_h), pill_h * 0.5, _tone_color)
+			draw_string(font, Vector2(pill_x, pill_y + 13.5), _tone_badge, HORIZONTAL_ALIGNMENT_CENTER, badge_w, 10, Color.WHITE)
+			draw_string(font, Vector2(size.x - pad_x - status_w, mid_text_y), status_str, HORIZONTAL_ALIGNMENT_RIGHT, status_w, 12, _status_color if _detected else Color("#B9C7E4"))
+		elif show_badge:
+			var pill_h := 20.0
+			var pill_y := (size.y - pill_h) * 0.5
+			var pill_x := size.x - pad_x - badge_w
+			_draw_rounded_pill(Rect2(pill_x, pill_y, badge_w, pill_h), pill_h * 0.5, _tone_color)
+			draw_string(font, Vector2(pill_x, pill_y + 13.5), _tone_badge, HORIZONTAL_ALIGNMENT_CENTER, badge_w, 10, Color.WHITE)
+		else:
+			draw_string(font, Vector2(size.x - pad_x - right_w, mid_text_y), status_str, HORIZONTAL_ALIGNMENT_RIGHT, right_w, 12, _status_color if _detected else Color("#B9C7E4"))
+
+
+func _draw_rounded_pill(rect: Rect2, radius: float, color: Color) -> void:
+	var cr: float = minf(radius, minf(rect.size.x * 0.5, rect.size.y * 0.5))
+	var pts := PackedVector2Array()
+	var corners: Array[Vector2] = [
+		Vector2(rect.end.x - cr, rect.position.y + cr),
+		Vector2(rect.end.x - cr, rect.end.y - cr),
+		Vector2(rect.position.x + cr, rect.end.y - cr),
+		Vector2(rect.position.x + cr, rect.position.y + cr),
+	]
+	var starts: Array[float] = [-PI * 0.5, 0.0, PI * 0.5, PI]
+	for idx in range(4):
+		var cc: Vector2 = corners[idx]
+		var st: float = starts[idx]
+		for s in range(6):
+			var a: float = st + (PI * 0.5) * float(s) / 5.0
+			pts.append(cc + Vector2(cos(a) * cr, sin(a) * cr))
+	if pts.size() >= 3:
+		draw_colored_polygon(pts, color)
+
+
+func _fit_text(font: Font, text: String, font_size: int, max_width: float) -> String:
+	if font == null or text.is_empty() or max_width <= 8.0:
+		return text
+	if font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x <= max_width:
+		return text
+	var trimmed := text
+	while trimmed.length() > 4:
+		trimmed = trimmed.substr(0, trimmed.length() - 1)
+		var candidate := trimmed.strip_edges() + "…"
+		if font.get_string_size(candidate, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x <= max_width:
+			return candidate
+	return trimmed
