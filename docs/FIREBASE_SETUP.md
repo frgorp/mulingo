@@ -221,11 +221,11 @@ You can build and push Mulingo's Android APK directly to testers' phones/tablets
 
 ### Distributing New Builds
 ```bash
-# Build debug APK (builds/android/Mulingo.apk) & upload to Firebase App Distribution
+# Build release (prod) APK (builds/android/Mulingo.apk) & upload to Firebase App Distribution
 make distribute
 
-# Build signed release APK & upload (requires KEYSTORE / KEYSTORE_USER / KEYSTORE_PASS)
-make distribute-release
+# Build debug APK & upload (if you need debug tooling on device)
+make distribute-debug
 
 # Override groups, testers, or release notes on the fly (defaults to latest git commit):
 TESTER_GROUPS="family,testers" NOTES="Added interactive Dizi sight-reading!" make distribute
