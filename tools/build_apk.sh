@@ -590,6 +590,12 @@ main() {
 	log "Importing project resources..."
 	"$GODOT_BIN" --headless --path "$REPO_ROOT" --import --quit
 
+	if [[ -f "$REPO_ROOT/secrets.json" ]]; then
+		log "Bundling gitignored secrets.json into APK (values never logged)"
+	else
+		log "No local secrets.json found — building offline-default APK (copy secrets.example.json -> secrets.json to bundle API keys)"
+	fi
+
 	if [[ "$RELEASE" == "1" ]]; then
 		log "Exporting release Android APK -> $OUT_APK"
 		"$GODOT_BIN" --headless --path "$REPO_ROOT" --export-release "Android" "$OUT_APK"

@@ -451,6 +451,7 @@ func _rebuild_player_instrument(p: Dictionary) -> void:
 	p["wind"] = null
 	p["trumpet"] = null
 	p["meter"] = null
+	p["vocal_lane"] = null
 	p["staff"] = null
 	p["strum_btn"] = null
 	p["chord_btns"] = {}
@@ -484,12 +485,21 @@ func _rebuild_player_instrument(p: Dictionary) -> void:
 			meter.custom_minimum_size = Vector2(0, 44)
 			p["meter"] = meter
 		elif nmode == MusicTheory.NOTATION_PITCH_BAR_ONLY:
+			var vlane := VocalPitchLaneWidget.new()
+			vlane.compact_mode = true
+			vlane.allow_octave_equiv = true
+			vlane.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			stage.add_child(vlane)
+			vlane.custom_minimum_size = Vector2(0, 108)
+			p["vocal_lane"] = vlane
+
 			var meter := PitchMeterWidget.new()
 			meter.instrument_id = inst_id
 			meter.tolerance_cents = 35.0
 			meter.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			stage.add_child(meter)
-			meter.custom_minimum_size = Vector2(0, 126)
+			meter.set_thin_mode(true)
+			meter.custom_minimum_size = Vector2(0, 44)
 			p["meter"] = meter
 
 		var key_hint := "Z X C V B N M ," if pnum == 1 else "Q W E R T Y U I"
@@ -696,13 +706,22 @@ func _rebuild_player_instrument(p: Dictionary) -> void:
 			p["trumpet"] = tw
 
 		MusicTheory.INSTRUMENT_VOICE:
-			# Singing ONLY: Pitch meter + tap reference buttons (NO staff!)
+			# Singing ONLY: Live rising/falling vocal pitch lane + thin meter + tap reference buttons (NO staff!)
+			var vlane := VocalPitchLaneWidget.new()
+			vlane.compact_mode = true
+			vlane.allow_octave_equiv = true
+			vlane.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			stage.add_child(vlane)
+			vlane.custom_minimum_size = Vector2(0, 104)
+			p["vocal_lane"] = vlane
+
 			var meter := PitchMeterWidget.new()
 			meter.instrument_id = MusicTheory.INSTRUMENT_VOICE
 			meter.tolerance_cents = 35.0
 			meter.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			stage.add_child(meter)
-			meter.custom_minimum_size = Vector2(0, 118)
+			meter.set_thin_mode(true)
+			meter.custom_minimum_size = Vector2(0, 44)
 			p["meter"] = meter
 
 			var note_row := HFlowContainer.new()
@@ -959,6 +978,8 @@ func _sync_player_guides(p: Dictionary) -> void:
 	if p.get("meter") != null:
 		var meter: PitchMeterWidget = p["meter"]
 		meter.set_target_midi(target_midi, inst_id)
+	if p.get("vocal_lane") != null:
+		(p["vocal_lane"] as VocalPitchLaneWidget).set_live_target(target_midi)
 
 	if p.get("piano") != null:
 		var piano: PianoWidget = p["piano"]
@@ -1057,6 +1078,8 @@ func _on_mic_pitch(info: Dictionary) -> void:
 	else:
 		return
 
+	if mic_p.get("vocal_lane") != null:
+		(mic_p["vocal_lane"] as VocalPitchLaneWidget).feed_pitch(info, 0.05)
 	if mic_p.get("meter") != null:
 		(mic_p["meter"] as PitchMeterWidget).feed_pitch(info)
 	if mic_p.get("bowed") != null:

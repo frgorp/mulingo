@@ -37,7 +37,11 @@ var hit_flash: float = 0.0
 
 var _live_pitch_info: Dictionary = {}
 var _pitch_trail: Array[Dictionary] = []
-const MAX_TRAIL := 56
+var _smooth_voice_midi: float = -1.0
+var _target_voice_midi: float = -1.0
+var _voice_alpha: float = 0.0
+var _voice_pulse: float = 0.0
+const MAX_TRAIL := 72
 const NARROW_BREAKPOINT := 560.0
 const INK_COLOR := Color("#2E3545")
 const PAPER_COLOR := Color("#FFFDF7")
@@ -112,8 +116,8 @@ func get_layout_metrics() -> Dictionary:
 		var left_w := 0.0 if narrow else 172.0
 		var track_x := 8.0 if narrow else left_w
 		var track_w := maxf(140.0, size.x - track_x - (8.0 if narrow else 12.0))
-		var lead_in := 0.50 if narrow else 1.15
-		var vis_beats := clampf(track_w / 82.0, 2.95, 4.2) if narrow else minf(7.5, maxf(4.2, track_w / 74.0))
+		var lead_in := 0.85 if narrow else 1.45
+		var vis_beats := clampf(track_w / 82.0, 3.15, 4.4) if narrow else minf(7.5, maxf(4.4, track_w / 74.0))
 		var px_per_beat := track_w / maxf(1.0, vis_beats)
 		var future_beats := maxf(1.5, vis_beats - lead_in)
 		return {
@@ -173,15 +177,43 @@ func get_layout_metrics() -> Dictionary:
 func set_instrument(inst_id: String) -> void:
 	instrument_id = inst_id
 	_pitch_trail.clear()
+	_smooth_voice_midi = -1.0
+	_target_voice_midi = -1.0
+	_voice_alpha = 0.0
 	queue_redraw()
 
 
 func feed_live_pitch(info: Dictionary) -> void:
 	_live_pitch_info = info
 	if MusicTheory.get_notation_mode(instrument_id) == MusicTheory.NOTATION_PITCH_BAR_ONLY:
+		var det: bool = bool(info.get("detected", false))
+		var mf: float = float(info.get("midi_float", -1.0))
+		var on_t: bool = false
+		var dir: int = 0
+		if det:
+			if _smooth_voice_midi < 0.0 or _voice_alpha < 0.06 or absf(mf - _smooth_voice_midi) > 6.5:
+				_smooth_voice_midi = mf
+			else:
+				_smooth_voice_midi = lerpf(_smooth_voice_midi, mf, 0.58)
+			_target_voice_midi = mf
+			_voice_alpha = 1.0
+			if not events.is_empty():
+				var aidx: int = clampi(active_idx, 0, events.size() - 1)
+				if not _is_rest_event(events[aidx]):
+					var tm: int = int(events[aidx].get("midi", 60))
+					on_t = MusicTheory.pitch_matches_target(mf, tm, 42.0, true)
+					if not on_t:
+						var cmp: float = mf
+						while cmp < float(tm) - 6.0:
+							cmp += 12.0
+						while cmp > float(tm) + 6.0:
+							cmp -= 12.0
+						dir = -1 if cmp < float(tm) else 1
 		_pitch_trail.append({
-			"detected": bool(info.get("detected", false)),
-			"midi": float(info.get("midi_float", -1.0)),
+			"detected": det,
+			"midi": _smooth_voice_midi if det else -1.0,
+			"on_target": on_t,
+			"dir": dir,
 		})
 		if _pitch_trail.size() > MAX_TRAIL:
 			_pitch_trail.remove_at(0)
@@ -190,9 +222,18 @@ func feed_live_pitch(info: Dictionary) -> void:
 
 func _process(delta: float) -> void:
 	var dirty := false
+	_voice_pulse += delta
 	if hit_flash > 0.0:
 		hit_flash = maxf(0.0, hit_flash - delta * 3.5)
 		dirty = true
+	if MusicTheory.get_notation_mode(instrument_id) == MusicTheory.NOTATION_PITCH_BAR_ONLY:
+		if bool(_live_pitch_info.get("detected", false)) and _target_voice_midi >= 0.0:
+			_smooth_voice_midi = lerpf(_smooth_voice_midi, _target_voice_midi, clampf(delta * 20.0, 0.0, 1.0))
+			_voice_alpha = minf(1.0, _voice_alpha + delta * 12.0)
+			dirty = true
+		elif _voice_alpha > 0.0:
+			_voice_alpha = maxf(0.0, _voice_alpha - delta * 2.6)
+			dirty = true
 	if dirty or is_running:
 		queue_redraw()
 
@@ -1109,8 +1150,29 @@ func _draw_vocal_pitch_bar(font: Font) -> void:
 	var chord_y := lane.position.y + 15.0
 	var notes_top := lane.position.y + 22.0
 	var notes_h := maxf(54.0, lane.size.y - 28.0)
+	var block_h := 24.0
 	var last_chord_drawn := ""
 	var last_chord_end_x := -9999.0
+
+	# Subtle natural-note horizontal pitch ruler so rising & falling voice height is crystal clear!
+	var last_grid_y := 99999.0
+	for gm in range(int(ceil(lo_f)), int(floor(hi_f)) + 1):
+		if MusicTheory.is_black_key(gm):
+			continue
+		var gy := _vocal_midi_to_y(float(gm), lo_f, span, notes_top, notes_h, block_h)
+		var is_c := (posmod(gm, 12) == 0)
+		draw_line(
+			Vector2(lane.position.x, gy),
+			Vector2(lane.end.x, gy),
+			Color(1.0, 0.97, 0.90, 0.14 if is_c else 0.06),
+			1.0
+		)
+		if font != null and absf(gy - last_grid_y) >= 16.0:
+			last_grid_y = gy
+			draw_string(font, Vector2(lane.position.x + 4.0, gy + 3.5), MusicTheory.midi_to_full_name(gm), HORIZONTAL_ALIGNMENT_LEFT, 32.0, 9, Color(0.72, 0.76, 0.88, 0.55))
+
+	var active_target_y: float = -1.0
+	var active_target_midi: int = -1
 
 	for i in range(events.size()):
 		var ev: Dictionary = events[i]
@@ -1139,9 +1201,8 @@ func _draw_vocal_pitch_bar(font: Font) -> void:
 				draw_string(font, Vector2(cx1 + 2.0, chord_y), ch, HORIZONTAL_ALIGNMENT_LEFT, ch_w + 6.0, 11 if is_narrow else 12, Color("#F3D78B"))
 
 		var m: int = int(ev.get("midi", 60))
-		var norm := clampf((float(m) - lo_f) / span, 0.0, 1.0)
-		var block_h := 26.0
-		var by := notes_top + (1.0 - norm) * (notes_h - block_h)
+		var center_y := _vocal_midi_to_y(float(m), lo_f, span, notes_top, notes_h, block_h)
+		var by := center_y - block_h * 0.5
 
 		var fill := UITheme.PURPLE if (eff_stage >= 1 or not color_notes) else MusicTheory.midi_to_color(m)
 		if bool(ev.get("hit", false)):
@@ -1152,39 +1213,91 @@ func _draw_vocal_pitch_bar(font: Font) -> void:
 		var br := Rect2(cx1, by, cw, block_h)
 		draw_rect(br, fill, true)
 		var is_cur := (i == active_idx)
+		if is_cur:
+			active_target_y = center_y
+			active_target_midi = m
 		draw_rect(br, UITheme.YELLOW if is_cur else Color(1, 1, 1, 0.6), false, 3.0 if is_cur else 1.5)
 
 		if font != null and cw >= 26.0:
 			var txt := str(ev.get("label", MusicTheory.midi_to_full_name(m)))
-			draw_string(font, Vector2(br.position.x + 5.0, br.position.y + 18.0), txt, HORIZONTAL_ALIGNMENT_LEFT, cw - 8.0, 13, Color.WHITE)
+			draw_string(font, Vector2(br.position.x + 5.0, br.position.y + 17.0), txt, HORIZONTAL_ALIGNMENT_LEFT, cw - 8.0, 12, Color.WHITE)
 
-	# Live Vocal Pitch Dot & Trail right at the playhead!
-	if _pitch_trail.size() >= 2:
-		var trail_w := minf(120.0, hit_x - lane.position.x - 6.0)
-		var dx := trail_w / float(MAX_TRAIL)
-		for i in range(1, _pitch_trail.size()):
+	# Glowing Gold Target / Playhead Line (drawn behind live voice dot so the dot always shines clearly on top!)
+	draw_line(Vector2(hit_x, lane.position.y), Vector2(hit_x, lane.end.y), Color(UITheme.YELLOW.r, UITheme.YELLOW.g, UITheme.YELLOW.b, 0.30 + hit_flash * 0.45), 6.0 + hit_flash * 6.0)
+	draw_line(Vector2(hit_x, lane.position.y), Vector2(hit_x, lane.end.y), UITheme.YELLOW, 2.4)
+
+	# Live Glowing Voice Pitch Line & Rising/Falling Dot right at the playhead!
+	var n_trail := _pitch_trail.size()
+	if n_trail >= 2:
+		var trail_w := clampf(hit_x - lane.position.x - 6.0, 44.0, 190.0)
+		var dx := trail_w / float(MAX_TRAIL - 1)
+		for i in range(1, n_trail):
 			var a: Dictionary = _pitch_trail[i - 1]
 			var b: Dictionary = _pitch_trail[i]
-			if bool(a["detected"]) and bool(b["detected"]):
-				var x1 := hit_x - float(_pitch_trail.size() - i) * dx
-				var x2 := hit_x - float(_pitch_trail.size() - 1 - i) * dx
-				if x1 < lane.position.x:
-					continue
-				var y1 := notes_top + (1.0 - clampf((float(a["midi"]) - lo_f) / span, 0.0, 1.0)) * notes_h
-				var y2 := notes_top + (1.0 - clampf((float(b["midi"]) - lo_f) / span, 0.0, 1.0)) * notes_h
-				draw_line(Vector2(x1, y1), Vector2(x2, y2), Color("#7CE8FF"), 3.5)
+			if not bool(a["detected"]) or not bool(b["detected"]):
+				continue
+			var age_a := float(n_trail - 1 - (i - 1))
+			var age_b := float(n_trail - 1 - i)
+			var x1 := hit_x - age_a * dx
+			var x2 := hit_x - age_b * dx
+			if x2 < lane.position.x:
+				continue
+			var y1 := _vocal_midi_to_y(float(a["midi"]), lo_f, span, notes_top, notes_h, block_h)
+			var y2 := _vocal_midi_to_y(float(b["midi"]), lo_f, span, notes_top, notes_h, block_h)
+			var fade := clampf(1.0 - (age_b / float(MAX_TRAIL)) * 0.68, 0.25, 1.0)
+			var b_on := bool(b.get("on_target", false))
+			var b_dir := int(b.get("dir", 0))
+			var seg_col := Color("#6EEB83") if b_on else (Color("#FFB86C") if b_dir > 0 else Color("#7CE8FF"))
+			draw_line(Vector2(maxf(lane.position.x, x1), y1), Vector2(x2, y2), Color(seg_col.r, seg_col.g, seg_col.b, 0.28 * fade), 7.5, true)
+			draw_line(Vector2(maxf(lane.position.x, x1), y1), Vector2(x2, y2), Color(seg_col.r, seg_col.g, seg_col.b, 0.96 * fade), 3.2, true)
 
-	if bool(_live_pitch_info.get("detected", false)):
-		var mf := float(_live_pitch_info.get("midi_float", 60.0))
-		var py := notes_top + (1.0 - clampf((mf - lo_f) / span, 0.0, 1.0)) * notes_h
-		draw_circle(Vector2(hit_x, py), 8.0, Color("#7CE8FF", 0.35))
-		draw_circle(Vector2(hit_x, py), 5.0, Color.WHITE)
+	if _voice_alpha > 0.02 and _smooth_voice_midi >= 0.0:
+		var py := _vocal_midi_to_y(_smooth_voice_midi, lo_f, span, notes_top, notes_h, block_h)
+		var on_cur := false
+		var dir_cur := 0
+		if active_target_midi >= 0:
+			on_cur = MusicTheory.pitch_matches_target(_smooth_voice_midi, active_target_midi, 42.0, true)
+			if not on_cur:
+				var cmp2: float = _smooth_voice_midi
+				while cmp2 < float(active_target_midi) - 6.0:
+					cmp2 += 12.0
+				while cmp2 > float(active_target_midi) + 6.0:
+					cmp2 -= 12.0
+				dir_cur = -1 if cmp2 < float(active_target_midi) else 1
+		var v_col := Color("#6EEB83") if on_cur else (Color("#FFB86C") if dir_cur > 0 else Color("#7CE8FF"))
+		var av := _voice_alpha
 
-	# Glowing Gold Target / Playhead Line
-	draw_line(Vector2(hit_x, lane.position.y), Vector2(hit_x, lane.end.y), Color(UITheme.YELLOW.r, UITheme.YELLOW.g, UITheme.YELLOW.b, 0.35 + hit_flash * 0.45), 6.0 + hit_flash * 6.0)
-	draw_line(Vector2(hit_x, lane.position.y), Vector2(hit_x, lane.end.y), UITheme.YELLOW, 2.8)
+		# Subtle horizontal voice-level guide line across the active note zone
+		var hx_end := minf(lane.end.x - 4.0, hit_x + px_per_beat * 1.4)
+		var hx := maxf(lane.position.x + 4.0, hit_x - 28.0)
+		while hx < hx_end:
+			draw_line(Vector2(hx, py), Vector2(minf(hx_end, hx + 6.0), py), Color(v_col.r, v_col.g, v_col.b, 0.34 * av), 1.5)
+			hx += 11.0
+
+		# Vertical tether + arrow toward target note bar when off-pitch
+		if active_target_y >= 0.0 and not on_cur and absf(py - active_target_y) > 8.0:
+			draw_line(Vector2(hit_x, py), Vector2(hit_x, active_target_y), Color(v_col.r, v_col.g, v_col.b, 0.45 * av), 2.0, true)
+			var adir := -1.0 if active_target_y < py else 1.0
+			var tip_y := py + adir * 13.5
+			var arrow_tri := PackedVector2Array([
+				Vector2(hit_x, tip_y + adir * 5.5),
+				Vector2(hit_x - 4.5, tip_y),
+				Vector2(hit_x + 4.5, tip_y),
+			])
+			draw_colored_polygon(arrow_tri, Color(v_col.r, v_col.g, v_col.b, 0.92 * av))
+
+		# Luminous Live Voice Dot
+		var halo_r := 11.5 + 1.5 * sin(_voice_pulse * 8.0)
+		draw_circle(Vector2(hit_x, py), halo_r, Color(v_col.r, v_col.g, v_col.b, 0.30 * av))
+		draw_circle(Vector2(hit_x, py), 7.2, Color(v_col.r, v_col.g, v_col.b, 0.98 * av))
+		draw_circle(Vector2(hit_x, py), 3.4, Color(1.0, 1.0, 1.0, 0.98 * av))
 
 	_draw_count_in_overlay(font)
+
+
+func _vocal_midi_to_y(midi_f: float, lo_f: float, span: float, notes_top: float, notes_h: float, block_h: float) -> float:
+	var norm := clampf((midi_f - lo_f) / maxf(1.0, span), 0.0, 1.0)
+	return notes_top + block_h * 0.5 + (1.0 - norm) * maxf(1.0, notes_h - block_h)
 
 
 func _draw_count_in_overlay(font: Font) -> void:

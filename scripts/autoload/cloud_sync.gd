@@ -9,8 +9,8 @@ extends Node
 signal auth_changed(status: Dictionary)
 signal sync_finished(ok: bool, message: String)
 
-const CONFIG_RES_PATH := "res://firebase_config.json"
-const CONFIG_USER_PATH := "user://firebase_config.json"
+const CONFIG_RES_PATH := "res://secrets.json"
+const CONFIG_USER_PATH := "user://secrets.json"
 const AUTH_CACHE_PATH := "user://mulingo_auth.json"
 
 var config: Dictionary = {}
@@ -40,22 +40,13 @@ func _ready() -> void:
 
 
 func load_config() -> void:
-	config = {}
-	for path in [CONFIG_USER_PATH, CONFIG_RES_PATH]:
-		if FileAccess.file_exists(path):
-			var f := FileAccess.open(path, FileAccess.READ)
-			if f != null:
-				var parsed = JSON.parse_string(f.get_as_text())
-				f.close()
-				if typeof(parsed) == TYPE_DICTIONARY:
-					config = parsed
-					break
+	config = LocalSecrets.get_firebase_config(true)
 	is_configured = (
 		not str(config.get("api_key", "")).strip_edges().is_empty()
 		and not str(config.get("project_id", "")).strip_edges().is_empty()
 	)
 	if not is_configured:
-		last_sync_status = "Offline Only (Add firebase_config.json to enable Google Sync)"
+		last_sync_status = "Offline Only (Add secrets.json to enable Google Sync)"
 
 
 func get_status() -> Dictionary:
@@ -118,14 +109,14 @@ func sign_out() -> void:
 # Starts Desktop Google OAuth 2.0 PKCE sign-in flow using the system browser + localhost callback!
 func start_google_sign_in() -> void:
 	if not is_configured:
-		last_sync_status = "Configure firebase_config.json first (see docs/FIREBASE_SETUP.md)."
+		last_sync_status = "Configure secrets.json first (see docs/FIREBASE_SETUP.md)."
 		sync_finished.emit(false, last_sync_status)
 		auth_changed.emit(get_status())
 		return
 
 	var client_id := str(config.get("google_client_id", "")).strip_edges()
 	if client_id.is_empty():
-		last_sync_status = "Missing google_client_id in firebase_config.json."
+		last_sync_status = "Missing firebase.google_client_id in secrets.json."
 		sync_finished.emit(false, last_sync_status)
 		auth_changed.emit(get_status())
 		return

@@ -63,6 +63,7 @@ var _wind: WindFingeringWidget
 var _trumpet: TrumpetValveWidget
 var _staff: StaffWidget
 var _meter: PitchMeterWidget
+var _vocal_lane: VocalPitchLaneWidget
 var _strum_down_btn: Button
 var _strum_up_btn: Button
 var _active_inst_built: String = ""
@@ -421,6 +422,7 @@ func _rebuild_instrument_stage() -> void:
 	_trumpet = null
 	_staff = null
 	_meter = null
+	_vocal_lane = null
 	_strum_down_btn = null
 	_strum_up_btn = null
 
@@ -463,11 +465,24 @@ func _rebuild_instrument_stage() -> void:
 				_meter.set_thin_mode(true)
 				_meter.custom_minimum_size = Vector2(0, 44)
 		else:
+			var vv := VBoxContainer.new()
+			vv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			vv.add_theme_constant_override("separation", 6)
+			split.add_child(vv)
+
+			_vocal_lane = VocalPitchLaneWidget.new()
+			_vocal_lane.compact_mode = true
+			_vocal_lane.allow_octave_equiv = true
+			_vocal_lane.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			vv.add_child(_vocal_lane)
+			_vocal_lane.custom_minimum_size = Vector2(0, 114)
+
 			_meter = PitchMeterWidget.new()
 			_meter.instrument_id = MusicTheory.INSTRUMENT_VOICE
 			_meter.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			split.add_child(_meter)
-			_meter.custom_minimum_size = Vector2(0, 126)
+			vv.add_child(_meter)
+			_meter.set_thin_mode(true)
+			_meter.custom_minimum_size = Vector2(0, 44)
 
 		var side := VBoxContainer.new()
 		side.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -724,12 +739,20 @@ func _rebuild_instrument_stage() -> void:
 			_stage_side_cols.append({"ctrl": _staff, "wide_w": 300.0})
 
 		MusicTheory.INSTRUMENT_VOICE:
-			# Singing ONLY: Pitch bar with prominent target note & solfege (NO staff!)
+			# Singing ONLY: Live rising/falling vocal pitch lane + thin precision meter (NO staff!)
+			_vocal_lane = VocalPitchLaneWidget.new()
+			_vocal_lane.compact_mode = true
+			_vocal_lane.allow_octave_equiv = true
+			_vocal_lane.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			_inst_stage.add_child(_vocal_lane)
+			_vocal_lane.custom_minimum_size = Vector2(0, 120)
+
 			_meter = PitchMeterWidget.new()
 			_meter.instrument_id = MusicTheory.INSTRUMENT_VOICE
 			_meter.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			_inst_stage.add_child(_meter)
-			_meter.custom_minimum_size = Vector2(0, 132)
+			_meter.set_thin_mode(true)
+			_meter.custom_minimum_size = Vector2(0, 44)
 
 	_update_responsive_layout()
 	_sync_stage_to_current_bar()
@@ -847,6 +870,8 @@ func _sync_stage_to_current_bar() -> void:
 
 	if _meter != null:
 		_meter.set_target_midi(cur_mel_midi, inst_id)
+	if _vocal_lane != null:
+		_vocal_lane.set_live_target(cur_mel_midi)
 
 
 func _toggle_play() -> void:
@@ -1075,12 +1100,18 @@ func _trigger_backing_band_slot(b_idx: int, slot: int, eighth_sec: float) -> voi
 
 
 func _on_mic_pitch(info: Dictionary) -> void:
-	if not is_visible_in_tree() or not _is_playing or _count_in_beats > 0.0:
+	if not is_visible_in_tree():
 		return
+	if not _is_playing and not MicPitchEngine.is_listening():
+		return
+	if _vocal_lane != null:
+		_vocal_lane.feed_pitch(info, 0.05)
 	if _meter != null:
 		_meter.feed_pitch(info)
 	if _bowed != null:
 		_bowed.feed_live_pitch(info)
+	if not _is_playing or _count_in_beats > 0.0:
+		return
 	if not bool(info.get("detected", false)) or _bars.is_empty():
 		return
 	var b: Dictionary = _bars[clampi(_bar_idx, 0, _bars.size() - 1)]

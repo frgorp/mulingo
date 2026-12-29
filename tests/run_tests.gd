@@ -36,6 +36,8 @@ func _run_all() -> void:
 	_test_page_view_twohand_and_pop()
 	_test_midi_musicxml_and_sprint()
 	_test_shell_milestone_and_picker_wiring()
+	_test_singing_pitch_contour_and_license()
+	_test_local_secrets_config()
 
 	print("")
 	print("===================================")
@@ -1831,3 +1833,134 @@ func _collect_labels(node: Node, out: Array[Node]) -> void:
 		out.append(node)
 	for child in node.get_children():
 		_collect_labels(child, out)
+
+
+func _test_singing_pitch_contour_and_license() -> void:
+	print("-- Testing Live Singing Pitch Line/Dot Across All Voice Modes & MIT License --")
+
+	# 1. Verify root MIT LICENSE exists and contains MIT terms
+	_assert(FileAccess.file_exists("res://LICENSE"), "Root MIT LICENSE file exists")
+	if FileAccess.file_exists("res://LICENSE"):
+		var lic_txt: String = FileAccess.get_file_as_string("res://LICENSE")
+		_assert(lic_txt.contains("MIT License") and lic_txt.contains("Permission is hereby granted, free of charge"), "LICENSE contains standard MIT license text")
+
+	# 2. VocalPitchLaneWidget smooth rising & falling pitch contour + set_live_target preserves trail
+	var vlane := VocalPitchLaneWidget.new()
+	add_child(vlane)
+	vlane.configure_targets([64], 0.65, false)
+	var rise_midis: Array[float] = [60.0, 61.5, 63.0, 64.0, 66.5, 65.0]
+	for rm in rise_midis:
+		var info: Dictionary = {
+			"detected": true,
+			"midi_float": rm,
+			"full_name": MusicTheory.midi_to_full_name(int(round(rm))),
+			"cents": 0.0,
+			"rms": 0.14,
+		}
+		vlane.feed_pitch(info, 0.05)
+	_assert(vlane.get_pitch_trail().size() == rise_midis.size(), "VocalPitchLaneWidget records rising/falling voice trail")
+	_assert(vlane.get_display_midi() > 63.5 and vlane.get_display_midi() < 67.0, "VocalPitchLaneWidget tracks smoothed voice MIDI height")
+	_assert(vlane.get_voice_alpha() > 0.9, "VocalPitchLaneWidget voice dot is visible while singing")
+
+	# Silence gap decays alpha gracefully without crashing
+	vlane.feed_pitch({"detected": false, "midi_float": -1.0, "rms": 0.0}, 0.05)
+	vlane._process(0.25)
+	_assert(vlane.get_voice_alpha() < 0.9, "VocalPitchLaneWidget voice dot fades smoothly during silence")
+
+	# set_live_target updates target WITHOUT wiping trail (for Pop Band & Duet)
+	var before_trail: int = vlane.get_pitch_trail().size()
+	vlane.set_live_target(67)
+	_assert(vlane.target_midis.size() == 1 and vlane.target_midis[0] == 67, "VocalPitchLaneWidget set_live_target updates target MIDI")
+	_assert(vlane.get_pitch_trail().size() == before_trail, "set_live_target preserves flowing pitch curve")
+
+	# Free tuner mode auto-expands range if singer glides higher
+	vlane.configure_targets([60, 72], 0.5, true)
+	vlane.feed_pitch({"detected": true, "midi_float": 79.0, "full_name": "G5", "cents": 0.0, "rms": 0.14}, 0.05)
+	_assert(vlane._max_midi >= 80.0, "Free tuner auto-expands vertical axis when voice rises above window")
+
+	remove_child(vlane)
+	vlane.free()
+
+	# 3. SongPlayAlongWidget vocal mode pixel-perfect vertical alignment & trail tracking
+	var sp := SongPlayAlongWidget.new()
+	add_child(sp)
+	sp.set_instrument(MusicTheory.INSTRUMENT_VOICE)
+	sp.events = SongbookCatalog.build_playable_events("hot_cross_groove", MusicTheory.INSTRUMENT_VOICE)
+	var y_center_low: float = sp._vocal_midi_to_y(60.0, 58.0, 14.0, 22.0, 120.0, 24.0)
+	var y_center_high: float = sp._vocal_midi_to_y(70.0, 58.0, 14.0, 22.0, 120.0, 24.0)
+	_assert(y_center_high < y_center_low, "SongPlayAlongWidget higher pitch maps higher on screen (smaller Y)")
+	sp.feed_live_pitch({"detected": true, "midi_float": 64.0, "full_name": "E4", "cents": 0.0, "rms": 0.15})
+	sp.feed_live_pitch({"detected": true, "midi_float": 67.0, "full_name": "G4", "cents": 0.0, "rms": 0.15})
+	_assert(sp._pitch_trail.size() == 2 and sp._smooth_voice_midi > 64.5, "SongPlayAlongWidget tracks rising voice pitch dot & trail")
+	remove_child(sp)
+	sp.free()
+
+	# 4. PopStageScreen & DuetScreen Singing modes include compact VocalPitchLaneWidget (and NO StaffWidget!)
+	var saved_inst: String = AppState.get_active_instrument()
+	AppState.set_active_instrument(MusicTheory.INSTRUMENT_VOICE)
+	var pop := PopStageScreen.new()
+	add_child(pop)
+	pop.refresh()
+	_assert(pop._vocal_lane != null and pop._vocal_lane.compact_mode, "PopStageScreen Voice mounts compact VocalPitchLaneWidget")
+	_assert(pop._staff == null and pop._meter != null and pop._meter.thin_mode, "PopStageScreen Voice obeys PITCH_BAR_ONLY (no staff + thin meter)")
+	remove_child(pop)
+	pop.free()
+
+	var duet := DuetScreen.new()
+	add_child(duet)
+	duet._p1["inst"] = MusicTheory.INSTRUMENT_VOICE
+	duet._on_player_config_changed(1)
+	_assert(duet._p1.get("vocal_lane") != null and duet._p1.get("staff") == null, "DuetScreen Voice mounts VocalPitchLaneWidget with no staff")
+	remove_child(duet)
+	duet.free()
+
+	AppState.set_active_instrument(saved_inst)
+
+
+func _test_local_secrets_config() -> void:
+	print("-- Testing Single-File LocalSecrets (secrets.json), .gitignore & Export Packaging --")
+
+	# 1. Verify secrets.example.json exists and matches the single-file schema (Gemini + Firebase)
+	_assert(FileAccess.file_exists("res://secrets.example.json"), "secrets.example.json template exists")
+	if FileAccess.file_exists("res://secrets.example.json"):
+		var ex_raw: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://secrets.example.json"))
+		_assert(typeof(ex_raw) == TYPE_DICTIONARY, "secrets.example.json parses as JSON object")
+		if typeof(ex_raw) == TYPE_DICTIONARY:
+			var ex: Dictionary = ex_raw as Dictionary
+			_assert(ex.has("gemini_api_key") and ex.has("gemini_model"), "secrets.example.json includes gemini_api_key & gemini_model")
+			_assert(ex.has("firebase") and typeof(ex["firebase"]) == TYPE_DICTIONARY, "secrets.example.json includes firebase section")
+			var fb: Dictionary = ex["firebase"] as Dictionary
+			_assert(fb.has("api_key") and fb.has("project_id") and fb.has("google_client_id"), "secrets.example.json firebase section has core keys")
+
+	# 2. Verify .gitignore ignores secrets.json (so real keys can never be committed)
+	_assert(FileAccess.file_exists("res://.gitignore"), ".gitignore exists")
+	if FileAccess.file_exists("res://.gitignore"):
+		var gi: String = FileAccess.get_file_as_string("res://.gitignore")
+		_assert(gi.contains("secrets.json"), ".gitignore excludes secrets.json")
+
+	# 3. Verify export_presets.cfg packages secrets.json on builds (include_filter="secrets.json")
+	_assert(FileAccess.file_exists("res://export_presets.cfg"), "export_presets.cfg exists")
+	if FileAccess.file_exists("res://export_presets.cfg"):
+		var ep: String = FileAccess.get_file_as_string("res://export_presets.cfg")
+		_assert(ep.contains("include_filter=\"secrets.json\""), "export_presets.cfg bundles secrets.json into builds when present")
+
+	# 4. Verify LocalSecrets merge & defaults
+	var merged: Dictionary = LocalSecrets.merge_secrets_dict({}, {
+		"gemini_api_key": "test-gemini-key",
+		"gemini_model": "gemini-2.5-pro",
+		"firebase": {
+			"api_key": "test-fb-key",
+			"project_id": "mulingo-test",
+			"google_client_id": "client-123",
+		},
+	})
+	_assert(str(merged["gemini_api_key"]) == "test-gemini-key", "LocalSecrets merges gemini_api_key")
+	_assert(str(merged["gemini_model"]) == "gemini-2.5-pro", "LocalSecrets merges gemini_model")
+	var mfb: Dictionary = merged["firebase"] as Dictionary
+	_assert(str(mfb["api_key"]) == "test-fb-key" and str(mfb["project_id"]) == "mulingo-test", "LocalSecrets merges firebase fields")
+
+	# 5. Verify LocalSecrets default model & CloudSync reload work cleanly offline without secrets.json
+	LocalSecrets.clear_cache()
+	_assert(not LocalSecrets.get_gemini_model(true).is_empty(), "LocalSecrets returns default gemini_model")
+	CloudSync.load_config()
+	_assert(CloudSync.CONFIG_RES_PATH == "res://secrets.json", "CloudSync points to unified res://secrets.json")

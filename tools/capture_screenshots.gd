@@ -324,11 +324,33 @@ func _capture_all_screens() -> void:
 		_reset_scroll()
 		await _capture("10_duet_mode")
 
-	# 11. Songs -> Karaoke
+	# 11. Songs -> Karaoke (with simulated live voice contour glide for visual clarity!)
 	if _should_capture("karaoke_mode"):
 		_dismiss_all_overlays()
 		_select_main_nav(["songs", "karaoke"])
 		_select_songs_submode("karaoke")
+		var kar = _main.get("_karaoke_screen")
+		if kar != null and kar.has_method("_on_mic_pitch"):
+			kar.set("_playing", true)
+			kar.set("_play_time", 2.48)
+			var pm = kar.get("_pitch_meter")
+			if pm != null and pm.has_method("set_target_midi"):
+				pm.call("set_target_midi", 67, MusicTheory.INSTRUMENT_VOICE)
+			var k_trail: Array[Dictionary] = []
+			var k_pts: Array[float] = [
+				60.0, 60.1, 60.4, 61.1, 62.0, 63.1, 64.3, 65.5, 66.4, 66.9,
+				67.1, 67.3, 67.8, 68.1, 67.8, 67.4, 67.1, 67.0, 67.02, 67.0, 67.0
+			]
+			for ki in range(k_pts.size()):
+				var kt: float = 1.28 + float(ki) * 0.06
+				var km: float = k_pts[ki]
+				k_trail.append({"t": kt, "midi": km, "on_target": absf(km - 67.0) < 0.55, "dir": -1 if km < 66.45 else (1 if km > 67.55 else 0)})
+			kar.set("_pitch_trail", k_trail)
+			kar.call("_on_mic_pitch", {"detected": true, "midi_float": 67.0, "full_name": "G4", "cents": 0.0, "rms": 0.16})
+			kar.set("_playing", false)
+			var kc = kar.get("_canvas")
+			if kc != null and kc is Control:
+				(kc as Control).queue_redraw()
 		_reset_scroll()
 		await _capture("11_karaoke_mode")
 
@@ -408,6 +430,27 @@ func _capture_all_screens() -> void:
 		AppState.set_active_instrument(MusicTheory.INSTRUMENT_VOICE)
 		_select_main_nav(["songs", "pop"])
 		_select_songs_submode("songbook")
+		var sb_v = _main.get("_songbook_screen")
+		if sb_v != null:
+			var lane_v = sb_v.get("_play_lane")
+			var meter_v = sb_v.get("_meter")
+			if lane_v != null and lane_v.has_method("feed_live_pitch"):
+				var glide_pts: Array[float] = [
+					60.2, 60.6, 61.1, 61.8, 62.3, 62.8, 63.2, 63.6, 63.9, 64.0,
+					64.1, 64.0, 63.7, 63.2, 62.6, 62.1, 62.0, 62.2, 62.7, 63.4,
+					63.8, 64.0, 64.05, 64.0
+				]
+				for gp in glide_pts:
+					var gi: Dictionary = {
+						"detected": true,
+						"midi_float": gp,
+						"full_name": MusicTheory.midi_to_full_name(int(round(gp))),
+						"cents": (gp - round(gp)) * 100.0,
+						"rms": 0.16,
+					}
+					lane_v.call("feed_live_pitch", gi)
+					if meter_v != null and meter_v.has_method("feed_pitch"):
+						meter_v.call("feed_pitch", gi)
 		_reset_scroll()
 		await _capture("18_songbook_singing_pitch_bar")
 		AppState.set_active_instrument(MusicTheory.INSTRUMENT_PIANO)

@@ -16,7 +16,15 @@ var _play_time: float = 0.0
 var _speed: float = 1.0
 var _guide_voice: bool = true
 var _last_triggered_idx: int = -1
-var _pitch_trail: Array[Dictionary] = [] # [{t: float, midi: float, on_target: bool}]
+var _pitch_trail: Array[Dictionary] = [] # [{t: float, midi: float, on_target: bool, dir: int}]
+var _smooth_voice_midi: float = -1.0
+var _target_voice_midi: float = -1.0
+var _voice_alpha: float = 0.0
+var _voice_pulse: float = 0.0
+var _last_voice_on_target: bool = false
+var _last_voice_dir: int = 0
+var _last_voice_name: String = ""
+var _last_mic_detected: bool = false
 var _event_stats: Array[Dictionary] = [] # per-event {hits, samples, sum_cents}
 var _coaching_mode: bool = false
 var _coach_trouble_list: Array[Dictionary] = []
@@ -395,6 +403,13 @@ func load_chart(chart: Dictionary, is_coach_drill: bool = false) -> void:
 	_play_time = 0.0
 	_last_triggered_idx = -1
 	_pitch_trail.clear()
+	_smooth_voice_midi = -1.0
+	_target_voice_midi = -1.0
+	_voice_alpha = 0.0
+	_last_voice_on_target = false
+	_last_voice_dir = 0
+	_last_voice_name = ""
+	_last_mic_detected = false
 	_reset_stats()
 	_coach_card.visible = false
 	_lyric_curr_lbl.text = "%s — Press SING KARAOKE!" % str(chart.get("title", "Song"))
@@ -446,7 +461,19 @@ func _toggle_speed() -> void:
 
 
 func _process(delta: float) -> void:
+	_voice_pulse += delta
+	var voice_dirty := false
+	if _last_mic_detected and _target_voice_midi >= 0.0:
+		_smooth_voice_midi = lerpf(_smooth_voice_midi, _target_voice_midi, clampf(delta * 20.0, 0.0, 1.0))
+		_voice_alpha = minf(1.0, _voice_alpha + delta * 12.0)
+		voice_dirty = true
+	elif _voice_alpha > 0.0:
+		_voice_alpha = maxf(0.0, _voice_alpha - delta * 2.6)
+		voice_dirty = true
+
 	if not _playing:
+		if voice_dirty and _canvas != null:
+			_canvas.queue_redraw()
 		return
 	_play_time += delta * _speed
 
@@ -489,18 +516,36 @@ func _on_mic_pitch(info: Dictionary) -> void:
 	if not is_visible_in_tree():
 		return
 	_pitch_meter.feed_pitch(info)
-	if not _playing:
-		return
 
 	var detected := bool(info.get("detected", false))
+	_last_mic_detected = detected
 	var midi_f := float(info.get("midi_float", -1.0))
 	var active_idx := _find_active_event_index(_play_time)
 	var on_target := false
+	var dir := 0
+
+	if detected:
+		if _smooth_voice_midi < 0.0 or _voice_alpha < 0.06 or absf(midi_f - _smooth_voice_midi) > 6.5:
+			_smooth_voice_midi = midi_f
+		else:
+			_smooth_voice_midi = lerpf(_smooth_voice_midi, midi_f, 0.58)
+		_target_voice_midi = midi_f
+		_voice_alpha = 1.0
+		_last_voice_name = str(info.get("full_name", ""))
+		if _last_voice_name.is_empty():
+			_last_voice_name = MusicTheory.midi_to_full_name(int(round(midi_f)))
+
+	if not _playing:
+		if detected and _canvas != null:
+			_canvas.queue_redraw()
+		return
 
 	if active_idx >= 0 and detected:
 		var target_m := int(_events[active_idx]["midi"])
 		var cents := MusicTheory.signed_cents_error(midi_f, target_m)
 		on_target = absf(cents) <= 45.0
+		if not on_target:
+			dir = -1 if cents < 0.0 else 1
 		var st: Dictionary = _event_stats[active_idx]
 		st["samples"] = int(st["samples"]) + 1
 		st["sum_cents"] = float(st["sum_cents"]) + cents
@@ -508,8 +553,10 @@ func _on_mic_pitch(info: Dictionary) -> void:
 			st["hits"] = int(st["hits"]) + 1
 
 	if detected:
-		_pitch_trail.append({"t": _play_time, "midi": midi_f, "on_target": on_target})
-		if _pitch_trail.size() > 240:
+		_last_voice_on_target = on_target
+		_last_voice_dir = dir
+		_pitch_trail.append({"t": _play_time, "midi": _smooth_voice_midi, "on_target": on_target, "dir": dir})
+		if _pitch_trail.size() > 260:
 			_pitch_trail.remove_at(0)
 
 
@@ -645,17 +692,21 @@ func _draw_karaoke_canvas() -> void:
 	var now_x := plot.position.x + plot.size.x * (WINDOW_PAST / (WINDOW_PAST + WINDOW_FUTURE))
 	var px_per_sec := plot.size.x / (WINDOW_PAST + WINDOW_FUTURE)
 
-	# Pitch gridlines
+	# Pitch gridlines (with label spacing guard so semitone-adjacent B/C and E/F never crowd)
+	var last_lbl_y := 99999.0
 	for m in range(int(ceil(min_m)), int(floor(max_m)) + 1):
 		if MusicTheory.is_black_key(m):
 			continue
 		var gy := lerpf(plot.end.y, plot.position.y, (float(m) - min_m) / maxf(1.0, max_m - min_m))
-		_canvas.draw_line(Vector2(plot.position.x, gy), Vector2(plot.end.x, gy), Color(1, 1, 1, 0.08), 1.0)
-		if font != null:
-			_canvas.draw_string(font, Vector2(8.0, gy + 4.0), MusicTheory.midi_to_full_name(m), HORIZONTAL_ALIGNMENT_LEFT, 36.0, 11, Color("#8F9EC0"))
+		var is_c := (posmod(m, 12) == 0)
+		_canvas.draw_line(Vector2(plot.position.x, gy), Vector2(plot.end.x, gy), Color(1, 1, 1, 0.14 if is_c else 0.08), 1.0)
+		if font != null and absf(gy - last_lbl_y) >= 13.0:
+			last_lbl_y = gy
+			_canvas.draw_string(font, Vector2(8.0, gy + 4.0), MusicTheory.midi_to_full_name(m), HORIZONTAL_ALIGNMENT_LEFT, 36.0, 11, Color("#C2CEE8") if is_c else Color("#8F9EC0"))
 
 	# Draw scrolling melody + lyric bars
 	var bar_h := 22.0
+	var active_target_y := -1.0
 	for i in range(_events.size()):
 		var ev: Dictionary = _events[i]
 		var st := float(ev["start"])
@@ -668,6 +719,8 @@ func _draw_karaoke_canvas() -> void:
 		var m := int(ev["midi"])
 		var by := lerpf(plot.end.y, plot.position.y, (float(m) - min_m) / maxf(1.0, max_m - min_m))
 		var is_active := _play_time >= st and _play_time <= st + dur
+		if is_active:
+			active_target_y = by
 		var col := UITheme.PURPLE if is_active else Color("#4F6496")
 		if i < _event_stats.size() and int(_event_stats[i]["hits"]) >= 2:
 			col = UITheme.GREEN
@@ -680,20 +733,68 @@ func _draw_karaoke_canvas() -> void:
 			if font != null and vis_end - vis_x > 26.0:
 				_canvas.draw_string(font, Vector2(vis_x + 5.0, by + 4.0), str(ev["lyric"]), HORIZONTAL_ALIGNMENT_LEFT, vis_end - vis_x - 8.0, 12, Color.WHITE)
 
-	# Draw live sung pitch trail
+	# Vertical NOW playhead (behind glowing voice dot so dot shines clearly on top!)
+	_canvas.draw_line(Vector2(now_x, plot.position.y), Vector2(now_x, plot.end.y), UITheme.YELLOW, 2.4)
+	if font != null:
+		_canvas.draw_string(font, Vector2(now_x - 14.0, s.y - 6.0), "NOW", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, UITheme.YELLOW)
+
+	# Draw live sung pitch curve (breaks cleanly across silence/breaths > 0.25s!)
 	if _pitch_trail.size() >= 2:
 		for i in range(1, _pitch_trail.size()):
 			var a: Dictionary = _pitch_trail[i - 1]
 			var b: Dictionary = _pitch_trail[i]
+			if float(b["t"]) - float(a["t"]) > 0.25:
+				continue
 			var x1 := now_x + (float(a["t"]) - _play_time) * px_per_sec
 			var x2 := now_x + (float(b["t"]) - _play_time) * px_per_sec
 			if x2 < plot.position.x or x1 > plot.end.x:
 				continue
 			var y1 := lerpf(plot.end.y, plot.position.y, clampf((float(a["midi"]) - min_m) / maxf(1.0, max_m - min_m), 0.0, 1.0))
 			var y2 := lerpf(plot.end.y, plot.position.y, clampf((float(b["midi"]) - min_m) / maxf(1.0, max_m - min_m), 0.0, 1.0))
-			_canvas.draw_line(Vector2(x1, y1), Vector2(x2, y2), UITheme.GREEN if bool(b["on_target"]) else UITheme.YELLOW, 3.5)
+			var b_on := bool(b.get("on_target", false))
+			var b_dir := int(b.get("dir", 0))
+			var seg_col := Color("#6EEB83") if b_on else (Color("#FFB86C") if b_dir > 0 else Color("#7CE8FF"))
+			_canvas.draw_line(Vector2(maxf(plot.position.x, x1), y1), Vector2(minf(plot.end.x, x2), y2), Color(seg_col.r, seg_col.g, seg_col.b, 0.28), 7.5, true)
+			_canvas.draw_line(Vector2(maxf(plot.position.x, x1), y1), Vector2(minf(plot.end.x, x2), y2), seg_col, 3.2, true)
 
-	# Vertical NOW playhead
-	_canvas.draw_line(Vector2(now_x, plot.position.y), Vector2(now_x, plot.end.y), UITheme.YELLOW, 2.5)
-	if font != null:
-		_canvas.draw_string(font, Vector2(now_x - 14.0, s.y - 6.0), "NOW", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, UITheme.YELLOW)
+	# Live Rising & Falling Voice Dot + Horizontal Level Line right at the NOW playhead!
+	if _voice_alpha > 0.02 and _smooth_voice_midi >= 0.0:
+		var vy := lerpf(plot.end.y, plot.position.y, clampf((_smooth_voice_midi - min_m) / maxf(1.0, max_m - min_m), 0.0, 1.0))
+		var v_col := Color("#6EEB83") if _last_voice_on_target else (Color("#FFB86C") if _last_voice_dir > 0 else Color("#7CE8FF"))
+		var av := _voice_alpha
+
+		# Subtle horizontal voice-height guide line across the active lyric window
+		var hx := maxf(plot.position.x, now_x - 36.0)
+		var hx_end := minf(plot.end.x, now_x + px_per_sec * 1.4)
+		while hx < hx_end:
+			_canvas.draw_line(Vector2(hx, vy), Vector2(minf(hx_end, hx + 6.0), vy), Color(v_col.r, v_col.g, v_col.b, 0.34 * av), 1.5)
+			hx += 11.0
+
+		# Vertical tether + directional arrow toward active lyric bar
+		if active_target_y >= 0.0 and not _last_voice_on_target and absf(vy - active_target_y) > 8.0:
+			_canvas.draw_line(Vector2(now_x, vy), Vector2(now_x, active_target_y), Color(v_col.r, v_col.g, v_col.b, 0.45 * av), 2.0, true)
+			var adir := -1.0 if active_target_y < vy else 1.0
+			var tip_y := vy + adir * 14.0
+			var arrow_tri := PackedVector2Array([
+				Vector2(now_x, tip_y + adir * 5.5),
+				Vector2(now_x - 4.5, tip_y),
+				Vector2(now_x + 4.5, tip_y),
+			])
+			_canvas.draw_colored_polygon(arrow_tri, Color(v_col.r, v_col.g, v_col.b, 0.92 * av))
+
+		# Glowing Voice Dot (outer halo + orb + crisp white core)
+		var halo_r := 12.0 + 1.5 * sin(_voice_pulse * 8.0)
+		_canvas.draw_circle(Vector2(now_x, vy), halo_r, Color(v_col.r, v_col.g, v_col.b, 0.30 * av))
+		_canvas.draw_circle(Vector2(now_x, vy), 7.5, Color(v_col.r, v_col.g, v_col.b, 0.98 * av))
+		_canvas.draw_circle(Vector2(now_x, vy), 3.6, Color(1.0, 1.0, 1.0, 0.98 * av))
+
+		# Floating live pitch pill beside the Voice Dot
+		if font != null and not _last_voice_name.is_empty():
+			var tag_txt := _last_voice_name + (" ✓" if _last_voice_on_target else (" ▲" if _last_voice_dir < 0 else (" ▼" if _last_voice_dir > 0 else "")))
+			var tag_w := clampf(font.get_string_size(tag_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 10).x + 12.0, 34.0, 68.0)
+			var tag_h := 18.0
+			var tag_x := minf(plot.end.x - tag_w - 2.0, now_x + 14.0)
+			var tag_y := clampf(vy - tag_h * 0.5, plot.position.y + 2.0, plot.end.y - tag_h - 2.0)
+			_canvas.draw_rect(Rect2(tag_x, tag_y, tag_w, tag_h), Color(0.11, 0.14, 0.22, 0.88 * av), true)
+			_canvas.draw_rect(Rect2(tag_x, tag_y, tag_w, tag_h), Color(v_col.r, v_col.g, v_col.b, 0.85 * av), false, 1.5)
+			_canvas.draw_string(font, Vector2(tag_x, tag_y + 13.0), tag_txt, HORIZONTAL_ALIGNMENT_CENTER, tag_w, 10, Color(1.0, 1.0, 1.0, av))

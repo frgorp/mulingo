@@ -2,49 +2,57 @@
 
 > **Note: AI-Generated Project** — This project (code, procedural audio synthesis, custom UI widgets, curriculum, tests, and documentation) was designed and built with AI assistance.
 
-**Gamified music theory, daily pitch training, live acoustic tone coaching, karaoke vocal coaching, and instrument lessons for kids** — built in **Godot 4** (4.3+) with a **responsive tablet-first Left Rail (1280×800), Desktop (1440×900+), and Mobile Portrait 5-tab Bottom Bar** for **Linux, Windows, macOS, and Android**.
+**Open-source (MIT) gamified music theory, real sheet-music sight-reading, daily pitch training, live acoustic tone coaching, karaoke vocal coaching, and 9-instrument lessons for kids and beginners** — built in **Godot 4** (4.3+) with a **responsive tablet-first Left Rail (1280×800), Desktop (1440×900+), and Mobile Portrait 5-tab Bottom Bar** for **Linux, Windows, macOS, and Android** (with turnkey **`make apk`** sideload builds!).
 
 ## Screenshots
 
-| Guided Learn Path (Tablet Left Rail, Daily Goal & Progression) | Progress & Mastery Hub (7-Day Rhythm, Instrument Ranks & Trophies) |
+| Guided Learn Path (Tablet Left Rail, Reading Mode & Milestones) | Printed Page View & Two-Hand Grand Staff (`Minuet in G` · `RH/LH/Both` · A–B Loop) |
 | :---: | :---: |
-| ![Learn Path](docs/screenshots/01_learn_path.png) | ![Progress & Trophies](docs/screenshots/07_badges.png) |
+| ![Learn Path](docs/screenshots/01_learn_path.png) | ![Printed Page View Two-Hand](docs/screenshots/35_songbook_page_view_twohand.png) |
 
-| 6 Original Storybook Companions & Daily Goal Onboarding | Mobile Portrait (`412×915` — 5-Tab Bottom Bar & Fluid Sheet Music) |
+| 60-Second Sight-Reading Sprint & Weak-Notes Trainer | Offline MusicXML (`.musicxml`/`.mxl`) & MIDI (`.mid`) + Photo OMR Importer |
+| :---: | :---: |
+| ![Sight-Reading Sprint](docs/screenshots/36_sight_reading_sprint.png) | ![MusicXML & MIDI Importer](docs/screenshots/39_import_musicxml_midi.png) |
+
+| Teach-First Micro-Card (Learn Before Testing!) | Play-From-Staff Black-Ink Phrase Lessons |
+| :---: | :---: |
+| ![Lesson Teach First](docs/screenshots/37_lesson_teach_first.png) | ![Lesson Play From Staff](docs/screenshots/38_lesson_staff_phrase.png) |
+
+| Singing Karaoke — Live Rising/Falling Voice Line & Glowing Dot | Songbook Singing — Voice Pitch Curve + Target Note & Solfège |
+| :---: | :---: |
+| ![Karaoke Pitch Coach](docs/screenshots/09_karaoke_pitch_coach.png) | ![Songbook Singing Pitch Bar](docs/screenshots/31_songbook_singing_pitch_bar.png) |
+
+| 6 Original Storybook Companions & Daily Goal Onboarding | Mobile Portrait (`412×915` — 5-Tab Bottom Bar & Two-Hand Grand Staff) |
 | :---: | :---: |
 | ![6 Storybook Companions](docs/screenshots/32_onboarding_companions.png) | <img src="docs/screenshots/33_mobile_learn_path.png" width="215" /> <img src="docs/screenshots/34_mobile_songbook_piano.png" width="215" /> |
 
-| Clean Song Picker Modal (Levels, Cultures & My Sheet Photos) | Import Sheet Music Photo (Built-In Offline OMR Scanner) |
+| Clean Song Picker Modal (22+ Songs, Key/2-Hand Hints & My Sheets) | Global Songbook — Two-Hand Piano (`Hot Cross Groove` · Scroll & Page View) |
 | :---: | :---: |
-| ![Song Picker Dialog](docs/screenshots/28_song_picker_dialog.png) | ![Sheet Music Import Dialog](docs/screenshots/29_sheet_music_import_dialog.png) |
+| ![Song Picker Dialog](docs/screenshots/28_song_picker_dialog.png) | ![Songbook Two-Hand Piano](docs/screenshots/27_songbook_sakura_piano.png) |
 
-| Global Songbook — Piano (Normal Scrolling Sheet Music Notation) | Global Songbook — Bamboo Dizi (Scrolling Treble Sheet Music) |
+| Pop Song Workshop (Guitar + Syncopated Staff + Capo Transposer) | Progress & Mastery Hub (7-Day Rhythm, Instrument Ranks & Trophies) |
 | :---: | :---: |
-| ![Songbook Sakura Piano](docs/screenshots/27_songbook_sakura_piano.png) | ![Songbook Jasmine Dizi](docs/screenshots/26_songbook_jasmine_dizi.png) |
+| ![Pop Songs Guitar Capo](docs/screenshots/21_pop_songs_guitar_capo.png) | ![Progress & Trophies](docs/screenshots/07_badges.png) |
 
-| Variable Strings — Cello (Bass Clef Sheet Music + Thin Pitch Bar) | Singing Only — Vocal Pitch Bar + Note Display (No Staff) |
+| Variable Strings — Cello (Bass Clef Sheet Music + Thin Pitch Bar) | Global Songbook — Bamboo Dizi (Scrolling Treble Sheet Music) |
 | :---: | :---: |
-| ![Songbook Cello Thin Pitch](docs/screenshots/30_songbook_cello_staff_thin_pitch.png) | ![Songbook Singing Pitch Bar](docs/screenshots/31_songbook_singing_pitch_bar.png) |
+| ![Songbook Cello Thin Pitch](docs/screenshots/30_songbook_cello_staff_thin_pitch.png) | ![Songbook Jasmine Dizi](docs/screenshots/26_songbook_jasmine_dizi.png) |
 
-| World Cultural Scales & Chinese Bamboo Dizi (`五声音阶`) | Trumpet Brass Studio (3 Interactive Piston Valves + Pitch Meter) |
+| Import Sheet Music Photo (Built-In Offline OMR Scanner) | World Cultural Scales & Chinese Bamboo Dizi (`五声音阶`) |
 | :---: | :---: |
-| ![World Scales Dizi](docs/screenshots/23_world_scales_dizi.png) | ![Trumpet Valves Lesson](docs/screenshots/24_trumpet_valves_lesson.png) |
+| ![Sheet Music Import Dialog](docs/screenshots/29_sheet_music_import_dialog.png) | ![World Scales Dizi](docs/screenshots/23_world_scales_dizi.png) |
 
-| Pop Song Workshop (Guitar + Capo Transposer + Island Strum) | Pop Backing Band (2-Octave Piano + Bass/Chord Comping) |
+| Trumpet Brass Studio (3 Interactive Piston Valves + Pitch Meter) | Pop Backing Band (2-Octave Piano + Bass/Chord Comping) |
 | :---: | :---: |
-| ![Pop Songs Guitar Capo](docs/screenshots/21_pop_songs_guitar_capo.png) | ![Pop Songs Piano Band](docs/screenshots/22_pop_songs_piano_band.png) |
+| ![Trumpet Valves Lesson](docs/screenshots/24_trumpet_valves_lesson.png) | ![Pop Songs Piano Band](docs/screenshots/22_pop_songs_piano_band.png) |
 
 | Split-Screen Duet Mode (2 Instruments, Per-Player Difficulty) | Sight-Reading Mode (Hide Keyboard / Read Staff!) |
 | :---: | :---: |
 | ![Duet Mode](docs/screenshots/16_duet_mode.png) | ![Duet Sight Reading](docs/screenshots/17_duet_sight_reading.png) |
 
-| Learn Path (6 Instruments + Winding Map) | Violin & Cello Teacher Play-Along (Intonation + Metronome) |
+| Violin & Cello Teacher Play-Along (Intonation + Metronome) | Guitar Chord Combinations (`C → G → Am → F`) |
 | :---: | :---: |
-| ![Learn Path](docs/screenshots/01_learn_path.png) | ![Violin Teacher Play-Along](docs/screenshots/08_violin_teacher_play_along.png) |
-
-| Singing Karaoke Mode (Live Pitch Lane + Precision Pitch Meter) | Guitar Chord Combinations (`C → G → Am → F`) |
-| :---: | :---: |
-| ![Karaoke Pitch Coach](docs/screenshots/09_karaoke_pitch_coach.png) | ![Guitar Chord Combos](docs/screenshots/10_chord_combos_guitar.png) |
+| ![Violin Teacher Play-Along](docs/screenshots/08_violin_teacher_play_along.png) | ![Guitar Chord Combos](docs/screenshots/10_chord_combos_guitar.png) |
 
 | 2-Octave Scales & Grand Staff (`C3 → C5`) | 2-Octave Piano Studio (`C2 – C7` Octave Shift) |
 | :---: | :---: |
@@ -55,13 +63,13 @@
 | ![Major Scale Piano](docs/screenshots/11_major_scale_piano.png) | ![Melody Composer](docs/screenshots/14_theory_composer_sad.png) |
 
 <details>
-<summary>More Screenshots (Theory -> Songwriter Path, Daily Pitch, Ukulele, Piano/Guitar Chords, Singing & Badges)</summary>
+<summary>More Screenshots (Theory -> Songwriter Path, Practice Hub, Ukulele, Piano/Guitar Chords, Profile Settings & Instrument Switcher)</summary>
 
-| Theory -> Songwriter Path | Family Cloud Sync & Sight-Reading Settings |
+| Theory -> Songwriter Path | Profiles, 3-Stage Scaffolding, Audio Mix & Cloud Sync |
 | :---: | :---: |
 | ![Theory Path](docs/screenshots/15_theory_songwriter_path.png) | ![Profile & Cloud Sync](docs/screenshots/18_profile_cloud_sync.png) |
 
-| Daily Pitch Training Hub | Piano Chord Lesson |
+| Practice Hub (Daily Pitch · Sight-Read · Free Studio) | Piano Chord Lesson |
 | :---: | :---: |
 | ![Daily Pitch Training](docs/screenshots/02_daily_pitch.png) | ![Piano Chord Lesson](docs/screenshots/04_lesson_piano_chords.png) |
 
@@ -73,7 +81,7 @@
 | :---: | :---: |
 | ![Flute and 9 Instruments](docs/screenshots/25_flute_and_9_instruments.png) | ![Instrument Switcher](docs/screenshots/12_instrument_picker.png) |
 
-| Tablet Practice Studio (2-Column Ukulele) | Badges & Trophy Shelf |
+| Tablet Practice Studio (2-Column Piano) | Badges & Trophy Shelf |
 | :---: | :---: |
 | ![Practice Studio](docs/screenshots/03_studio_piano.png) | ![Badges & Trophy Shelf](docs/screenshots/07_badges.png) |
 
@@ -81,6 +89,23 @@
 
 ## What's Included
 
+- **Real Sheet-Music Literacy Track, 3-Stage Scaffolding & Authentic Vector Engraving:**
+  - **Literacy-First Curriculum:** Reading Sheet Music (Unit 3) and Rhythm, Rests & Ties (Unit 4) come right up front — complete with **Teach-First Micro-Cards** (hear & learn each concept before being quizzed!), interactive **Play-From-Staff** black-ink phrase lessons, **Quick Review** end-of-lesson mistake re-queue, and embedded **Play a Real Song Milestone** cards inside Units 2, 3, and 6.
+  - **Graduated 3-Stage Scaffolding:** Smoothly fade out visual crutches as you improve — **Guided** (rainbow note colors & guides) → **Bridge** (classic black-ink sheet music while keeping your instrument visible) → **Sight-Read** (black-ink staff only via mic, USB/Bluetooth MIDI, or blind keys).
+  - **True Vector Music Notation (`StaffWidget`, `SongPlayAlongWidget`, `SheetPageWidget`):** Zero-tofu procedural vector engraving for key signatures (`C/G/D/A/F/Bb/Eb` + relative minors), time signatures (`4/4`, `3/4`, `6/8`), sharps `♯`, flats `♭`, naturals `♮`, quarter/half/whole/eighth rests, curved ties, beamed eighth-note groups, ledger lines, and simultaneous **Two-Hand Grand Staff** notation.
+- **Printed Multi-System Page View, Two-Hand Piano (`RH / LH / Both`), A–B Looper & Trouble-Bars Coach (22+ Songs):**
+  - Switch any song between **Scroll View** and printed **Multi-System Page View** (`SheetPageWidget`) with crisp measure numbers and tap-to-set **A–B Bar Loops**.
+  - **Two-Hand Piano Mastery:** Every song includes a musical Bass-Clef Left-Hand accompaniment (`build_lh_events`) with **`Hands: Both | RH | LH`** isolation — plus 4 new classical & cinematic showcase arrangements (*Minuet in G (Bach)*, *Für Elise Theme (Beethoven)*, *Canon in D — Two-Hand Piano*, and *Moonlight Cinema Ballad*).
+  - **Post-Song Trouble-Bars Coach:** Automatically flags your 1–2 trickiest measures in coral on Page View and offers a 1-tap **`Drill Bars X–Y at 75% Speed`** loop!
+- **60-Second Sight-Reading Sprint & Weak-Notes Focus (`Practice → Sight-Read`):**
+  - High-energy 60-second note-reading sprint + untimed **Weak Notes Focus** powered by per-note mastery tracking (`AppState.note_mastery`). Answer via 7-letter Note Pad (`♭ / Natural / ♯`), Piano Keys, PC keyboard (`A–G`), live Microphone, or USB/Bluetooth MIDI — while strictly respecting the 3-tier instrument notation policy!
+- **USB/Bluetooth MIDI Keyboard Input & Offline MusicXML (`.musicxml`/`.mxl`) + MIDI (`.mid`) + Photo OMR Importer:**
+  - Plug in any class-compliant USB or Bluetooth MIDI piano/controller (`MidiInputEngine`) for instant zero-latency polyphonic detection across Lessons, Songbook, Pop Band, and Sight-Reading Sprint — with a live **`MIDI`** badge in the top HUD.
+  - Import your own real sheet music **100% offline** in the 2-tab **`+ Import Sheet`** modal (`SheetMusicImportDialog`): load **MusicXML (`.musicxml`/`.xml`/`.mxl`)** or **Standard MIDI (`.mid`)** files (with automatic Treble/Bass two-hand split, key/time signatures, and instant Page View preview) OR scan printed sheet-music photos via the built-in pure-GDScript **Photo OMR Scanner** (`SheetMusicScanner`).
+- **Live Rising & Falling Voice Pitch Curve + Glowing Dot Across Every Singing Mode:**
+  - Every singing view (**Karaoke**, **Songbook Singing**, **Singing Lessons**, **Daily Pitch**, **Sight-Reading Sprint**, **Practice Studio**, **Pop Band**, and **Duet Mode**) displays a smooth 60fps **glowing live voice pitch curve and luminous Voice Dot** that visibly rises and lowers as you sing, breaks cleanly across silence/breaths, adds a subtle horizontal voice-level guide line + `▲`/`▼` directional cues, and always shows the target note & solfège.
+- **Audio Balance Mix (`Profile → Audio Balance Mix`):**
+  - Independently adjust **Melody**, **Backing Band**, and **Metronome** volumes so learners can hear their own playing clearly or fade out guide melodies.
 - **9 Selectable Instruments with Dedicated Components** (compact 2-column Duolingo-flag top-bar switcher):
   - **Piano:** Interactive 2-octave keyboard (`PianoWidget`) with rainbow Boomwhacker note colors, octave shift (`C2–C7`), Grand Staff, triad & pop 7th/inversion builders, **Chord Combinations**, and **2-Octave Major & Minor Scales**.
   - **Guitar:** Interactive 6-string fretboard & chord diagrams (`GuitarFretboardWidget`, open & upper-neck frets `1–12`), Karplus-Strong plucked & strummed acoustic guitar synthesis, open & pop color chords (`Fmaj7`, `Cadd9`, `Em7`, `Dsus4`), **Island Strum**, **Capo Transposer**, and **Spanish Flamenco & Blues Guitar Scales**.
@@ -118,14 +143,15 @@
   - **Singing (`Voice`) Only:** Uses the **vocal pitch bar** (no sheet music staff) while always prominently displaying the current target note, solfège, and heard note.
 - **De-Cluttered Tablet UI with Modal Pickers:**
   - Keeps the playing stage spacious and distraction-free: song selection (`Choose Song`), Pop Band charts (`Choose Pop Song`), Duet arrangements (`Choose Duet`), and the 9 World Cultural Scales (`Choose Cultural Scale`) open in clean full-screen modal dialogs (`SongPickerDialog`), while secondary controls (instruments, sections, keys, audition timbres) use warm storybook dropdowns.
-- **Global Songbook — 18 Fun Songs Across 4 Levels & 8+ World Cultures (`Songs` tab):**
-  - Breaks up scale practice with real, recognizable songs across every level (`Lv 1: First Songs` → `Lv 2: Folk & Fun` → `Lv 3: World & Pop` → `Lv 4: Showpieces`) and culture:
+- **Global Songbook — 22+ Fun Songs Across 4 Levels & 8+ World Cultures (`Songs` tab):**
+  - Breaks up scale practice with real, recognizable songs across every level (`Lv 1: First Songs` → `Lv 2: Folk & Fun` → `Lv 3: World & Pop` → `Lv 4: Showpieces`) and culture — now including **Two-Hand Piano**, **Scroll ↔ Printed Page View**, **A–B Bar Looper**, and **Trouble-Bars Coach**:
+    - **Classical & Cinematic Showcase:** *Minuet in G (Bach)*, *Für Elise Theme (Beethoven)*, *Canon in D — Two-Hand Piano*, *Moonlight Cinema Ballad*
     - **East Asia:** *Sakura, Sakura* (Japan), *Mo Li Hua / Jasmine Flower* (China), *Arirang* (Korea)
     - **Europe & Celtic:** *Hot Cross Groove*, *Twinkle Starlight*, *Frère Jacques*, *Ode to Joy*, *Scarborough Fair*, *Greensleeves*, *Swallowtail Meadow Celtic Jig*
     - **Spain & Latin:** *La Cucaracha Fiesta* (Mexico), *Andalusian Sunset Flamenco* (Spain)
     - **India & Middle East:** *Midnight Oasis Maqam Hijaz* (Middle East), *Sunrise Over Jaipur Raga Bhairav* (India)
     - **Jazz, Blues & Pop:** *When the Saints Go Marching In* (New Orleans), *Koriko Bakery Waltz*, *French Quarter Blues Shuffle*, *Pop Canon Crossover (2 Octaves)*
-  - **Wait-For-Me Mode** (waits calmly for each note while you learn) OR **Play Along with Backing Band** (`65% / 85% / 100%` speed + drums & bass!), **Sight-Reading `Hide Cues`**, works on **all 9 instruments**, tracks per-song 1–3 star ratings, and unlocks the **`songbook_star`** badge!
+  - **Wait-For-Me Mode** (waits calmly for each note while you learn) OR **Play Along with Backing Band** (`65% / 75% / 85% / 100%` speed + drums & bass!), **3-Stage Reading Cues**, works on **all 9 instruments**, tracks per-song 1–3 star ratings, and unlocks the **`songbook_star`** badge!
   - Plus **2 new cultural Duets** (*Sakura Blossom Duet* & *Jasmine Flower Duet*) added to **Duet Mode**!
 - **Pop Song Workshop, Backing Band & Pop Music Bootcamp (`Songs -> Pop Band & Capo Jam` + `Pop Bootcamp` unit):**
   - Designed specifically to take beginners to playing real pop songs across all 6 instruments:
@@ -148,7 +174,7 @@
   - Hides the on-screen keyboard, fretboard guides, note-name labels, and Suzuki finger tapes, replacing them with crisp black-ink sheet music (`StaffWidget`) + live microphone pitch listening (or blind PC key input) so learners read straight from the staff!
 - **Offline-First Family Cloud Sync (Google Sign-In + Firebase Firestore):**
   - Always works 100% offline with local `user://mulingo_save.json`.
-  - Optionally sign in with a Google account (via Firebase Auth + Firestore REST in `scripts/autoload/cloud_sync.gd` — zero native C++ plugins required) to merge kid profiles, XP, gems, streaks, badges, and settings across tablets and desktops without losing offline progress. See [docs/FIREBASE_SETUP.md](docs/FIREBASE_SETUP.md) and [firebase_config.example.json](firebase_config.example.json).
+  - Optionally sign in with a Google account (via Firebase Auth + Firestore REST in `scripts/autoload/cloud_sync.gd` — zero native C++ plugins required) to merge kid profiles, XP, gems, streaks, badges, and settings across tablets and desktops without losing offline progress. All optional API keys (Gemini + Firebase) live in one gitignored `secrets.json` — see [secrets.example.json](secrets.example.json) and [docs/FIREBASE_SETUP.md](docs/FIREBASE_SETUP.md).
 - **Daily Pitch Training:**
   - Three modes: **Daily Mix (Ear + Mic)**, **Live Mic & Singing/Intonation Challenge**, and **Quiet Ear Training** (no mic needed).
   - Every microphone exercise includes a 1-tap quiet-room tap fallback.
@@ -164,58 +190,98 @@
 
 > **Optional YouTube Karaoke Import on Desktop:** Install [`yt-dlp`](https://github.com/yt-dlp/yt-dlp) (for captions/lyrics) and `ffmpeg` (for melody pitch contour extraction) on your system `PATH`. On Android or offline, paste timestamped LRC/VTT or plain lyrics right inside the Karaoke tab, or convert a video on desktop with `python3 tools/import_youtube_song.py "<YOUTUBE_URL>"`.
 
+## Local Configuration & API Keys (`secrets.json`)
+
+Mulingo runs **100% offline by default** with zero keys required. When you want to configure a **Gemini API key** (for future AI-powered builds/features) and/or **Firebase Cloud Sync**, **all local configs live in ONE single gitignored file**: `secrets.json`.
+
+1. Copy the checked-in template to `secrets.json` (listed in `.gitignore` so secrets are never committed):
+   ```bash
+   cp secrets.example.json secrets.json
+   ```
+2. Fill in any fields you need in `secrets.json`:
+   ```json
+   {
+     "gemini_api_key": "",
+     "gemini_model": "gemini-2.5-flash",
+     "firebase": {
+       "api_key": "",
+       "project_id": "",
+       "google_client_id": "",
+       "google_client_secret": ""
+     }
+   }
+   ```
+3. **Automatic Build Bundling & Precedence (`scripts/core/local_secrets.gd`):**
+   - Running `make apk` or `make linux` automatically packages your local `secrets.json` into `res://secrets.json` via `export_presets.cfg` (`include_filter="secrets.json"`), while building a clean offline-default binary if `secrets.json` is absent.
+   - At runtime, `LocalSecrets.get_gemini_api_key()`, `LocalSecrets.get_gemini_model()`, and `LocalSecrets.get_firebase_config()` (used by `CloudSync`) resolve in priority order: **OS environment variables** (`GEMINI_API_KEY` / `GOOGLE_API_KEY`, `GEMINI_MODEL`, `FIREBASE_API_KEY`, `FIREBASE_PROJECT_ID`, `FIREBASE_GOOGLE_CLIENT_ID`, `FIREBASE_GOOGLE_CLIENT_SECRET`) → **`user://secrets.json`** (on-device override) → **`res://secrets.json`** (bundled local build file).
+   - Full field reference & Firebase walkthrough: [docs/FIREBASE_SETUP.md](docs/FIREBASE_SETUP.md).
+
 ## Running Automated Headless Tests
 
-Mulingo includes a **2,243-assertion** headless Godot test suite covering music theory math (including 2-octave scales, 9 cultural world scales, compound intervals, pop chords/inversions, key transposition, Capo calculation, Flute/Dizi/Trumpet fingerings, 3rd/4th string positions, and the 3-tier instrument notation policy), real-time **AcousticCoach** DSP waveform analysis (bow pressure, overblowing, breathiness, fret buzz, brass partials, vocal strain), design system widgets (`UITheme`, 14 `NavIconWidget` icons, 6 illustrated companions in `MascotWidget` & `AvatarBadgeWidget`), guided progression (daily XP goals, 7-day history, mastery ranks, sequential unlocking, `OnboardingOverlay`), responsive 5-tab shell & narrow-mobile sheet spacing, built-in offline Sheet Music Photo OMR scanning & persistence, YIN pitch accuracy across Cello/Guitar/Voice/Violin frequencies, YouTube VTT/LRC/pitch merging, melody composition mood evaluation, offline-first CloudSync conflict-free merges, the 18-song Global Songbook, Pop Song Workshop & backing band, Duet Mode song/difficulty/instrument generation, Sight-Reading hide-cues mode, multi-octave, World Scales & Pop Bootcamp curriculum generation across all 9 instruments, multi-profile streak/badge persistence, audio/mic autoloads, and UI/dialog/lesson instantiation:
+Mulingo includes a **2,660-assertion** headless Godot test suite covering music theory math (including key signatures, flat/natural spelling, 2-octave scales, 9 cultural world scales, compound intervals, pop chords/inversions, key transposition, Capo calculation, Flute/Dizi/Trumpet fingerings, 3rd/4th string positions, and the 3-tier instrument notation policy), procedural sheet-music engraving (`StaffWidget`, `SongPlayAlongWidget`, `SheetPageWidget` Page View, Two-Hand LH bass, A–B loops, trouble bars, syncopated Pop rhythms), live rising/falling vocal pitch contours & dots across all singing modes, real-time **AcousticCoach** DSP waveform analysis (bow pressure, overblowing, breathiness, fret buzz, brass partials, vocal strain), native USB/Bluetooth **MidiInputEngine**, offline **MusicXML (`.musicxml`/`.mxl`) & MIDI (`.mid`)** `SheetFileImporter`, offline Photo OMR `SheetMusicScanner`, **60-Second Sight-Reading Sprint & Weak-Notes Trainer**, **Audio Balance Mix** channels, literacy-first Teach-First & Play-From-Staff curriculum, unified gitignored `secrets.json` (`LocalSecrets`), design system widgets (`UITheme`, 14 `NavIconWidget` icons, 6 illustrated companions), guided progression, responsive 5-tab shell, YIN pitch accuracy, YouTube VTT/LRC/pitch merging, melody composition evaluation, offline-first CloudSync merges, all 22+ Global Songbook songs, Pop Song Workshop, Duet Mode, multi-profile persistence, and MIT `LICENSE` verification:
 
 ```bash
+make test
+# or directly:
 godot --headless --path . res://tests/test_runner.tscn
 ```
 
-## Exporting for Linux, Windows, macOS, and Android
+## Exporting & One-Command Android Sideload (`make apk`)
 
-Pre-configured export presets are included in `export_presets.cfg`:
+### Instant Sideloadable Android APK (`make apk`)
+Build a signed, verified, immediately sideloadable Android APK (`builds/android/Mulingo.apk`) with a single command — no manual Godot Editor or Android Studio setup required:
 
-- **Linux/X11 (Native Binary):** Install Godot 4.3+ Export Templates → **Project → Export → Linux/X11 → Export Project** (`builds/linux/Mulingo.x86_64`), or from the CLI:
-  ```bash
-  mkdir -p builds/linux
-  godot --headless --path . --export-release "Linux/X11" builds/linux/Mulingo.x86_64
-  ./builds/linux/Mulingo.x86_64
-  ```
+```bash
+make apk
+adb install -r builds/android/Mulingo.apk
+```
+
+- Automatically downloads & caches Godot 4.3, official export templates, Android `build-tools` (`apksigner` / `zipalign`), and a local debug keystore in `~/.cache/mulingo-toolchain` (keeping the repo clean).
+- Also includes `make apk-release` (supports `KEYSTORE`, `KEYSTORE_PASS`, `KEY_ALIAS` env vars), `make test`, `make linux`, `make clean`, and `make help`.
+
+### Other Targets (`export_presets.cfg`)
+
+- **Linux/X11 (Native Binary):** Run `make linux` (outputs `builds/linux/Mulingo.x86_64`), or from Godot: **Project → Export → Linux/X11 → Export Project**.
 - **Windows Desktop:** Install Godot Export Templates → **Project → Export → Windows Desktop → Export Project** (`builds/windows/Mulingo.exe`).
 - **macOS:** Includes `NSMicrophoneUsageDescription` in `export_presets.cfg` → **Project → Export → macOS → Export Project** (`builds/macos/Mulingo.dmg`).
-- **Android:** Includes `RECORD_AUDIO` and `MODIFY_AUDIO_SETTINGS` permissions in `export_presets.cfg`. Install Android SDK + OpenJDK 17 and configure paths under **Editor → Editor Settings → Export → Android**, then **Project → Export → Android → Export Project** (`builds/android/Mulingo.apk`).
+- **Android (via Godot Editor):** Includes `RECORD_AUDIO`, `MODIFY_AUDIO_SETTINGS`, and `INTERNET` permissions in `export_presets.cfg`.
 
 ## Project Layout
 
 ```text
 mulingo/
+├── LICENSE                               # MIT License
+├── Makefile                              # Turnkey make apk, make apk-release, make test, make linux, make clean
+├── secrets.example.json                  # Single unified config template (copy -> gitignored secrets.json)
 ├── project.godot
 ├── default_bus_layout.tres               # Master + Record bus (AudioEffectCapture + silent pass)
-├── export_presets.cfg                    # Windows, macOS, and Android export presets
+├── export_presets.cfg                    # Linux/X11, Windows, macOS, and Android export presets
 ├── scenes/
 │   └── main.tscn                         # Main entry scene
 ├── scripts/
 │   ├── autoload/
-│   │   ├── app_state.gd                  # Multi-profile save, streaks, XP, gems, badges, sight-reading pref
-│   │   ├── audio_engine.gd               # Procedural Piano/Guitar/Ukulele/Violin/Cello/Voice/SFX synth
+│   │   ├── app_state.gd                  # Multi-profile save, daily goals, 3-stage cues, note mastery, audio mix
+│   │   ├── audio_engine.gd               # Procedural 9-instrument synth, pop drums/bass, separate mix channels
 │   │   ├── cloud_sync.gd                 # Offline-first Google Sign-In + Firebase Firestore REST sync
-│   │   └── mic_pitch_engine.gd           # Live mic capture + YIN pitch tracking
+│   │   ├── mic_pitch_engine.gd           # Live mic capture + YIN pitch tracking + AcousticCoach
+│   │   └── midi_input_engine.gd          # Native USB/Bluetooth MIDI keyboard input (InputEventMIDI)
 │   ├── core/
-│   │   ├── music_theory.gd               # Notes, scales, chords, progressions, Violin/Cello fingerings, Karaoke songs
+│   │   ├── local_secrets.gd              # Single-file gitignored secrets.json + env var loader (Gemini + Firebase)
+│   │   ├── music_theory.gd               # Notes, key signatures, flats/naturals, scales, chords, 9 instruments
 │   │   ├── yin_detector.gd               # Stateless YIN fundamental frequency estimator
 │   │   ├── acoustic_coach.gd             # Real-time DSP tone & technique coach (bow/breath/buzz/strain)
 │   │   ├── youtube_importer.gd           # YouTube URL (yt-dlp), VTT/LRC & WAV pitch contour importer
 │   │   ├── composition_evaluator.gd      # Happy/Sad/Festive/Spooky melody evaluator & local song save
 │   │   ├── duet_catalog.gd               # 2-player duet songs & Easy/Medium/Hard per-instrument parts
-│   │   ├── pop_song_catalog.gd           # Multi-section pop song charts (Verse/Pre-Chorus/Chorus) & melodies
-│   │   ├── songbook_catalog.gd           # 18 fun songs across 4 skill levels, 8+ cultures & imported photos
+│   │   ├── pop_song_catalog.gd           # Multi-section pop song charts & syncopated melodies
+│   │   ├── songbook_catalog.gd           # 22+ songs across 4 levels, cultures, Two-Hand LH & imported sheets
 │   │   ├── sheet_music_scanner.gd        # Pure GDScript offline OMR sheet-music photo scanner & persistence
-│   │   ├── curriculum.gd                 # Progressive & instrument-specific units/lessons (9 instruments)
-│   │   ├── exercise_generator.gd         # Exercises for theory, combos, scales, play-along & daily pitch
+│   │   ├── sheet_file_importer.gd        # Pure GDScript offline MusicXML (.musicxml/.mxl) & MIDI (.mid) parser
+│   │   ├── curriculum.gd                 # Literacy-first units (Staff & Rhythm in Units 3-4) + Song Milestones
+│   │   ├── exercise_generator.gd         # Teach-First cards, Play-From-Staff, Keys/Rests, Sprint & Daily Pitch
 │   │   └── ui_theme.gd                   # Warm Studio Ghibli storybook theme helpers
 │   ├── widgets/
-│   │   ├── piano_widget.gd               # Interactive Piano keyboard
+│   │   ├── piano_widget.gd               # Interactive 2-octave Piano keyboard
 │   │   ├── guitar_fretboard_widget.gd    # Interactive 6-string Guitar fretboard & chord diagrams
 │   │   ├── ukulele_fretboard_widget.gd   # Interactive 4-string Ukulele fretboard & chord diagrams
 │   │   ├── bowed_string_widget.gd        # Violin & Cello fingerboard with Suzuki tapes & live pitch dot
@@ -223,13 +289,14 @@ mulingo/
 │   │   ├── trumpet_valve_widget.gd       # Interactive 3-Valve Brass Bb Trumpet & lip-partial trainer
 │   │   ├── pitch_meter_widget.gd         # Precision cents pitch meter + 44px thin mode + live acoustic tips
 │   │   ├── tone_coach_pill.gd            # Calm warm-parchment live acoustic technique coaching pill
-│   │   ├── vocal_pitch_lane_widget.gd    # Real-time singing pitch ribbon & target lane
+│   │   ├── vocal_pitch_lane_widget.gd    # Smooth 60fps rising/falling voice pitch line, glowing dot & target bars
 │   │   ├── duet_timeline_widget.gd       # Synchronized 2-lane Duet Mode scrolling note/harmony canvas
 │   │   ├── pop_band_stage_widget.gd      # Live Pop chord chart, Nashville numbers & 8-slot groove strip
-│   │   ├── song_play_along_widget.gd     # Scrolling Songbook note/chord ribbon (Wait Mode & Band Mode)
-│   │   ├── song_picker_dialog.gd         # Clean full-screen modal picker for Songbook, Pop, Duets & World Scales
-│   │   ├── sheet_music_import_dialog.gd  # Photo picker, OMR detection overlay & interactive note editor modal
-│   │   ├── staff_widget.gd               # Treble/Bass/Grand musical staff & rhythm symbols
+│   │   ├── song_play_along_widget.gd     # Scrolling Sheet Music (keys/rests/beams/2-hand) OR Vocal Pitch Curve
+│   │   ├── sheet_page_widget.gd          # Printed multi-system Page View (Two-Hand, A-B loop, trouble bars)
+│   │   ├── song_picker_dialog.gd         # Clean full-screen modal picker (22+ songs, Key/2-Hand hints)
+│   │   ├── sheet_music_import_dialog.gd  # 2-tab importer: Photo OMR Scanner + MusicXML / MIDI File + Preview
+│   │   ├── staff_widget.gd               # Treble/Bass/Grand staff, keys, flats/naturals, rests, ties, beams
 │   │   ├── rhythm_pad_widget.gd          # Count-in & tap-the-beat drum pad
 │   │   ├── mascot_widget.gd              # 6 original Ghibli-inspired companions (Pip, Bramble, Sootie, Ember, Mochi, Koda)
 │   │   ├── nav_icon_widget.gd            # 14 procedural antialiased vector icons (nav, HUD, badges)
@@ -239,26 +306,27 @@ mulingo/
 │   │   ├── instrument_icon_widget.gd     # Compact Duolingo-style miniature instrument flag icons
 │   │   └── celebration_particles.gd      # Procedural confetti bursts
 │   └── screens/
-│       ├── main.gd                       # Responsive 5-tab shell (Left Rail tablet/desktop, Bottom Bar mobile)
-│       ├── learn_path_screen.gd          # Continue Hero, Daily Goal, 7-day dots & guided progression path
+│       ├── main.gd                       # Responsive 5-tab shell, milestone routing & live MIDI HUD pill
+│       ├── learn_path_screen.gd          # Continue Hero, Daily Goal, Reading Mode pill, Milestones & path
 │       ├── songs_hub_screen.gd           # Unified 4-mode Songs Hub (Songbook, Pop Band, Karaoke, Duet)
-│       ├── practice_hub_screen.gd        # Unified 2-mode Practice Hub (Daily Pitch, Free Studio)
-│       ├── songbook_screen.gd            # 18-song interactive Global Songbook (Lv 1–4 & World Cultures)
-│       ├── pop_stage_screen.gd           # Pop Song Workshop, Backing Band, Key/Capo Transposer & Looper
-│       ├── daily_pitch_screen.gd         # Daily Pitch Training hub & mic tester
+│       ├── practice_hub_screen.gd        # Unified 3-mode Practice Hub (Daily Pitch, Sight-Read, Free Studio)
+│       ├── sight_reading_sprint_screen.gd # 60s Sight-Reading Sprint & Weak-Notes Trainer (Note Pad, Piano, Mic, MIDI)
+│       ├── songbook_screen.gd            # 22+ Songbook: Scroll/Page View, Two-Hand Both/RH/LH, A-B Loop, Trouble Bars
+│       ├── pop_stage_screen.gd           # Pop Song Workshop, Syncopated Staff, Backing Band, Capo & Voice Lane
+│       ├── daily_pitch_screen.gd         # Daily Pitch Training hub & live rising/falling vocal mic tester
 │       ├── theory_screen.gd              # Create Hub: Melody Composer, World Cultural Scales & Theory Path
-│       ├── duet_screen.gd                # Standalone 2-player split-screen Duet Mode
-│       ├── karaoke_screen.gd             # Singing Karaoke mode, trouble-note coach & YouTube import
+│       ├── duet_screen.gd                # Standalone 2-player split-screen Duet Mode (incl. Voice Pitch Lane)
+│       ├── karaoke_screen.gd             # Singing Karaoke with glowing pitch line/dot, Coach & YouTube import
 │       ├── practice_studio_screen.gd     # 9-instrument free-play & tuner studio (compact dropdown)
-│       ├── lesson_session_screen.gd      # Interactive exercise runner + post-lesson Next Lesson loop
+│       ├── lesson_session_screen.gd      # Teach-First cards, Play-From-Staff, Mistake Re-Queue & Next Lesson
 │       ├── badges_screen.gd              # Progress & Trophies Hub (7-day calendar, instrument mastery, badges)
-│       └── profile_screen.gd             # Kid profile picker, Daily Goal, 6 Companions, Free Explore & Cloud Sync
+│       └── profile_screen.gd             # Profiles, Daily Goal, 6 Companions, 3-Stage Cues, Audio Mix, MIDI & Sync
 ├── assets/
 │   ├── fonts/                            # Bundled OFL Quicksand & Lato fonts + LICENSES.txt
 │   └── mascot/                           # 6 original storybook companions x 4 moods (24 RGBA sprites)
-├── docs/FIREBASE_SETUP.md                # Step-by-step guide to optional Google / Firebase sync
-├── firebase_config.example.json          # Template config for Firebase Auth & Firestore
+├── docs/FIREBASE_SETUP.md                # Single-file secrets.json (Gemini + Firebase) setup & field reference
 ├── tools/
+│   ├── build_apk.sh                      # Turnkey sideloadable Android APK builder (~/.cache/mulingo-toolchain)
 │   ├── capture_screenshots.tscn          # Automated multi-device screenshot & layout audit scene
 │   ├── capture_screenshots.gd            # Tablet / Desktop / Mobile capture & overflow auditor
 │   └── import_youtube_song.py            # Companion CLI helper for YouTube -> Karaoke JSON charts
@@ -266,3 +334,7 @@ mulingo/
     ├── test_runner.tscn
     └── run_tests.gd
 ```
+
+## License
+
+Mulingo's source code and original artwork are released under the **MIT License** — see [LICENSE](LICENSE). Bundled typography (**Quicksand** and **Lato**) is distributed under the **SIL Open Font License 1.1** — see [assets/fonts/LICENSES.txt](assets/fonts/LICENSES.txt).

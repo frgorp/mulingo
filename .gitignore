@@ -3,8 +3,15 @@
 *.translation
 export.cfg
 export_credentials.cfg
-firebase_config.json
 docs/screenshots/*.import
+
+# Local secrets & API keys (NEVER commit! Copy secrets.example.json -> secrets.json)
+secrets.json
+gemini_config.json
+firebase_config.json
+google-services.json
+.env
+.env.local
 
 # Builds & exports
 builds/

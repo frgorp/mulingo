@@ -8,18 +8,19 @@ This file provides essential context, product principles, visual design guidelin
 
 ## 1. App Purpose & Product Vision
 
-**Mulingo** is an AI-generated, kid-friendly, gamified **"Duolingo for music theory"** built in **Godot 4.3+ (`GL Compatibility`)** using pure GDScript and procedural audio/UI.
+**Mulingo** is an AI-generated, open-source (**MIT License**, designed with commercial-grade polish & usability), kid-friendly, gamified **"Duolingo for music theory"** built in **Godot 4.3+ (`GL Compatibility`)** using pure GDScript and procedural audio/UI.
 
 > **Required Attribution:** Always preserve the `> **Note: AI-Generated Project**` callout at the top of `README.md`.
+> **License:** Root [`LICENSE`](LICENSE) is **MIT License** (bundled Quicksand & Lato fonts remain under SIL OFL 1.1 in `assets/fonts/LICENSES.txt`).
 
 ### Core Mission
-Take beginners — especially kids and self-learners — from zero musical background all the way to:
+Take beginners — especially kids and self-learners — from zero musical background all the way to reading real sheet music and playing popular songs:
 1. **Daily Pitch & Ear Training:** Live microphone pitch matching + quiet-room tap fallbacks so practice works anywhere.
-2. **Reading Real Sheet Music (Multi-Octave & Sight-Reading):** Graduate beyond single-octave color cues to multi-octave Grand/Treble/Bass staffs, ledger lines, and `Hide Cues` / `Staff Only` sight-reading mode.
-3. **Playing Real Pop Music & Global Cultural Songs:** Break up dry scale drills with a 18+ song Global Songbook across 4 skill levels and 8+ cultures, a Pop Song Workshop (Verse/Pre-Chorus/Chorus lead sheets, live synthesized backing drums/bass, Island Strum & Piano comping grooves, Key Transposer & Capo calculator), and an offline Sheet Music Photo OMR importer.
-4. **Instrument-Specific Mastery (9 Instruments):** Tailored interactive widgets, fingerings, chord combos, and synthesized audio for **Piano, Guitar, Ukulele, Violin, Cello, Concert Flute, Chinese Bamboo Dizi, 3-Valve Bb Trumpet, and Singing (Voice)**.
-5. **Music Theory → Composition & 2-Player Duets:** Guided theory lessons leading to hands-on melody composition (*Happy / Sad / Festive / Spooky*), cultural world scales (9 traditions), Singing Karaoke with trouble-note coaching & YouTube/lyrics import, and standalone split-screen 2-player Duet Mode with independent per-player instrument and difficulty.
-6. **Offline-First & Kid-Safe Gamification:** Works 100% offline by default (`user://mulingo_save.json`) with optional Google Sign-In / Firebase Firestore REST sync (`cloud_sync.gd`), streaks, XP, gems, 1–3 star ratings, friendly hearts, confetti celebrations, and unlockable badges.
+2. **Reading Real Sheet Music (Literacy-First, Multi-Octave & Sight-Reading):** Teach-First micro-cards, Units 3–4 staff & rhythm literacy, Play-From-Staff black-ink phrases, mistake re-queue, 3-stage cue scaffolding (`Guided → Bridge → Sight-Read`), 60-second **Sight-Reading Sprint & Weak-Notes Focus**, and authentic vector engraving (key/time signatures, flats, naturals, rests, ties, beamed eighths, ledger lines, Grand/Treble/Bass staffs).
+3. **Playing Real Pop Music, Classical Repertoire & Global Songs:** Break up scale drills with a **22+ song Global Songbook** across 4 skill levels and 8+ cultures (Scroll ↔ Printed Multi-System **Page View**, **Two-Hand Piano `Both / RH / LH`**, **A–B Bar Looper**, Post-Song **Trouble-Bars Coach**), a **Pop Song Workshop** (Verse/Pre-Chorus/Chorus lead sheets, syncopated Pop rhythms, live synthesized backing drums/bass, Island Strum & Piano comping grooves, Key Transposer & Capo calculator), native **USB/Bluetooth MIDI keyboard** input, and an offline **Sheet Music Photo OMR + MusicXML/MIDI (`.musicxml`/`.mxl`/`.mid`)** importer.
+4. **Instrument-Specific Mastery (9 Instruments):** Tailored interactive widgets, fingerings, chord combos, live acoustic tone coaching, and synthesized audio for **Piano, Guitar, Ukulele, Violin, Cello, Concert Flute, Chinese Bamboo Dizi, 3-Valve Bb Trumpet, and Singing (Voice)**.
+5. **Music Theory → Composition & 2-Player Duets:** Guided theory lessons leading to hands-on melody composition (*Happy / Sad / Festive / Spooky*), cultural world scales (9 traditions), Singing Karaoke with live rising/falling pitch contour + trouble-note coaching & YouTube/lyrics import, and standalone split-screen 2-player Duet Mode with independent per-player instrument and difficulty.
+6. **Offline-First & Kid-Safe Gamification:** Works 100% offline by default (`user://mulingo_save.json`) with optional Google Sign-In / Firebase Firestore REST sync (`cloud_sync.gd`) and unified gitignored `secrets.json` (`LocalSecrets`), streaks, XP, gems, 1–3 star ratings, friendly hearts, confetti celebrations, and unlockable badges.
 
 ---
 
@@ -98,7 +99,8 @@ This rule is enforced across `SongbookScreen`, `PopStageScreen`, `DuetScreen`, `
 2. **Variable String Instruments (`Violin`, `Cello`) → `NOTATION_STAFF_AND_THIN_PITCH`:**
    - Display **BOTH** normal sheet music notation (Treble for Violin, Bass for Cello) **AND** a sleek **thin pitch bar** (`PitchMeterWidget.set_thin_mode(true)`, `44px` tall single-row gauge).
 3. **Singing (`Voice`) ONLY → `NOTATION_PITCH_BAR_ONLY`:**
-   - Display **ONLY the pitch bar** (`SongPlayAlongWidget` vocal lane, `VocalPitchLaneWidget`, Karaoke lane, and/or full `PitchMeterWidget`) — **NO sheet music staff**.
+   - Display **ONLY the pitch bar / live voice pitch lane** (`SongPlayAlongWidget` vocal lane, `VocalPitchLaneWidget`, Karaoke lane, and/or `PitchMeterWidget`) — **NO sheet music staff**.
+   - **MUST always show a live rising-and-falling voice pitch line (curve) AND glowing Voice Dot** tracking the singer's voice smoothly at 60fps (breaking cleanly across silence gaps, with a subtle horizontal voice-level guide line, directional `▲`/`▼` cues when off-pitch, and pixel-accurate alignment with target bars) across **all** singing modes (Songbook, Karaoke, Lessons, Daily Pitch, Sight-Reading Sprint, Practice Studio, Pop Band, and Duet Mode).
    - **MUST always clearly display the target note name & solfège** (e.g., `NOTE: G4 (Sol)`) and heard note somewhere prominent inside the pitch bar view.
 
 ### B. 3-Stage Reading Scaffolding (`cue_stage`) & Sight-Reading Mode (`hide_visual_cues`)
@@ -112,7 +114,7 @@ This rule is enforced across `SongbookScreen`, `PopStageScreen`, `DuetScreen`, `
   - `user://imported_songs.json` — songs scanned via built-in offline OMR (`SheetMusicScanner`).
   - `user://compositions/` — user-composed melodies (`CompositionEvaluator`).
   - `user://karaoke_songs/` — imported YouTube/LRC/VTT karaoke charts (`YouTubeImporter`).
-- Optional Google/Firebase sync (`CloudSync`) uses pure GDScript `HTTPRequest` REST calls — never require C++ GDExtensions or mandatory online auth.
+- Optional Google/Firebase sync (`CloudSync`) and any future Gemini API integrations read from **one single gitignored config file**: `secrets.json` (templated by `secrets.example.json`) via `LocalSecrets` (`scripts/core/local_secrets.gd`). Precedence: OS env vars (`GEMINI_API_KEY`, `FIREBASE_*`) → `user://secrets.json` → `res://secrets.json`. `export_presets.cfg` uses `include_filter="secrets.json"` so local `make apk` / `make linux` builds automatically bundle `secrets.json` when present without ever committing credentials to Git. Never require C++ GDExtensions or mandatory online auth.
 - Built-in Sheet Music Photo OMR (`SheetMusicScanner`) and offline **MusicXML (`.musicxml` / `.mxl`) + Standard MIDI (`.mid`)** parser (`SheetFileImporter`) are 100% pure GDScript with zero external network APIs.
 - Native USB/Bluetooth MIDI keyboard input (`MidiInputEngine` autoload via Godot 4 `InputEventMIDI`) provides zero-latency polyphonic note/chord detection safely guarded for headless environments.
 
@@ -127,23 +129,27 @@ This rule is enforced across `SongbookScreen`, `PopStageScreen`, `DuetScreen`, `
 
 ```text
 mulingo/
-├── project.godot                         # 1280x800 landscape, GL Compatibility, 4 autoloads
+├── LICENSE                               # MIT License (code & original artwork)
+├── Makefile                              # Turnkey make apk, make apk-release, make test, make linux, make clean
+├── secrets.example.json                  # Single unified config template (copy -> gitignored secrets.json for Gemini & Firebase)
+├── project.godot                         # 1280x800 landscape, GL Compatibility, 5 autoloads
 ├── default_bus_layout.tres               # Master + Record bus (AudioEffectCapture)
-├── export_presets.cfg                    # Linux/X11, Windows, macOS, Android export configs
+├── export_presets.cfg                    # Linux/X11, Windows, macOS, Android export configs (include_filter="secrets.json")
 ├── scenes/main.tscn                      # Root scene mounting scripts/screens/main.gd
 ├── assets/
 │   ├── fonts/                            # Bundled OFL Quicksand & Lato fonts + LICENSES.txt
 │   └── mascot/                           # 6 original Ghibli-inspired companions x 4 moods (Pip, Bramble, Sootie, Ember, Mochi, Koda)
 ├── docs/
-│   ├── FIREBASE_SETUP.md                 # Optional Google / Firebase REST sync setup
-│   └── screenshots/                      # Up-to-date 1280x800 UI screenshots linked in README.md
+│   ├── FIREBASE_SETUP.md                 # Single-file secrets.json (Gemini + Firebase) setup & field reference
+│   └── screenshots/                      # Up-to-date 1280x800 & mobile UI screenshots linked in README.md
 ├── tools/
+│   ├── build_apk.sh                      # One-command sideloadable Android APK builder (~/.cache/mulingo-toolchain)
 │   ├── capture_screenshots.tscn          # Automated multi-device screenshot & layout audit scene
 │   ├── capture_screenshots.gd            # Captures Tablet/Desktop/Mobile PNGs + checks overflow/clipping
 │   └── import_youtube_song.py            # Desktop CLI helper for YouTube -> Karaoke JSON
 ├── tests/
 │   ├── test_runner.tscn                  # Headless test harness scene
-│   └── run_tests.gd                      # 2,038+ assertion automated test suite
+│   └── run_tests.gd                      # 2,660+ assertion automated test suite
 └── scripts/
     ├── autoload/
     │   ├── app_state.gd                  # Multi-profile persistence, daily goals, 3-stage cues, note mastery
@@ -152,6 +158,7 @@ mulingo/
     │   ├── midi_input_engine.gd          # Native USB/Bluetooth MIDI keyboard input (InputEventMIDI)
     │   └── cloud_sync.gd                 # Offline-first Google Sign-In + Firebase Firestore REST sync
     ├── core/
+    │   ├── local_secrets.gd              # Single-file gitignored secrets.json + env var loader (Gemini + Firebase)
     │   ├── music_theory.gd               # Notes, 9 instruments, 3-tier policy, key signatures, flat/natural spelling
     │   ├── ui_theme.gd                   # Ghibli storybook palette & Control/OptionButton styling helpers
     │   ├── curriculum.gd                 # Literacy-first units (Staff & Rhythm in Units 3-4) + Song Milestones
@@ -191,21 +198,21 @@ mulingo/
     │   ├── mascot_widget.gd              # 6 animated storybook companions (Pip, Bramble, Sootie, Ember, Mochi, Koda)
     │   └── celebration_particles.gd      # Procedural confetti bursts
     └── screens/
-        ├── main.gd                       # Responsive 5-tab shell (Left Rail tablet/desktop, Bottom Bar mobile)
-        ├── learn_path_screen.gd          # Continue Hero, Daily Goal, 7-day dots & guided progression path
+        ├── main.gd                       # Responsive 5-tab shell, milestone routing & live MIDI HUD pill
+        ├── learn_path_screen.gd          # Continue Hero, Daily Goal, Reading Mode pill, Milestones & guided path
         ├── songs_hub_screen.gd           # Unified 4-mode Songs Hub (Songbook, Pop Band, Karaoke, Duet)
         ├── practice_hub_screen.gd        # Unified 3-mode Practice Hub (Daily Pitch, Sight-Read Sprint, Free Studio)
         ├── sight_reading_sprint_screen.gd # 60s Sight-Reading Sprint & Weak-Notes Trainer (Note Pad, Piano, Mic, MIDI)
-        ├── songbook_screen.gd            # Global Songbook play-along stage
-        ├── pop_stage_screen.gd           # Pop Song Workshop, Backing Band & Capo Transposer
-        ├── daily_pitch_screen.gd         # Daily Pitch Training hub & vocal mic tester
+        ├── songbook_screen.gd            # 22+ Songbook: Scroll/Page View, Two-Hand Both/RH/LH, A-B Loop, Trouble Bars
+        ├── pop_stage_screen.gd           # Pop Song Workshop, Syncopated Staff, Backing Band, Capo & Voice Pitch Lane
+        ├── daily_pitch_screen.gd         # Daily Pitch Training hub & live rising/falling vocal mic tester
         ├── theory_screen.gd              # Create Hub: Melody Composer, World Cultural Scales & Theory Path
-        ├── duet_screen.gd                # Standalone 2-player split-screen Duet Mode
-        ├── karaoke_screen.gd             # Singing Karaoke, Trouble-Note Coach & YouTube/Lyrics Importer
+        ├── duet_screen.gd                # Standalone 2-player split-screen Duet Mode (incl. Voice Pitch Lane)
+        ├── karaoke_screen.gd             # Singing Karaoke with glowing pitch line/dot, Trouble-Note Coach & YouTube import
         ├── practice_studio_screen.gd     # 9-instrument free-play & reference studio (compact dropdown)
-        ├── lesson_session_screen.gd      # Interactive exercise runner + post-lesson Next Lesson loop
+        ├── lesson_session_screen.gd      # Teach-First cards, Play-From-Staff, Mistake Re-Queue & Next Lesson loop
         ├── badges_screen.gd              # Progress & Trophies Hub (7-day calendar, instrument mastery, badges)
-        └── profile_screen.gd             # Multi-profile picker, Daily Goal, Companion, Free Explore & Cloud Sync
+        └── profile_screen.gd             # Profiles, Daily Goal, 6 Companions, 3-Stage Cues, Audio Mix, MIDI & Cloud Sync
 ```
 
 ---
@@ -230,16 +237,30 @@ mulingo/
 
 ### 1. Run the Automated Headless Test Suite
 ```bash
+make test
+# or directly:
 godot --headless --path . res://tests/test_runner.tscn
 ```
-*(In sandboxed Linux environments where Godot is cached in `/tmp/godot_test` and `HOME` is read-only, prefix with `HOME=/tmp/godot_home XDG_DATA_HOME=/tmp/godot_home/.local/share XDG_CONFIG_HOME=/tmp/godot_home/.config`.)*
+*(In sandboxed Linux environments where `HOME` is read-only, prefix with `HOME=/tmp/godot_home XDG_DATA_HOME=/tmp/godot_home/.local/share XDG_CONFIG_HOME=/tmp/godot_home/.config`.)*
 
-### 2. Capture & Visually Inspect Multi-Device Screenshots (Linux Software GL)
+### 2. One-Command Sideloadable Android APK (`make apk`)
+```bash
+make apk            # Auto-bootstraps Godot 4.3, export templates, Android build-tools & debug keystore -> builds/android/Mulingo.apk
+adb install -r builds/android/Mulingo.apk
+make apk-release    # Release APK (uses KEYSTORE / KEYSTORE_USER / KEYSTORE_PASS env vars when provided)
+make linux          # Native Linux x86_64 binary -> builds/linux/Mulingo.x86_64
+```
+- The build toolchain caches cleanly outside the repo at `~/.cache/mulingo-toolchain`; `builds/` is gitignored.
+- If a gitignored `secrets.json` exists in the repo root, `make apk` and `make linux` automatically bundle it into `res://secrets.json` (never logging values).
+- **Godot 4.3 Android Export Gotcha:** Because `export_presets.cfg` uses fast non-Gradle template packaging (`gradle_build/use_gradle_build=false`), keep `gradle_build/min_sdk=""` and `gradle_build/target_sdk=""` so Godot 4.3 does not reject export.
+
+### 3. Capture & Visually Inspect Multi-Device Screenshots (Linux Software GL)
 When making UI changes, run the automated screenshot & layout audit scene (`tools/capture_screenshots.tscn`) under `xvfb-run` + Mesa software rendering across **Tablet (`1280×800`)**, **Desktop (`1440×900`)**, and **Mobile (`412×915`)**, then **open and visually inspect rendered PNGs** for overlapping text, clipped widgets, horizontal overflow, missing font glyphs, or theme mismatches:
 ```bash
 LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1600x1000x24" \
-  godot --rendering-driver opengl3 --audio-driver Dummy --path . --resolution 1280x800 \
+  godot --rendering-driver opengl3 --path . --resolution 1280x800 \
   res://tools/capture_screenshots.tscn -- --out=/tmp/mulingo_tablet --profile=tablet
 ```
+*(Note: Omit `--audio-driver Dummy` in Godot 4.3 Linux Xvfb captures because `MidiInputEngine` invokes `OS.open_midi_inputs()`; `capture_screenshots.gd` mutes audio cleanly via `AudioEngine.set_muted(true)`.)*
 - **Clean up before committing:** Always delete temporary capture artifacts AND any auto-generated `docs/screenshots/*.import` files before `git add`.
 - **Keep `README.md` & `AGENTS.md` current:** Whenever you add features, change UI layouts, or grow the test suite, refresh affected screenshots in `docs/screenshots/` and update `AGENTS.md` and `README.md` (feature list, file tree, and test assertion count).

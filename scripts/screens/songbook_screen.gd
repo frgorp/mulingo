@@ -1541,17 +1541,19 @@ func _handle_played_midi(midi: int) -> void:
 
 
 func _on_mic_pitch(info: Dictionary) -> void:
-	if not is_visible_in_tree() or not _is_playing:
+	if not is_visible_in_tree():
+		return
+	if not _is_playing and not MicPitchEngine.is_listening():
 		return
 	var target_m: int = _get_current_target_midi()
-	if target_m < 0:
-		return
 	if _play_lane != null:
 		_play_lane.feed_live_pitch(info)
 	if _meter != null:
 		_meter.feed_pitch(info)
 	if _bowed != null:
 		_bowed.feed_live_pitch(info)
+	if target_m < 0 or not _is_playing:
+		return
 	if _tone_pill != null:
 		_tone_pill.feed_pitch(AppState.get_active_instrument(), target_m, info)
 	if not bool(info.get("detected", false)) or _mic_cooldown > 0.0:

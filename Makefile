@@ -36,9 +36,7 @@ test: ## Run headless Godot test suite
 	@set -euo pipefail; \
 	chmod +x $(BUILD_SCRIPT); \
 	GODOT_BIN="$$($(BUILD_SCRIPT) --print-godot)"; \
-	if [[ ! -d .godot ]]; then \
-		"$$GODOT_BIN" --headless --path . --import --quit; \
-	fi; \
+	"$$GODOT_BIN" --headless --path . --import --quit >/dev/null; \
 	"$$GODOT_BIN" --headless --path . res://tests/test_runner.tscn
 
 linux: ## Export standalone Linux/X11 binary
