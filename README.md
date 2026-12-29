@@ -196,33 +196,29 @@
 
 > **Optional YouTube Karaoke Import on Desktop:** Install [`yt-dlp`](https://github.com/yt-dlp/yt-dlp) (for captions/lyrics) and `ffmpeg` (for melody pitch contour extraction) on your system `PATH`. On Android or offline, paste timestamped LRC/VTT or plain lyrics right inside the Karaoke tab, or convert a video on desktop with `python3 tools/import_youtube_song.py "<YOUTUBE_URL>"`.
 
-## Local Configuration & API Keys (`secrets.json`)
+## Local Configuration & API Keys (`.env` + `make initenv`)
 
-Mulingo runs **100% offline by default** with zero keys required. When you want to configure a **Gemini API key** (for future AI-powered builds/features) and/or **Firebase Cloud Sync**, **all local configs live in ONE single gitignored file**: `secrets.json`.
+Mulingo runs **100% offline by default** with zero keys required. When you want to configure a **Gemini API key** (for future AI-powered builds/features) and/or **Pure Firebase Cloud Sync**, **all local configs live in ONE single gitignored `.env` file** at the repository root:
 
-1. Copy the checked-in template to `secrets.json` (listed in `.gitignore` so secrets are never committed):
+1. Create your gitignored `.env` from [`.env.example`](.env.example) (listed in `.gitignore` so secrets are never committed):
    ```bash
-   cp secrets.example.json secrets.json
+   make initenv
    ```
-2. Fill in any fields you need in `secrets.json` (**pure Firebase** — only `api_key` and `project_id`, no Google Cloud OAuth client needed!):
-   ```json
-   {
-     "gemini_api_key": "",
-     "gemini_model": "gemini-3.8-flash",
-     "firebase": {
-       "api_key": "",
-       "project_id": ""
-     }
-   }
+2. Fill in any variables you need in `.env` (**pure Firebase** — only `FIREBASE_API_KEY` and `FIREBASE_PROJECT_ID`, no Google Cloud OAuth client needed!):
+   ```dotenv
+   GEMINI_API_KEY=
+   GEMINI_MODEL=gemini-3.8-flash
+   FIREBASE_API_KEY=
+   FIREBASE_PROJECT_ID=
    ```
 3. **Automatic Build Bundling & Precedence (`scripts/core/local_secrets.gd`):**
-   - Running `make apk` or `make linux` automatically packages your local `secrets.json` into `res://secrets.json` via `export_presets.cfg` (`include_filter="secrets.json"`), while building a clean offline-default binary if `secrets.json` is absent.
-   - At runtime, `LocalSecrets.get_gemini_api_key()`, `LocalSecrets.get_gemini_model()` (defaults to `gemini-3.8-flash` and automatically upgrades deprecated `1.x`/`2.0`/`2.5` model strings), and `LocalSecrets.get_firebase_config()` (used by `CloudSync`) resolve in priority order: **OS environment variables** (`GEMINI_API_KEY` / `GOOGLE_API_KEY`, `GEMINI_MODEL`, `FIREBASE_API_KEY`, `FIREBASE_PROJECT_ID`) → **`user://secrets.json`** (on-device override) → **`res://secrets.json`** (bundled local build file).
-   - Full field reference & pure Firebase walkthrough: [docs/FIREBASE_SETUP.md](docs/FIREBASE_SETUP.md).
+   - Running `make apk`, `make win64`, or `make linux` automatically packages your local `.env` into `res://.env` via `export_presets.cfg` (`include_filter=".env,secrets.json"`) and prints **redacted** status lines (raw secret values are never logged), while building a clean offline-default binary if `.env` is absent.
+   - At runtime, `LocalSecrets.get_gemini_api_key()`, `LocalSecrets.get_gemini_model()` (defaults to `gemini-3.8-flash` and automatically upgrades deprecated `1.x`/`2.0`/`2.5` model strings), and `LocalSecrets.get_firebase_config()` (used by `CloudSync`) resolve in priority order: **OS environment variables** (`GEMINI_API_KEY` / `GOOGLE_API_KEY`, `GEMINI_MODEL`, `FIREBASE_API_KEY`, `FIREBASE_PROJECT_ID`) → **`user://.env`** (on-device override) → **`res://.env`** (bundled local build file, with legacy `secrets.json` fallback).
+   - Full variable reference & pure Firebase walkthrough: [docs/FIREBASE_SETUP.md](docs/FIREBASE_SETUP.md).
 
 ## Running Automated Headless Tests
 
-Mulingo includes a **2,745-assertion** headless Godot test suite covering the pluggable **InstrumentModule / InstrumentRegistry** plugin system (including dynamic runtime registration of a 10th custom `Alto Sax` module across all engines & UI screens), **Modular Firebase Firestore v2** schema & forward-compatible unknown-instrument merges, **100% pure Firebase Auth** REST helpers (zero Google Cloud OAuth) & active `gemini-3.8-flash` model guards, offline **Record Melody → Sheet Music (`MelodyTranscriber`)** & 3-tab import dialog, music theory math (key signatures, flat/natural spelling, 2-octave scales, 9 cultural world scales, compound intervals, pop chords/inversions, key transposition, Capo calculation, Flute/Dizi/Trumpet fingerings, 3rd/4th string positions, and the 3-tier instrument notation policy), procedural sheet-music engraving (`StaffWidget`, `SongPlayAlongWidget`, `SheetPageWidget` Page View, Two-Hand LH bass, A–B loops, trouble bars, syncopated Pop rhythms), live rising/falling vocal pitch contours & dots across all singing modes, real-time **AcousticCoach** DSP waveform analysis, native USB/Bluetooth **MidiInputEngine**, offline **MusicXML/MIDI** `SheetFileImporter`, offline Photo OMR `SheetMusicScanner`, **60-Second Sight-Reading Sprint & Weak-Notes Trainer**, **Audio Balance Mix** channels, literacy-first Teach-First & Play-From-Staff curriculum, unified gitignored `secrets.json` (`LocalSecrets`), design system widgets, guided progression, responsive 5-tab shell, YIN pitch accuracy, YouTube VTT/LRC/pitch merging, melody composition evaluation, all 22+ Global Songbook songs, Pop Song Workshop, Duet Mode, multi-profile persistence, and MIT `LICENSE` verification:
+Mulingo includes a **2,758-assertion** headless Godot test suite covering the pluggable **InstrumentModule / InstrumentRegistry** plugin system (including dynamic runtime registration of a 10th custom `Alto Sax` module across all engines & UI screens), **Modular Firebase Firestore v2** schema & forward-compatible unknown-instrument merges, **100% pure Firebase Auth** REST helpers (zero Google Cloud OAuth) & active `gemini-3.8-flash` model guards, offline **Record Melody → Sheet Music (`MelodyTranscriber`)** & 3-tab import dialog, music theory math (key signatures, flat/natural spelling, 2-octave scales, 9 cultural world scales, compound intervals, pop chords/inversions, key transposition, Capo calculation, Flute/Dizi/Trumpet fingerings, 3rd/4th string positions, and the 3-tier instrument notation policy), procedural sheet-music engraving (`StaffWidget`, `SongPlayAlongWidget`, `SheetPageWidget` Page View, Two-Hand LH bass, A–B loops, trouble bars, syncopated Pop rhythms), live rising/falling vocal pitch contours & dots across all singing modes, real-time **AcousticCoach** DSP waveform analysis, native USB/Bluetooth **MidiInputEngine**, offline **MusicXML/MIDI** `SheetFileImporter`, offline Photo OMR `SheetMusicScanner`, **60-Second Sight-Reading Sprint & Weak-Notes Trainer**, **Audio Balance Mix** channels, literacy-first Teach-First & Play-From-Staff curriculum, unified gitignored `secrets.json` (`LocalSecrets`), design system widgets, guided progression, responsive 5-tab shell, YIN pitch accuracy, YouTube VTT/LRC/pitch merging, melody composition evaluation, all 22+ Global Songbook songs, Pop Song Workshop, Duet Mode, multi-profile persistence, and MIT `LICENSE` verification:
 
 ```bash
 make test
@@ -255,8 +251,9 @@ adb install -r builds/android/Mulingo.apk
 ```text
 mulingo/
 ├── LICENSE                               # MIT License
-├── Makefile                              # Turnkey make apk, make apk-release, make win64, make linux, make test, make clean
-├── secrets.example.json                  # Single unified config template (copy -> gitignored secrets.json)
+├── Makefile                              # Turnkey make initenv, make apk, make apk-release, make win64, make linux, make test, make clean
+├── .env.example                          # Unified .env secret template (`make initenv` -> gitignored .env)
+├── secrets.example.json                  # Legacy JSON secret template (optional fallback)
 ├── project.godot
 ├── default_bus_layout.tres               # Master + Record bus (AudioEffectCapture + silent pass)
 ├── export_presets.cfg                    # Linux/X11, Windows, macOS, and Android export presets

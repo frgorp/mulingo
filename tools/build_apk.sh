@@ -7,6 +7,7 @@
 #     KEYSTORE_PASS=... ./tools/build_apk.sh    # Build signed release APK
 #   ./tools/build_apk.sh --print-godot          # Bootstrap/locate Godot 4.3 and print path
 #   ./tools/build_apk.sh --ensure-templates [android|linux|win64|all]
+#   ./tools/build_apk.sh --env-status           # Print redacted .env / secrets status
 #
 # Environment overrides:
 #   GODOT                  Path to a Godot 4.3 executable
@@ -49,6 +50,10 @@ while [[ $# -gt 0 ]]; do
 				shift
 			fi
 			;;
+		--env-status)
+			MODE="env-status"
+			shift
+			;;
 		-h|--help)
 			cat <<'EOF'
 Usage: tools/build_apk.sh [options]
@@ -57,6 +62,7 @@ Options:
   (default)                        Bootstrap toolchain, export & verify Android APK
   --print-godot                    Locate or download Godot 4.3 and print executable path
   --ensure-templates [kind]        Ensure Godot 4.3 export templates (android|linux|win64|all)
+  --env-status                     Print redacted .env / secrets configuration status
   -h, --help                       Show this help message
 
 Environment variables:
@@ -554,6 +560,113 @@ verify_apk() {
 	printf '============================================================\n'
 }
 
+# ---------------------------------------------------------------------------
+# Gitignored .env loader & redacted status printer (never echoes secret values)
+# Precedence (highest to lowest):
+#   1. Already-exported non-empty shell environment variables
+#   2. .env (single unified local config file — created via `make initenv`)
+# ---------------------------------------------------------------------------
+GEMINI_KEY_SOURCE=""
+FIREBASE_PROJECT_SOURCE=""
+FIREBASE_API_KEY_SET="0"
+
+trim_ws() {
+	local s="$1"
+	s="${s#"${s%%[![:space:]]*}"}"
+	s="${s%"${s##*[![:space:]]}"}"
+	printf '%s' "$s"
+}
+
+load_local_env_file() {
+	GEMINI_KEY_SOURCE=""
+	FIREBASE_PROJECT_SOURCE=""
+	FIREBASE_API_KEY_SET="0"
+
+	local shell_set=" "
+	local k=""
+	for k in GEMINI_API_KEY GOOGLE_API_KEY GEMINI_MODEL FIREBASE_API_KEY FIREBASE_PROJECT_ID; do
+		if [[ -n "${!k:-}" ]]; then
+			shell_set="${shell_set}${k} "
+			if [[ "$k" == "GEMINI_API_KEY" || "$k" == "GOOGLE_API_KEY" ]]; then
+				GEMINI_KEY_SOURCE="shell env"
+			elif [[ "$k" == "FIREBASE_PROJECT_ID" ]]; then
+				FIREBASE_PROJECT_SOURCE="shell env"
+			elif [[ "$k" == "FIREBASE_API_KEY" ]]; then
+				FIREBASE_API_KEY_SET="1"
+			fi
+		fi
+	done
+
+	local env_file="$REPO_ROOT/.env"
+	[[ -f "$env_file" ]] || return 0
+
+	local line="" raw_key="" key="" val=""
+	while IFS= read -r line || [[ -n "$line" ]]; do
+		line="${line%$'\r'}"
+		line="$(trim_ws "$line")"
+		[[ -z "$line" || "$line" == \#* ]] && continue
+		if [[ "$line" == export[[:space:]]* ]]; then
+			line="$(trim_ws "${line#export}")"
+		fi
+		[[ "$line" == *=* ]] || continue
+		raw_key="${line%%=*}"
+		val="${line#*=}"
+		key="$(trim_ws "$raw_key")"
+		case "$key" in
+			GEMINI_API_KEY|GOOGLE_API_KEY|GEMINI_MODEL|FIREBASE_API_KEY|FIREBASE_PROJECT_ID) ;;
+			*) continue ;;
+		esac
+		val="$(trim_ws "$val")"
+		if [[ "$val" == \"*\" && ${#val} -ge 2 ]]; then
+			val="${val:1:${#val}-2}"
+		elif [[ "$val" == \'*\' && ${#val} -ge 2 ]]; then
+			val="${val:1:${#val}-2}"
+		elif [[ "$val" == \#* ]]; then
+			val=""
+		elif [[ "$val" == *" #"* ]]; then
+			val="$(trim_ws "${val%% #*}")"
+		fi
+		[[ -z "$val" ]] && continue
+		[[ "$shell_set" == *" $key "* ]] && continue
+
+		export "$key=$val"
+		if [[ "$key" == "GEMINI_API_KEY" || "$key" == "GOOGLE_API_KEY" ]]; then
+			GEMINI_KEY_SOURCE=".env"
+		elif [[ "$key" == "FIREBASE_PROJECT_ID" ]]; then
+			FIREBASE_PROJECT_SOURCE=".env"
+		elif [[ "$key" == "FIREBASE_API_KEY" ]]; then
+			FIREBASE_API_KEY_SET="1"
+		fi
+	done < "$env_file"
+}
+
+print_env_config_status() {
+	load_local_env_file
+	if [[ -f "$REPO_ROOT/.env" ]]; then
+		log "Bundling gitignored .env (values never logged)"
+	elif [[ -f "$REPO_ROOT/secrets.json" ]]; then
+		log "Bundling legacy gitignored secrets.json (tip: run 'make initenv' to migrate to .env)"
+	else
+		log "No local .env found — building offline-default package (run 'make initenv' to configure keys)"
+	fi
+
+	if [[ -n "${GEMINI_API_KEY:-${GOOGLE_API_KEY:-}}" ]]; then
+		log "[OK]   Gemini key: configured (source: ${GEMINI_KEY_SOURCE:-env}, model: ${GEMINI_MODEL:-gemini-3.8-flash})"
+	else
+		log "[INFO] Gemini key: not set in .env (optional; run 'make initenv')"
+	fi
+
+	if [[ -n "${FIREBASE_PROJECT_ID:-}" ]]; then
+		if [[ "$FIREBASE_API_KEY_SET" == "1" || -n "${FIREBASE_API_KEY:-}" ]]; then
+			log "[OK]   Firebase:   configured (project ID & Web API key set, source: ${FIREBASE_PROJECT_SOURCE:-env})"
+		else
+			log "[WARN] Firebase:   FIREBASE_PROJECT_ID set (source: ${FIREBASE_PROJECT_SOURCE:-env}), but FIREBASE_API_KEY is missing"
+		fi
+	else
+		log "[INFO] Firebase:   not set in .env (optional — offline save active)"
+	fi
+}
+
 main() {
 	detect_os_arch
 	mkdir -p "$CACHE_DIR"
@@ -566,6 +679,10 @@ main() {
 			;;
 		ensure-templates)
 			ensure_templates "$TEMPLATE_KIND"
+			return 0
+			;;
+		env-status)
+			print_env_config_status
 			return 0
 			;;
 	esac
@@ -600,11 +717,7 @@ main() {
 	log "Importing project resources..."
 	"$GODOT_BIN" --headless --path "$REPO_ROOT" --import --quit
 
-	if [[ -f "$REPO_ROOT/secrets.json" ]]; then
-		log "Bundling gitignored secrets.json into APK (values never logged)"
-	else
-		log "No local secrets.json found — building offline-default APK (copy secrets.example.json -> secrets.json to bundle API keys)"
-	fi
+	print_env_config_status
 
 	if [[ "$RELEASE" == "1" ]]; then
 		log "Exporting release Android APK -> $OUT_APK"

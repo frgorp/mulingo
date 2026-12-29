@@ -1920,10 +1920,17 @@ func _test_singing_pitch_contour_and_license() -> void:
 
 
 func _test_local_secrets_config() -> void:
-	print("-- Testing Single-File LocalSecrets (secrets.json), Supported Gemini Models & Pure Firebase Auth --")
+	print("-- Testing .env Secret System (make initenv), Supported Gemini Models & Pure Firebase Auth --")
 
-	# 1. Verify secrets.example.json exists and matches the single-file schema (Active Gemini + Pure Firebase)
-	_assert(FileAccess.file_exists("res://secrets.example.json"), "secrets.example.json template exists")
+	# 1. Verify .env.example & secrets.example.json templates exist with Active Gemini + Pure Firebase keys
+	_assert(FileAccess.file_exists("res://.env.example"), ".env.example template exists")
+	if FileAccess.file_exists("res://.env.example"):
+		var env_txt: String = FileAccess.get_file_as_string("res://.env.example")
+		_assert(env_txt.contains("GEMINI_API_KEY=") and env_txt.contains("GEMINI_MODEL=gemini-3.8-flash"), ".env.example includes GEMINI_API_KEY & active GEMINI_MODEL")
+		_assert(env_txt.contains("FIREBASE_API_KEY=") and env_txt.contains("FIREBASE_PROJECT_ID="), ".env.example includes pure Firebase keys")
+		_assert(not env_txt.contains("GOOGLE_CLIENT_ID") and not env_txt.contains("GOOGLE_CLIENT_SECRET"), ".env.example requires zero Google Cloud OAuth keys")
+
+	_assert(FileAccess.file_exists("res://secrets.example.json"), "secrets.example.json legacy template exists")
 	if FileAccess.file_exists("res://secrets.example.json"):
 		var ex_raw: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://secrets.example.json"))
 		_assert(typeof(ex_raw) == TYPE_DICTIONARY, "secrets.example.json parses as JSON object")
@@ -1937,24 +1944,39 @@ func _test_local_secrets_config() -> void:
 			_assert(fb.has("api_key") and fb.has("project_id"), "secrets.example.json firebase section has pure Firebase keys (api_key & project_id)")
 			_assert(not fb.has("google_client_id") and not fb.has("google_client_secret"), "secrets.example.json requires zero Google Cloud OAuth client keys")
 
-	# 2. Verify .gitignore ignores secrets.json (so real keys can never be committed)
+	# 2. Verify .gitignore ignores .env, .env*.local, and secrets.json (so real keys can never be committed)
 	_assert(FileAccess.file_exists("res://.gitignore"), ".gitignore exists")
 	if FileAccess.file_exists("res://.gitignore"):
 		var gi: String = FileAccess.get_file_as_string("res://.gitignore")
-		_assert(gi.contains("secrets.json"), ".gitignore excludes secrets.json")
+		_assert(gi.contains(".env") and gi.contains(".env*.local") and gi.contains("secrets.json"), ".gitignore excludes .env, .env*.local & secrets.json")
 
-	# 3. Verify export_presets.cfg packages secrets.json on builds & includes native Win64 target
+	# 3. Verify export_presets.cfg bundles .env on builds & Makefile exposes initenv + win64 targets
 	_assert(FileAccess.file_exists("res://export_presets.cfg"), "export_presets.cfg exists")
 	if FileAccess.file_exists("res://export_presets.cfg"):
 		var ep: String = FileAccess.get_file_as_string("res://export_presets.cfg")
-		_assert(ep.contains("include_filter=\"secrets.json\""), "export_presets.cfg bundles secrets.json into builds when present")
+		_assert(ep.contains("include_filter=\".env,secrets.json\""), "export_presets.cfg bundles .env (and legacy secrets.json) into builds when present")
 		_assert(ep.contains("name=\"Windows Desktop\"") and ep.contains("binary_format/architecture=\"x86_64\"") and ep.contains("binary_format/embed_pck=true"), "export_presets.cfg defines self-contained native Win64 (x86_64) target")
 	_assert(FileAccess.file_exists("res://Makefile"), "Makefile exists")
 	if FileAccess.file_exists("res://Makefile"):
 		var mf: String = FileAccess.get_file_as_string("res://Makefile")
+		_assert(mf.contains("initenv:") and mf.contains("cp .env.example .env"), "Makefile exposes make initenv target bootstrapping .env from .env.example")
 		_assert(mf.contains("win64:") and mf.contains("--export-release \"Windows Desktop\""), "Makefile exposes turnkey make win64 native Windows x86_64 target")
 
-	# 4. Verify LocalSecrets active Gemini model defaults & automatic upgrade of deprecated models
+	# 4. Verify LocalSecrets .env parser (comments, export prefix, quotes, CRLF, deprecated model auto-upgrade)
+	var sample_dotenv := "# comment line\r\nexport GEMINI_API_KEY=\"gk-quoted-123\"\r\nGEMINI_MODEL='gemini-2.5-flash' # inline comment\r\nFIREBASE_API_KEY=fb-key-999 # trailing note\r\nFIREBASE_PROJECT_ID=mulingo-family\r\nEMPTY_KEY=\r\n"
+	var parsed_env: Dictionary = LocalSecrets.parse_dotenv(sample_dotenv)
+	_assert(str(parsed_env.get("GEMINI_API_KEY", "")) == "gk-quoted-123", "LocalSecrets.parse_dotenv parses export + double-quoted values")
+	_assert(str(parsed_env.get("GEMINI_MODEL", "")) == "gemini-2.5-flash", "LocalSecrets.parse_dotenv parses single-quoted values with inline comments")
+	_assert(str(parsed_env.get("FIREBASE_API_KEY", "")) == "fb-key-999", "LocalSecrets.parse_dotenv strips unquoted inline comments")
+	_assert(str(parsed_env.get("FIREBASE_PROJECT_ID", "")) == "mulingo-family", "LocalSecrets.parse_dotenv parses CRLF lines cleanly")
+	_assert(not parsed_env.has("EMPTY_KEY"), "LocalSecrets.parse_dotenv skips empty values")
+	var merged_env: Dictionary = LocalSecrets.merge_dotenv_text({}, sample_dotenv)
+	_assert(str(merged_env["gemini_api_key"]) == "gk-quoted-123", "LocalSecrets.merge_dotenv_text maps GEMINI_API_KEY")
+	_assert(str(merged_env["gemini_model"]) == "gemini-3.5-flash-lite", "LocalSecrets.merge_dotenv_text auto-upgrades deprecated GEMINI_MODEL")
+	var mfb_env: Dictionary = merged_env["firebase"] as Dictionary
+	_assert(str(mfb_env["api_key"]) == "fb-key-999" and str(mfb_env["project_id"]) == "mulingo-family", "LocalSecrets.merge_dotenv_text maps pure Firebase keys")
+
+	# 5. Verify LocalSecrets active Gemini model defaults & automatic upgrade of deprecated models
 	_assert(LocalSecrets.DEFAULT_GEMINI_MODEL == "gemini-3.8-flash", "Default Gemini model is active stable gemini-3.8-flash")
 	_assert(not LocalSecrets.is_deprecated_gemini_model("gemini-3.8-flash"), "gemini-3.8-flash is active & supported")
 	_assert(not LocalSecrets.is_deprecated_gemini_model("gemini-3.5-flash-lite"), "gemini-3.5-flash-lite is active & supported")
@@ -1964,7 +1986,7 @@ func _test_local_secrets_config() -> void:
 	_assert(LocalSecrets.normalize_gemini_model("gemini-2.5-flash") == "gemini-3.5-flash-lite", "Deprecated gemini-2.5-flash auto-upgrades to gemini-3.5-flash-lite")
 	_assert(LocalSecrets.normalize_gemini_model("gemini-2.5-pro") == "gemini-3.8-flash", "Deprecated gemini-2.5-pro auto-upgrades to gemini-3.8-flash")
 
-	# 5. Verify LocalSecrets merge & pure Firebase config
+	# 6. Verify LocalSecrets merge & pure Firebase config
 	var merged: Dictionary = LocalSecrets.merge_secrets_dict({}, {
 		"gemini_api_key": "test-gemini-key",
 		"gemini_model": "gemini-3.5-flash-lite",
@@ -1980,11 +2002,11 @@ func _test_local_secrets_config() -> void:
 	var merged_dep: Dictionary = LocalSecrets.merge_secrets_dict({}, {"gemini_model": "gemini-2.5-flash"})
 	_assert(str(merged_dep["gemini_model"]) == "gemini-3.5-flash-lite", "LocalSecrets upgrades deprecated gemini_model on merge")
 
-	# 6. Verify pure Firebase Auth REST helpers & zero Google Cloud OAuth dependencies in CloudSync
+	# 7. Verify pure Firebase Auth REST helpers & zero Google Cloud OAuth dependencies in CloudSync
 	LocalSecrets.clear_cache()
 	_assert(not LocalSecrets.get_gemini_model(true).is_empty(), "LocalSecrets returns default gemini_model")
 	CloudSync.load_config()
-	_assert(CloudSync.CONFIG_RES_PATH == "res://secrets.json", "CloudSync points to unified res://secrets.json")
+	_assert(CloudSync.CONFIG_RES_PATH == "res://.env", "CloudSync points to unified res://.env")
 	_assert(CloudSync.is_valid_email("parent@example.com") and not CloudSync.is_valid_email("not-an-email"), "CloudSync validates email format")
 	var email_pay: Dictionary = CloudSync.build_email_auth_payload(" parent@example.com ", "music123")
 	_assert(str(email_pay.get("email", "")) == "parent@example.com" and bool(email_pay.get("returnSecureToken", false)), "CloudSync builds pure Firebase Email/Password auth payload")

@@ -12,8 +12,9 @@ extends Node
 signal auth_changed(status: Dictionary)
 signal sync_finished(ok: bool, message: String)
 
-const CONFIG_RES_PATH := "res://secrets.json"
-const CONFIG_USER_PATH := "user://secrets.json"
+const CONFIG_RES_PATH := "res://.env"
+const CONFIG_USER_PATH := "user://.env"
+const LEGACY_CONFIG_RES_PATH := "res://secrets.json"
 const AUTH_CACHE_PATH := "user://mulingo_auth.json"
 const FIREBASE_AUTH_BASE := "https://identitytoolkit.googleapis.com/v1"
 const FIREBASE_TOKEN_URL := "https://securetoken.googleapis.com/v1/token"
@@ -47,7 +48,7 @@ func load_config() -> void:
 		and not str(config.get("project_id", "")).strip_edges().is_empty()
 	)
 	if not is_configured:
-		last_sync_status = "Offline Only (Add Firebase api_key & project_id to secrets.json)"
+		last_sync_status = "Offline Only (Run `make initenv` and add Firebase keys to .env)"
 	elif not is_signed_in:
 		last_sync_status = "Firebase Ready — sign in with Email or Guest Backup to sync across devices."
 
@@ -202,7 +203,7 @@ func _apply_auth_response(parsed: Dictionary, anonymous_flag: bool) -> void:
 # Pure Firebase Email & Password Sign-In (works on Desktop, Android, iOS & Web!)
 func sign_in_with_email(email: String, password: String) -> void:
 	if not is_configured:
-		last_sync_status = "Configure Firebase api_key & project_id in secrets.json first (see docs/FIREBASE_SETUP.md)."
+		last_sync_status = "Configure FIREBASE_API_KEY & FIREBASE_PROJECT_ID in .env first (run `make initenv`, see docs/FIREBASE_SETUP.md)."
 		sync_finished.emit(false, last_sync_status)
 		auth_changed.emit(get_status())
 		return
@@ -241,7 +242,7 @@ func sign_in_with_email(email: String, password: String) -> void:
 # Pure Firebase Email & Password Account Creation (works on Desktop, Android, iOS & Web!)
 func sign_up_with_email(email: String, password: String) -> void:
 	if not is_configured:
-		last_sync_status = "Configure Firebase api_key & project_id in secrets.json first (see docs/FIREBASE_SETUP.md)."
+		last_sync_status = "Configure FIREBASE_API_KEY & FIREBASE_PROJECT_ID in .env first (run `make initenv`, see docs/FIREBASE_SETUP.md)."
 		sync_finished.emit(false, last_sync_status)
 		auth_changed.emit(get_status())
 		return
@@ -280,7 +281,7 @@ func sign_up_with_email(email: String, password: String) -> void:
 # Pure Firebase Anonymous Sign-In (1-tap instant cloud backup — upgradeable to Email/Password anytime!)
 func sign_in_anonymously() -> void:
 	if not is_configured:
-		last_sync_status = "Configure Firebase api_key & project_id in secrets.json first (see docs/FIREBASE_SETUP.md)."
+		last_sync_status = "Configure FIREBASE_API_KEY & FIREBASE_PROJECT_ID in .env first (run `make initenv`, see docs/FIREBASE_SETUP.md)."
 		sync_finished.emit(false, last_sync_status)
 		auth_changed.emit(get_status())
 		return
@@ -352,7 +353,7 @@ func link_anonymous_to_email(email: String, password: String) -> void:
 # Sends a Firebase Password Reset email (pure Firebase Auth REST API!)
 func send_password_reset(email: String) -> void:
 	if not is_configured:
-		last_sync_status = "Configure Firebase api_key & project_id in secrets.json first."
+		last_sync_status = "Configure FIREBASE_API_KEY & FIREBASE_PROJECT_ID in .env first."
 		sync_finished.emit(false, last_sync_status)
 		auth_changed.emit(get_status())
 		return

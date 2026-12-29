@@ -5,13 +5,13 @@ export.cfg
 export_credentials.cfg
 docs/screenshots/*.import
 
-# Local secrets & API keys (NEVER commit! Copy secrets.example.json -> secrets.json)
+# Local secrets & API keys (NEVER commit! Run `make initenv` to create .env from .env.example)
+.env
+.env*.local
 secrets.json
 gemini_config.json
 firebase_config.json
 google-services.json
-.env
-.env.local
 
 # Builds & exports
 builds/

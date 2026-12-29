@@ -114,7 +114,7 @@ This rule is enforced across `SongbookScreen`, `PopStageScreen`, `DuetScreen`, `
   - `user://imported_songs.json` — songs scanned via built-in offline OMR (`SheetMusicScanner`).
   - `user://compositions/` — user-composed melodies (`CompositionEvaluator`).
   - `user://karaoke_songs/` — imported YouTube/LRC/VTT karaoke charts (`YouTubeImporter`).
-- Optional **100% pure Firebase** sync (`CloudSync` using Firebase Auth REST API — Email/Password, Password Reset & optional Anonymous Guest Backup + upgrade-to-email — with **zero Google Cloud Console OAuth clients or redirects**, requiring only `firebase.api_key` and `firebase.project_id`) and any future Gemini API integrations (defaulting to supported `gemini-3.8-flash` with automatic deprecation upgrade from `1.x`/`2.0`/`2.5` model strings) read from **one single gitignored config file**: `secrets.json` (templated by `secrets.example.json`) via `LocalSecrets` (`scripts/core/local_secrets.gd`). Precedence: OS env vars (`GEMINI_API_KEY`, `GEMINI_MODEL`, `FIREBASE_API_KEY`, `FIREBASE_PROJECT_ID`) → `user://secrets.json` → `res://secrets.json`. `export_presets.cfg` uses `include_filter="secrets.json"` so local `make apk` / `make linux` builds automatically bundle `secrets.json` when present without ever committing credentials to Git. Never require C++ GDExtensions, Google Cloud Console OAuth, or mandatory online auth.
+- Optional **100% pure Firebase** sync (`CloudSync` using Firebase Auth REST API — Email/Password, Password Reset & optional Anonymous Guest Backup + upgrade-to-email — with **zero Google Cloud Console OAuth clients or redirects**, requiring only `FIREBASE_API_KEY` and `FIREBASE_PROJECT_ID`) and any future Gemini API integrations (defaulting to supported `gemini-3.8-flash` with automatic deprecation upgrade from `1.x`/`2.0`/`2.5` model strings) read from **one single gitignored `.env` file** (`make initenv` copies `.env.example` → `.env`, with legacy `secrets.json` fallback) via `LocalSecrets` (`scripts/core/local_secrets.gd`). Precedence: OS env vars (`GEMINI_API_KEY`, `GEMINI_MODEL`, `FIREBASE_API_KEY`, `FIREBASE_PROJECT_ID`) → `user://.env` → `res://.env` (plus legacy `secrets.json`). `export_presets.cfg` uses `include_filter=".env,secrets.json"` so local `make apk` / `make win64` / `make linux` builds automatically bundle `.env` when present and print redacted status lines without ever logging or committing credentials. Never require C++ GDExtensions, Google Cloud Console OAuth, or mandatory online auth.
 - Built-in Sheet Music Photo OMR (`SheetMusicScanner`) and offline **MusicXML (`.musicxml` / `.mxl`) + Standard MIDI (`.mid`)** parser (`SheetFileImporter`) are 100% pure GDScript with zero external network APIs.
 - Native USB/Bluetooth MIDI keyboard input (`MidiInputEngine` autoload via Godot 4 `InputEventMIDI`) provides zero-latency polyphonic note/chord detection safely guarded for headless environments.
 
@@ -140,8 +140,9 @@ This rule is enforced across `SongbookScreen`, `PopStageScreen`, `DuetScreen`, `
 ```text
 mulingo/
 ├── LICENSE                               # MIT License (code & original artwork)
-├── Makefile                              # Turnkey make apk, make apk-release, make win64, make linux, make test, make clean
-├── secrets.example.json                  # Single unified config template (copy -> gitignored secrets.json for Gemini & Firebase)
+├── Makefile                              # Turnkey make initenv, make apk, make apk-release, make win64, make linux, make test, make clean
+├── .env.example                          # Single unified .env template (`make initenv` -> gitignored .env for Gemini & Firebase)
+├── secrets.example.json                  # Legacy JSON secret template (optional fallback)
 ├── project.godot                         # 1280x800 landscape, GL Compatibility, 5 autoloads
 ├── default_bus_layout.tres               # Master + Record bus (AudioEffectCapture)
 ├── export_presets.cfg                    # Linux/X11, Windows, macOS, Android export configs (include_filter="secrets.json")
@@ -159,7 +160,7 @@ mulingo/
 │   └── import_youtube_song.py            # Desktop CLI helper for YouTube -> Karaoke JSON
 ├── tests/
 │   ├── test_runner.tscn                  # Headless test harness scene
-│   └── run_tests.gd                      # 2,745+ assertion automated test suite
+│   └── run_tests.gd                      # 2,758+ assertion automated test suite
 └── scripts/
     ├── instruments/                      # Pluggable Instrument Modules (1 file per instrument + central registry!)
     │   ├── instrument_module.gd          # Base plugin contract (metadata, DSP, coaching, curriculum, badges, UI stages)

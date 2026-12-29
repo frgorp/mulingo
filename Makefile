@@ -6,7 +6,7 @@
 
 SHELL := /usr/bin/env bash
 .DEFAULT_GOAL := help
-.PHONY: help apk apk-release test linux win64 windows clean
+.PHONY: help initenv env-init apk apk-release test linux win64 windows clean
 
 BUILD_SCRIPT := ./tools/build_apk.sh
 LINUX_OUT    ?= builds/linux/Mulingo.x86_64
@@ -14,6 +14,7 @@ WIN64_OUT    ?= $(if $(OUT_WIN64),$(OUT_WIN64),builds/windows/Mulingo.exe)
 
 help: ## Show available targets
 	@printf 'Mulingo Makefile Targets:\n\n'
+	@printf '  make initenv       Create gitignored .env from .env.example (if missing)\n'
 	@printf '  make apk           Bootstrap local toolchain, build & verify signed debug APK (builds/android/Mulingo.apk)\n'
 	@printf '  make apk-release   Build & verify signed release APK (set KEYSTORE, KEYSTORE_USER, KEYSTORE_PASS)\n'
 	@printf '  make test          Run the headless automated test suite (res://tests/test_runner.tscn)\n'
@@ -26,6 +27,15 @@ help: ## Show available targets
 	@printf '  MULINGO_TOOLCHAIN_DIR=/custom/cache  Override local toolchain cache directory\n'
 	@printf '  OUT_APK=builds/android/Custom.apk    Override APK output path\n'
 	@printf '  OUT_WIN64=builds/windows/Custom.exe  Override Win64 EXE output path\n'
+
+initenv: ## Create gitignored .env from .env.example (if missing)
+	@if [ ! -f .env ]; then \
+		cp .env.example .env && printf '[mulingo] Created gitignored .env from .env.example\n'; \
+	else \
+		printf '[mulingo] .env already exists (left untouched)\n'; \
+	fi
+
+env-init: initenv
 
 apk: ## Build & verify signed debug Android APK
 	@chmod +x $(BUILD_SCRIPT)
@@ -47,6 +57,7 @@ linux: ## Export standalone Linux/X11 binary
 	chmod +x $(BUILD_SCRIPT); \
 	GODOT_BIN="$$($(BUILD_SCRIPT) --print-godot)"; \
 	$(BUILD_SCRIPT) --ensure-templates linux; \
+	$(BUILD_SCRIPT) --env-status; \
 	mkdir -p "$$(dirname "$(LINUX_OUT)")"; \
 	"$$GODOT_BIN" --headless --path . --import --quit; \
 	"$$GODOT_BIN" --headless --path . --export-release "Linux/X11" "$(LINUX_OUT)"; \
@@ -58,6 +69,7 @@ win64: ## Export standalone native Windows x86_64 executable (with embedded PCK)
 	chmod +x $(BUILD_SCRIPT); \
 	GODOT_BIN="$$($(BUILD_SCRIPT) --print-godot)"; \
 	$(BUILD_SCRIPT) --ensure-templates win64; \
+	$(BUILD_SCRIPT) --env-status; \
 	mkdir -p "$$(dirname "$(WIN64_OUT)")"; \
 	"$$GODOT_BIN" --headless --path . --import --quit; \
 	"$$GODOT_BIN" --headless --path . --export-release "Windows Desktop" "$(WIN64_OUT)"; \

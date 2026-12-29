@@ -1,46 +1,44 @@
-# Local Configuration (`secrets.json`) — Gemini API Key & Firebase Cloud Sync
+# Local Configuration (`.env`) — Gemini API Key & Pure Firebase Cloud Sync
 
 Mulingo is **100% offline-first**: all kid profiles, daily streaks, XP, gems, badges, imported songs, and composed melodies are saved locally to `user://mulingo_save.json` and work with zero internet or API keys.
 
-When you want to configure a **Gemini API key** (for future AI-powered builds/features) and/or **Pure Firebase Family Cloud Sync** (free Spark plan — **zero Google Cloud Console setup required!**), **all local secrets live in ONE gitignored file**: `secrets.json`.
+When you want to configure a **Gemini API key** (for future AI-powered builds/features) and/or **Pure Firebase Family Cloud Sync** (free Spark plan — **zero Google Cloud Console setup required!**), **all local secrets live in ONE gitignored `.env` file** at the repo root (just like Penpal).
 
 ---
 
-## 1. Create Your Local `secrets.json` (Never Committed!)
+## 1. Create Your Local `.env` (`make initenv` — Never Committed!)
 
 ```bash
-cp secrets.example.json secrets.json
+make initenv
+# (or: cp .env.example .env)
 ```
 
-`secrets.json` is listed in `.gitignore`, so your credentials will **never** be committed to Git.
+`.env` (along with `.env*.local` and legacy `secrets.json`) is listed in `.gitignore`, so your credentials will **never** be committed to Git.
 
-```json
-{
-  "gemini_api_key": "YOUR_GEMINI_API_KEY",
-  "gemini_model": "gemini-3.8-flash",
-  "firebase": {
-    "api_key": "YOUR_FIREBASE_WEB_API_KEY",
-    "project_id": "YOUR_FIREBASE_PROJECT_ID"
-  }
-}
+```dotenv
+GEMINI_API_KEY=YOUR_GEMINI_API_KEY
+GEMINI_MODEL=gemini-3.8-flash
+
+FIREBASE_API_KEY=YOUR_FIREBASE_WEB_API_KEY
+FIREBASE_PROJECT_ID=YOUR_FIREBASE_PROJECT_ID
 ```
 
-### Field Reference
-| Key | Required? | Purpose |
+### Variable Reference (`.env`)
+| Variable | Required? | Purpose |
 | :--- | :---: | :--- |
-| `gemini_api_key` | Optional | Google AI Studio / Gemini API key, read at runtime via `LocalSecrets.get_gemini_api_key()`. |
-| `gemini_model` | Optional | Active Gemini API model identifier (defaults to **`gemini-3.8-flash`**; `gemini-3.5-flash-lite` is also supported. Deprecated `1.x`/`2.0`/`2.5` model IDs are automatically upgraded via `LocalSecrets.normalize_gemini_model()`). |
-| `firebase.api_key` | Optional | Firebase **Project Settings → Web API Key** (all that's needed for Firebase Auth REST API!). |
-| `firebase.project_id` | Optional | Your Firebase Project ID (e.g., `mulingo-family`). |
+| `GEMINI_API_KEY` | Optional | Google AI Studio / Gemini API key, read at runtime via `LocalSecrets.get_gemini_api_key()`. |
+| `GEMINI_MODEL` | Optional | Active Gemini API model identifier (defaults to **`gemini-3.8-flash`**; `gemini-3.5-flash-lite` is also supported. Deprecated `1.x`/`2.0`/`2.5` model IDs are automatically upgraded via `LocalSecrets.normalize_gemini_model()`). |
+| `FIREBASE_API_KEY` | Optional | Firebase **Project Settings → Web API Key** (all that's needed for Firebase Auth REST API!). |
+| `FIREBASE_PROJECT_ID` | Optional | Your Firebase Project ID (e.g., `mulingo-family`). |
 
 > **Zero Google Cloud Console Required:** Mulingo authenticates **100% directly through Firebase Authentication REST API** (Email & Password + optional Anonymous Guest Backup). You do **not** need a Google Cloud OAuth Consent Screen, `google_client_id`, `google_client_secret`, or desktop localhost redirects — the exact same pure Firebase flow works on **Android, Linux, Windows, macOS, and Web**!
 
-### How Builds & Runtime Read `secrets.json`
-- **APK & Desktop Builds (`make apk`, `make linux`):** `export_presets.cfg` includes `include_filter="secrets.json"`, so whenever `secrets.json` exists in your local repo root, `make apk` and `make linux` automatically package it into `res://secrets.json` inside your local build (and build a clean offline-default binary when `secrets.json` is absent).
+### How Builds & Runtime Read `.env`
+- **APK, Win64 & Linux Builds (`make apk`, `make win64`, `make linux`):** `export_presets.cfg` includes `include_filter=".env,secrets.json"`, so whenever `.env` exists in your local repo root, builds automatically bundle it into `res://.env` and print **redacted** status lines (raw secret values are never echoed). When `.env` is absent, builds produce a clean offline-default binary.
 - **Precedence (`scripts/core/local_secrets.gd`):**
-  1. **OS environment variables** (`GEMINI_API_KEY` / `GOOGLE_API_KEY`, `GEMINI_MODEL`, `FIREBASE_API_KEY`, `FIREBASE_PROJECT_ID`) — highest priority, ideal for CI or local shell overrides.
-  2. **On-device override (`user://secrets.json`)** — lets you update keys on a tablet/desktop without rebuilding the APK.
-  3. **Bundled local file (`res://secrets.json`)** — read directly in Godot Editor or from a locally built APK/binary.
+  1. **OS environment variables** (`GEMINI_API_KEY` / `GOOGLE_API_KEY`, `GEMINI_MODEL`, `FIREBASE_API_KEY`, `FIREBASE_PROJECT_ID`) — highest priority, ideal for CI or shell overrides without overwriting exported values.
+  2. **On-device override (`user://.env`**, with legacy `user://secrets.json` fallback) — lets you update keys on a tablet/desktop without rebuilding.
+  3. **Bundled local file (`res://.env`**, with legacy `res://secrets.json` fallback) — read directly in Godot Editor or from a locally built APK/EXE/binary.
 
 ---
 
@@ -60,8 +58,8 @@ cp secrets.example.json secrets.json
      }
    }
    ```
-4. Copy **Web API Key** and **Project ID** from **Project Settings → General** into your gitignored `secrets.json`.
-5. Open Mulingo → tap your profile button → **Family Cloud Sync (Firebase)** → enter a parent email & password to **Create Account** or **Sign In** (or tap **Guest Backup**). Works identically on Android tablets and desktop — all kid profiles merge conflict-free across devices!
+4. Run `make initenv` and copy **Web API Key** (`FIREBASE_API_KEY`) and **Project ID** (`FIREBASE_PROJECT_ID`) from **Project Settings → General** into your gitignored `.env`.
+5. Open Mulingo → tap your profile button → **Family Cloud Sync (Firebase)** → enter a parent email & password to **Create Account** or **Sign In** (or tap **Guest Backup**). Works identically on Android tablets, Windows, and Linux — all kid profiles merge conflict-free across devices!
 
 ---
 
