@@ -54,6 +54,38 @@ var _loop_click_step: int = 0 # 0 = off, 1 = start bar chosen, 2 = range chosen
 var _trouble_bars: Array[int] = []
 var _bar_errors: Dictionary = {} # bar_idx (int) -> error count (int)
 
+# Guided "Learn Step-by-Step" Song Chunking (2-bar chunks: 70% Wait -> 85% Tempo -> 100% Tempo -> next chunk)
+const CHUNK_BARS := 2
+const CHUNK_SPEED_STAGES: Array[float] = [0.70, 0.85, 1.00]
+const CHUNK_PASS_TARGET := 0.85
+const STITCH_SPEED := 0.85
+var _step_by_step_on: bool = false
+var _chunk_idx: int = 0
+var _chunk_speed_stage: int = 0 # 0 = 70% Wait, 1 = 85% Tempo, 2 = 100% Tempo
+var _chunk_total: int = 0
+var _stitch_active: bool = false
+var _stitch_end_bar: int = -1
+var _stitch_offer_bar: int = -1
+var _step_complete: bool = false
+var _chunk_pass_wrong: int = 0
+var _chunk_last_acc: float = -1.0
+var _chunk_status_text: String = ""
+var _step_btn: Button
+var _step_banner: PanelContainer
+var _step_banner_box: BoxContainer
+var _step_title_lbl: Label
+var _step_status_lbl: Label
+var _step_ctrl_box: BoxContainer
+var _step_prev_btn: Button
+var _step_next_btn: Button
+var _step_stitch_btn: Button
+
+# Real Instrument (Mic) "music stand" mode: collapse the virtual instrument for set-pitch instruments
+var _show_virtual_inst: bool = false
+var _mic_stand_row: BoxContainer
+var _mic_stand_lbl: Label
+var _inst_toggle_btn: Button
+
 const SMALL_MOBILE_BREAKPOINT := 560.0
 
 var _stage_card: PanelContainer
@@ -199,6 +231,430 @@ func drill_bars(start_bar: int, end_bar: int, speed: float = 0.75) -> void:
 	start_song()
 
 
+# --- Guided "Learn Step-by-Step" Song Chunking (public API for UI + unit tests) ---
+
+func set_step_by_step_mode(enabled: bool) -> void:
+	_step_by_step_on = enabled
+	_step_complete = false
+	_stitch_active = false
+	_stitch_offer_bar = -1
+	_chunk_last_acc = -1.0
+	_chunk_status_text = ""
+	if enabled:
+		_reset_step_progress()
+	else:
+		_chunk_idx = 0
+		_chunk_speed_stage = 0
+		_loop_start_bar = -1
+		_loop_end_bar = -1
+		_loop_click_step = 0
+		_refresh_loop_btn()
+		_speed_mult = 1.0
+		_refresh_speed_btn()
+		_set_wait_mode(true)
+	_refresh_step_btn()
+	_refresh_step_banner()
+
+
+func is_step_by_step_mode() -> bool:
+	return _step_by_step_on
+
+
+func get_step_chunk_info() -> Dictionary:
+	var bounds: Vector2i = _chunk_bounds(_chunk_idx)
+	return {
+		"enabled": _step_by_step_on,
+		"chunk_idx": _chunk_idx,
+		"chunk_total": _chunk_total,
+		"start_bar": bounds.x,
+		"end_bar": bounds.y,
+		"speed_stage": _chunk_speed_stage,
+		"speed": _speed_mult,
+		"wait_mode": _wait_mode,
+		"loop_start_bar": _loop_start_bar,
+		"loop_end_bar": _loop_end_bar,
+		"stitch_active": _stitch_active,
+		"stitch_end_bar": _stitch_end_bar if _stitch_active else -1,
+		"stitch_offer_bar": _stitch_offer_bar,
+		"complete": _step_complete,
+		"target_accuracy": CHUNK_PASS_TARGET,
+		"last_accuracy": _chunk_last_acc,
+		"banner_text": _step_banner_text(),
+		"status_text": _chunk_status_text,
+	}
+
+
+func set_step_chunk(idx: int) -> void:
+	if not _step_by_step_on:
+		return
+	if _chunk_total <= 0:
+		_chunk_total = _compute_chunk_total()
+	_chunk_idx = clampi(idx, 0, maxi(0, _chunk_total - 1))
+	_chunk_speed_stage = 0
+	_stitch_active = false
+	_step_complete = false
+	_chunk_status_text = ""
+	_apply_chunk_settings()
+
+
+# Evaluates a finished chunk pass (accuracy 0..1) and ramps speed / advances chunks. Returns the outcome:
+# "repeat" | "speed_up" | "next_chunk" | "stitch_done" | "complete" | "off".
+func complete_chunk_pass(accuracy: float) -> String:
+	if not _step_by_step_on:
+		return "off"
+	var acc: float = clampf(accuracy, 0.0, 1.0)
+	_chunk_last_acc = acc
+	var pct: int = int(round(acc * 100.0))
+	if acc < CHUNK_PASS_TARGET - 0.0001:
+		_chunk_status_text = "Last pass: %d%% — one more time to reach 85%%!" % pct
+		_refresh_step_banner()
+		return "repeat"
+	if _stitch_active:
+		_stitch_active = false
+		_stitch_offer_bar = -1
+		_chunk_status_text = "Stitched! %d%% — back to Chunk %d." % [pct, _chunk_idx + 1]
+		_apply_chunk_settings()
+		return "stitch_done"
+	if _chunk_speed_stage < CHUNK_SPEED_STAGES.size() - 1:
+		_chunk_speed_stage += 1
+		_chunk_status_text = "Last pass: %d%% — speeding up to %d%%!" % [pct, int(round(CHUNK_SPEED_STAGES[_chunk_speed_stage] * 100.0))]
+		_apply_chunk_settings()
+		return "speed_up"
+	if _chunk_idx + 1 >= _chunk_total:
+		_step_complete = true
+		_stitch_offer_bar = -1
+		_chunk_status_text = "Last pass: %d%% — every chunk learned!" % pct
+		_loop_start_bar = -1
+		_loop_end_bar = -1
+		_loop_click_step = 0
+		_refresh_loop_btn()
+		_speed_mult = 1.0
+		_refresh_speed_btn()
+		_set_wait_mode(false)
+		_refresh_step_banner()
+		return "complete"
+	var finished_end: int = _chunk_bounds(_chunk_idx).y
+	_chunk_idx += 1
+	_chunk_speed_stage = 0
+	_stitch_offer_bar = finished_end if _chunk_idx >= 2 else -1
+	_chunk_status_text = "Chunk mastered at %d%%! On to Chunk %d." % [pct, _chunk_idx + 1]
+	_apply_chunk_settings()
+	return "next_chunk"
+
+
+func start_stitch_pass() -> void:
+	if not _step_by_step_on or _stitch_offer_bar < 1:
+		return
+	_stitch_active = true
+	_stitch_end_bar = _stitch_offer_bar
+	_step_complete = false
+	_chunk_status_text = "Stitch pass: play Bars 1–%d in one go!" % (_stitch_end_bar + 1)
+	_apply_chunk_settings()
+
+
+func _compute_chunk_total() -> int:
+	return maxi(1, int(ceil(float(_get_total_bars()) / float(CHUNK_BARS))))
+
+
+func _chunk_bounds(idx: int) -> Vector2i:
+	var total_bars: int = maxi(1, _get_total_bars())
+	var s: int = clampi(idx * CHUNK_BARS, 0, total_bars - 1)
+	var e: int = mini(s + CHUNK_BARS - 1, total_bars - 1)
+	return Vector2i(s, e)
+
+
+func _reset_step_progress() -> void:
+	_chunk_total = _compute_chunk_total()
+	_chunk_idx = 0
+	_chunk_speed_stage = 0
+	_stitch_active = false
+	_stitch_offer_bar = -1
+	_step_complete = false
+	_apply_chunk_settings()
+
+
+func _apply_chunk_settings() -> void:
+	if not _step_by_step_on or _step_complete:
+		_refresh_step_banner()
+		return
+	var total_bars: int = maxi(1, _get_total_bars())
+	if _stitch_active:
+		_loop_start_bar = 0
+		_loop_end_bar = clampi(_stitch_end_bar, 0, total_bars - 1)
+		_speed_mult = STITCH_SPEED
+		_set_wait_mode(false)
+	else:
+		var b: Vector2i = _chunk_bounds(_chunk_idx)
+		_loop_start_bar = b.x
+		_loop_end_bar = b.y
+		var stage: int = clampi(_chunk_speed_stage, 0, CHUNK_SPEED_STAGES.size() - 1)
+		_speed_mult = CHUNK_SPEED_STAGES[stage]
+		_set_wait_mode(stage == 0)
+	_loop_click_step = 2
+	_refresh_loop_btn()
+	_refresh_speed_btn()
+	_sync_notation_widgets()
+	_refresh_step_banner()
+
+
+func _begin_chunk_pass() -> void:
+	_chunk_pass_wrong = 0
+
+
+func _compute_chunk_pass_accuracy() -> float:
+	if not _has_valid_loop():
+		return 0.0
+	var start_beat: float = float(_loop_start_bar * _beats_per_bar)
+	var end_beat: float = float((_loop_end_bar + 1) * _beats_per_bar)
+	var ev_list: Array[Dictionary] = _lh_events if _is_lh_only_focus() else _events
+	var notes: int = 0
+	var hits: int = 0
+	for ev in ev_list:
+		if _is_rest_event(ev):
+			continue
+		var eb: float = float(ev.get("beat", 0.0))
+		if eb < start_beat - 0.02 or eb >= end_beat - 0.02:
+			continue
+		notes += 1
+		if bool(ev.get("hit", false)):
+			hits += 1
+	if notes <= 0:
+		return 1.0
+	return clampf(float(hits) / float(notes + _chunk_pass_wrong), 0.0, 1.0)
+
+
+# Called whenever an A-B loop pass finishes (Wait Mode or Tempo Mode). In Step-by-Step mode this
+# grades the pass, ramps speed / advances chunks, then restarts at the (possibly new) loop start.
+func _on_loop_pass_complete() -> void:
+	if not _step_by_step_on:
+		_wrap_to_loop_start()
+		return
+	var outcome: String = complete_chunk_pass(_compute_chunk_pass_accuracy())
+	_begin_chunk_pass()
+	if outcome == "complete":
+		stop_song()
+		AudioEngine.play_sfx_fanfare()
+		celebration_requested.emit()
+		_refresh_step_banner()
+		return
+	if outcome != "repeat":
+		AudioEngine.play_sfx_tap()
+	_wrap_to_loop_start()
+	if not _wait_mode and _has_valid_loop():
+		# Gentle 1-bar count-in before every Tempo pass
+		_current_beat = float(_loop_start_bar * _beats_per_bar) - float(_beats_per_bar)
+		_last_tick = int(floor(_current_beat)) - 1
+		_sync_notation_widgets()
+
+
+func _step_go_chunk(delta: int) -> void:
+	if not _step_by_step_on:
+		return
+	var target: int = _chunk_idx + delta
+	if _step_complete:
+		target = (_chunk_total - 1) if delta < 0 else 0
+	set_step_chunk(target)
+	AudioEngine.play_sfx_tap()
+	if _is_playing:
+		start_song()
+
+
+func _step_banner_text() -> String:
+	if not _step_by_step_on:
+		return ""
+	if _step_complete:
+		return "Step-by-Step · All %d chunks learned! · Tap PLAY for the full song" % _chunk_total
+	var pct: int = int(round(_speed_mult * 100.0))
+	if _stitch_active:
+		return "Step-by-Step · Stitch Bars 1–%d · %d%% Speed · Target ≥85%%" % [_stitch_end_bar + 1, pct]
+	var b: Vector2i = _chunk_bounds(_chunk_idx)
+	var bars_txt: String = ("Bar %d" % (b.x + 1)) if b.x == b.y else ("Bars %d–%d" % [b.x + 1, b.y + 1])
+	return "Step-by-Step · Chunk %d/%d (%s) · %d%% Speed · Target ≥85%%" % [_chunk_idx + 1, maxi(1, _chunk_total), bars_txt, pct]
+
+
+func _build_step_banner(parent: Control) -> void:
+	_step_banner = PanelContainer.new()
+	_step_banner.visible = false
+	_step_banner.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var sb := UITheme.make_panel_style(UITheme.GOLD_TINT, UITheme.YELLOW.lerp(UITheme.BORDER_SOFT, 0.35), 14, 1, 2)
+	sb.content_margin_left = 12
+	sb.content_margin_right = 12
+	sb.content_margin_top = 8
+	sb.content_margin_bottom = 8
+	_step_banner.add_theme_stylebox_override("panel", sb)
+	parent.add_child(_step_banner)
+
+	_step_banner_box = BoxContainer.new()
+	_step_banner_box.vertical = false
+	_step_banner_box.add_theme_constant_override("separation", 10)
+	_step_banner.add_child(_step_banner_box)
+
+	var info_v := VBoxContainer.new()
+	info_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	info_v.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	info_v.add_theme_constant_override("separation", 2)
+	_step_banner_box.add_child(info_v)
+
+	_step_title_lbl = UITheme.make_label("", 14, UITheme.TEXT_DARK)
+	_step_title_lbl.add_theme_font_override("font", UITheme.get_body_bold_font())
+	_step_title_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	info_v.add_child(_step_title_lbl)
+
+	_step_status_lbl = UITheme.make_label("", 13, UITheme.ORANGE_SHADOW)
+	_step_status_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_step_status_lbl.visible = false
+	info_v.add_child(_step_status_lbl)
+
+	_step_ctrl_box = BoxContainer.new()
+	_step_ctrl_box.vertical = false
+	_step_ctrl_box.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_step_ctrl_box.add_theme_constant_override("separation", 6)
+	_step_banner_box.add_child(_step_ctrl_box)
+
+	var nav_hb := HBoxContainer.new()
+	nav_hb.add_theme_constant_override("separation", 6)
+	nav_hb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_step_ctrl_box.add_child(nav_hb)
+
+	_step_prev_btn = Button.new()
+	_step_prev_btn.text = "◀ Prev Chunk"
+	_step_prev_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_step_prev_btn.pressed.connect(func(): _step_go_chunk(-1))
+	nav_hb.add_child(_step_prev_btn)
+
+	_step_next_btn = Button.new()
+	_step_next_btn.text = "Next Chunk ▶"
+	_step_next_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_step_next_btn.pressed.connect(func(): _step_go_chunk(1))
+	nav_hb.add_child(_step_next_btn)
+
+	_step_stitch_btn = Button.new()
+	_step_stitch_btn.text = "Stitch Bars 1–4"
+	_step_stitch_btn.visible = false
+	_step_stitch_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_step_stitch_btn.pressed.connect(func():
+		start_stitch_pass()
+		AudioEngine.play_sfx_tap()
+		if _is_playing:
+			start_song()
+	)
+	_step_ctrl_box.add_child(_step_stitch_btn)
+
+
+func _refresh_step_banner() -> void:
+	if _step_banner == null:
+		return
+	_step_banner.visible = _step_by_step_on
+	if not _step_by_step_on:
+		return
+	var narrow_mob: bool = (_effective_width() < SMALL_MOBILE_BREAKPOINT)
+	var compact: bool = (_effective_width() < 760.0)
+	_step_banner_box.vertical = compact
+	_step_ctrl_box.vertical = narrow_mob
+	_step_title_lbl.text = _step_banner_text()
+	_step_title_lbl.add_theme_font_size_override("font_size", 15 if narrow_mob else 14)
+	_step_status_lbl.text = _chunk_status_text
+	_step_status_lbl.visible = not _chunk_status_text.is_empty()
+	_step_status_lbl.add_theme_font_size_override("font_size", 14 if narrow_mob else 13)
+	var bh: float = 44.0 if narrow_mob else 36.0
+	var fs: int = 14 if narrow_mob else 13
+	_step_prev_btn.text = "◀ Prev" if narrow_mob else "◀ Prev Chunk"
+	_step_next_btn.text = "Next ▶" if narrow_mob else "Next Chunk ▶"
+	_step_prev_btn.disabled = (not _step_complete) and _chunk_idx <= 0 and not _stitch_active
+	_step_next_btn.disabled = _step_complete or _chunk_idx >= _chunk_total - 1
+	for nb in [_step_prev_btn, _step_next_btn]:
+		var btn: Button = nb as Button
+		btn.custom_minimum_size = Vector2(0, bh)
+		UITheme.style_soft_button(btn, UITheme.BG_SURFACE, UITheme.ORANGE_SHADOW, fs, 12)
+	var show_stitch: bool = (not _stitch_active) and (not _step_complete) and _stitch_offer_bar >= 1
+	_step_stitch_btn.visible = show_stitch
+	if show_stitch:
+		_step_stitch_btn.text = "Stitch Bars 1–%d" % (_stitch_offer_bar + 1)
+		_step_stitch_btn.custom_minimum_size = Vector2(0, bh)
+		UITheme.style_soft_button(_step_stitch_btn, UITheme.SAGE_TINT, UITheme.GREEN_SHADOW, fs, 12)
+
+
+func _refresh_step_btn() -> void:
+	if _step_btn == null:
+		return
+	var narrow_mob: bool = (_effective_width() < SMALL_MOBILE_BREAKPOINT)
+	var fs: int = 15 if narrow_mob else 13
+	_step_btn.custom_minimum_size = Vector2(0, 46 if narrow_mob else 38)
+	if _step_by_step_on:
+		_step_btn.text = "Step-by-Step: ON"
+		UITheme.style_soft_button(_step_btn, UITheme.GOLD_TINT, UITheme.ORANGE_SHADOW, fs)
+	else:
+		_step_btn.text = "Step-by-Step: OFF"
+		UITheme.style_soft_button(_step_btn, UITheme.BG_SUBTLE, UITheme.TEXT_DARK, fs)
+
+
+func _set_wait_mode(enabled: bool) -> void:
+	_wait_mode = enabled
+	if _mode_btn != null:
+		var narrow_m: bool = (_effective_width() < SMALL_MOBILE_BREAKPOINT)
+		var m_fs: int = 15 if narrow_m else 13
+		_mode_btn.text = "Mode: Wait For Me" if _wait_mode else "Mode: Play Along"
+		if _wait_mode:
+			UITheme.style_soft_button(_mode_btn, UITheme.SKY_TINT, UITheme.TEAL_SHADOW, m_fs)
+		else:
+			UITheme.style_soft_button(_mode_btn, UITheme.SAGE_TINT, UITheme.GREEN_SHADOW, m_fs)
+	_sync_notation_widgets()
+
+
+# --- Real Instrument (Mic) music-stand mode ---
+
+func is_mic_stand_mode() -> bool:
+	if AppState.get_practice_input_mode() != AppState.PRACTICE_MODE_MIC or _hide_cues:
+		return false
+	var mod: InstrumentModule = InstrumentRegistry.get_module(AppState.get_active_instrument())
+	return mod.get_notation_mode() == MusicTheory.NOTATION_STAFF_ONLY
+
+
+func is_virtual_instrument_collapsed() -> bool:
+	return is_mic_stand_mode() and not _show_virtual_inst
+
+
+func set_virtual_instrument_visible(show_it: bool) -> void:
+	_show_virtual_inst = show_it
+	_update_responsive_layout()
+
+
+func _compute_sheet_lane_height(narrow_mob: bool, clef: String) -> float:
+	var sheet_h: float = (206.0 if clef == "grand" else 184.0) if narrow_mob else (190.0 if clef == "grand" else 166.0)
+	if is_virtual_instrument_collapsed():
+		# Generous music-stand height when the virtual instrument is tucked away
+		sheet_h += 76.0 if narrow_mob else 96.0
+	return sheet_h
+
+
+func _apply_mic_stand_visibility() -> void:
+	if _inst_stage == null or _mic_stand_row == null:
+		return
+	var stand: bool = is_mic_stand_mode()
+	_mic_stand_row.visible = stand
+	_inst_stage.visible = (not stand) or _show_virtual_inst
+	if not stand:
+		return
+	var narrow_mob: bool = (_effective_width() < SMALL_MOBILE_BREAKPOINT)
+	var inst: String = AppState.get_active_instrument()
+	var noun: String = "Fingering"
+	if inst == MusicTheory.INSTRUMENT_PIANO:
+		noun = "Keys"
+	elif inst == MusicTheory.INSTRUMENT_GUITAR or inst == MusicTheory.INSTRUMENT_UKULELE:
+		noun = "Fretboard"
+	elif inst == MusicTheory.INSTRUMENT_TRUMPET:
+		noun = "Valves"
+	_inst_toggle_btn.text = ("Hide %s" if _show_virtual_inst else "Show %s") % noun
+	_inst_toggle_btn.custom_minimum_size = Vector2(0, 44 if narrow_mob else 36)
+	if _show_virtual_inst:
+		UITheme.style_soft_button(_inst_toggle_btn, UITheme.BG_SUBTLE, UITheme.TEXT_DARK, 14 if narrow_mob else 13, 12)
+	else:
+		UITheme.style_soft_button(_inst_toggle_btn, Color("#F9EEF2"), UITheme.ROSE_SHADOW, 14 if narrow_mob else 13, 12)
+	_mic_stand_lbl.text = "Real Instrument Mic · Play from the sheet!" if narrow_mob else "Real Instrument Mic: listening — play straight from the sheet music!"
+	_mic_stand_lbl.add_theme_font_size_override("font_size", 14 if narrow_mob else 13)
+	_mic_stand_row.vertical = false
+
+
 func _effective_width() -> float:
 	var vp := get_viewport()
 	var vp_w: float = vp.get_visible_rect().size.x if vp != null else 1280.0
@@ -312,6 +768,7 @@ func _refresh_drawer_button_sizing(narrow_mob: bool) -> void:
 	if _options_import_btn != null:
 		_options_import_btn.custom_minimum_size = Vector2(0, dh)
 		UITheme.style_soft_button(_options_import_btn, Color("#F1ECF7"), UITheme.PURPLE_SHADOW, dfs)
+	_refresh_step_btn()
 	if _demo_btn != null:
 		_demo_btn.custom_minimum_size = Vector2(0, dh)
 		UITheme.style_soft_button(_demo_btn, UITheme.BG_SUBTLE, UITheme.TEXT_DARK, dfs)
@@ -402,10 +859,10 @@ func _update_responsive_layout() -> void:
 	if _play_lane != null:
 		var inst_m: InstrumentModule = InstrumentRegistry.get_module(AppState.get_active_instrument())
 		if inst_m.get_notation_mode() != MusicTheory.NOTATION_PITCH_BAR_ONLY:
-			var clef: String = _play_lane.get_active_clef()
-			var sheet_h: float = (206.0 if clef == "grand" else 184.0) if narrow_mob else (190.0 if clef == "grand" else 166.0)
-			_play_lane.custom_minimum_size = Vector2(0, sheet_h)
+			_play_lane.custom_minimum_size = Vector2(0, _compute_sheet_lane_height(narrow_mob, _play_lane.get_active_clef()))
 	_apply_voice_mobile_layout(narrow_mob)
+	_apply_mic_stand_visibility()
+	_refresh_step_banner()
 	_sync_piano_range()
 
 
@@ -536,6 +993,19 @@ func _build_ui() -> void:
 	_demo_btn.pressed.connect(_play_demo)
 	ctrl_row.add_child(_demo_btn)
 
+	_step_btn = Button.new()
+	_step_btn.text = "Step-by-Step: OFF"
+	_step_btn.custom_minimum_size = Vector2(0, 38)
+	_step_btn.tooltip_text = "Learn Step-by-Step: master 2-bar chunks at 70% -> 85% -> 100% speed, then stitch them together"
+	_step_btn.pressed.connect(func():
+		set_step_by_step_mode(not _step_by_step_on)
+		AudioEngine.play_sfx_tap()
+		if _is_playing:
+			start_song()
+	)
+	ctrl_row.add_child(_step_btn)
+	_refresh_step_btn()
+
 	_view_btn = Button.new()
 	_view_btn.custom_minimum_size = Vector2(0, 38)
 	_view_btn.tooltip_text = "Switch between Scrolling Ribbon and Printed Multi-System Page View"
@@ -564,15 +1034,7 @@ func _build_ui() -> void:
 	_mode_btn.custom_minimum_size = Vector2(0, 38)
 	UITheme.style_soft_button(_mode_btn, UITheme.SKY_TINT, UITheme.TEAL_SHADOW, 13)
 	_mode_btn.pressed.connect(func():
-		_wait_mode = not _wait_mode
-		var narrow_m: bool = (_effective_width() < SMALL_MOBILE_BREAKPOINT)
-		var m_fs: int = 15 if narrow_m else 13
-		_mode_btn.text = "Mode: Wait For Me" if _wait_mode else "Mode: Play Along"
-		if _wait_mode:
-			UITheme.style_soft_button(_mode_btn, UITheme.SKY_TINT, UITheme.TEAL_SHADOW, m_fs)
-		else:
-			UITheme.style_soft_button(_mode_btn, UITheme.SAGE_TINT, UITheme.GREEN_SHADOW, m_fs)
-		_sync_notation_widgets()
+		_set_wait_mode(not _wait_mode)
 	)
 	ctrl_row.add_child(_mode_btn)
 
@@ -631,6 +1093,9 @@ func _build_ui() -> void:
 	ctrl_row.add_child(_cue_btn)
 	_refresh_cue_btn()
 
+	# Step-by-Step chunk banner (warm honey strip above the sheet; hidden unless Step-by-Step is ON)
+	_build_step_banner(stv)
+
 	# Scrolling Note Lane / Vocal Pitch Bar
 	_play_lane = SongPlayAlongWidget.new()
 	_play_lane.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -660,6 +1125,29 @@ func _build_ui() -> void:
 	_result_inner = VBoxContainer.new()
 	_result_inner.add_theme_constant_override("separation", 6)
 	_result_card.add_child(_result_inner)
+
+	# Real Instrument (Mic) music-stand row: listening status + 1-tap Show Keys/Fretboard toggle
+	_mic_stand_row = BoxContainer.new()
+	_mic_stand_row.vertical = false
+	_mic_stand_row.visible = false
+	_mic_stand_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_mic_stand_row.add_theme_constant_override("separation", 8)
+	stv.add_child(_mic_stand_row)
+
+	_mic_stand_lbl = UITheme.make_label("Real Instrument Mic: play straight from the sheet music!", 13, UITheme.ROSE_SHADOW)
+	_mic_stand_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_mic_stand_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_mic_stand_row.add_child(_mic_stand_lbl)
+
+	_inst_toggle_btn = Button.new()
+	_inst_toggle_btn.text = "Show Keys"
+	_inst_toggle_btn.custom_minimum_size = Vector2(0, 38)
+	_inst_toggle_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_inst_toggle_btn.pressed.connect(func():
+		set_virtual_instrument_visible(not _show_virtual_inst)
+		AudioEngine.play_sfx_tap()
+	)
+	_mic_stand_row.add_child(_inst_toggle_btn)
 
 	# Active Instrument Stage
 	_inst_stage = VBoxContainer.new()
@@ -880,6 +1368,11 @@ func _on_page_bar_clicked(bar_idx: int) -> void:
 
 
 func _on_loop_btn_pressed() -> void:
+	if _step_by_step_on:
+		# Clearing the loop hands control back to the learner: leave Step-by-Step mode cleanly.
+		set_step_by_step_mode(false)
+		AudioEngine.play_sfx_tap()
+		return
 	if _has_valid_loop():
 		clear_loop()
 	else:
@@ -902,6 +1395,8 @@ func _select_song(song_id: String) -> void:
 
 	_refresh_song_header_text(_effective_width() < SMALL_MOBILE_BREAKPOINT)
 	_reload_song_events()
+	if _step_by_step_on:
+		_reset_step_progress()
 	_update_choose_song_label()
 
 
@@ -940,7 +1435,7 @@ func _reload_song_events() -> void:
 
 	var clef: String = _play_lane.get_active_clef()
 	var narrow_mob: bool = (_effective_width() < SMALL_MOBILE_BREAKPOINT)
-	var lane_h: float = (220.0 if narrow_mob else 176.0) if mod.get_notation_mode() == MusicTheory.NOTATION_PITCH_BAR_ONLY else ((206.0 if clef == "grand" else 184.0) if narrow_mob else (190.0 if clef == "grand" else 166.0))
+	var lane_h: float = (220.0 if narrow_mob else 176.0) if mod.get_notation_mode() == MusicTheory.NOTATION_PITCH_BAR_ONLY else _compute_sheet_lane_height(narrow_mob, clef)
 	_play_lane.custom_minimum_size = Vector2(0, lane_h)
 	_apply_voice_mobile_layout(narrow_mob)
 	_sync_piano_range()
@@ -1062,6 +1557,7 @@ func _rebuild_instrument_stage() -> void:
 			_inst_stage.add_child(UITheme.make_label("Sight-Reading Mode: Read the black-ink sheet music above and play on your real instrument (Mic), MIDI keyboard, or keys!", 14, UITheme.PURPLE_SHADOW, HORIZONTAL_ALIGNMENT_CENTER))
 		_refresh_toolbar_visibility()
 		_apply_view_mode_visibility()
+		_apply_mic_stand_visibility()
 		_sync_active_note_guides()
 		return
 
@@ -1288,7 +1784,11 @@ func start_song() -> void:
 	_is_playing = true
 	_hits = 0
 	_combo = 0
-
+	if _step_by_step_on and not _step_complete:
+		if _chunk_total <= 0:
+			_chunk_total = _compute_chunk_total()
+		_apply_chunk_settings()
+	_begin_chunk_pass()
 	var play_start_beat: float = float(_loop_start_bar * _beats_per_bar) if _has_valid_loop() else 0.0
 	_active_idx = _first_playable_index_at_beat(_events, play_start_beat)
 	_lh_active_idx = _first_playable_index_at_beat(_lh_events, play_start_beat)
@@ -1308,7 +1808,7 @@ func start_song() -> void:
 		_tone_pill.reset()
 
 	var inst_id: String = AppState.get_active_instrument()
-	if _hide_cues or InstrumentRegistry.get_module(inst_id).uses_mic_by_default():
+	if _hide_cues or InstrumentRegistry.get_module(inst_id).uses_mic_by_default() or AppState.get_practice_input_mode() == AppState.PRACTICE_MODE_MIC:
 		MicPitchEngine.start_listening()
 	_sync_active_note_guides()
 
@@ -1405,7 +1905,7 @@ func _process(delta: float) -> void:
 	if _has_valid_loop():
 		var loop_end_beat: float = float((_loop_end_bar + 1) * bpb)
 		if _current_beat >= loop_end_beat:
-			_wrap_to_loop_start()
+			_on_loop_pass_complete()
 			return
 
 	_play_lane.current_beat = _current_beat
@@ -1505,7 +2005,7 @@ func _process(delta: float) -> void:
 				_play_lane.combo = 0
 				_sync_active_note_guides()
 
-	if not _events.is_empty():
+	if not _events.is_empty() and not (_step_by_step_on and _has_valid_loop()):
 		var last_ev: Dictionary = _events[_events.size() - 1]
 		if _current_beat >= float(last_ev["beat"]) + float(last_ev["dur"]) + 0.8:
 			_finish_song()
@@ -1548,6 +2048,7 @@ func _handle_played_midi(midi: int) -> void:
 		if not lh_ok:
 			_combo = 0
 			_play_lane.combo = 0
+			_chunk_pass_wrong += 1
 			var l_bar: int = int(lh_ev.get("bar", 0))
 			_bar_errors[l_bar] = int(_bar_errors.get(l_bar, 0)) + 1
 			AppState.record_note_attempt(lh_primary, false)
@@ -1576,7 +2077,7 @@ func _handle_played_midi(midi: int) -> void:
 			if _lh_active_idx >= _lh_events.size() or next_lh_beat >= loop_end_beat - 0.02:
 				_play_lane.trigger_hit()
 				_page_view.trigger_hit()
-				_wrap_to_loop_start()
+				_on_loop_pass_complete()
 				return
 
 		_current_beat = next_lh_beat
@@ -1626,6 +2127,7 @@ func _handle_played_midi(midi: int) -> void:
 	if not ok:
 		_combo = 0
 		_play_lane.combo = 0
+		_chunk_pass_wrong += 1
 		var err_bar: int = int(target_ev.get("bar", 0))
 		_bar_errors[err_bar] = int(_bar_errors.get(err_bar, 0)) + 1
 		AppState.record_note_attempt(target_m, false)
@@ -1667,7 +2169,7 @@ func _handle_played_midi(midi: int) -> void:
 			_play_lane.combo = _combo
 			_play_lane.trigger_hit()
 			_page_view.trigger_hit()
-			_wrap_to_loop_start()
+			_on_loop_pass_complete()
 			return
 
 	if _wait_mode and _active_idx < _events.size():
@@ -1682,7 +2184,7 @@ func _handle_played_midi(midi: int) -> void:
 	_page_view.current_beat = _current_beat
 	_page_view.trigger_hit()
 
-	if _active_idx >= _events.size():
+	if _active_idx >= _events.size() and not (_step_by_step_on and _has_valid_loop()):
 		_finish_song()
 	else:
 		_sync_active_note_guides()

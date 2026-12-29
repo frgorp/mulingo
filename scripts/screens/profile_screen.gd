@@ -66,6 +66,27 @@ const CUE_STAGE_CHOICES := [
 
 const MIX_VOLUME_STEPS: Array[float] = [0.0, 0.25, 0.5, 0.7, 0.85, 1.0, 1.2]
 
+const PRACTICE_INPUT_CHOICES := [
+	{
+		"mode": "touch",
+		"label": "On-Screen Touch",
+		"desc": "Tap the on-screen keys & fretboards — multi-touch chords, roll chords & 1-tap guides.",
+		"color": UITheme.TEAL,
+	},
+	{
+		"mode": "mic",
+		"label": "Real Instrument (Mic)",
+		"desc": "Play your real instrument into the mic — arpeggio chord checks & a bigger sheet-music stand.",
+		"color": UITheme.ROSE,
+	},
+	{
+		"mode": "midi",
+		"label": "MIDI Keyboard",
+		"desc": "Plug in a USB / Bluetooth MIDI keyboard — zero-latency polyphonic notes & full chords.",
+		"color": UITheme.GREEN,
+	},
+]
+
 const MIX_CHANNEL_DEFS := [
 	{"id": "melody", "label": "Guide Melody", "color": UITheme.BLUE},
 	{"id": "backing", "label": "Backing Band", "color": UITheme.ORANGE},
@@ -105,6 +126,9 @@ var _color_keys_btn: Button
 var _cue_stage_grid: GridContainer
 var _cue_stage_btns: Dictionary = {}
 var _cue_stage_desc_lbl: Label
+var _practice_mode_grid: GridContainer
+var _practice_mode_btns: Dictionary = {}
+var _practice_mode_desc_lbl: Label
 var _free_explore_btn: Button
 
 var _mix_grid: GridContainer
@@ -469,6 +493,60 @@ func _build_ui() -> void:
 			"desc": str(cs["desc"]),
 		}
 		_cue_stage_grid.add_child(b)
+
+	# Practice Setup selector (On-Screen Touch | Real Instrument (Mic) | MIDI Keyboard)
+	var pm_panel := PanelContainer.new()
+	pm_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var pm_sb := StyleBoxFlat.new()
+	pm_sb.bg_color = UITheme.BG_SUBTLE
+	pm_sb.border_color = UITheme.BORDER_HAIRLINE
+	pm_sb.set_border_width_all(1)
+	pm_sb.set_corner_radius_all(14)
+	pm_sb.anti_aliasing = true
+	pm_sb.content_margin_left = 12
+	pm_sb.content_margin_right = 12
+	pm_sb.content_margin_top = 10
+	pm_sb.content_margin_bottom = 10
+	pm_panel.add_theme_stylebox_override("panel", pm_sb)
+	set_v.add_child(pm_panel)
+
+	var pm_v := VBoxContainer.new()
+	pm_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	pm_v.add_theme_constant_override("separation", 8)
+	pm_panel.add_child(pm_v)
+
+	var pm_hdr := UITheme.make_heading("Practice Setup (How You Play)", 15, UITheme.TEXT_DARK)
+	_sub_heading_lbls.append(pm_hdr)
+	pm_v.add_child(pm_hdr)
+	_practice_mode_desc_lbl = UITheme.make_label("", 13, UITheme.TEXT_MUTED)
+	_body_lbls.append(_practice_mode_desc_lbl)
+	pm_v.add_child(_practice_mode_desc_lbl)
+
+	_practice_mode_grid = GridContainer.new()
+	_practice_mode_grid.columns = 3
+	_practice_mode_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_practice_mode_grid.add_theme_constant_override("h_separation", 8)
+	_practice_mode_grid.add_theme_constant_override("v_separation", 8)
+	pm_v.add_child(_practice_mode_grid)
+
+	for raw_pm in PRACTICE_INPUT_CHOICES:
+		var pm: Dictionary = raw_pm
+		var pm_id: String = str(pm["mode"])
+		var b := Button.new()
+		b.text = str(pm["label"])
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.custom_minimum_size = Vector2(0, 42)
+		b.pressed.connect(func():
+			AppState.set_practice_input_mode(pm_id)
+			AudioEngine.play_sfx_tap()
+			_refresh_pref_controls()
+		)
+		_practice_mode_btns[pm_id] = {
+			"btn": b,
+			"color": pm["color"],
+			"desc": str(pm["desc"]),
+		}
+		_practice_mode_grid.add_child(b)
 
 	# High-contrast unmistakable toggle rows (44px touch targets)
 	_color_keys_btn = _add_toggle_row(
@@ -1066,6 +1144,8 @@ func _update_responsive_layout() -> void:
 		_companion_box.columns = 3 if vp_w >= 720.0 else (2 if vp_w >= 460.0 else 1)
 	if _cue_stage_grid != null:
 		_cue_stage_grid.columns = 3 if vp_w >= 620.0 else 1
+	if _practice_mode_grid != null:
+		_practice_mode_grid.columns = 3 if vp_w >= 660.0 else 1
 	if _mix_grid != null:
 		_mix_grid.columns = 3 if vp_w >= 680.0 else 1
 	if _midi_box != null:
@@ -1352,6 +1432,23 @@ func _refresh_pref_controls() -> void:
 				nsb.border_color = UITheme.BORDER_HAIRLINE
 		if selected and _cue_stage_desc_lbl != null:
 			_cue_stage_desc_lbl.text = str(entry["desc"])
+
+	var cur_pm: String = AppState.get_practice_input_mode()
+	for raw_pm in _practice_mode_btns.keys():
+		var pm_id: String = str(raw_pm)
+		var pm_entry: Dictionary = _practice_mode_btns[pm_id]
+		var pm_b: Button = pm_entry["btn"] as Button
+		var pm_accent: Color = pm_entry["color"] as Color
+		var pm_selected: bool = (pm_id == cur_pm)
+		pm_b.custom_minimum_size = Vector2(0, pref_btn_h)
+		UITheme.style_segmented_button(pm_b, pm_selected, pm_accent, pref_fs)
+		if not pm_selected:
+			var pm_nsb := pm_b.get_theme_stylebox("normal") as StyleBoxFlat
+			if pm_nsb != null:
+				pm_nsb.bg_color = UITheme.BG_SURFACE
+				pm_nsb.border_color = UITheme.BORDER_HAIRLINE
+		if pm_selected and _practice_mode_desc_lbl != null:
+			_practice_mode_desc_lbl.text = str(pm_entry["desc"])
 
 	_style_toggle_pill(_color_keys_btn, AppState.get_color_keys_enabled())
 	_style_toggle_pill(_free_explore_btn, AppState.get_free_explore_mode())
