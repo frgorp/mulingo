@@ -479,13 +479,13 @@ static func _merge_profile(a: Dictionary, b: Dictionary) -> Dictionary:
 	else:
 		out["free_explore_mode"] = false
 
-	# Merge companion preference safely ("pip" or "bramble")
+	# Merge companion preference safely across all supported storybook companions
 	var a_comp := str(a.get("companion", ""))
 	var b_comp := str(b.get("companion", ""))
-	var a_valid_comp := a_comp == "pip" or a_comp == "bramble"
-	var b_valid_comp := b_comp == "pip" or b_comp == "bramble"
+	var a_valid_comp := AppState.COMPANION_IDS.has(a_comp)
+	var b_valid_comp := AppState.COMPANION_IDS.has(b_comp)
 	if a_valid_comp and b_valid_comp:
-		if a_comp == "pip" and b_comp == "bramble" and b_date >= a_date:
+		if a_comp == "pip" and b_comp != "pip" and b_date >= a_date:
 			out["companion"] = b_comp
 		elif b_date > a_date:
 			out["companion"] = b_comp
@@ -496,7 +496,8 @@ static func _merge_profile(a: Dictionary, b: Dictionary) -> Dictionary:
 	elif a_valid_comp:
 		out["companion"] = a_comp
 	else:
-		out["companion"] = "bramble" if str(out.get("avatar", "pip")) == "bramble" else "pip"
+		var fallback_av := str(out.get("avatar", "pip"))
+		out["companion"] = fallback_av if AppState.COMPANION_IDS.has(fallback_av) else "pip"
 
 	return out
 

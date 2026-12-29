@@ -15,9 +15,14 @@ const DAILY_XP_GOAL_PRESETS := [
 	{"xp": 100, "label": "Serious", "minutes": "15 min"},
 ]
 const DAY_SHORTS := ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+const COMPANION_IDS := ["pip", "bramble", "sootie", "ember", "mochi", "koda"]
 const AVATARS := [
 	{"id": "pip", "label": "Pip the Music Cat", "color": Color("#C84B4B"), "glyph": "PIP"},
 	{"id": "bramble", "label": "Bramble Spirit", "color": Color("#5A9367"), "glyph": "BRM"},
+	{"id": "sootie", "label": "Sootie Star-Dust", "color": Color("#6D5B8F"), "glyph": "SOT"},
+	{"id": "ember", "label": "Ember Hearth Flame", "color": Color("#D97E4A"), "glyph": "EMB"},
+	{"id": "mochi", "label": "Mochi Leaf Guardian", "color": Color("#4A9894"), "glyph": "MCH"},
+	{"id": "koda", "label": "Koda Echo Spirit", "color": Color("#4E89AE"), "glyph": "KOD"},
 	{"id": "coro", "label": "Coro Bakery Owl", "color": Color("#D97E4A"), "glyph": "COR"},
 	{"id": "lulu", "label": "Lulu Sea Gull", "color": Color("#4E89AE"), "glyph": "LUL"},
 	{"id": "momo", "label": "Momo Twilight", "color": Color("#6D5B8F"), "glyph": "MOM"},
@@ -261,8 +266,9 @@ func _migrate_profiles() -> void:
 			var completed_dict: Dictionary = p.get("completed_lessons", {}) as Dictionary
 			p["onboarding_completed"] = int(p.get("xp", 0)) > 0 or completed_dict.size() > 0
 		var comp_str := str(p.get("companion", ""))
-		if comp_str != "pip" and comp_str != "bramble":
-			p["companion"] = "bramble" if str(p.get("avatar", "pip")) == "bramble" else "pip"
+		if not COMPANION_IDS.has(comp_str):
+			var av_s := str(p.get("avatar", "pip"))
+			p["companion"] = av_s if COMPANION_IDS.has(av_s) else "pip"
 
 
 func get_profiles() -> Array:
@@ -288,7 +294,7 @@ func create_profile(
 	if clean_name.is_empty():
 		clean_name = "Kid Musician"
 	var new_id := "prof_%d_%d" % [Time.get_unix_time_from_system(), randi() % 99999]
-	var companion_id := "bramble" if avatar_id == "bramble" else "pip"
+	var companion_id := avatar_id if COMPANION_IDS.has(avatar_id) else "pip"
 	var profile := {
 		"id": new_id,
 		"name": clean_name,
@@ -523,19 +529,22 @@ func set_onboarding_completed(done: bool) -> void:
 func get_companion_id() -> String:
 	var p := get_active_profile()
 	var cid := str(p.get("companion", ""))
-	if cid == "pip" or cid == "bramble":
+	if COMPANION_IDS.has(cid):
 		return cid
-	return "bramble" if str(p.get("avatar", "pip")) == "bramble" else "pip"
+	var av := str(p.get("avatar", "pip"))
+	if COMPANION_IDS.has(av):
+		return av
+	return "pip"
 
 
 func set_companion_id(cid: String) -> void:
 	var p := get_active_profile()
 	if p.is_empty():
 		return
-	var clean_cid := "bramble" if cid == "bramble" else "pip"
+	var clean_cid := cid if COMPANION_IDS.has(cid) else "pip"
 	p["companion"] = clean_cid
 	var cur_av := str(p.get("avatar", "pip"))
-	if cur_av == "pip" or cur_av == "bramble" or cur_av.is_empty():
+	if COMPANION_IDS.has(cur_av) or cur_av.is_empty():
 		p["avatar"] = clean_cid
 	save_state()
 	profile_changed.emit(p)

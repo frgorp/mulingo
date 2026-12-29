@@ -16,6 +16,10 @@ const GOAL_CHOICES := [
 const COMPANION_CHOICES := [
 	{"id": "pip", "label": "Pip", "sub": "Music Cat", "color": UITheme.RED},
 	{"id": "bramble", "label": "Bramble", "sub": "Woodland Spirit", "color": UITheme.GREEN},
+	{"id": "sootie", "label": "Sootie", "sub": "Star-Dust Sprite", "color": UITheme.PURPLE},
+	{"id": "ember", "label": "Ember", "sub": "Hearth Flame", "color": UITheme.ORANGE},
+	{"id": "mochi", "label": "Mochi", "sub": "Leaf Guardian", "color": UITheme.TEAL},
+	{"id": "koda", "label": "Koda", "sub": "Echo Spirit", "color": UITheme.BLUE},
 ]
 
 var _margin: MarginContainer
@@ -29,7 +33,7 @@ var _selected_range: String = "kids"
 
 var _goal_grid: GridContainer
 var _goal_btns: Dictionary = {}
-var _companion_box: BoxContainer
+var _companion_box: GridContainer
 var _companion_btns: Dictionary = {}
 
 var _color_keys_btn: Button
@@ -170,16 +174,17 @@ func _build_ui() -> void:
 		_goal_btns[gxp] = {"btn": b, "color": g["color"]}
 		_goal_grid.add_child(b)
 
-	# Companion selector (Pip / Bramble)
+	# Companion selector (6 original storybook companions!)
 	var comp_v := VBoxContainer.new()
 	comp_v.add_theme_constant_override("separation", 6)
 	set_v.add_child(comp_v)
-	comp_v.add_child(UITheme.make_label("Musical Companion", 14, UITheme.TEXT_MUTED))
+	comp_v.add_child(UITheme.make_label("Musical Companion (6 Storybook Friends)", 14, UITheme.TEXT_MUTED))
 
-	_companion_box = BoxContainer.new()
-	_companion_box.vertical = false
+	_companion_box = GridContainer.new()
+	_companion_box.columns = 3
 	_companion_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_companion_box.add_theme_constant_override("separation", 8)
+	_companion_box.add_theme_constant_override("h_separation", 8)
+	_companion_box.add_theme_constant_override("v_separation", 8)
 	comp_v.add_child(_companion_box)
 
 	for raw_c in COMPANION_CHOICES:
@@ -218,10 +223,13 @@ func _build_ui() -> void:
 		var nm := Label.new()
 		nm.text = "%s · %s" % [str(c["label"]), str(c["sub"])]
 		nm.autowrap_mode = TextServer.AUTOWRAP_OFF
+		nm.clip_text = true
+		nm.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		nm.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		nm.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		nm.add_theme_font_override("font", UITheme.get_display_font())
-		nm.add_theme_font_size_override("font_size", 14)
+		nm.add_theme_font_size_override("font_size", 13)
 		nm.add_theme_color_override("font_color", UITheme.TEXT_DARK)
 		c_hb.add_child(nm)
 
@@ -504,7 +512,7 @@ func _update_responsive_layout() -> void:
 	if _goal_grid != null:
 		_goal_grid.columns = 3 if vp_w >= 400.0 else 1
 	if _companion_box != null:
-		_companion_box.vertical = (vp_w < 480.0)
+		_companion_box.columns = 3 if vp_w >= 720.0 else (2 if vp_w >= 420.0 else 1)
 
 
 func refresh() -> void:

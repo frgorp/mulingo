@@ -51,9 +51,14 @@ Mulingo's visual identity is inspired by **Studio Ghibli / *Kiki's Delivery Serv
 | `TEAL` / `TEAL_SHADOW` | `#4A9894` / `#33706D` | Mediterranean seafoam teal (Ukulele, Wait Mode) |
 | `ROSE` / `ROSE_SHADOW` | `#B85D7A` / `#8D3F58` | Dusty storybook rose (Singing, Karaoke) |
 
-### Original Copyright-Safe Companions
-- **Pip** the Little Black Music Cat (`assets/mascot/pip_{idle,happy→excited,singing,thinking}.png`) and **Bramble** the Woodland Melody Spirit (`assets/mascot/bramble_{idle,excited,singing,thinking}.png`).
-- **Copyright rule:** Never re-introduce copyrighted characters (e.g., Duolingo owl, Invader Zim / GIR). Keep mascots original, warm, friendly, and storybook-illustrated (never uncanny/creepy). Users can tap `MascotWidget` to swap companions or drop custom PNGs into `user://custom_mascot/`.
+### Original Copyright-Safe Companions (6 Storybook Friends)
+- **Pip** the Little Black Music Cat (`assets/mascot/pip_{idle,excited,singing,thinking}.png`)
+- **Bramble** the Woodland Melody Spirit (`assets/mascot/bramble_{idle,excited,singing,thinking}.png`)
+- **Sootie** the Star-Dust Sprite (`assets/mascot/sootie_{idle,excited,singing,thinking}.png`)
+- **Ember** the Hearth Flame (`assets/mascot/ember_{idle,excited,singing,thinking}.png`)
+- **Mochi** the Rain-Leaf Guardian (`assets/mascot/mochi_{idle,excited,singing,thinking}.png`)
+- **Koda** the Forest Echo Spirit (`assets/mascot/koda_{idle,excited,singing,thinking}.png`)
+- **Copyright rule:** Never re-introduce copyrighted characters (e.g., Duolingo owl, Invader Zim / GIR, or copyrighted Ghibli names/designs). Keep mascots original, warm, friendly, and storybook-illustrated (never uncanny/creepy). Users can tap `MascotWidget` to cycle through all 6 companions, pick them in Onboarding or Profile, or drop custom PNGs into `user://custom_mascot/`.
 
 ---
 
@@ -126,7 +131,7 @@ mulingo/
 ├── scenes/main.tscn                      # Root scene mounting scripts/screens/main.gd
 ├── assets/
 │   ├── fonts/                            # Bundled OFL Quicksand & Lato fonts + LICENSES.txt
-│   └── mascot/                           # Pip & Bramble storybook PNG sprites (4 moods each)
+│   └── mascot/                           # 6 original Ghibli-inspired companions x 4 moods (Pip, Bramble, Sootie, Ember, Mochi, Koda)
 ├── docs/
 │   ├── FIREBASE_SETUP.md                 # Optional Google / Firebase REST sync setup
 │   └── screenshots/                      # Up-to-date 1280x800 UI screenshots linked in README.md
@@ -178,7 +183,7 @@ mulingo/
     │   ├── nav_icon_widget.gd            # Procedural antialiased vector icons (nav, HUD, badges)
     │   ├── avatar_badge_widget.gd        # Circular illustrated mascot portraits & storybook emblems
     │   ├── onboarding_overlay.gd         # Skippable 2-step first-run instrument/goal onboarding modal
-    │   ├── mascot_widget.gd              # Pip & Bramble animated storybook companions
+    │   ├── mascot_widget.gd              # 6 animated storybook companions (Pip, Bramble, Sootie, Ember, Mochi, Koda)
     │   └── celebration_particles.gd      # Procedural confetti bursts
     └── screens/
         ├── main.gd                       # Responsive 5-tab shell (Left Rail tablet/desktop, Bottom Bar mobile)

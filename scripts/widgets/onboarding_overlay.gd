@@ -38,7 +38,7 @@ const COMPANION_OPTIONS := [
 	{
 		"id": "pip",
 		"name": "Pip",
-		"role": "The Music Cat",
+		"role": "Music Cat",
 		"desc": "Playful rhythm buddy who cheers every note!",
 		"color": UITheme.RED,
 		"shadow": UITheme.RED_SHADOW,
@@ -47,9 +47,41 @@ const COMPANION_OPTIONS := [
 		"id": "bramble",
 		"name": "Bramble",
 		"role": "Woodland Spirit",
-		"desc": "Calm, cozy mentor with a magical ocarina.",
+		"desc": "Calm, cozy mentor in an acorn beret.",
 		"color": UITheme.GREEN,
 		"shadow": UITheme.GREEN_SHADOW,
+	},
+	{
+		"id": "sootie",
+		"name": "Sootie",
+		"role": "Star-Dust Sprite",
+		"desc": "Fluffy musical dust puff carrying star candies!",
+		"color": UITheme.PURPLE,
+		"shadow": UITheme.PURPLE_SHADOW,
+	},
+	{
+		"id": "ember",
+		"name": "Ember",
+		"role": "Hearth Flame",
+		"desc": "Cozy crackling melody spirit full of spark!",
+		"color": UITheme.ORANGE,
+		"shadow": UITheme.ORANGE_SHADOW,
+	},
+	{
+		"id": "mochi",
+		"name": "Mochi",
+		"role": "Leaf Guardian",
+		"desc": "Gentle mossy friend with a wooden ocarina.",
+		"color": UITheme.TEAL,
+		"shadow": UITheme.TEAL_SHADOW,
+	},
+	{
+		"id": "koda",
+		"name": "Koda",
+		"role": "Echo Spirit",
+		"desc": "Forest chime keeper with bright ears.",
+		"color": UITheme.BLUE,
+		"shadow": UITheme.BLUE_SHADOW,
 	},
 ]
 
@@ -83,7 +115,7 @@ var _step2_sub: Label
 var _comp_hdr: Label
 var _goal_hdr: Label
 var _name_hdr: Label
-var _companion_row: BoxContainer
+var _companion_row: GridContainer
 var _companion_cards: Dictionary = {} # cid -> {card, mascot, badge, title, role, sub}
 var _goal_row: BoxContainer
 var _goal_cards: Dictionary = {} # xp -> {card, badge, title, sub}
@@ -388,14 +420,15 @@ func _build_step_2(parent: Control) -> void:
 	)
 	intro_v.add_child(_step2_sub)
 
-	# --- Companion Picker ---
+	# --- Companion Picker (6 Original Storybook Companions) ---
 	_comp_hdr = UITheme.make_label("1. Choose your Musical Companion", 15, UITheme.TEXT_DARK)
 	_step2_box.add_child(_comp_hdr)
 
-	_companion_row = BoxContainer.new()
-	_companion_row.vertical = false
+	_companion_row = GridContainer.new()
+	_companion_row.columns = 3
 	_companion_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_companion_row.add_theme_constant_override("separation", 12)
+	_companion_row.add_theme_constant_override("h_separation", 10)
+	_companion_row.add_theme_constant_override("v_separation", 10)
 	_step2_box.add_child(_companion_row)
 
 	for raw_c in COMPANION_OPTIONS:
@@ -640,14 +673,27 @@ func _play_instrument_welcome_note(inst_id: String) -> void:
 
 
 func _on_companion_picked(cid: String) -> void:
-	_selected_companion = "bramble" if cid == "bramble" else "pip"
+	_selected_companion = cid if AppState.COMPANION_IDS.has(cid) else "pip"
 	AudioEngine.stop_all()
-	if _selected_companion == "bramble":
-		AudioEngine.play_note(74, 0.14, "voice", 0.62)
-		AudioEngine.play_note(81, 0.20, "voice", 0.58)
-	else:
-		AudioEngine.play_note(72, 0.13, "marimba", 0.62)
-		AudioEngine.play_note(79, 0.18, "marimba", 0.58)
+	match _selected_companion:
+		"bramble":
+			AudioEngine.play_note(74, 0.14, "voice", 0.62)
+			AudioEngine.play_note(81, 0.20, "voice", 0.58)
+		"sootie":
+			AudioEngine.play_note(76, 0.11, "marimba", 0.60)
+			AudioEngine.play_note(83, 0.16, "marimba", 0.54)
+		"ember":
+			AudioEngine.play_note(69, 0.14, "trumpet", 0.45)
+			AudioEngine.play_note(76, 0.18, "marimba", 0.52)
+		"mochi":
+			AudioEngine.play_note(72, 0.15, "flute", 0.55)
+			AudioEngine.play_note(79, 0.20, "flute", 0.52)
+		"koda":
+			AudioEngine.play_note(79, 0.14, "dizi", 0.48)
+			AudioEngine.play_note(86, 0.18, "marimba", 0.50)
+		_:
+			AudioEngine.play_note(72, 0.13, "marimba", 0.62)
+			AudioEngine.play_note(79, 0.18, "marimba", 0.58)
 	_refresh_selection_visuals()
 
 
@@ -776,7 +822,7 @@ func _update_responsive_layout() -> void:
 	var margin_x := 20.0 if is_narrow_mobile else (56.0 if is_portrait_scaled else (40.0 if is_compact else 64.0))
 	var margin_y := 24.0 if is_narrow_mobile else (96.0 if is_portrait_scaled else 48.0)
 	var max_w := 392.0 if is_narrow_mobile else (1200.0 if is_portrait_scaled else (840.0 if is_compact else 940.0))
-	var ideal_h := (564.0 if _step == 1 else 612.0)
+	var ideal_h := (580.0 if _step == 1 else 712.0)
 	if is_narrow_mobile:
 		ideal_h = vp.y - margin_y
 	elif is_portrait_scaled:
@@ -833,24 +879,26 @@ func _update_responsive_layout() -> void:
 			(ibadge.get_child(0) as Label).add_theme_font_size_override("font_size", int(round(12.0 * s)))
 
 	if _companion_row != null:
-		_companion_row.vertical = is_mobile
-		_companion_row.add_theme_constant_override("separation", int(round((8.0 if is_narrow_mobile else 12.0) * s)))
+		_companion_row.columns = 2 if is_mobile else 3
+		_companion_row.add_theme_constant_override("h_separation", int(round((8.0 if is_narrow_mobile else 10.0) * s)))
+		_companion_row.add_theme_constant_override("v_separation", int(round((8.0 if is_narrow_mobile else 10.0) * s)))
 	for cid in _companion_cards.keys():
 		var entry: Dictionary = _companion_cards[cid]
 		var ccard: PanelContainer = entry["card"]
-		ccard.custom_minimum_size = Vector2(0, (88.0 if is_narrow_mobile else 106.0) * s)
+		ccard.custom_minimum_size = Vector2(0, (80.0 if is_narrow_mobile else 78.0) * s)
 		var mascot: MascotWidget = entry["mascot"]
-		var cms := (58.0 if is_narrow_mobile else 76.0) * s
+		var cms := (48.0 if is_narrow_mobile else 56.0) * s
 		mascot.custom_minimum_size = Vector2(cms, cms)
 		var ctitle: Label = entry["title"]
-		ctitle.add_theme_font_size_override("font_size", int(round((17.0 if is_narrow_mobile else 18.0) * s)))
+		ctitle.add_theme_font_size_override("font_size", int(round((14.0 if is_narrow_mobile else 16.0) * s)))
 		var crole: Label = entry["role"]
-		crole.add_theme_font_size_override("font_size", int(round(13.0 * s)))
+		crole.add_theme_font_size_override("font_size", int(round((11.0 if is_narrow_mobile else 12.0) * s)))
 		var csub: Label = entry["sub"]
-		csub.add_theme_font_size_override("font_size", int(round(12.0 * s)))
+		csub.visible = not is_narrow_mobile
+		csub.add_theme_font_size_override("font_size", int(round(11.0 * s)))
 		var cbadge: PanelContainer = entry["badge"]
 		if cbadge.get_child_count() > 0 and cbadge.get_child(0) is Label:
-			(cbadge.get_child(0) as Label).add_theme_font_size_override("font_size", int(round(12.0 * s)))
+			(cbadge.get_child(0) as Label).add_theme_font_size_override("font_size", int(round(11.0 * s)))
 
 	if _goal_row != null:
 		_goal_row.vertical = is_mobile

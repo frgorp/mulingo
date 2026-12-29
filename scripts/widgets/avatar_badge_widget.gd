@@ -22,6 +22,30 @@ const _PORTRAIT_SPECS := {
 		"ring": Color("#5A9367"),
 		"crop": Rect2(0.10, 0.01, 0.80, 0.80),
 	},
+	"sootie": {
+		"path": "res://assets/mascot/sootie_idle.png",
+		"bg": Color("#F1ECF8"),
+		"ring": Color("#6D5B8F"),
+		"crop": Rect2(0.06, 0.04, 0.88, 0.88),
+	},
+	"ember": {
+		"path": "res://assets/mascot/ember_idle.png",
+		"bg": Color("#FDF0E4"),
+		"ring": Color("#D97E4A"),
+		"crop": Rect2(0.08, 0.04, 0.84, 0.84),
+	},
+	"mochi": {
+		"path": "res://assets/mascot/mochi_idle.png",
+		"bg": Color("#E9F4F2"),
+		"ring": Color("#4A9894"),
+		"crop": Rect2(0.08, 0.02, 0.84, 0.84),
+	},
+	"koda": {
+		"path": "res://assets/mascot/koda_idle.png",
+		"bg": Color("#EBF3F8"),
+		"ring": Color("#4E89AE"),
+		"crop": Rect2(0.08, 0.02, 0.84, 0.84),
+	},
 }
 
 static var _portrait_cache: Dictionary = {}

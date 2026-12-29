@@ -750,12 +750,21 @@ func _test_design_system_widgets() -> void:
 	# AvatarBadgeWidget — portraits, vector emblems, monogram & empty fallback
 	var av := AvatarBadgeWidget.new()
 	_assert(av.mouse_filter == Control.MOUSE_FILTER_IGNORE, "AvatarBadgeWidget ignores mouse events")
-	for portrait_id in ["pip", "bramble"]:
+	for portrait_id in ["pip", "bramble", "sootie", "ember", "mochi", "koda"]:
 		var pid: String = str(portrait_id)
 		av.set_avatar(pid, 44.0)
 		_assert(av.avatar_id == pid and av.custom_minimum_size == Vector2(44.0, 44.0), "AvatarBadgeWidget configures portrait %s" % pid)
 		var tex := AvatarBadgeWidget._get_circular_portrait(pid)
 		_assert(tex != null, "AvatarBadgeWidget generates circular portrait texture for %s" % pid)
+	var mw := MascotWidget.new()
+	mw._load_sprites()
+	for cid in AppState.COMPANION_IDS:
+		var ch: String = str(cid)
+		mw.set_character(ch)
+		_assert(mw.character == ch, "MascotWidget supports companion %s" % ch)
+		for mood in ["idle", "excited", "singing", "thinking"]:
+			_assert(mw._textures.has("%s_%s" % [ch, mood]), "MascotWidget loaded sprite %s_%s.png" % [ch, mood])
+	mw.free()
 	for emblem_id in ["coro", "lulu", "momo", "zoe"]:
 		var eid: String = str(emblem_id)
 		av.set_avatar(eid, 36.0)

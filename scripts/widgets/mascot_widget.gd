@@ -2,13 +2,19 @@ class_name MascotWidget
 extends Control
 
 # Warm Studio Ghibli-inspired animated musical companion widget!
-# Features two original hand-painted companions:
+# Features 6 original hand-painted watercolor companions:
 #   - "pip": Pip the Little Black Music Cat (red scarf + gold note charm)
-#   - "bramble": Bramble the Woodland Melody Spirit (acorn beret + ocarina)
-# Tap/click the mascot anytime to swap companions with a playful hop & chime!
+#   - "bramble": Bramble the Woodland Melody Spirit (acorn beret + ribbon)
+#   - "sootie": Sootie the Star-Dust Sprite (fluffy charcoal dust puff + star candies)
+#   - "ember": Ember the Hearth Flame (cozy crackling fireplace music spirit)
+#   - "mochi": Mochi the Rain-Leaf Guardian (mossy woodland guardian + ocarina)
+#   - "koda": Koda the Forest Echo Spirit (porcelain echo spirit + chime bell)
+# Tap/click the mascot anytime to cycle companions with a playful hop & chime!
 # Also supports custom drop-in PNGs in user://custom_mascot/.
 
-var character: String = "pip" # "pip" or "bramble"
+const CHARACTER_ORDER := ["pip", "bramble", "sootie", "ember", "mochi", "koda"]
+
+var character: String = "pip"
 var mood: String = "idle"     # "idle", "happy", "excited", "thinking", "oops", "singing"
 var accent_color: Color = UITheme.GREEN
 
@@ -21,12 +27,12 @@ var _textures: Dictionary = {}
 func _ready() -> void:
 	custom_minimum_size = Vector2(96, 96)
 	mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	tooltip_text = "Tap to swap between Pip & Bramble!"
+	tooltip_text = "Tap to swap between Pip, Bramble, Sootie, Ember, Mochi & Koda!"
 	_load_sprites()
 
 
 func _load_sprites() -> void:
-	for ch in ["pip", "bramble"]:
+	for ch in CHARACTER_ORDER:
 		for m in ["idle", "happy", "excited", "singing", "thinking", "oops"]:
 			var key := "%s_%s" % [ch, m]
 			var custom_path := "user://custom_mascot/%s.png" % key
@@ -41,7 +47,7 @@ func _load_sprites() -> void:
 
 
 func set_character(char_id: String) -> void:
-	character = "bramble" if char_id == "bramble" else "pip"
+	character = char_id if CHARACTER_ORDER.has(char_id) else "pip"
 	_bounce = 1.0
 	_wiggle = 0.9
 	queue_redraw()
@@ -78,15 +84,29 @@ func set_mood(new_mood: String) -> void:
 
 func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
-		character = "bramble" if character == "pip" else "pip"
+		var idx := CHARACTER_ORDER.find(character)
+		character = CHARACTER_ORDER[(idx + 1) % CHARACTER_ORDER.size()]
 		_bounce = 1.0
 		_wiggle = 1.1
-		if character == "bramble":
-			AudioEngine.play_note(74, 0.14, "voice", 0.6)
-			AudioEngine.play_note(81, 0.18, "voice", 0.55)
-		else:
-			AudioEngine.play_note(72, 0.12, "marimba", 0.6)
-			AudioEngine.play_note(79, 0.16, "marimba", 0.55)
+		match character:
+			"bramble":
+				AudioEngine.play_note(74, 0.14, "voice", 0.6)
+				AudioEngine.play_note(81, 0.18, "voice", 0.55)
+			"sootie":
+				AudioEngine.play_note(76, 0.10, "marimba", 0.58)
+				AudioEngine.play_note(83, 0.14, "marimba", 0.52)
+			"ember":
+				AudioEngine.play_note(69, 0.13, "trumpet", 0.45)
+				AudioEngine.play_note(76, 0.16, "marimba", 0.52)
+			"mochi":
+				AudioEngine.play_note(72, 0.15, "flute", 0.55)
+				AudioEngine.play_note(79, 0.20, "flute", 0.52)
+			"koda":
+				AudioEngine.play_note(79, 0.14, "dizi", 0.48)
+				AudioEngine.play_note(86, 0.18, "marimba", 0.50)
+			_:
+				AudioEngine.play_note(72, 0.12, "marimba", 0.6)
+				AudioEngine.play_note(79, 0.16, "marimba", 0.55)
 		queue_redraw()
 
 
