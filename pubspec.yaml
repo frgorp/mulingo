@@ -1,0 +1,57 @@
+name: mulingo
+description: "Mulingo — Gamified music theory, sight-reading, singing & multi-instrument learning app."
+publish_to: 'none'
+version: 2.0.0+2
+
+environment:
+  sdk: '>=3.6.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: ^1.0.8
+  http: ^1.2.2
+  path_provider: ^2.1.5
+  audioplayers: ^6.1.0
+  record: ^6.0.0
+  permission_handler: ^11.3.1
+  file_picker: ^8.1.4
+  url_launcher: ^6.3.1
+  archive: ^4.0.0
+  image: ^4.3.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+
+  assets:
+    - assets/mascot/
+    - assets/icons/
+    - assets/audio/samples/manifest.json
+    - assets/audio/samples/piano/
+    - assets/audio/samples/guitar/
+    - assets/audio/samples/ukulele/
+    - assets/audio/samples/violin/
+    - assets/audio/samples/cello/
+    - assets/audio/samples/flute/
+    - assets/audio/samples/dizi/
+    - assets/audio/samples/trumpet/
+    - assets/audio/samples/voice/
+
+  fonts:
+    - family: Quicksand
+      fonts:
+        - asset: assets/fonts/Quicksand-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/Quicksand-Bold.ttf
+          weight: 700
+    - family: Lato
+      fonts:
+        - asset: assets/fonts/Lato-Regular.ttf
+          weight: 400
+        - asset: assets/fonts/Lato-Bold.ttf
+          weight: 700

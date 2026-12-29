@@ -1,4 +1,26 @@
-# Godot 4 ignores
+# Flutter & Dart ignores
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.packages
+.pub-cache/
+.pub/
+build/
+**/doc/api/
+android/local.properties
+android/.gradle/
+android/app/google-services.json
+ios/Flutter/App.framework
+ios/Flutter/Flutter.framework
+ios/Flutter/Flutter.podspec
+ios/Flutter/Generated.xcconfig
+ios/Flutter/ephemeral/
+ios/Pods/
+macos/Flutter/ephemeral/
+linux/flutter/ephemeral/
+windows/flutter/ephemeral/
+
+# Godot 4 ignores (legacy)
 .godot/
 *.translation
 export.cfg
@@ -32,3 +54,7 @@ builds/
 .DS_Store
 Thumbs.db
 *~
+
+# IDE files
+.idea/
+*.iml
