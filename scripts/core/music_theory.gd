@@ -158,6 +158,42 @@ const NOTE_COLORS := [
 
 const PITCH_CLASS_TO_DIATONIC := [0, 0, 1, 1, 2, 3, 3, 4, 4, 5, 5, 6]
 const PITCH_CLASS_IS_SHARP := [false, true, false, true, false, false, true, false, true, false, true, false]
+const DIATONIC_LETTERS := ["C", "D", "E", "F", "G", "A", "B"]
+const DIATONIC_NATURAL_PC := [0, 2, 4, 5, 7, 9, 11]
+const PITCH_CLASS_TO_DIATONIC_FLAT := [0, 1, 1, 2, 2, 3, 4, 4, 5, 5, 6, 6]
+
+# Classical key signature metadata (clean letter-based accidentals + relative minor aliases)
+const KEY_SIGNATURES := {
+	"C": {"id": "C", "type": "none", "count": 0, "fifths": 0, "letters": [], "accidentals": {}, "prefer_flats": false, "label": "C Major (0)"},
+	"G": {"id": "G", "type": "sharp", "count": 1, "fifths": 1, "letters": ["F"], "accidentals": {"F": 1}, "prefer_flats": false, "label": "G Major (1♯)"},
+	"D": {"id": "D", "type": "sharp", "count": 2, "fifths": 2, "letters": ["F", "C"], "accidentals": {"F": 1, "C": 1}, "prefer_flats": false, "label": "D Major (2♯)"},
+	"A": {"id": "A", "type": "sharp", "count": 3, "fifths": 3, "letters": ["F", "C", "G"], "accidentals": {"F": 1, "C": 1, "G": 1}, "prefer_flats": false, "label": "A Major (3♯)"},
+	"E": {"id": "E", "type": "sharp", "count": 4, "fifths": 4, "letters": ["F", "C", "G", "D"], "accidentals": {"F": 1, "C": 1, "G": 1, "D": 1}, "prefer_flats": false, "label": "E Major (4♯)"},
+	"B": {"id": "B", "type": "sharp", "count": 5, "fifths": 5, "letters": ["F", "C", "G", "D", "A"], "accidentals": {"F": 1, "C": 1, "G": 1, "D": 1, "A": 1}, "prefer_flats": false, "label": "B Major (5♯)"},
+	"F": {"id": "F", "type": "flat", "count": 1, "fifths": -1, "letters": ["B"], "accidentals": {"B": -1}, "prefer_flats": true, "label": "F Major (1♭)"},
+	"Bb": {"id": "Bb", "type": "flat", "count": 2, "fifths": -2, "letters": ["B", "E"], "accidentals": {"B": -1, "E": -1}, "prefer_flats": true, "label": "Bb Major (2♭)"},
+	"Eb": {"id": "Eb", "type": "flat", "count": 3, "fifths": -3, "letters": ["B", "E", "A"], "accidentals": {"B": -1, "E": -1, "A": -1}, "prefer_flats": true, "label": "Eb Major (3♭)"},
+	"Ab": {"id": "Ab", "type": "flat", "count": 4, "fifths": -4, "letters": ["B", "E", "A", "D"], "accidentals": {"B": -1, "E": -1, "A": -1, "D": -1}, "prefer_flats": true, "label": "Ab Major (4♭)"},
+	"Db": {"id": "Db", "type": "flat", "count": 5, "fifths": -5, "letters": ["B", "E", "A", "D", "G"], "accidentals": {"B": -1, "E": -1, "A": -1, "D": -1, "G": -1}, "prefer_flats": true, "label": "Db Major (5♭)"},
+	# Relative minor aliases
+	"Am": {"id": "Am", "type": "none", "count": 0, "fifths": 0, "letters": [], "accidentals": {}, "prefer_flats": false, "label": "A Minor (0)"},
+	"Em": {"id": "Em", "type": "sharp", "count": 1, "fifths": 1, "letters": ["F"], "accidentals": {"F": 1}, "prefer_flats": false, "label": "E Minor (1♯)"},
+	"Bm": {"id": "Bm", "type": "sharp", "count": 2, "fifths": 2, "letters": ["F", "C"], "accidentals": {"F": 1, "C": 1}, "prefer_flats": false, "label": "B Minor (2♯)"},
+	"F#m": {"id": "F#m", "type": "sharp", "count": 3, "fifths": 3, "letters": ["F", "C", "G"], "accidentals": {"F": 1, "C": 1, "G": 1}, "prefer_flats": false, "label": "F# Minor (3♯)"},
+	"C#m": {"id": "C#m", "type": "sharp", "count": 4, "fifths": 4, "letters": ["F", "C", "G", "D"], "accidentals": {"F": 1, "C": 1, "G": 1, "D": 1}, "prefer_flats": false, "label": "C# Minor (4♯)"},
+	"Dm": {"id": "Dm", "type": "flat", "count": 1, "fifths": -1, "letters": ["B"], "accidentals": {"B": -1}, "prefer_flats": true, "label": "D Minor (1♭)"},
+	"Gm": {"id": "Gm", "type": "flat", "count": 2, "fifths": -2, "letters": ["B", "E"], "accidentals": {"B": -1, "E": -1}, "prefer_flats": true, "label": "G Minor (2♭)"},
+	"Cm": {"id": "Cm", "type": "flat", "count": 3, "fifths": -3, "letters": ["B", "E", "A"], "accidentals": {"B": -1, "E": -1, "A": -1}, "prefer_flats": true, "label": "C Minor (3♭)"},
+	"Fm": {"id": "Fm", "type": "flat", "count": 4, "fifths": -4, "letters": ["B", "E", "A", "D"], "accidentals": {"B": -1, "E": -1, "A": -1, "D": -1}, "prefer_flats": true, "label": "F Minor (4♭)"},
+}
+
+# Standard classical key-signature staff step positions (0 = bottom line, 8 = top line)
+# Treble sharps: F5, C5, G5, D5, A4, E5, B4 | Bass sharps: F3, C3, G3, D3, A2, E3, B2
+# Treble flats:  B4, E5, A4, D5, G4, C5, F4 | Bass flats:  B2, E3, A2, D3, G2, C3, F2
+const KEY_SIG_SHARP_STEPS_TREBLE := [8, 5, 9, 6, 3, 7, 4]
+const KEY_SIG_SHARP_STEPS_BASS := [6, 3, 7, 4, 1, 5, 2]
+const KEY_SIG_FLAT_STEPS_TREBLE := [4, 7, 3, 6, 2, 5, 1]
+const KEY_SIG_FLAT_STEPS_BASS := [2, 5, 1, 4, 0, 3, -1]
 
 const INTERVALS := {
 	0: {"name": "Unison", "short": "P1", "kid_hint": "Same exact note!"},
@@ -874,6 +910,113 @@ static func midi_to_staff_step(midi: int, clef: String = "treble") -> Dictionary
 	return {
 		"step": diatonic_index - bottom_line_index,
 		"accidental": "#" if PITCH_CLASS_IS_SHARP[pc] else "",
+	}
+
+
+static func get_key_signature_info(key_sig: String) -> Dictionary:
+	var norm: String = key_sig.strip_edges().replace("♯", "#").replace("♭", "b")
+	if norm.is_empty():
+		return KEY_SIGNATURES["C"]
+	if KEY_SIGNATURES.has(norm):
+		return KEY_SIGNATURES[norm]
+	return KEY_SIGNATURES["C"]
+
+
+static func get_key_signature_steps(clef: String, key_sig: String) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var ks: Dictionary = get_key_signature_info(key_sig)
+	var count: int = int(ks.get("count", 0))
+	if count <= 0:
+		return out
+	var ks_type: String = str(ks.get("type", "none"))
+	var letters: Array = ks.get("letters", [])
+	var is_bass: bool = (clef == "bass")
+	var acc_glyph: String = "#" if ks_type == "sharp" else "b"
+	var step_table: Array = KEY_SIG_SHARP_STEPS_BASS if (ks_type == "sharp" and is_bass) else (
+		KEY_SIG_SHARP_STEPS_TREBLE if ks_type == "sharp" else (
+			KEY_SIG_FLAT_STEPS_BASS if is_bass else KEY_SIG_FLAT_STEPS_TREBLE
+		)
+	)
+	var n: int = mini(count, step_table.size())
+	for i in range(n):
+		var letter: String = str(letters[i]) if i < letters.size() else ""
+		out.append({
+			"step": int(step_table[i]),
+			"type": acc_glyph,
+			"letter": letter,
+		})
+	return out
+
+
+static func midi_to_staff_step_in_key(
+	midi: int,
+	clef: String = "treble",
+	key_sig: String = "C",
+	prefer_flats: bool = false
+) -> Dictionary:
+	var ks: Dictionary = get_key_signature_info(key_sig)
+	var ks_type: String = str(ks.get("type", "none"))
+	var ks_acc: Dictionary = ks.get("accidentals", {})
+	var pc: int = posmod(midi, 12)
+	var base_octave: int = int(floor(float(midi) / 12.0)) - 1
+	var bottom_line_index: int = (2 * 7 + 4) if clef == "bass" else (4 * 7 + 2)
+
+	var chosen_diatonic: int = -1
+	var chosen_octave: int = base_octave
+	var accidental: String = ""
+	var sound_alter: int = 0
+
+	# 1. Prefer in-key diatonic spelling so notes belonging to the key signature need NO accidental!
+	for d in range(7):
+		var letter_d: String = str(DIATONIC_LETTERS[d])
+		var sig_alt: int = int(ks_acc.get(letter_d, 0))
+		var raw_pc: int = int(DIATONIC_NATURAL_PC[d]) + sig_alt
+		if posmod(raw_pc, 12) == pc:
+			chosen_diatonic = d
+			chosen_octave = base_octave
+			if raw_pc < 0:
+				chosen_octave += 1
+			elif raw_pc >= 12:
+				chosen_octave -= 1
+			accidental = ""
+			sound_alter = sig_alt
+			break
+
+	# 2. If out-of-key, check if this is a natural (white-key) pitch class cancelled by a natural sign!
+	if chosen_diatonic < 0:
+		for d2 in range(7):
+			if int(DIATONIC_NATURAL_PC[d2]) == pc:
+				chosen_diatonic = d2
+				chosen_octave = base_octave
+				accidental = "n"
+				sound_alter = 0
+				break
+
+	# 3. Otherwise it is an out-of-key black key: spell with flat or sharp based on key / preference
+	if chosen_diatonic < 0:
+		var use_flats: bool = prefer_flats or (ks_type == "flat")
+		if use_flats:
+			chosen_diatonic = int(PITCH_CLASS_TO_DIATONIC_FLAT[pc])
+			chosen_octave = base_octave
+			accidental = "b"
+			sound_alter = -1
+		else:
+			chosen_diatonic = int(PITCH_CLASS_TO_DIATONIC[pc])
+			chosen_octave = base_octave
+			accidental = "#"
+			sound_alter = 1
+
+	var letter: String = str(DIATONIC_LETTERS[chosen_diatonic])
+	var diatonic_index: int = chosen_octave * 7 + chosen_diatonic
+	var suffix: String = "#" if sound_alter > 0 else ("b" if sound_alter < 0 else "")
+	var display_name: String = "%s%s%d" % [letter, suffix, chosen_octave]
+
+	return {
+		"step": diatonic_index - bottom_line_index,
+		"accidental": accidental,
+		"letter": letter,
+		"display_name": display_name,
+		"diatonic": chosen_diatonic,
 	}
 
 
