@@ -1,6 +1,4 @@
-// Dart port of `scripts/core/exercise_generator.gd`.
-//
-// Generates structured interactive exercises across all instruments:
+// Generates structured interactive exercises across all 9 Mulingo instruments:
 //   Piano, Guitar, Ukulele, Violin, Cello, Flute, Dizi, Trumpet, Singing
 // Supported exercise types:
 //   - "multiple_choice", "piano_find", "piano_chord_build", "guitar_string_find",
@@ -11,11 +9,11 @@
 //     "echo_play" (Call-and-Response "Play Back What You Hear" — see generateEchoPlayExercise),
 //   + Smart Daily Review spaced-repetition sessions (generateSmartReview).
 //
-// Exercise maps intentionally keep the Godot snake_case schema keys so every
-// screen/widget port can consume them 1:1.
+// Exercise maps use snake_case schema keys shared across all lesson screens and widgets.
 
 import 'dart:math' as math;
 
+import '../core/map_utils.dart';
 import '../core/music_theory.dart';
 import '../instruments/instrument_module.dart';
 import '../instruments/instrument_registry.dart';
@@ -29,13 +27,12 @@ class ExerciseGenerator {
   ExerciseGenerator._();
 
   // ===========================================================================
-  // Small GDScript-parity helpers
+  // Internal helpers
   // ===========================================================================
 
   static String _fn(int m) => MusicTheory.midiToFullName(m);
   static String _nn(int m) => MusicTheory.midiToNoteName(m);
   static String _sol(int m) => MusicTheory.midiToSolfege(m);
-  static int _posmod(int v, int m) => MusicTheory.posMod(v, m);
   static int _clampi(int v, int lo, int hi) => v < lo ? lo : (v > hi ? hi : v);
 
   static List<int> _scale(int root, String scaleId, bool desc, [int octaves = 1]) =>
@@ -46,14 +43,14 @@ class ExerciseGenerator {
       MusicTheory.getWorldScaleMidis(sid,
           rootOverride: root, includeDescending: desc);
 
-  /// GDScript `Array.slice(begin, end)` (end clamped, never throws).
+  /// Safe clamped sublist slice `[start, end)` that never throws on out-of-range bounds.
   static List<int> _slice(List<int> l, int start, [int? end]) {
     final e = math.min(end ?? l.length, l.length);
     final s = math.min(math.max(0, start), e);
     return l.sublist(s, e);
   }
 
-  /// GDScript `String.capitalize()` for simple lowercase ids ("treble" -> "Treble").
+  /// Capitalizes snake_case identifiers into Title Case ("treble" -> "Treble").
   static String _cap(String s) {
     if (s.isEmpty) return s;
     return s
@@ -117,7 +114,7 @@ class ExerciseGenerator {
   /// [generatorId] overrides the lesson's `generator` field. When the lesson
   /// cannot be found and no [generatorId] is given, [lessonId] itself is
   /// treated as the generator id. [rng] is accepted for API symmetry (lesson
-  /// generators are deterministic, matching the Godot original).
+  /// generators are deterministic).
   static List<Map<String, dynamic>> generateLesson(
     String lessonId, {
     String instrumentId = 'piano',
@@ -137,7 +134,7 @@ class ExerciseGenerator {
     return generateForLesson(lesson, instrumentId, vocalRangeId);
   }
 
-  /// Godot-parity port of `generate_for_lesson(lesson, instrument_id, vocal_range_id)`.
+  /// Generates the ordered exercise list for a curriculum [lesson] map on [instrumentId].
   static List<Map<String, dynamic>> generateForLesson(
     Map<String, dynamic> lesson,
     String instrumentId, [
@@ -391,12 +388,12 @@ class ExerciseGenerator {
     final hiM = math.max(sprintRange.min, sprintRange.max);
     var pool = <int>[];
     for (var m = loM; m <= hiM; m++) {
-      final pc = _posmod(m, 12);
+      final pc = MusicTheory.posMod(m, 12);
       var inKey = false;
       for (var d = 0; d < 7; d++) {
         final letterD = MusicTheory.diatonicLetters[d];
         final sigAlt = _toInt(ksAcc[letterD], 0);
-        if (_posmod(MusicTheory.diatonicNaturalPc[d] + sigAlt, 12) == pc) {
+        if (MusicTheory.posMod(MusicTheory.diatonicNaturalPc[d] + sigAlt, 12) == pc) {
           inKey = true;
           break;
         }
@@ -1580,18 +1577,6 @@ class ExerciseGenerator {
     };
   }
 
-  // ignore: unused_element
-  static _Ex _makeUkuleleStringEx(int stringIdx, String prompt) {
-    return <String, dynamic>{
-      'type': 'ukulele_string_find',
-      'prompt': prompt,
-      'hint': 'From left to right: G – C – E – A (Good Cats Eat Apples)!',
-      'target_string': stringIdx,
-      'target_fret': 0,
-      'timbre': 'ukulele',
-    };
-  }
-
   static _Ex _makeUkuleleChordEx(String chordSymbol, bool showGuide) {
     final chord = MusicTheory.ukuleleChords[chordSymbol] ?? const <String, dynamic>{};
     return <String, dynamic>{
@@ -1659,8 +1644,9 @@ class ExerciseGenerator {
         hi = math.max(hi, m);
       }
     }
-    final pStart = _clampi(lo - _posmod(lo, 12), 36, 60);
-    final pEnd = _clampi(math.max(pStart + 16, hi + (12 - _posmod(hi, 12)) % 12), 60, 84);
+    final pStart = _clampi(lo - MusicTheory.posMod(lo, 12), 36, 60);
+    final pEnd =
+        _clampi(math.max(pStart + 16, hi + (12 - MusicTheory.posMod(hi, 12)) % 12), 60, 84);
     return <String, dynamic>{
       'type': 'scale_play',
       'instrument_id': instrumentId,
@@ -2635,7 +2621,7 @@ class ExerciseGenerator {
   // ===========================================================================
   // SMART DAILY REVIEW (Spaced Repetition) + CALL-AND-RESPONSE "ECHO PLAY" CARDS
   // ===========================================================================
-  // skill_concept schema (maps 1:1 onto AppState.recordSkillAttempt):
+  // skill_concept schema (passed directly to AppState.recordSkillAttempt):
   //   {"concept_id": String, "kind": "note"|"chord"|"interval"|"rhythm"|"vocal"|"echo",
   //    "label": String, "meta": Map}
   // Concept id conventions: note_<midi>, chord_<symbol>, interval_<semis>, rhythm_<id>,
@@ -2752,13 +2738,13 @@ class ExerciseGenerator {
   static const List<int> _blackPcs = [1, 3, 6, 8, 10];
 
   static int _diatonicStepBelow(int m) {
-    final pc = _posmod(m, 12);
+    final pc = MusicTheory.posMod(m, 12);
     if (pc == 0 || pc == 5 || _blackPcs.contains(pc)) return m - 1;
     return m - 2;
   }
 
   static int _diatonicStepAbove(int m) {
-    final pc = _posmod(m, 12);
+    final pc = MusicTheory.posMod(m, 12);
     if (pc == 4 || pc == 11 || _blackPcs.contains(pc)) return m + 1;
     return m + 2;
   }
@@ -2776,23 +2762,13 @@ class ExerciseGenerator {
     return _clampi(_getFirstOctaveRoot(instrumentId, 60), rng.min, hiRoot);
   }
 
-  static dynamic _deepCopy(dynamic v) {
-    if (v is Map) {
-      return <String, dynamic>{
-        for (final e in v.entries) e.key.toString(): _deepCopy(e.value),
-      };
-    }
-    if (v is List) return [for (final e in v) _deepCopy(e)];
-    return v;
-  }
-
   static Map<String, dynamic> _makeSkillConcept(String conceptId, String kind, String label,
       [Map<String, dynamic> meta = const <String, dynamic>{}]) {
     return <String, dynamic>{
       'concept_id': conceptId,
       'kind': kind,
       'label': label,
-      'meta': _deepCopy(meta) as Map<String, dynamic>,
+      'meta': deepCopyMap(meta),
     };
   }
 
@@ -2874,7 +2850,7 @@ class ExerciseGenerator {
 
   static String _echoKeyForRoot(int rootMidi) {
     const byPc = <int, String>{0: 'C', 7: 'G', 2: 'D', 9: 'A', 5: 'F', 10: 'Bb', 3: 'Eb'};
-    final k = byPc[_posmod(rootMidi, 12)] ?? 'C';
+    final k = byPc[MusicTheory.posMod(rootMidi, 12)] ?? 'C';
     return MusicTheory.keySignatures.containsKey(k) ? k : 'C';
   }
 
@@ -2943,8 +2919,7 @@ class ExerciseGenerator {
     };
   }
 
-  /// Convenience wrapper (Godot `generate_smart_review_session`) that pulls the
-  /// due skills and weak notes from `AppState.instance`.
+  /// Convenience wrapper that pulls due skills and weak notes from [AppState.instance].
   static List<Map<String, dynamic>> generateSmartReviewSession(
     String instrumentId, {
     String vocalRangeId = 'soprano',
@@ -2976,9 +2951,8 @@ class ExerciseGenerator {
   /// ear/echo fundamentals so the session is ALWAYS full & playable (even on
   /// Day 1). Always contains >= 1 "echo_play" card.
   ///
-  /// [dueSkills] / [weakNotes] are the data Godot read from AppState
-  /// (`get_due_review_skills(count, id)` / `get_weak_notes(id, 4)`). [rng] is
-  /// accepted for API symmetry (the session is deterministic, like Godot's).
+  /// [dueSkills] and [weakNotes] come from [AppState] (`getDueReviewSkills` /
+  /// `getWeakNotes`). [rng] is accepted for API symmetry (generation is deterministic).
   static List<Map<String, dynamic>> generateSmartReview({
     required List<Map<String, dynamic>> dueSkills,
     required String instrumentId,
@@ -3220,7 +3194,7 @@ class ExerciseGenerator {
     var label = skill.containsKey('label') ? _str(skill['label']) : cid;
     var meta = <String, dynamic>{};
     final rawMeta = skill['meta'];
-    if (rawMeta is Map) meta = _deepCopy(rawMeta) as Map<String, dynamic>;
+    if (rawMeta is Map) meta = deepCopyMap(rawMeta);
     final struggling = _toInt(skill['misses'], 0) > _toInt(skill['hits'], 0);
     var ex = <String, dynamic>{};
     var reason = 'Rusty — time for a quick refresh!';
@@ -3428,8 +3402,8 @@ class ExerciseGenerator {
     return _makeMajorMinorEx(arp[0], isMinor ? 'minor' : 'major', timbre);
   }
 
-  /// Godot `String.hash()` (djb2 over code points, uint32).
-  static int _godotStringHash(String s) {
+  /// Deterministic djb2 hash over Unicode code points (uint32).
+  static int _djb2Hash(String s) {
     var h = 5381;
     for (final c in s.runes) {
       h = (((h << 5) + h) + c) & 0xFFFFFFFF;
@@ -3451,7 +3425,7 @@ class ExerciseGenerator {
     }
     if (!found && conceptId.isNotEmpty) {
       pat = reviewRhythmPatterns[
-          _godotStringHash(conceptId).abs() % reviewRhythmPatterns.length];
+          _djb2Hash(conceptId).abs() % reviewRhythmPatterns.length];
     }
     var beats = pat['beats'] as List;
     final metaBeats = meta['beats'];

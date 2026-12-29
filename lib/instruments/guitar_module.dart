@@ -1,20 +1,15 @@
 import 'dart:math' as math;
-import 'dart:typed_data';
 import 'dart:ui' show Color;
 
 import '../core/music_theory.dart';
 import '../core/ui_theme.dart';
 import 'instrument_module.dart';
 
-/// `AcousticCoach.SILENCE_RMS_GATE` (scripts/core/acoustic_coach.gd).
-const double _silenceRmsGate = 0.015;
-
-/// Self-contained 6-string Acoustic Guitar instrument plugin module
-/// (port of `guitar_module.gd`).
+/// Self-contained 6-string Acoustic Guitar instrument plugin module.
 /// Set-pitch fretted chord instrument:
 ///   - 3-tier notation policy: [MusicTheory.notationStaffOnly] (NEVER renders a pitch bar)
 ///   - Chord instrument + Capo transposition support
-///   - Karplus-Strong plucked acoustic string synthesis + fret-buzz / finger-squeeze coaching
+///   - Fret-buzz & finger-squeeze acoustic tone coaching
 class GuitarModule extends InstrumentModule {
   const GuitarModule();
 
@@ -72,7 +67,7 @@ class GuitarModule extends InstrumentModule {
   Map<String, Map<String, dynamic>> get chordCatalog =>
       MusicTheory.guitarChords;
 
-  /// Godot-parity alias of [chordCatalog].
+  /// Alias of [chordCatalog].
   Map<String, Map<String, dynamic>> getChordCatalog() => chordCatalog;
 
   Map<String, dynamic> getCapoSuggestion(int targetSemitonesFromC) {
@@ -87,22 +82,12 @@ class GuitarModule extends InstrumentModule {
   @override
   int songbookShift(List<dynamic> rawNotes) => songbookShiftFromEvents(rawNotes);
 
-  /// Godot-parity variant accepting raw MIDI ints and/or note-event maps
-  /// (`{'midi': int, 'is_rest': bool}`), exactly like `get_songbook_shift`.
+  /// Computes octave shift from raw MIDI ints and/or note-event maps
+  /// (`{'midi': int, 'is_rest': bool}`).
   int songbookShiftFromEvents(List<dynamic> rawNotes) {
     var hi = 0;
-    for (final rawN in rawNotes) {
-      if (rawN is Map) {
-        if ((rawN['is_rest'] as bool? ?? false) ||
-            (rawN['midi'] as num? ?? -1).toInt() < 0) {
-          continue;
-        }
-        hi = math.max(hi, (rawN['midi'] as num).toInt());
-      } else if (rawN is int) {
-        if (rawN >= 0) {
-          hi = math.max(hi, rawN);
-        }
-      }
+    for (final m in InstrumentModule.pitchedMidis(rawNotes)) {
+      hi = math.max(hi, m);
     }
     return hi > 72 ? -12 : 0;
   }
@@ -123,96 +108,13 @@ class GuitarModule extends InstrumentModule {
   List<int> get studioDemoNotes => const [40, 45, 50, 55, 59, 64];
 
   // ===========================================================================
-  // 5. PROCEDURAL AUDIO SYNTHESIS (Karplus-Strong Plucked Acoustic String)
-  // ===========================================================================
-
-  @override
-  void initVoice(
-      Map<String, dynamic> voice, double freq, double mixRate, math.Random rng) {
-    final safeFreq = math.max(20.0, freq);
-    final period = math.max(8, (mixRate / safeFreq).round());
-    final buf = Float32List(period);
-    var prev = 0.0;
-    const bright = 0.55;
-    for (var i = 0; i < period; i++) {
-      final r = rng.nextDouble() * 2.0 - 1.0;
-      prev = bright * r + (1.0 - bright) * prev;
-      buf[i] = prev;
-    }
-    voice['ks_buf'] = buf;
-    voice['ks_idx'] = 0;
-    voice['ks_len'] = period;
-    voice['ks_decay'] = (0.9965 - (safeFreq / 45000.0)).clamp(0.980, 0.997);
-  }
-
-  @override
-  double sampleVoice(Map<String, dynamic> voice, double age, double dur,
-      double dt, math.Random rng) {
-    if (!voice.containsKey('ks_buf')) {
-      initVoice(voice, (voice['freq'] as num? ?? 220.0).toDouble(),
-          1.0 / math.max(1e-6, dt), rng);
-    }
-    final buf = voice['ks_buf'] as Float32List;
-    final kIdx = (voice['ks_idx'] as num).toInt();
-    final kLen = (voice['ks_len'] as num).toInt();
-    final nextIdx = (kIdx + 1) % kLen;
-    final out = buf[kIdx];
-    buf[kIdx] =
-        0.5 * (out + buf[nextIdx]) * (voice['ks_decay'] as num).toDouble();
-    voice['ks_idx'] = nextIdx;
-    var rel = 1.0;
-    final fadeLen = math.min(0.15, dur * 0.25);
-    if (age > dur - fadeLen) {
-      rel = math.max(0.0, (dur - age) / math.max(1e-5, fadeLen));
-    }
-    return out * rel * 1.15;
-  }
-
-  // ===========================================================================
-  // 6. ACOUSTIC TONE COACH
+  // 4. ACOUSTIC TONE COACH
   // ===========================================================================
 
   @override
   Map<String, dynamic> evaluateTechnique(
-      int targetMidi, Map<String, dynamic> ctx) {
-    final detected = ctx['detected'] as bool? ?? false;
-    final midiFloat = (ctx['midi_float'] as num? ?? -1.0).toDouble();
-    final rms = (ctx['rms'] as num? ?? 0.0).toDouble();
-    final noiseRatio = (ctx['noise_ratio'] as num? ?? 0.0).toDouble();
-    final aperiodicity = (ctx['aperiodicity'] as num? ?? 0.0).toDouble();
-    var cents = (ctx['cents'] as num? ?? 0.0).toDouble();
-    if (!ctx.containsKey('cents') &&
-        detected &&
-        targetMidi >= 0 &&
-        midiFloat >= 0.0) {
-      cents = MusicTheory.signedCentsError(midiFloat, targetMidi);
-    }
-
-    if (aperiodicity >= 0.18 && noiseRatio >= 2.0 && rms >= _silenceRmsGate) {
-      return InstrumentModule.makeCoachResult(
-        'fret_buzz',
-        'warn',
-        'FRET BUZZ',
-        'Hearing string buzz — press firmly right behind the fret wire!',
-        UITheme.red,
-      );
-    }
-    if (detected &&
-        targetMidi >= 0 &&
-        midiFloat >= 0.0 &&
-        cents >= 16.0 &&
-        cents <= 45.0 &&
-        rms >= 0.06) {
-      return InstrumentModule.makeCoachResult(
-        'pressing_too_hard',
-        'hint',
-        'LIGHTER FINGER',
-        'Pressing a bit too hard (bent sharp) — relax your fretting finger!',
-        UITheme.orange,
-      );
-    }
-    return {};
-  }
+          int targetMidi, Map<String, dynamic> ctx) =>
+      InstrumentModule.evaluateFrettedTechnique(targetMidi, ctx);
 
   // ===========================================================================
   // 7. CURRICULUM, BADGES & EXERCISE HOOKS
@@ -322,7 +224,7 @@ class GuitarModule extends InstrumentModule {
       case 'guitar_chords_2':
         return _genGuitarChords(const ['D', 'Am', 'E', 'A']);
       case 'guitar_chord_combos':
-        return _genChordCombos();
+        return buildChordCombos();
       case 'guitar_flamenco_world':
         return _genGuitarFlamencoWorld();
       default:
@@ -401,26 +303,6 @@ class GuitarModule extends InstrumentModule {
       'choices': choices,
       'correct_index': 0,
     });
-    return exs;
-  }
-
-  List<Map<String, dynamic>> _genChordCombos() {
-    const progIds = ['two_chord_jam', 'pop_classic', 'campfire', 'minor_story'];
-    final exs = <Map<String, dynamic>>[];
-    for (final pid in progIds) {
-      final prog = MusicTheory.chordProgressions[pid] ??
-          MusicTheory.chordProgressions['pop_classic']!;
-      exs.add({
-        'type': 'chord_progression',
-        'instrument_id': MusicTheory.instrumentGuitar,
-        'progression_id': pid,
-        'prompt': 'Chord Combo: Play ${prog['name']} in order!',
-        'hint': '${prog['tip_guitar']}',
-        'chords': List<dynamic>.from(prog['chords'] as List),
-        'bpm': 72,
-        'timbre': 'guitar',
-      });
-    }
     return exs;
   }
 

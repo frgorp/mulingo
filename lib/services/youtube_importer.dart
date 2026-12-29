@@ -7,8 +7,9 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:path_provider/path_provider.dart';
 
 import '../core/music_theory.dart';
+import '../dsp/yin_detector.dart';
 
-/// Signature of an injectable pitch detector (mirrors Godot `YinDetector.detect`):
+/// Signature of an injectable pitch detector (defaults to [YinDetector.detectPitch]):
 /// returns `{detected: bool, frequency: double, confidence: double, rms: double}`.
 typedef KaraokePitchDetector = Map<String, dynamic> Function(
   Float32List samples,
@@ -19,26 +20,25 @@ typedef KaraokePitchDetector = Map<String, dynamic> Function(
   double rmsGate,
 );
 
-/// Imports Karaoke charts (lyrics + melody pitch contour) — 1:1 port of Godot
-/// `YouTubeImporter`:
-///   1. YouTube URLs on Desktop via yt-dlp (+ optional ffmpeg WAV -> built-in YIN pitch scanner!)
-///   2. Timestamped WebVTT (.vtt) or LRC (.lrc) lyrics pasted directly (works offline & on Android!)
+/// Imports Karaoke charts (lyrics + melody pitch contour):
+///   1. YouTube URLs on Desktop via yt-dlp (+ optional ffmpeg WAV -> YIN pitch scanner)
+///   2. Timestamped WebVTT (.vtt) or LRC (.lrc) lyrics pasted directly (works offline & on Android)
 ///   3. Local 16-bit PCM WAV files -> melody pitch contour extraction via YIN
 ///
-/// Saved persistently under `<storage>/karaoke_songs/*.json` (Godot
-/// `user://karaoke_songs`) so imported songs work offline forever. `<storage>`
-/// is [storageDirOverride] (tests use a temp dir) or path_provider's
-/// application documents directory (resolve once via [ensureStorageDir]).
+/// Saved persistently under `<storage>/karaoke_songs/*.json` so imported songs
+/// work offline forever. `<storage>` is [storageDirOverride] (tests use a temp
+/// dir) or path_provider's application documents directory (resolve once via
+/// [ensureStorageDir]).
 class YouTubeImporter {
   YouTubeImporter._();
 
   static const String songsDirName = 'karaoke_songs';
 
-  /// Base "user://" directory override; songs live in `<override>/karaoke_songs`.
+  /// Base storage directory override; songs live in `<override>/karaoke_songs`.
   static String? storageDirOverride;
   static String? _resolvedDir;
 
-  /// Optional pitch detector override (defaults to the built-in YIN port).
+  /// Optional pitch detector override (defaults to [YinDetector.detectPitch]).
   static KaraokePitchDetector? pitchDetector;
 
   // ---------------------------------------------------------------------------
@@ -259,7 +259,7 @@ class YouTubeImporter {
     const winSize = 2048;
     final hop = math.max(256, (stepSec * sampleRate).round());
     final window = Float32List(winSize);
-    final detect = pitchDetector ?? yinDetect;
+    final customDetect = pitchDetector;
 
     var p = 0;
     Map<String, dynamic>? prevEvent;
@@ -273,8 +273,17 @@ class YouTubeImporter {
         window[i] = s16 / 32768.0;
       }
 
-      final res =
-          detect(window, sampleRate.toDouble(), 110.0, 900.0, 0.17, 0.015);
+      final res = customDetect != null
+          ? customDetect(
+              window, sampleRate.toDouble(), 110.0, 900.0, 0.17, 0.015)
+          : YinDetector.detectPitch(
+              window,
+              sampleRate,
+              minFreq: 110.0,
+              maxFreq: 900.0,
+              threshold: 0.17,
+              minRms: 0.015,
+            );
       final tSec = p / sampleRate;
       if (res['detected'] == true) {
         final midiN = MusicTheory.freqToMidiFloat(
@@ -614,136 +623,5 @@ class YouTubeImporter {
   static String _join(String a, String b) {
     if (a.endsWith('/') || a.endsWith(Platform.pathSeparator)) return '$a$b';
     return '$a${Platform.pathSeparator}$b';
-  }
-
-  // ---------------------------------------------------------------------------
-  // Built-in YIN pitch detector (1:1 port of Godot `YinDetector.detect`)
-  // ---------------------------------------------------------------------------
-
-  static Map<String, dynamic> yinDetect(
-    Float32List samples,
-    double sampleRate, [
-    double minFreq = 75.0,
-    double maxFreq = 1100.0,
-    double threshold = 0.16,
-    double rmsGate = 0.012,
-  ]) {
-    final result = <String, dynamic>{
-      'detected': false,
-      'frequency': 0.0,
-      'confidence': 0.0,
-      'rms': 0.0,
-    };
-
-    final n = samples.length;
-    if (n < 256 || sampleRate <= 0.0) return result;
-
-    Float32List work;
-    var workSr = sampleRate;
-    var workN = n;
-    final useDec2 =
-        sampleRate >= 32000.0 && n >= 1024 && maxFreq <= sampleRate * 0.12;
-
-    if (useDec2) {
-      workN = n ~/ 2;
-      workSr = sampleRate * 0.5;
-      work = Float32List(workN);
-      var sumSq = 0.0;
-      for (var i = 0; i < workN; i++) {
-        final s0 = samples[i * 2];
-        final s1 = samples[i * 2 + 1];
-        sumSq += s0 * s0 + s1 * s1;
-        work[i] = 0.5 * (s0 + s1);
-      }
-      final rms = math.sqrt(sumSq / (workN * 2));
-      result['rms'] = rms;
-      if (rms < rmsGate) return result;
-    } else {
-      var sumSq = 0.0;
-      for (var i = 0; i < n; i++) {
-        sumSq += samples[i] * samples[i];
-      }
-      final rms = math.sqrt(sumSq / n);
-      result['rms'] = rms;
-      if (rms < rmsGate) return result;
-      work = samples;
-    }
-
-    final halfN = workN ~/ 2;
-    final minLag = math.max(2, (workSr / maxFreq).floor());
-    final maxLag = math.min(halfN - 1, (workSr / minFreq).ceil());
-    if (maxLag <= minLag + 2) return result;
-
-    final cmnd = Float32List(maxLag + 1);
-    cmnd[0] = 1.0;
-
-    var runningSum = 0.0;
-    var belowThreshold = false;
-    var tauEstimate = -1;
-    var bestVal = 1.0;
-    var bestTau = -1;
-    var computedMax = 0;
-
-    for (var tau = 1; tau <= maxLag; tau++) {
-      computedMax = tau;
-      var diffSum = 0.0;
-      for (var j = 0; j < halfN; j++) {
-        final delta = work[j] - work[j + tau];
-        diffSum += delta * delta;
-      }
-
-      runningSum += diffSum;
-      final cval = runningSum > 0.0 ? (diffSum * tau / runningSum) : 1.0;
-      cmnd[tau] = cval;
-
-      if (tau >= minLag) {
-        if (cval < bestVal) {
-          bestVal = cval;
-          bestTau = tau;
-        }
-        if (!belowThreshold) {
-          if (cval < threshold) belowThreshold = true;
-        } else {
-          if (cval >= cmnd[tau - 1]) {
-            tauEstimate = tau - 1;
-            break;
-          }
-        }
-      }
-    }
-
-    if (tauEstimate == -1 && belowThreshold) tauEstimate = computedMax;
-
-    // Fallback: global minimum in range if reasonably periodic
-    if (tauEstimate == -1) {
-      if (bestVal < 0.28 && bestTau > 0) {
-        tauEstimate = bestTau;
-      } else {
-        return result;
-      }
-    }
-
-    // Parabolic interpolation around tau_estimate for sub-sample precision
-    var betterTau = tauEstimate.toDouble();
-    if (tauEstimate > minLag && tauEstimate < computedMax) {
-      final s0 = cmnd[tauEstimate - 1];
-      final s1 = cmnd[tauEstimate];
-      final s2 = cmnd[tauEstimate + 1];
-      final denom = 2.0 * (2.0 * s1 - s2 - s0);
-      if (denom.abs() > 1e-9) {
-        final shift = (s2 - s0) / denom;
-        if (shift.abs() < 1.0) betterTau += shift;
-      }
-    }
-
-    if (betterTau <= 0.0) return result;
-
-    final freq = workSr / betterTau;
-    if (freq < minFreq || freq > maxFreq) return result;
-
-    result['detected'] = true;
-    result['frequency'] = freq;
-    result['confidence'] = (1.0 - cmnd[tauEstimate]).clamp(0.0, 1.0);
-    return result;
   }
 }

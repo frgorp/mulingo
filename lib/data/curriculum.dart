@@ -1,10 +1,10 @@
 import 'dart:ui' show Color;
 
+import '../core/map_utils.dart';
 import '../core/music_theory.dart';
 import '../instruments/instrument_registry.dart';
 
-/// Progressive Duolingo-style curriculum across all selectable instruments
-/// (1:1 port of `scripts/core/curriculum.gd`):
+/// Progressive Duolingo-style curriculum across all selectable instruments:
 /// - Instrument Learn Path: hands-on fundamentals -> First Octave -> Simple Melodies ->
 ///   Instrument Technique -> First-Octave Scales & Songs -> Pop Bootcamp -> World Melodies -> Multi-Octave!
 /// - Dedicated Music Theory Path (Create -> Theory Path): Ear Training, Intervals, Staff Reading drills,
@@ -37,16 +37,6 @@ class Curriculum {
           String mode, String songId, String title) =>
       {'mode': mode, 'song_id': songId, 'title': title};
 
-  static dynamic _deepCopy(dynamic v) {
-    if (v is Map) {
-      return <String, dynamic>{
-        for (final e in v.entries) e.key.toString(): _deepCopy(e.value),
-      };
-    }
-    if (v is List) return [for (final x in v) _deepCopy(x)];
-    return v;
-  }
-
   static List<Map<String, dynamic>> _lessonsOf(Map<String, dynamic> unit) {
     final raw = unit['lessons'];
     if (raw is! List) return <Map<String, dynamic>>[];
@@ -72,7 +62,7 @@ class Curriculum {
 
     // 2. Instrument Technique & Lab (+ Milestone Song)
     final mod = InstrumentRegistry.getModule(instrumentId);
-    final spotlight = _deepCopy(mod.getSpotlightUnit()) as Map<String, dynamic>;
+    final spotlight = deepCopyMap(mod.getSpotlightUnit());
     // Ear-to-Instrument Echo opens Unit 2 so it is the 4th guided lesson (right after
     // basics_simple_melodies) while Unit 1 stays purely hands-on (notes -> octave -> melodies).
     _insertEarEchoLesson(spotlight, 0, _makeEarEchoLesson(instrumentId));
@@ -99,8 +89,7 @@ class Curriculum {
   /// & register bridges!)
   static List<Map<String, dynamic>> _getVoiceUnits() {
     final mod = InstrumentRegistry.getModule(MusicTheory.instrumentVoice);
-    final spotlightRaw =
-        _deepCopy(mod.getSpotlightUnit()) as Map<String, dynamic>;
+    final spotlightRaw = deepCopyMap(mod.getSpotlightUnit());
 
     // Unit 2 draws directly from VoiceModule.getSpotlightUnit() while avoiding
     // duplicating sing_sirens (already in Unit 1).
@@ -641,8 +630,8 @@ class Curriculum {
     };
   }
 
-  /// Standalone "Reading Sheet Music" unit (kept for parity; Theory Lab 2 is the
-  /// default home for staff drills).
+  /// Standalone "Reading Sheet Music" unit (Theory Lab 2 is the default home
+  /// for staff drills).
   static Map<String, dynamic> unitStaffReading(String instrumentId) {
     var sub =
         'Decode real black-ink notes, key signatures & melodies on the Treble and Bass staves!';
@@ -718,7 +707,7 @@ class Curriculum {
     };
   }
 
-  /// Standalone "Intervals & Super Ears" unit (kept for parity).
+  /// Standalone "Intervals & Super Ears" unit.
   static Map<String, dynamic> unitIntervals([String instrumentId = '']) {
     return {
       'id': 'unit_intervals',

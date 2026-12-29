@@ -1,5 +1,3 @@
-// Dart port of scripts/core/composition_evaluator.gd
-//
 // Music-theory-grounded evaluator and storage for learner melody composition challenges:
 // Happy Melody, Sad Melody, Festive Celebration Melody, Spooky Mystery Melody, and Free Songwriter!
 
@@ -17,11 +15,11 @@ import '../core/music_theory.dart';
 class CompositionEvaluator {
   CompositionEvaluator._();
 
-  /// Sub-directory (under the app storage dir) mirroring GDScript `user://compositions`.
+  /// Sub-directory under the app storage directory for saved compositions.
   static const String compDir = "compositions";
 
   /// Tests set this to a temp dir. When null, [init] resolves
-  /// `getApplicationDocumentsDirectory()` (the Flutter equivalent of `user://`).
+  /// `getApplicationDocumentsDirectory()`.
   static String? storageDirOverride;
   static String? _cachedStorageDir;
 
@@ -159,7 +157,7 @@ class CompositionEvaluator {
     final ch = challenges[challengeId] ?? challenges["free"]!;
     final out = <int>[];
     for (final rawM in ch["scale_midis"] as List) {
-      final pc = _posmod(_toInt(rawM), 12);
+      final pc = MusicTheory.posMod(_toInt(rawM), 12);
       if (!out.contains(pc)) out.add(pc);
     }
     out.sort();
@@ -168,14 +166,14 @@ class CompositionEvaluator {
 
   /// Snaps a MIDI pitch to the nearest in-scale pitch (ties resolve downward), clamped to [lo, hi].
   static int snapToScale(int midi, List<int> pcs, [int lo = 0, int hi = 127]) {
-    if (pcs.isEmpty || pcs.contains(_posmod(midi, 12))) {
+    if (pcs.isEmpty || pcs.contains(MusicTheory.posMod(midi, 12))) {
       return midi.clamp(lo, hi);
     }
     for (var dist = 1; dist < 7; dist++) {
       final down = midi - dist;
-      if (down >= lo && pcs.contains(_posmod(down, 12))) return down;
+      if (down >= lo && pcs.contains(MusicTheory.posMod(down, 12))) return down;
       final up = midi + dist;
-      if (up <= hi && pcs.contains(_posmod(up, 12))) return up;
+      if (up <= hi && pcs.contains(MusicTheory.posMod(up, 12))) return up;
     }
     return midi.clamp(lo, hi);
   }
@@ -195,10 +193,10 @@ class CompositionEvaluator {
       final tonic = keyTonicPc[k]!;
       var score = 0.0;
       for (final m in active) {
-        if (majorSteps.contains(_posmod(m - tonic, 12))) score += 10.0;
+        if (majorSteps.contains(MusicTheory.posMod(m - tonic, 12))) score += 10.0;
       }
-      if (_posmod(active[active.length - 1], 12) == tonic) score += 3.0;
-      if (_posmod(active[0], 12) == tonic) score += 1.0;
+      if (MusicTheory.posMod(active[active.length - 1], 12) == tonic) score += 3.0;
+      if (MusicTheory.posMod(active[0], 12) == tonic) score += 1.0;
       if (score > bestScore + 0.001) {
         bestScore = score;
         bestKey = k;
@@ -209,7 +207,7 @@ class CompositionEvaluator {
 
   static String _chordName(int rootPc, String quality, bool preferFlats) {
     final names = preferFlats ? flatNames : sharpNames;
-    return names[_posmod(rootPc, 12)] + quality;
+    return names[MusicTheory.posMod(rootPc, 12)] + quality;
   }
 
   /// Harmonizes an 8-step melody with one diatonic chord per [beatsPerChord] steps.
@@ -253,18 +251,18 @@ class CompositionEvaluator {
       var bestScore = double.negativeInfinity;
       for (var dI = 0; dI < degrees.length; dI++) {
         final deg = degrees[dI];
-        final root = _posmod(tonic + _toInt(deg[0]), 12);
+        final root = MusicTheory.posMod(tonic + _toInt(deg[0]), 12);
         final quality = '${deg[1]}';
         final tones = <int>[
           root,
-          _posmod(root + (quality == "m" ? 3 : 4), 12),
-          _posmod(root + 7, 12),
+          MusicTheory.posMod(root + (quality == "m" ? 3 : 4), 12),
+          MusicTheory.posMod(root + 7, 12),
         ];
         var score = 0.0;
         for (final m in segNotes) {
-          if (tones.contains(_posmod(m, 12))) score += 2.0;
+          if (tones.contains(MusicTheory.posMod(m, 12))) score += 2.0;
         }
-        if (strongNote >= 0 && tones.contains(_posmod(strongNote, 12))) {
+        if (strongNote >= 0 && tones.contains(MusicTheory.posMod(strongNote, 12))) {
           score += 1.0;
         }
         if (dI == 0 && (seg == 0 || seg == segCount - 1)) {
@@ -351,7 +349,7 @@ class CompositionEvaluator {
     final ch = challenges[cid]!;
     var clean = title.trim();
     if (clean.isEmpty) {
-      clean = "My ${cid == "free" ? "Original" : _gdCapitalize(cid)} Song";
+      clean = "My ${cid == "free" ? "Original" : _titleCase(cid)} Song";
     }
     final keyInfo = MusicTheory.getKeySignatureInfo(keySig);
     return <String, dynamic>{
@@ -554,7 +552,7 @@ class CompositionEvaluator {
   }
 
   // ---------------------------------------------------------------------------
-  // Persistence (user://compositions/*.json)
+  // Persistence (<storage>/compositions/*.json)
   // ---------------------------------------------------------------------------
 
   /// Resolves & caches the app storage directory (no-op when [storageDirOverride] is set).
@@ -568,7 +566,7 @@ class CompositionEvaluator {
     }
   }
 
-  /// Effective storage root (`user://` equivalent), or null if not yet resolved.
+  /// Effective storage root directory, or null if not yet resolved.
   static String? get storageDir => storageDirOverride ?? _cachedStorageDir;
 
   /// Absolute path of the compositions directory, or null if storage is unresolved.
@@ -579,11 +577,11 @@ class CompositionEvaluator {
   }
 
   /// Saves a composition JSON (sync; requires [storageDirOverride] or a prior [init]).
-  /// Always returns the composition map, even when storage is unavailable (like GDScript).
+  /// Always returns the composition map, even when storage is unavailable.
   static Map<String, dynamic> saveComposition(String title, String challengeId,
       List<dynamic> steps, String timbre, double bpm) {
     var clean = title.trim();
-    if (clean.isEmpty) clean = "${_gdCapitalize(challengeId)} Melody";
+    if (clean.isEmpty) clean = "${_titleCase(challengeId)} Melody";
     final compId = "comp_${_unixTime()}_${_rng.nextInt(999)}";
     final data = <String, dynamic>{
       "id": compId,
@@ -651,12 +649,10 @@ class CompositionEvaluator {
       listCompositionsAsync();
 
   // ---------------------------------------------------------------------------
-  // GDScript-style helpers
+  // Internal helpers
   // ---------------------------------------------------------------------------
 
   static int _unixTime() => DateTime.now().millisecondsSinceEpoch ~/ 1000;
-
-  static int _posmod(int a, int b) => ((a % b) + b) % b;
 
   static int _toInt(dynamic v) {
     if (v is int) return v;
@@ -666,8 +662,8 @@ class CompositionEvaluator {
     return 0;
   }
 
-  /// Approximation of Godot `String.capitalize()` ("festive" -> "Festive", "a_b" -> "A B").
-  static String _gdCapitalize(String s) {
+  /// Converts snake_case / space-separated identifiers to Title Case ("a_b" -> "A B").
+  static String _titleCase(String s) {
     final words = s
         .replaceAll("_", " ")
         .split(" ")

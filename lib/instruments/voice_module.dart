@@ -1,4 +1,3 @@
-import 'dart:math' as math;
 import 'dart:ui' show Color;
 
 import '../core/music_theory.dart';
@@ -11,9 +10,6 @@ import 'instrument_module.dart';
 /// and PitchMeterWidget with prominent target note & solfège labels.
 class VoiceModule extends InstrumentModule {
   const VoiceModule();
-
-  /// Port of `AcousticCoach.SILENCE_RMS_GATE`.
-  static const double silenceRmsGate = 0.015;
 
   // ===========================================================================
   // 1. IDENTITY & METADATA
@@ -73,36 +69,7 @@ class VoiceModule extends InstrumentModule {
   List<int> get studioDemoNotes => const [60, 62, 64, 65, 67, 69, 71, 72];
 
   // ===========================================================================
-  // 4. PROCEDURAL AUDIO SYNTHESIS (AudioEngine)
-  // ===========================================================================
-
-  @override
-  double sampleVoice(Map<String, dynamic> voice, double age, double dur,
-      double dt, math.Random rng) {
-    // Warm sustained singing tone with gentle vibrato for easy pitch matching
-    final phase = (voice['phase'] as num).toDouble();
-    final freq = (voice['freq'] as num).toDouble();
-    final attack = math.min(1.0, age / 0.06);
-    var release = 1.0;
-    if (age > dur - 0.12) {
-      release = math.max(0.0, (dur - age) / 0.12);
-    }
-    final env = attack * release;
-    var vib = 1.0;
-    if (age > 0.18) {
-      vib += 0.0035 * math.sin(InstrumentModule.tau * 5.2 * (age - 0.18));
-    }
-    final s = math.sin(phase) * 0.74 +
-        math.sin(phase * 2.0) * 0.20 +
-        math.sin(phase * 3.0) * 0.06;
-    voice['phase'] = InstrumentModule.fmod(
-        phase + InstrumentModule.tau * freq * vib * dt,
-        InstrumentModule.tau * 12.0);
-    return s * env * 0.90;
-  }
-
-  // ===========================================================================
-  // 5. ACOUSTIC TONE COACH & INTONATION ADVICE
+  // 4. ACOUSTIC TONE COACH & INTONATION ADVICE
   // ===========================================================================
 
   @override
@@ -125,7 +92,7 @@ class VoiceModule extends InstrumentModule {
         UITheme.red,
       );
     }
-    if (rms >= silenceRmsGate &&
+    if (rms >= InstrumentModule.silenceRmsGate &&
         rms < 0.055 &&
         (noiseRatio >= 2.1 || aperiodicity >= 0.18)) {
       return InstrumentModule.makeCoachResult(

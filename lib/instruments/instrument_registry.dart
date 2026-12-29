@@ -81,7 +81,7 @@ class InstrumentRegistry {
   static bool get hooksAttached => _hooksAttached;
 
   static void _ensureInitialized() {
-    if (_initialized) return;
+    if (_initialized && _modules.isNotEmpty) return;
     _initialized = true;
     _modules.clear();
     _order.clear();

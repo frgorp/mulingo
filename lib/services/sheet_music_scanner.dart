@@ -9,7 +9,7 @@ import 'package:path_provider/path_provider.dart';
 import '../core/music_theory.dart';
 
 /// Offline Optical Music Recognition (OMR) Sheet Music Photo Scanner & Imported
-/// Song Storage — 1:1 port of Godot `SheetMusicScanner`.
+/// Song Storage.
 ///
 /// Scans PNG/JPG/WEBP sheet music photos directly in pure Dart:
 ///   1. Adaptive grayscale luminance thresholding (handles warm/uneven phone camera lighting)
@@ -18,16 +18,15 @@ import '../core/music_theory.dart';
 ///   4. Diatonic staff-step -> MIDI pitch mapping (Treble or Bass clef + Key signature)
 ///   5. Saves verified songs to `<storage>/imported_songs.json` so they appear in the Global Songbook!
 ///
-/// Storage: `<storageDirOverride ?? ApplicationDocumentsDirectory>/imported_songs.json`
-/// (the Dart equivalent of Godot's `user://imported_songs.json`). Sync persistence
-/// methods use [storageDirOverride] or the directory cached by [ensureStorageDir];
-/// call `await SheetMusicScanner.ensureStorageDir()` once at app startup.
+/// Storage lives at `<storageDirOverride ?? ApplicationDocumentsDirectory>/imported_songs.json`.
+/// Sync persistence methods use [storageDirOverride] or the directory cached by
+/// [ensureStorageDir]; call `await SheetMusicScanner.ensureStorageDir()` once at startup.
 class SheetMusicScanner {
   SheetMusicScanner._();
 
   static const String importedFileName = 'imported_songs.json';
 
-  /// Base "user://" directory override (tests point this at a temp dir).
+  /// Base storage directory override (tests point this at a temp dir).
   static String? storageDirOverride;
   static String? _resolvedDir;
 
@@ -104,7 +103,7 @@ class SheetMusicScanner {
         'overlay_image': overlay,
       };
 
-  /// Port of `scan_image_file`: loads a PNG/JPG/WEBP file from disk and scans it.
+  /// Loads a PNG/JPG/WEBP file from disk and runs offline OMR scanning on it.
   static Map<String, dynamic> scanImageFile(String filePath,
       {String clef = 'treble', String keySig = 'C'}) {
     Uint8List bytes;
@@ -133,7 +132,7 @@ class SheetMusicScanner {
     return scanImage(decoded, clef: clef, keySig: keySig);
   }
 
-  /// Port of `scan_image`. Returns
+  /// Scans an in-memory [img.Image] for staves and noteheads. Returns
   /// `{ok, error, notes: [{midi, beats, chord}], staves_found, overlay_image: img.Image}`.
   static Map<String, dynamic> scanImage(img.Image srcImg,
       {String clef = 'treble', String keySig = 'C'}) {
@@ -552,7 +551,7 @@ class SheetMusicScanner {
   // Imported Songs Persistence (<storage>/imported_songs.json)
   // ---------------------------------------------------------------------------
 
-  /// Sync load (port of `load_imported_songs`). Returns [] when the file is
+  /// Synchronously loads saved imported songs. Returns `[]` when the file is
   /// missing or storage is not yet resolved.
   static List<Map<String, dynamic>> loadImportedSongs([String? path]) {
     final out = <Map<String, dynamic>>[];
@@ -580,7 +579,7 @@ class SheetMusicScanner {
     return loadImportedSongs(path);
   }
 
-  /// Writes the full imported songs list (pretty-printed with tabs, like Godot).
+  /// Writes the full imported songs list (pretty-printed with tab indentation).
   static bool writeImportedSongs(List<Map<String, dynamic>> songs,
       [String? path]) {
     final p = path ?? importedPath;
@@ -635,7 +634,7 @@ class SheetMusicScanner {
     };
   }
 
-  /// Port of `save_imported_song` (sync; inserts at index 0 and persists).
+  /// Builds a song record, inserts it at index 0, and persists synchronously.
   static Map<String, dynamic> saveImportedSong(
     String title,
     List notes, {
@@ -670,7 +669,7 @@ class SheetMusicScanner {
   // ---------------------------------------------------------------------------
 
   static String _capitalize(String s) {
-    // Godot String.capitalize(): snake/space words -> "Title Case"
+    // Converts snake_case / space-separated words to Title Case.
     final parts = s
         .replaceAll('_', ' ')
         .split(' ')

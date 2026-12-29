@@ -1,4 +1,3 @@
-import 'dart:math' as math;
 import 'dart:ui' show Color;
 
 import '../core/music_theory.dart';
@@ -10,9 +9,6 @@ import 'instrument_module.dart';
 /// Uses live mic + ToneCoachPill for lip-partial/air-support coaching in Practice Studio.
 class TrumpetModule extends InstrumentModule {
   const TrumpetModule();
-
-  /// Port of `AcousticCoach.SILENCE_RMS_GATE`.
-  static const double silenceRmsGate = 0.015;
 
   // ===========================================================================
   // 1. IDENTITY & METADATA
@@ -79,40 +75,7 @@ class TrumpetModule extends InstrumentModule {
       MusicTheory.trumpetValves(concertMidi);
 
   // ===========================================================================
-  // 4. PROCEDURAL AUDIO SYNTHESIS (AudioEngine)
-  // ===========================================================================
-
-  @override
-  double sampleVoice(Map<String, dynamic> voice, double age, double dur,
-      double dt, math.Random rng) {
-    // Brass Trumpet: crisp lip-buzz onset + golden harmonic bloom
-    final phase = (voice['phase'] as num).toDouble();
-    final freq = (voice['freq'] as num).toDouble();
-    final attack = math.min(1.0, age / 0.032);
-    var release = 1.0;
-    if (age > dur - 0.09) {
-      release = math.max(0.0, (dur - age) / 0.09);
-    }
-    final env = attack * release;
-    final bright = (age / 0.08).clamp(0.35, 1.0).toDouble();
-    var vib = 1.0;
-    if (age > 0.28) {
-      vib += 0.003 * math.sin(InstrumentModule.tau * 5.0 * (age - 0.28));
-    }
-    var s = math.sin(phase) * 0.42;
-    s += math.sin(phase * 2.0) * 0.30 * bright;
-    s += math.sin(phase * 3.0) * 0.22 * bright;
-    s += math.sin(phase * 4.0) * 0.14 * bright;
-    s += math.sin(phase * 5.0) * 0.08 * bright;
-    s += math.sin(phase * 6.0) * 0.04 * bright;
-    voice['phase'] = InstrumentModule.fmod(
-        phase + InstrumentModule.tau * freq * vib * dt,
-        InstrumentModule.tau * 12.0);
-    return s * env * 0.92;
-  }
-
-  // ===========================================================================
-  // 5. ACOUSTIC TONE COACH & INTONATION ADVICE
+  // 4. ACOUSTIC TONE COACH & INTONATION ADVICE
   // ===========================================================================
 
   @override
@@ -147,7 +110,9 @@ class TrumpetModule extends InstrumentModule {
         UITheme.red,
       );
     }
-    if (rms >= silenceRmsGate && rms < 0.05 && aperiodicity >= 0.16) {
+    if (rms >= InstrumentModule.silenceRmsGate &&
+        rms < 0.05 &&
+        aperiodicity >= 0.16) {
       return InstrumentModule.makeCoachResult(
         'weak_buzz',
         'hint',

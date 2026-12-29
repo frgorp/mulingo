@@ -1,5 +1,3 @@
-// Dart port of scripts/core/pop_song_catalog.gd
-//
 // Full Multi-Section Pop Song Blueprints (Verse -> Pre-Chorus -> Chorus)
 // built around the real-world chord formulas, grooves, and syncopated pop melodies
 // that unlock hundreds of pop hits!
@@ -8,6 +6,7 @@
 
 // ignore_for_file: prefer_single_quotes
 
+import '../core/map_utils.dart';
 import '../core/music_theory.dart';
 
 class PopSongCatalog {
@@ -20,8 +19,7 @@ class PopSongCatalog {
     "Cm", "C#m", "Dm", "Ebm", "Em", "Fm", "F#m", "Gm", "Abm", "Am", "Bbm", "Bm", //
   ];
 
-  /// Built-in catalog (read-only, like the GDScript `const SONGS`).
-  /// [getSong] returns a mutable deep copy.
+  /// Built-in read-only pop song catalog; [getSong] returns a mutable deep copy.
   static const List<Map<String, dynamic>> songs = <Map<String, dynamic>>[
     <String, dynamic>{
       "id": "starlight_anthem",
@@ -604,9 +602,9 @@ class PopSongCatalog {
 
   static Map<String, dynamic> getSong(String songId) {
     for (final s in songs) {
-      if ('${s["id"]}' == songId) return _deepCopyMap(s);
+      if ('${s["id"]}' == songId) return deepCopyMap(s);
     }
-    return _deepCopyMap(songs[0]);
+    return deepCopyMap(songs[0]);
   }
 
   static String getTransposedKeySignature(String baseKey, int transposeSemis) {
@@ -620,7 +618,7 @@ class PopSongCatalog {
       "Bb": 10, "B": 11,
     };
     final basePc = pcMap[rootPart] ?? 0;
-    final newPc = _posmod(basePc + transposeSemis, 12);
+    final newPc = MusicTheory.posMod(basePc + transposeSemis, 12);
     return isMinor ? minorKeysByPc[newPc] : majorKeysByPc[newPc];
   }
 
@@ -737,10 +735,8 @@ class PopSongCatalog {
   }
 
   // ---------------------------------------------------------------------------
-  // GDScript-style helpers
+  // Internal conversion helpers
   // ---------------------------------------------------------------------------
-
-  static int _posmod(int a, int b) => ((a % b) + b) % b;
 
   static int _toInt(dynamic v) {
     if (v is int) return v;
@@ -762,15 +758,5 @@ class PopSongCatalog {
     if (v is num) return v != 0;
     if (v is String) return v.isNotEmpty;
     return v != null;
-  }
-
-  static Map<String, dynamic> _deepCopyMap(Map src) => <String, dynamic>{
-        for (final e in src.entries) '${e.key}': _deepCopy(e.value),
-      };
-
-  static dynamic _deepCopy(dynamic v) {
-    if (v is Map) return _deepCopyMap(v);
-    if (v is List) return <dynamic>[for (final x in v) _deepCopy(x)];
-    return v;
   }
 }

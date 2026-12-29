@@ -5,11 +5,11 @@ import '../core/music_theory.dart';
 import '../core/ui_theme.dart';
 import 'instrument_module.dart';
 
-/// Self-contained Piano instrument plugin module (port of `piano_module.gd`).
+/// Self-contained Piano instrument plugin module.
 /// Set-pitch keyboard instrument:
 ///   - 3-tier notation policy: [MusicTheory.notationStaffOnly] (NEVER renders a pitch bar)
 ///   - Supports Grand Staff & Two-Hand (RH / LH / Both) sheet music
-///   - Additive hammer-strike procedural synthesis + loud-clipping acoustic coaching
+///   - Loud-clipping acoustic tone coaching & chord-combo curriculum hooks
 class PianoModule extends InstrumentModule {
   const PianoModule();
 
@@ -66,7 +66,7 @@ class PianoModule extends InstrumentModule {
   /// Piano chord library (`MusicTheory.pianoChords`).
   Map<String, Map<String, dynamic>> get chordCatalog => MusicTheory.pianoChords;
 
-  /// Godot-parity alias of [chordCatalog].
+  /// Alias of [chordCatalog].
   Map<String, Map<String, dynamic>> getChordCatalog() => chordCatalog;
 
   // ===========================================================================
@@ -93,32 +93,7 @@ class PianoModule extends InstrumentModule {
       const [48, 52, 55, 60, 62, 64, 65, 67, 69, 71, 72];
 
   // ===========================================================================
-  // 5. PROCEDURAL AUDIO SYNTHESIS (Additive Hammer Piano)
-  // ===========================================================================
-
-  @override
-  double sampleVoice(Map<String, dynamic> voice, double age, double dur,
-      double dt, math.Random rng) {
-    final phase = (voice['phase'] as num).toDouble();
-    final freq = (voice['freq'] as num).toDouble();
-    final attack = math.min(1.0, age / 0.008);
-    final decay = math.exp(-age * 2.8);
-    var release = 1.0;
-    if (age > dur - 0.08) {
-      release = math.max(0.0, (dur - age) / 0.08);
-    }
-    final env = attack * (0.25 + 0.75 * decay) * release;
-    var s = math.sin(phase) * 0.68;
-    s += math.sin(phase * 2.0) * 0.24 * math.exp(-age * 4.5);
-    s += math.sin(phase * 3.0) * 0.11 * math.exp(-age * 7.5);
-    s += math.sin(phase * 4.0) * 0.05 * math.exp(-age * 11.0);
-    voice['phase'] = InstrumentModule.fmod(
-        phase + InstrumentModule.tau * freq * dt, InstrumentModule.tau * 12.0);
-    return s * env;
-  }
-
-  // ===========================================================================
-  // 6. ACOUSTIC TONE COACH
+  // 4. ACOUSTIC TONE COACH
   // ===========================================================================
 
   @override
@@ -234,7 +209,7 @@ class PianoModule extends InstrumentModule {
       case 'piano_chords_minor':
         return _genPianoChords(const ['Am', 'Dm', 'Em', 'C']);
       case 'piano_chord_combos':
-        return _genChordCombos();
+        return buildChordCombos();
       default:
         return <Map<String, dynamic>>[];
     }
@@ -319,26 +294,6 @@ class PianoModule extends InstrumentModule {
       'choices': choices,
       'correct_index': 0,
     });
-    return exs;
-  }
-
-  List<Map<String, dynamic>> _genChordCombos() {
-    const progIds = ['two_chord_jam', 'pop_classic', 'campfire', 'minor_story'];
-    final exs = <Map<String, dynamic>>[];
-    for (final pid in progIds) {
-      final prog = MusicTheory.chordProgressions[pid] ??
-          MusicTheory.chordProgressions['pop_classic']!;
-      exs.add({
-        'type': 'chord_progression',
-        'instrument_id': MusicTheory.instrumentPiano,
-        'progression_id': pid,
-        'prompt': 'Chord Combo: Play ${prog['name']} in order!',
-        'hint': '${prog['tip_piano']}',
-        'chords': List<dynamic>.from(prog['chords'] as List),
-        'bpm': 72,
-        'timbre': 'piano',
-      });
-    }
     return exs;
   }
 

@@ -36,7 +36,7 @@ class MidiNoteEvent {
   String toString() => 'MidiNoteEvent(${isNoteOn ? 'on' : 'off'} $midi vel=$velocity ch=$channel)';
 }
 
-/// USB & Bluetooth MIDI keyboard input hub (port of `scripts/autoload/midi_input_engine.gd`).
+/// USB & Bluetooth MIDI keyboard input hub.
 ///
 /// Platform MIDI plugins (or the desktop shell) feed raw bytes via [handleRawMidiMessage] and
 /// device changes via [setConnectedDevice]; tests and on-screen demos use [injectNoteOn] /

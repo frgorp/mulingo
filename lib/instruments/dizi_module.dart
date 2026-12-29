@@ -11,9 +11,6 @@ import 'instrument_module.dart';
 class DiziModule extends InstrumentModule {
   const DiziModule();
 
-  /// Port of `AcousticCoach.SILENCE_RMS_GATE`.
-  static const double silenceRmsGate = 0.015;
-
   // ===========================================================================
   // 1. IDENTITY & METADATA
   // ===========================================================================
@@ -90,92 +87,13 @@ class DiziModule extends InstrumentModule {
       MusicTheory.diziFingering(midi);
 
   // ===========================================================================
-  // 4. PROCEDURAL AUDIO SYNTHESIS (AudioEngine)
-  // ===========================================================================
-
-  @override
-  double sampleVoice(Map<String, dynamic> voice, double age, double dur,
-      double dt, math.Random rng) {
-    // Chinese Bamboo Dizi: bright singing fundamental + shimmering dimo membrane upper harmonics
-    final phase = (voice['phase'] as num).toDouble();
-    final freq = (voice['freq'] as num).toDouble();
-    final attack = math.min(1.0, age / 0.04);
-    var release = 1.0;
-    if (age > dur - 0.11) {
-      release = math.max(0.0, (dur - age) / 0.11);
-    }
-    final env = attack * release;
-    var vib = 1.0;
-    if (age > 0.15) {
-      vib += 0.0055 * math.sin(InstrumentModule.tau * 6.0 * (age - 0.15));
-    }
-    final noise = rng.nextDouble() * 2.0 - 1.0;
-    final chiff = noise * 0.20 * math.exp(-age * 26.0);
-    var s = math.sin(phase) * 0.54;
-    s += math.sin(phase * 2.0) * 0.20;
-    s += math.sin(phase * 3.0) * 0.16;
-    s += math.sin(phase * 4.0) * 0.07;
-    s += math.sin(phase * 5.0) * 0.06;
-    s += chiff;
-    voice['phase'] = InstrumentModule.fmod(
-        phase + InstrumentModule.tau * freq * vib * dt,
-        InstrumentModule.tau * 12.0);
-    return s * env * 0.94;
-  }
-
-  // ===========================================================================
-  // 5. ACOUSTIC TONE COACH & INTONATION ADVICE
+  // 4. ACOUSTIC TONE COACH & INTONATION ADVICE
   // ===========================================================================
 
   @override
   Map<String, dynamic> evaluateTechnique(
-      int targetMidi, Map<String, dynamic> ctx) {
-    final detected = ctx['detected'] == true;
-    final midiFloat = (ctx['midi_float'] as num? ?? -1.0).toDouble();
-    final rms = (ctx['rms'] as num? ?? 0.0).toDouble();
-    final clipRatio = (ctx['clip_ratio'] as num? ?? 0.0).toDouble();
-    final noiseRatio = (ctx['noise_ratio'] as num? ?? 0.0).toDouble();
-    final aperiodicity = (ctx['aperiodicity'] as num? ?? 0.0).toDouble();
-    final harmonicBrightness =
-        (ctx['harmonic_brightness'] as num? ?? 0.0).toDouble();
-    final cents = (ctx['cents'] as num? ?? 0.0).toDouble();
-
-    if (detected &&
-        targetMidi >= 0 &&
-        midiFloat >= 0.0 &&
-        (midiFloat - (targetMidi + 12).toDouble()).abs() <= 1.2) {
-      return InstrumentModule.makeCoachResult(
-        'overblow_octave',
-        'warn',
-        'SOFTER AIR',
-        'Blowing too hard (jumped an octave!) — relax and use a warmer, gentler airstream!',
-        UITheme.orange,
-      );
-    }
-    if (rms >= 0.24 ||
-        clipRatio >= 0.015 ||
-        (detected && harmonicBrightness >= 1.45 && cents > 16.0)) {
-      return InstrumentModule.makeCoachResult(
-        'blowing_too_hard',
-        'warn',
-        'GENTLER BREATH',
-        'Blowing a bit too hard — soften your breath so the note stays warm and in tune!',
-        UITheme.red,
-      );
-    }
-    if ((noiseRatio >= 2.1 || aperiodicity >= 0.18) &&
-        rms >= silenceRmsGate &&
-        rms < 0.16) {
-      return InstrumentModule.makeCoachResult(
-        'breathy_air',
-        'hint',
-        'FOCUS AIR',
-        'A bit breathy — aim a narrow, steady airstream across the blow hole!',
-        UITheme.blue,
-      );
-    }
-    return {};
-  }
+          int targetMidi, Map<String, dynamic> ctx) =>
+      InstrumentModule.evaluateFluteTechnique(targetMidi, ctx);
 
   @override
   Map<String, dynamic> getIntonationTip(double centsErr,

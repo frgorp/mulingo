@@ -23,7 +23,7 @@ class SampleEntry {
   String get audioCachePath => assetPath.startsWith('assets/') ? assetPath.substring(7) : assetPath;
 }
 
-/// Hybrid multisampled + procedural audio engine (port of `scripts/autoload/audio_engine.gd`).
+/// Hybrid multisampled + procedural audio engine.
 ///
 ///  1. Pitched OGG multisamples (9 instruments) played through a pooled set of
 ///     `audioplayers` [AudioPlayer]s with `setPlaybackRate(2^(semis/12))` repitching.
@@ -147,7 +147,8 @@ class AudioEngine extends ChangeNotifier {
     }
   }
 
-  /// Parses a Godot-style manifest (`{timbre: [{midi, path: "res://..."}]}`) into the bank.
+  /// Parses a sample manifest (`{timbre: [{midi, path}]}`) into the bank,
+  /// stripping any legacy `res://` asset prefix.
   void loadManifestJson(String jsonText) {
     _sampleBank.clear();
     dynamic parsed;
@@ -295,7 +296,7 @@ class AudioEngine extends ChangeNotifier {
     }
   }
 
-  /// Godot-parity melody helper (`play_melody`).
+  /// Plays a sequence of MIDI notes at a slower melody cadence (alias of [playArpeggio]).
   void playMelody(List<int> midis, {double stepSec = 0.48, String timbre = 'piano', double noteDuration = 0.44}) =>
       playArpeggio(midis, stepSec: stepSec, timbre: timbre, noteDuration: noteDuration);
 
@@ -603,7 +604,7 @@ class AudioEngine extends ChangeNotifier {
     return (e - 1.0) / (e + 1.0);
   }
 
-  /// Renders one procedural voice (Godot `_sample_voice` formulas) to mono floats.
+  /// Renders one procedural synth voice to mono float samples in `[-1, 1]`.
   /// Timbres: `marimba`, `bass`, `kick`, `snare`, `hihat`, `clap`, `click`, else a warm
   /// additive keyboard tone (fallback for instruments without samples).
   static Float64List synthesizeTimbre(String timbre, double freq, double duration,

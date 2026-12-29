@@ -9,8 +9,7 @@ import 'package:image/image.dart' as img;
 import '../core/music_theory.dart';
 import 'local_secrets.dart';
 
-/// Optional Gemini Multimodal Sheet Music Photo OMR Client for Mulingo — 1:1
-/// port of Godot `GeminiOmrClient`.
+/// Optional Gemini Multimodal Sheet Music Photo OMR Client for Mulingo.
 ///
 /// Reads optional GEMINI_API_KEY & GEMINI_MODEL (defaulting to gemini-3.8-flash)
 /// from [LocalSecrets] (.env), sends a downscaled PNG photo to Google's
@@ -136,7 +135,7 @@ class GeminiOmrClient {
     };
   }
 
-  /// The exact OMR prompt sent to Gemini (identical to the GDScript text).
+  /// Builds the structured OMR prompt sent to Gemini.
   static String buildOmrPrompt() {
     return 'You are an expert Optical Music Recognition (OMR) music engraver. '
         'Transcribe the printed sheet music in this image strictly into JSON matching this exact schema (no markdown, no explanation, JSON only):\n'
@@ -245,9 +244,9 @@ class GeminiOmrClient {
     return _normalizeScoreDict(scoreDict);
   }
 
-  /// Port of `scan_image_async`: downscales [image], PNG-encodes it, POSTs to
-  /// Gemini and returns the normalized score result. Pass [client] in tests;
-  /// [apiKeyOverride]/[modelOverride] bypass LocalSecrets (tests only).
+  /// Downscales [image], PNG-encodes it, POSTs to Gemini, and returns the
+  /// normalized score result. Pass [client] in tests; [apiKeyOverride] and
+  /// [modelOverride] bypass [LocalSecrets] for isolated testing.
   static Future<Map<String, dynamic>> scanImageAsync(
     img.Image? image, {
     http.Client? client,
@@ -295,11 +294,10 @@ class GeminiOmrClient {
       return _makeError(
           'Gemini AI scan timed out — check your connection or use Offline Scanner.');
     } on SocketException {
-      // Godot HTTPRequest.RESULT_CANT_CONNECT = 2 (never echo exception text: it may embed the URL/key)
+      // Never echo exception text: it may embed the request URL/API key.
       return _makeError(
           'Could not reach Gemini AI (network code 2). Offline Scanner is always ready!');
     } catch (_) {
-      // Godot HTTPRequest.RESULT_CONNECTION_ERROR = 4
       return _makeError(
           'Could not reach Gemini AI (network code 4). Offline Scanner is always ready!');
     } finally {
@@ -335,10 +333,9 @@ class GeminiOmrClient {
     return parsed;
   }
 
-  /// Convenience (port of the Godot import dialog's AI-save payload): turns a
-  /// scan result into a timed Songbook song map ready for
-  /// `SheetFileImporter.saveToSongbook`. Optional overrides mirror the dialog's
-  /// editable title / BPM / key fields.
+  /// Converts a Gemini scan result into a timed Songbook song map ready for
+  /// `SheetFileImporter.saveToSongbook`. Optional overrides mirror the import
+  /// dialog's editable title / BPM / key fields.
   static Map<String, dynamic> buildSongFromResult(
     Map<String, dynamic> res, {
     String? title,
@@ -757,7 +754,7 @@ class GeminiOmrClient {
   static final RegExp _floatPrefix =
       RegExp(r'^\s*[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?');
 
-  /// GDScript `float(x)` semantics (strings parse their numeric prefix, else 0).
+  /// Lenient float conversion (parses leading numeric prefix from strings, else 0).
   static double _toDouble(dynamic v) {
     if (v is num) return v.toDouble();
     if (v is String) {
@@ -768,8 +765,8 @@ class GeminiOmrClient {
     return 0.0;
   }
 
-  /// Godot `String.uri_encode()`: percent-encodes every byte except RFC 3986
-  /// unreserved characters (A-Z a-z 0-9 - _ . ~).
+  /// Percent-encodes every UTF-8 byte except RFC 3986 unreserved characters
+  /// (`A-Z a-z 0-9 - _ . ~`).
   static String _uriEncode(String s) {
     final sb = StringBuffer();
     for (final b in utf8.encode(s)) {

@@ -4,26 +4,27 @@ import 'dart:ui' show Color;
 
 import '../core/music_theory.dart';
 import '../core/ui_theme.dart';
+import '../instruments/instrument_module.dart';
+import '../instruments/instrument_registry.dart';
 
-/// Optional per-instrument technique override (wired by a future InstrumentRegistry port).
-/// Return `null` / empty to fall through to the built-in rules.
+/// Optional per-instrument technique override (e.g. for tests or custom plugins).
+/// Return `null` / empty to fall through to [InstrumentRegistry] module rules.
 typedef TechniqueProvider = Map<String, dynamic>? Function(
     String instrumentId, int targetMidi, Map<String, dynamic> ctx);
 
-/// Pure-Dart real-time Acoustic Tone & Technique Coach (port of
-/// `scripts/core/acoustic_coach.gd` + the per-instrument `evaluate_technique` rules from
-/// `scripts/instruments/*_module.gd`).
+/// Pure-Dart real-time Acoustic Tone & Technique Coach.
 ///
 /// - [analyzeFrame] extracts fast (< 1 ms) time-domain + fused Goertzel harmonic features
 ///   (RMS, peak, clipping, zero-crossing noise ratio, aperiodicity, h1..h4 harmonic
 ///   brightness, octave ratio) plus a 16-band spectral flatness estimate.
 /// - [evaluate] / [evaluateTechnique] turn features into ONE gentle learner-friendly tip
-///   (bow pressure, breath focus, lip buzz, vocal strain, fret buzz...).
+///   (bow pressure, breath focus, lip buzz, vocal strain, fret buzz...) by delegating to
+///   each instrument's [InstrumentModule.evaluateTechnique].
 /// - An instance of [AcousticCoach] is a stateful smoother: it keeps a rolling pitch/RMS
 ///   history and debounces advice so the Tone Coach pill never flickers.
 class AcousticCoach {
   static const double clipThreshold = 0.94;
-  static const double silenceRmsGate = 0.015;
+  static const double silenceRmsGate = InstrumentModule.silenceRmsGate;
   static const int historyMax = 6;
   static const int flatnessBands = 16;
 
@@ -353,118 +354,17 @@ class AcousticCoach {
   static Map<String, dynamic> _idle() => makeResult(
       'idle', 'good', 'READY', 'Tone Coach Ready — listening for clear sound', UITheme.textMuted);
 
-  /// Built-in per-instrument rules (1:1 with `scripts/instruments/*_module.gd`).
+  /// Delegates per-instrument technique rules to [InstrumentRegistry], with a
+  /// generic clipping guard fallback for unregistered instrument IDs.
   static Map<String, dynamic> instrumentTechnique(
       String instrumentId, int targetMidi, Map<String, dynamic> ctx) {
-    final detected = ctx['detected'] == true;
-    final midiFloat = _d(ctx['midi_float'], -1.0);
-    final rms = _d(ctx['rms']);
-    final clipRatio = _d(ctx['clip_ratio']);
-    final noiseRatio = _d(ctx['noise_ratio'], 1.0);
-    final aperiodicity = _d(ctx['aperiodicity']);
-    final brightness = _d(ctx['harmonic_brightness'], 0.4);
-    final cents = _d(ctx['cents']);
-    final pitchStd = _d(ctx['pitch_std_cents']);
-    final rmsCv = _d(ctx['rms_cv']);
-
-    switch (instrumentId) {
-      case 'violin':
-      case 'cello':
-        if (rms >= 0.22 && (aperiodicity >= 0.18 || noiseRatio >= 2.2 || clipRatio >= 0.015)) {
-          return makeResult('bow_too_hard', 'warn', 'LIGHTER BOW',
-              'Pressing a bit hard — lighten your bow weight for a smooth, warm tone!', UITheme.red);
-        }
-        if (rms >= silenceRmsGate && rms < 0.045 && (noiseRatio >= 1.9 || aperiodicity >= 0.16)) {
-          return makeResult('bow_too_light', 'hint', 'SINK BOW',
-              'A bit airy — sink gentle arm weight into the string!', UITheme.blue);
-        }
-        if (pitchStd > 18.0 || rmsCv >= 0.32) {
-          return makeResult('unsteady_bow', 'hint', 'STEADY BOW',
-              'Keep a smooth, even bow speed from frog to tip!', UITheme.orange);
-        }
-        return const {};
-      case 'flute':
-      case 'dizi':
-        if (detected &&
-            targetMidi >= 0 &&
-            midiFloat >= 0.0 &&
-            (midiFloat - (targetMidi + 12)).abs() <= 1.2) {
-          return makeResult('overblow_octave', 'warn', 'SOFTER AIR',
-              'Blowing too hard (jumped an octave!) — relax and use a warmer, gentler airstream!',
-              UITheme.orange);
-        }
-        if (rms >= 0.24 || clipRatio >= 0.015 || (detected && brightness >= 1.45 && cents > 16.0)) {
-          return makeResult('blowing_too_hard', 'warn', 'GENTLER BREATH',
-              'Blowing a bit too hard — soften your breath so the note stays warm and in tune!',
-              UITheme.red);
-        }
-        if ((noiseRatio >= 2.1 || aperiodicity >= 0.18) && rms >= silenceRmsGate && rms < 0.16) {
-          return makeResult('breathy_air', 'hint', 'FOCUS AIR',
-              'A bit breathy — aim a narrow, steady airstream across the blow hole!', UITheme.blue);
-        }
-        return const {};
-      case 'trumpet':
-        if (detected && targetMidi >= 0 && midiFloat >= 0.0) {
-          final semiAbove = midiFloat - targetMidi;
-          if (semiAbove >= 4.2 && semiAbove <= 13.5) {
-            return makeResult('high_partial', 'warn', 'RELAX LIPS',
-                'High harmonic partial — loosen your lips and blow warmer air!', UITheme.orange);
-          }
-        }
-        if (clipRatio >= 0.015 || (rms >= 0.26 && brightness >= 1.8)) {
-          return makeResult('blowing_too_hard', 'warn', 'EASE UP',
-              'Blasting a bit hard — relax your embouchure for a rich golden brass tone!',
-              UITheme.red);
-        }
-        if (rms >= silenceRmsGate && rms < 0.05 && aperiodicity >= 0.16) {
-          return makeResult('weak_buzz', 'hint', 'STEADY AIR',
-              'Support your lip buzz with a steady tummy breath!', UITheme.blue);
-        }
-        return const {};
-      case 'voice':
-        if (clipRatio >= 0.015 || (rms >= 0.30 && brightness >= 1.5)) {
-          return makeResult('pushing_voice', 'warn', 'EASY BREATH',
-              'Singing a bit loudly/strained — relax your throat and let the voice float!',
-              UITheme.red);
-        }
-        if (rms >= silenceRmsGate && rms < 0.055 && (noiseRatio >= 2.1 || aperiodicity >= 0.18)) {
-          return makeResult('breathy_voice', 'hint', 'DEEPER BREATH',
-              'A bit breathy — take a deeper belly breath for a clear, steady tone!', UITheme.blue);
-        }
-        if (pitchStd > 20.0) {
-          return makeResult('shaky_pitch', 'hint', 'STEADY TONE',
-              'Hold the center of the note smoothly!', UITheme.orange);
-        }
-        return const {};
-      case 'guitar':
-      case 'ukulele':
-        if (aperiodicity >= 0.18 && noiseRatio >= 2.0 && rms >= silenceRmsGate) {
-          return makeResult('fret_buzz', 'warn', 'FRET BUZZ',
-              'Hearing string buzz — press firmly right behind the fret wire!', UITheme.red);
-        }
-        if (detected &&
-            targetMidi >= 0 &&
-            midiFloat >= 0.0 &&
-            cents >= 16.0 &&
-            cents <= 45.0 &&
-            rms >= 0.06) {
-          return makeResult('pressing_too_hard', 'hint', 'LIGHTER FINGER',
-              'Pressing a bit too hard (bent sharp) — relax your fretting finger!', UITheme.orange);
-        }
-        return const {};
-      case 'piano':
-        if (clipRatio >= 0.02) {
-          return makeResult('too_loud', 'warn', 'SOFTER TOUCH',
-              'Very loud/clipping — try a lighter touch on the keys!', UITheme.orange);
-        }
-        return const {};
-      default:
-        if (clipRatio >= 0.02) {
-          return makeResult('too_loud', 'warn', 'SOFTER TONE',
-              'Very loud/clipping — ease up slightly for a warm, clear tone!', UITheme.orange);
-        }
-        return const {};
+    final mod = InstrumentRegistry.getModuleOrNull(instrumentId);
+    if (mod != null) return mod.evaluateTechnique(targetMidi, ctx);
+    if (_d(ctx['clip_ratio']) >= 0.02) {
+      return makeResult('too_loud', 'warn', 'SOFTER TONE',
+          'Very loud/clipping — ease up slightly for a warm, clear tone!', UITheme.orange);
     }
+    return const {};
   }
 
   // ---------------------------------------------------------------------------

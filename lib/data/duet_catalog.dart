@@ -1,5 +1,3 @@
-// Dart port of scripts/core/duet_catalog.gd
-//
 // Standalone 2-Player Duet Mode song catalog (separate from lesson plans!).
 // Supports two simultaneous instruments where EACH player chooses their own instrument
 // and their own independent difficulty ("easy", "medium", "hard").
@@ -8,6 +6,7 @@
 
 import 'dart:ui' show Color;
 
+import '../core/map_utils.dart';
 import '../core/music_theory.dart';
 import '../instruments/instrument_registry.dart';
 
@@ -43,8 +42,7 @@ class DuetCatalog {
     },
   };
 
-  /// Built-in catalog (read-only, like the GDScript `const SONGS`).
-  /// [getSong] returns a mutable deep copy.
+  /// Built-in read-only duet catalog; [getSong] returns a mutable deep copy.
   static const List<Map<String, dynamic>> songs = <Map<String, dynamic>>[
     <String, dynamic>{
       "id": "koriko_waltz",
@@ -638,9 +636,9 @@ class DuetCatalog {
 
   static Map<String, dynamic> getSong(String songId) {
     for (final s in songs) {
-      if ('${s["id"]}' == songId) return _deepCopyMap(s);
+      if ('${s["id"]}' == songId) return deepCopyMap(s);
     }
-    return _deepCopyMap(songs[0]);
+    return deepCopyMap(songs[0]);
   }
 
   static Map<String, dynamic> getDifficultyInfo(String diffId) {
@@ -689,7 +687,7 @@ class DuetCatalog {
   }
 
   // ---------------------------------------------------------------------------
-  // GDScript-style helpers
+  // Internal conversion helpers
   // ---------------------------------------------------------------------------
 
   static int _toInt(dynamic v) {
@@ -705,15 +703,5 @@ class DuetCatalog {
     if (v is bool) return v ? 1.0 : 0.0;
     if (v is String) return double.tryParse(v) ?? 0.0;
     return 0.0;
-  }
-
-  static Map<String, dynamic> _deepCopyMap(Map src) => <String, dynamic>{
-        for (final e in src.entries) '${e.key}': _deepCopy(e.value),
-      };
-
-  static dynamic _deepCopy(dynamic v) {
-    if (v is Map) return _deepCopyMap(v);
-    if (v is List) return <dynamic>[for (final x in v) _deepCopy(x)];
-    return v;
   }
 }

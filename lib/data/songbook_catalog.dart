@@ -1,5 +1,3 @@
-// Dart port of scripts/core/songbook_catalog.gd
-//
 // Curated Global Songbook: 22 fun playable songs across 4 progressive skill levels,
 // authentic key/time signatures, two-hand Piano accompaniment (explicit & auto-synthesized!),
 // and diverse world musical traditions (China, Japan, Korea, India, Middle East,
@@ -10,6 +8,7 @@
 
 import 'dart:math' as math;
 
+import '../core/map_utils.dart';
 import '../core/music_theory.dart';
 import '../instruments/instrument_registry.dart';
 import '../services/sheet_music_scanner.dart';
@@ -34,8 +33,8 @@ class SongbookCatalog {
     <String, dynamic>{"id": "jazz_pop", "label": "Jazz, Blues & Pop"},
   ];
 
-  /// Built-in catalog (read-only, like the GDScript `const SONGS`).
-  /// Public accessors ([getAllSongs], [getSong], [filterSongs]) return mutable deep copies.
+  /// Built-in read-only song catalog; public accessors ([getAllSongs],
+  /// [getSong], [filterSongs]) return mutable deep copies.
   static const List<Map<String, dynamic>> songs = <Map<String, dynamic>>[
     // ==================== LEVEL 1: FIRST SONGS ====================
     <String, dynamic>{
@@ -1037,7 +1036,7 @@ class SongbookCatalog {
   ];
 
   /// Optional override for the imported-songs source (tests / alternate storage).
-  /// Defaults to `SheetMusicScanner.loadImportedSongs()` (user://imported_songs.json).
+  /// Defaults to `SheetMusicScanner.loadImportedSongs()` (`imported_songs.json`).
   static List<Map<String, dynamic>> Function()? importedSongsProvider;
 
   static List<Map<String, dynamic>> _loadImported() {
@@ -1045,7 +1044,7 @@ class SongbookCatalog {
       final provider = importedSongsProvider;
       final List<Map<String, dynamic>> raw =
           provider != null ? provider() : SheetMusicScanner.loadImportedSongs();
-      return [for (final s in raw) _deepCopyMap(s)];
+      return [for (final s in raw) deepCopyMap(s)];
     } catch (_) {
       return <Map<String, dynamic>>[];
     }
@@ -1055,7 +1054,7 @@ class SongbookCatalog {
     final all = <Map<String, dynamic>>[];
     all.addAll(_loadImported());
     for (final s in songs) {
-      all.add(_deepCopyMap(s));
+      all.add(deepCopyMap(s));
     }
     return all;
   }
@@ -1065,9 +1064,9 @@ class SongbookCatalog {
       if ('${s["id"]}' == songId) return s;
     }
     for (final s in songs) {
-      if ('${s["id"]}' == songId) return _deepCopyMap(s);
+      if ('${s["id"]}' == songId) return deepCopyMap(s);
     }
-    return _deepCopyMap(songs[0]);
+    return deepCopyMap(songs[0]);
   }
 
   static List<Map<String, dynamic>> filterSongs(
@@ -1082,15 +1081,14 @@ class SongbookCatalog {
   }
 
   // ---------------------------------------------------------------------------
-  // Dart conveniences (not in songbook_catalog.gd): user-song persistence is
-  // delegated to SheetMusicScanner (user://imported_songs.json).
+  // User-song persistence conveniences (delegated to SheetMusicScanner).
   // ---------------------------------------------------------------------------
 
   /// Returns a deep copy of [song] whose `lh_events` holds the existing non-empty
   /// `lh_events`, or else [buildLhEventsForSong] (explicit `lh_notes` or auto bass).
   static Map<String, dynamic> ensureLeftHandEvents(Map<String, dynamic> song,
       [String instrumentId = MusicTheory.instrumentPiano]) {
-    final out = _deepCopyMap(song);
+    final out = deepCopyMap(song);
     final existing = out["lh_events"];
     if (existing is List && existing.isNotEmpty) return out;
     out["lh_events"] = buildLhEventsForSong(out, instrumentId);
@@ -1363,7 +1361,7 @@ class SongbookCatalog {
 
     var thirdIv = 4;
     if (rawM.length >= 2) {
-      final diff = _posmod(rawM[1] - rawM[0], 12);
+      final diff = MusicTheory.posMod(rawM[1] - rawM[0], 12);
       if (diff == 3 || diff == 4 || diff == 5) thirdIv = diff;
     }
 
@@ -1380,10 +1378,8 @@ class SongbookCatalog {
   }
 
   // ---------------------------------------------------------------------------
-  // GDScript-style helpers
+  // Internal conversion helpers
   // ---------------------------------------------------------------------------
-
-  static int _posmod(int a, int b) => ((a % b) + b) % b;
 
   static int _toInt(dynamic v) {
     if (v is int) return v;
@@ -1405,15 +1401,5 @@ class SongbookCatalog {
     if (v is num) return v != 0;
     if (v is String) return v.isNotEmpty;
     return v != null;
-  }
-
-  static Map<String, dynamic> _deepCopyMap(Map src) => <String, dynamic>{
-        for (final e in src.entries) '${e.key}': _deepCopy(e.value),
-      };
-
-  static dynamic _deepCopy(dynamic v) {
-    if (v is Map) return _deepCopyMap(v);
-    if (v is List) return <dynamic>[for (final x in v) _deepCopy(x)];
-    return v;
   }
 }

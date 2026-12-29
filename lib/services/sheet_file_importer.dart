@@ -8,12 +8,11 @@ import 'package:archive/archive.dart';
 import '../core/music_theory.dart';
 import 'sheet_music_scanner.dart';
 
-/// Pure-Dart 100% offline sheet-music file importer for Mulingo — 1:1 port of
-/// Godot `SheetFileImporter`.
+/// Pure-Dart 100% offline sheet-music file importer for Mulingo.
 ///
 /// Supports:
-///   - MusicXML (.musicxml, .xml) via a tiny hand-rolled pull XML tokenizer
-///     (mirrors Godot's XMLParser node stream: ELEMENT / TEXT / ELEMENT_END)
+///   - MusicXML (.musicxml, .xml) via a lightweight pull XML tokenizer
+///     producing ELEMENT / TEXT / ELEMENT_END events
 ///   - Compressed MusicXML (.mxl) via package:archive ZipDecoder + META-INF/container.xml
 ///   - Standard MIDI Files (.mid, .midi) Format 0 & Format 1 via a binary SMF parser
 ///
@@ -48,7 +47,7 @@ class SheetFileImporter {
   // PUBLIC UNIFIED API
   // ===========================================================================
 
-  /// Port of `import_file`: reads a file from disk and dispatches by extension.
+  /// Reads a sheet-music file from disk and dispatches by file extension.
   static Map<String, dynamic> importFile(String filePath) {
     final cleanPath = filePath.trim();
     if (cleanPath.isEmpty) return _fail('No file path provided.');
@@ -95,7 +94,7 @@ class SheetFileImporter {
     }
   }
 
-  /// Port of `parse_mxl_file` (reads the archive from disk).
+  /// Reads and parses a compressed `.mxl` archive from disk.
   static Map<String, dynamic> parseMxlFile(String filePath,
       [String fallbackTitle = 'Imported MusicXML']) {
     Uint8List bytes;
@@ -219,7 +218,6 @@ class SheetFileImporter {
     final harmonies = <Map<String, dynamic>>[];
 
     // Element parse state
-    final tagStack = <String>[];
     var textBuf = '';
 
     var inKey = false;
@@ -283,7 +281,7 @@ class SheetFileImporter {
           timeBeatType = 4;
         } else if (tag == 'sound') {
           if (!tempoFound && ev.attrs.containsKey('tempo')) {
-            final tVal = _gdStrToFloat(ev.attrs['tempo']!);
+            final tVal = _parseLeadingFloat(ev.attrs['tempo']!);
             if (tVal >= 20.0 && tVal <= 320.0) {
               bpm = tVal.round().clamp(40, 220);
               tempoFound = true;
@@ -357,9 +355,7 @@ class SheetFileImporter {
           }
         }
 
-        if (!isEmpty) {
-          tagStack.add(tag);
-        } else {
+        if (isEmpty) {
           // Self-closing container elements still need cleanup if encountered
           if (tag == 'note') {
             inNote = false;
@@ -388,10 +384,10 @@ class SheetFileImporter {
         } else if (endTag == 'movement-title' && txt.isNotEmpty) {
           movementTitle = txt;
         } else if (endTag == 'divisions' && txt.isNotEmpty) {
-          divisions = math.max(1, _gdStrToInt(txt));
+          divisions = math.max(1, _parseLeadingInt(txt));
         } else if (inKey) {
           if (endTag == 'fifths' && txt.isNotEmpty) {
-            keyFifths = _gdStrToInt(txt);
+            keyFifths = _parseLeadingInt(txt);
           } else if (endTag == 'mode' && txt.isNotEmpty) {
             keyMode = txt.toLowerCase();
           } else if (endTag == 'key') {
@@ -403,9 +399,9 @@ class SheetFileImporter {
           }
         } else if (inTime) {
           if (endTag == 'beats' && txt.isNotEmpty) {
-            timeBeats = math.max(1, _gdStrToInt(txt));
+            timeBeats = math.max(1, _parseLeadingInt(txt));
           } else if (endTag == 'beat-type' && txt.isNotEmpty) {
-            timeBeatType = math.max(1, _gdStrToInt(txt));
+            timeBeatType = math.max(1, _parseLeadingInt(txt));
           } else if (endTag == 'time') {
             inTime = false;
             if (!timeFound) {
@@ -418,7 +414,7 @@ class SheetFileImporter {
           if (endTag == 'beat-unit' && txt.isNotEmpty) {
             metroUnit = txt.toLowerCase();
           } else if (endTag == 'per-minute' && txt.isNotEmpty) {
-            metroPerMin = _gdStrToFloat(txt);
+            metroPerMin = _parseLeadingFloat(txt);
           } else if (endTag == 'metronome') {
             inMetronome = false;
             if (!tempoFound && metroPerMin >= 20.0) {
@@ -439,7 +435,7 @@ class SheetFileImporter {
           if (endTag == 'root-step' && txt.isNotEmpty) {
             harmRootStep = txt.toUpperCase();
           } else if (endTag == 'root-alter' && txt.isNotEmpty) {
-            harmRootAlter = _gdStrToFloat(txt).round();
+            harmRootAlter = _parseLeadingFloat(txt).round();
           } else if (endTag == 'kind' && txt.isNotEmpty) {
             harmKind = txt.toLowerCase();
           } else if (endTag == 'harmony') {
@@ -452,7 +448,7 @@ class SheetFileImporter {
           }
         } else if (inBackup) {
           if (endTag == 'duration' && txt.isNotEmpty) {
-            bfDuration = math.max(0, _gdStrToInt(txt));
+            bfDuration = math.max(0, _parseLeadingInt(txt));
           } else if (endTag == 'backup') {
             inBackup = false;
             final backBeats = bfDuration / math.max(1, divisions);
@@ -461,7 +457,7 @@ class SheetFileImporter {
           }
         } else if (inForward) {
           if (endTag == 'duration' && txt.isNotEmpty) {
-            bfDuration = math.max(0, _gdStrToInt(txt));
+            bfDuration = math.max(0, _parseLeadingInt(txt));
           } else if (endTag == 'forward') {
             inForward = false;
             final fwdBeats = bfDuration / math.max(1, divisions);
@@ -473,15 +469,15 @@ class SheetFileImporter {
           if (endTag == 'step' && txt.isNotEmpty) {
             curNote['step'] = txt.toUpperCase();
           } else if (endTag == 'alter' && txt.isNotEmpty) {
-            curNote['alter'] = _gdStrToFloat(txt).round();
+            curNote['alter'] = _parseLeadingFloat(txt).round();
           } else if (endTag == 'octave' && txt.isNotEmpty) {
-            curNote['octave'] = _gdStrToInt(txt);
+            curNote['octave'] = _parseLeadingInt(txt);
           } else if (endTag == 'duration' && txt.isNotEmpty) {
-            curNote['duration'] = math.max(0, _gdStrToInt(txt));
+            curNote['duration'] = math.max(0, _parseLeadingInt(txt));
           } else if (endTag == 'staff' && txt.isNotEmpty) {
-            curNote['staff'] = math.max(1, _gdStrToInt(txt));
+            curNote['staff'] = math.max(1, _parseLeadingInt(txt));
           } else if (endTag == 'voice' && txt.isNotEmpty) {
-            curNote['voice'] = math.max(1, _gdStrToInt(txt));
+            curNote['voice'] = math.max(1, _parseLeadingInt(txt));
           } else if (endTag == 'note') {
             inNote = false;
             if (curNote['is_grace'] != true) {
@@ -540,9 +536,6 @@ class SheetFileImporter {
           }
         }
 
-        if (tagStack.isNotEmpty && tagStack.last == endTag) {
-          tagStack.removeLast();
-        }
         textBuf = '';
       }
     }
@@ -1286,8 +1279,8 @@ class SheetFileImporter {
     return 1;
   }
 
-  /// Port of `save_to_songbook`: normalizes [song] into a clean record, inserts
-  /// it at the front of imported_songs.json (replacing same id) and returns it.
+  /// Normalizes [song] into a clean Songbook record, inserts it at the front
+  /// of `imported_songs.json` (replacing any matching id), and returns it.
   /// [savePath] defaults to [SheetMusicScanner.importedPath] (call
   /// `SheetMusicScanner.ensureStorageDir()` first, or set its override).
   static Map<String, dynamic> saveToSongbook(Map<String, dynamic> song,
@@ -1721,18 +1714,18 @@ class SheetFileImporter {
   }
 
   // ---------------------------------------------------------------------------
-  // Generic helpers (GDScript conversion semantics)
+  // Generic parsing & path helpers
   // ---------------------------------------------------------------------------
 
-  /// Godot `snappedf`: floor(v / step + 0.5) * step.
+  /// Rounds [v] to the nearest multiple of [step] (`floor(v / step + 0.5) * step`).
   static double _snapped(double v, double step) {
     final r = (v / step + 0.5).floorToDouble() * step;
     // Trim binary noise (e.g. 1.2300000000000002 -> 1.23)
     return double.parse(r.toStringAsFixed(6));
   }
 
-  /// Godot `String.to_int()`: keeps digits, honours leading '-', stops at '.'.
-  static int _gdStrToInt(String s) {
+  /// Lenient integer parser: reads digits with optional leading `-`, stopping at `.`.
+  static int _parseLeadingInt(String s) {
     var val = 0;
     var sign = 1;
     var seenDigit = false;
@@ -1753,8 +1746,8 @@ class SheetFileImporter {
   static final RegExp _floatPrefix =
       RegExp(r'^\s*[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?');
 
-  /// Godot `String.to_float()`: parses the leading numeric prefix, else 0.
-  static double _gdStrToFloat(String s) {
+  /// Lenient float parser: parses the leading numeric prefix, else `0.0`.
+  static double _parseLeadingFloat(String s) {
     final m = _floatPrefix.firstMatch(s);
     if (m == null) return 0.0;
     return double.tryParse(m.group(0)!.trim()) ?? 0.0;
@@ -1773,7 +1766,7 @@ class SheetFileImporter {
     if (v is int) return v;
     if (v is num) return v.toInt();
     if (v is bool) return v ? 1 : 0;
-    if (v is String) return _gdStrToInt(v);
+    if (v is String) return _parseLeadingInt(v);
     return def;
   }
 
@@ -1781,7 +1774,7 @@ class SheetFileImporter {
     if (v == null) return def;
     if (v is num) return v.toDouble();
     if (v is bool) return v ? 1.0 : 0.0;
-    if (v is String) return _gdStrToFloat(v);
+    if (v is String) return _parseLeadingFloat(v);
     return def;
   }
 
@@ -1804,7 +1797,7 @@ class SheetFileImporter {
   }
 
   // ---------------------------------------------------------------------------
-  // Minimal pull XML tokenizer (Godot XMLParser-equivalent node stream)
+  // Minimal pull XML tokenizer (ELEMENT / TEXT / ELEMENT_END event stream)
   // ---------------------------------------------------------------------------
 
   static final RegExp _attrRe =

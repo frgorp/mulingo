@@ -3,8 +3,7 @@ import 'dart:typed_data';
 
 import '../core/music_theory.dart';
 
-/// Pure-Dart YIN fundamental frequency estimator (de Cheveigné & Kawahara, 2002),
-/// ported 1:1 from Godot `scripts/core/yin_detector.gd` with:
+/// Pure-Dart YIN fundamental frequency estimator (de Cheveigné & Kawahara, 2002) with:
 ///   - RMS silence gate (+ clip ratio for the Acoustic Tone Coach)
 ///   - Adaptive 2x box-filter decimation (44.1 kHz -> 22.05 kHz) for >= 1024-sample
 ///     high-rate buffers (4x fewer inner-loop ops + mild anti-aliasing)
@@ -74,7 +73,7 @@ class YinDetector {
     );
   }
 
-  /// Godot-parity entry point (`YinDetector.detect`), accepting a fractional sample rate.
+  /// Fractional-sample-rate entry point for YIN pitch detection.
   static Map<String, dynamic> detect(
     List<double> samples,
     double sampleRate, {

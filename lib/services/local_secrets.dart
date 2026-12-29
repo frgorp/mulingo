@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
+import '../core/map_utils.dart';
 
 /// Centralized, gitignored `.env`-based secret & configuration loader for Mulingo.
 /// Supports Gemini API (`gemini-3.8-flash` default with automatic deprecation upgrades)
@@ -158,7 +159,7 @@ class LocalSecrets {
     var plat = normalizePlatformKey(platformOverride);
     if (plat.isEmpty) plat = detectPlatformKey();
     if (_cachedLoaded && !forceReload && _cachedPlatform == plat) {
-      return _deepCloneMap(_cachedData);
+      return deepCopyMap(_cachedData);
     }
 
     final merged = _emptySchema();
@@ -210,7 +211,7 @@ class LocalSecrets {
     _cachedData = merged;
     _cachedPlatform = plat;
     _cachedLoaded = true;
-    return _deepCloneMap(_cachedData);
+    return deepCopyMap(_cachedData);
   }
 
   static String getGeminiApiKey({bool forceReload = false}) =>
@@ -295,7 +296,7 @@ class LocalSecrets {
     String dotenvText, {
     String platformScope = '',
   }) {
-    final out = base.isEmpty ? _emptySchema() : _deepCloneMap(base);
+    final out = base.isEmpty ? _emptySchema() : deepCopyMap(base);
     _ensureFirebaseSchema(out);
     final parsed = parseDotenv(dotenvText);
     final plat = normalizePlatformKey(platformScope);
@@ -486,7 +487,4 @@ class LocalSecrets {
     }
     plats[plat] = dp;
   }
-
-  static Map<String, dynamic> _deepCloneMap(Map<String, dynamic> src) =>
-      jsonDecode(jsonEncode(src)) as Map<String, dynamic>;
 }

@@ -3,8 +3,7 @@ import 'dart:ui' show Color;
 
 import '../services/audio_engine.dart';
 
-/// Pure-Dart real-time vocal contour diagnostics (Singing flagship coach), ported 1:1 from
-/// Godot `scripts/core/vocal_coach_analyzer.gd`.
+/// Pure-Dart real-time vocal contour diagnostics for the Singing flagship coach.
 ///
 /// Feed one pitch frame at a time while the learner sings a phrase / karaoke chart:
 /// `analyzer.feedSample(targetMidi, sungMidiFloat, centsErr, rms, dt)`; it segments the

@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../core/map_utils.dart';
 import '../core/music_theory.dart';
 import '../state/app_state.dart';
 import 'local_secrets.dart';
@@ -585,14 +586,14 @@ btn.addEventListener("click",async function(){btn.disabled=true;try{var r=await 
     Map<String, dynamic> localData,
     Map<String, dynamic> remoteData,
   ) {
-    if (remoteData.isEmpty) return _cloneMap(localData);
-    if (localData.isEmpty) return _cloneMap(remoteData);
+    if (remoteData.isEmpty) return deepCopyMap(localData);
+    if (localData.isEmpty) return deepCopyMap(remoteData);
 
     final byId = <String, Map<String, dynamic>>{};
     for (final rawP in (remoteData['profiles'] as List? ?? const [])) {
       if (rawP is Map) {
         final pid = (rawP['id'] ?? '').toString();
-        byId[pid] = _cloneMap(Map<String, dynamic>.from(rawP));
+        byId[pid] = deepCopyMap(rawP);
       }
     }
     for (final rawLp in (localData['profiles'] as List? ?? const [])) {
@@ -600,7 +601,7 @@ btn.addEventListener("click",async function(){btn.disabled=true;try{var r=await 
       final lp = Map<String, dynamic>.from(rawLp);
       final pid = (lp['id'] ?? '').toString();
       if (!byId.containsKey(pid)) {
-        byId[pid] = _cloneMap(lp);
+        byId[pid] = deepCopyMap(lp);
       } else {
         byId[pid] = _mergeProfile(lp, byId[pid]!);
       }
@@ -620,7 +621,7 @@ btn.addEventListener("click",async function(){btn.disabled=true;try{var r=await 
 
   static Map<String, dynamic> _mergeProfile(
       Map<String, dynamic> a, Map<String, dynamic> b) {
-    final out = _cloneMap(a);
+    final out = deepCopyMap(a);
     out['xp'] = math.max(
         (a['xp'] as num?)?.toInt() ?? 0, (b['xp'] as num?)?.toInt() ?? 0);
     out['gems'] = math.max(
@@ -690,9 +691,9 @@ btn.addEventListener("click",async function(){btn.disabled=true;try{var r=await 
           bDate,
         );
       } else if (hasA) {
-        mergedIp[iid] = _cloneMap(Map<String, dynamic>.from(aIp[iid] as Map));
+        mergedIp[iid] = deepCopyMap(aIp[iid] as Map);
       } else if (hasB) {
-        mergedIp[iid] = _cloneMap(Map<String, dynamic>.from(bIp[iid] as Map));
+        mergedIp[iid] = deepCopyMap(bIp[iid] as Map);
       }
     }
     out['instrument_progress'] = mergedIp;
@@ -761,7 +762,7 @@ btn.addEventListener("click",async function(){btn.disabled=true;try{var r=await 
     final bLpd = (b['last_played_date'] ?? '').toString();
     final bNewer =
         bLpd != aLpd ? bLpd.compareTo(aLpd) > 0 : bProfileDate.compareTo(aProfileDate) > 0;
-    final out = _cloneMap(a);
+    final out = deepCopyMap(a);
     out['xp'] = math.max(
         (a['xp'] as num?)?.toInt() ?? 0, (b['xp'] as num?)?.toInt() ?? 0);
     out['sessions'] = math.max((a['sessions'] as num?)?.toInt() ?? 0,
@@ -776,7 +777,7 @@ btn.addEventListener("click",async function(){btn.disabled=true;try{var r=await 
     final sm = <String, dynamic>{};
     if (a['skill_memory'] is Map) {
       for (final e in (a['skill_memory'] as Map).entries) {
-        if (e.value is Map) sm[e.key.toString()] = _cloneMap(Map<String, dynamic>.from(e.value as Map));
+        if (e.value is Map) sm[e.key.toString()] = deepCopyMap(e.value as Map);
       }
     }
     if (b['skill_memory'] is Map) {
@@ -785,12 +786,12 @@ btn.addEventListener("click",async function(){btn.disabled=true;try{var r=await 
         final ck = e.key.toString();
         final bce = Map<String, dynamic>.from(e.value as Map);
         if (!sm.containsKey(ck)) {
-          sm[ck] = _cloneMap(bce);
+          sm[ck] = deepCopyMap(bce);
         } else {
           final ace = sm[ck] as Map<String, dynamic>;
           final aTs = (ace['last_ts'] as num?)?.toInt() ?? 0;
           final bTs = (bce['last_ts'] as num?)?.toInt() ?? 0;
-          final base = _cloneMap(bTs >= aTs ? bce : ace);
+          final base = deepCopyMap(bTs >= aTs ? bce : ace);
           base['hits'] = math.max((ace['hits'] as num?)?.toInt() ?? 0,
               (bce['hits'] as num?)?.toInt() ?? 0);
           base['misses'] = math.max((ace['misses'] as num?)?.toInt() ?? 0,
@@ -803,7 +804,7 @@ btn.addEventListener("click",async function(){btn.disabled=true;try{var r=await 
 
     // Merge custom_settings
     final cs = a['custom_settings'] is Map
-        ? _cloneMap(Map<String, dynamic>.from(a['custom_settings'] as Map))
+        ? deepCopyMap(a['custom_settings'] as Map)
         : <String, dynamic>{};
     if (b['custom_settings'] is Map) {
       for (final e in (b['custom_settings'] as Map).entries) {
@@ -814,7 +815,4 @@ btn.addEventListener("click",async function(){btn.disabled=true;try{var r=await 
     out['custom_settings'] = cs;
     return out;
   }
-
-  static Map<String, dynamic> _cloneMap(Map<String, dynamic> m) =>
-      jsonDecode(jsonEncode(m)) as Map<String, dynamic>;
 }

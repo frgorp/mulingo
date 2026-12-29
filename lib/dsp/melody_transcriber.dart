@@ -1,8 +1,9 @@
 import 'dart:math' as math;
 
+import '../core/map_utils.dart';
 import '../core/music_theory.dart';
 
-/// 100% offline pure-Dart Melody Transcriber (port of `scripts/core/melody_transcriber.gd`).
+/// 100% offline pure-Dart Melody Transcriber.
 ///
 /// Turns raw microphone pitch frames (or MIDI keyboard notes) into Songbook-ready sheet music:
 ///  1. Pitch-change hysteresis (>= 0.72 semitones sustained >= 2 frames)
@@ -451,7 +452,7 @@ class MelodyTranscriber {
   // ===========================================================================
 
   static Map<String, dynamic> transposeSongOctaves(Map<String, dynamic> song, int octaves) {
-    final out = _deepCopy(song) as Map<String, dynamic>;
+    final out = deepCopyMap(song);
     if (octaves == 0) return out;
     final shift = octaves * 12;
     List<dynamic> shiftList(List<dynamic> raw) => [
@@ -478,7 +479,7 @@ class MelodyTranscriber {
     return out;
   }
 
-  /// Normalizes a recorded song into the `user://imported_songs.json` record schema.
+  /// Normalizes a recorded song into the `imported_songs.json` record schema.
   static Map<String, dynamic> buildImportRecord(Map<String, dynamic> song) {
     var cleanTitle = (song['title'] ?? 'My Recorded Melody').toString().trim();
     if (cleanTitle.isEmpty) cleanTitle = 'My Recorded Melody';
@@ -911,12 +912,6 @@ class MelodyTranscriber {
     if (ts == '2/4') return 2;
     if (ts == '6/8') return 3;
     return 4;
-  }
-
-  static dynamic _deepCopy(dynamic v) {
-    if (v is Map) return <String, dynamic>{for (final e in v.entries) e.key.toString(): _deepCopy(e.value)};
-    if (v is List) return [for (final e in v) _deepCopy(e)];
-    return v;
   }
 }
 

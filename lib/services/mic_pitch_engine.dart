@@ -10,7 +10,7 @@ import '../core/music_theory.dart';
 import '../dsp/acoustic_coach.dart';
 import '../dsp/yin_detector.dart';
 
-/// Real-time microphone pitch detection (port of `scripts/autoload/mic_pitch_engine.gd`).
+/// Real-time microphone pitch detection and acoustic feature extraction engine.
 ///
 /// - Real devices: `permission_handler` + `record` (`AudioRecorder.startStream`, PCM16 mono
 ///   44.1 kHz). Chunks fill a 2048-sample ring buffer; every ~50 ms the latest frame is
@@ -43,7 +43,7 @@ class MicPitchEngine extends ChangeNotifier {
   static const int micSampleRate = 44100;
   static const double analysisInterval = 0.05; // ~20 updates/sec
   static const int acousticHistoryMax = 6;
-  static const double acousticMinRms = 0.015;
+  static const double acousticMinRms = AcousticCoach.silenceRmsGate;
 
   // --- Public state ---
   late final ValueNotifier<Map<String, dynamic>> latestPitch;
