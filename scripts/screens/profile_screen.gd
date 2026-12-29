@@ -22,6 +22,35 @@ const COMPANION_CHOICES := [
 	{"id": "koda", "label": "Koda", "sub": "Echo Spirit", "color": UITheme.BLUE},
 ]
 
+const CUE_STAGE_CHOICES := [
+	{
+		"stage": AppState.CUE_STAGE_GUIDED,
+		"label": "Guided (Colors)",
+		"desc": "Rainbow note colors, note labels & on-screen instrument guides.",
+		"color": UITheme.GREEN,
+	},
+	{
+		"stage": AppState.CUE_STAGE_BRIDGE,
+		"label": "Bridge (Black Ink)",
+		"desc": "Classic black-ink sheet music while keeping your instrument guide visible.",
+		"color": UITheme.BLUE,
+	},
+	{
+		"stage": AppState.CUE_STAGE_SIGHT_READ,
+		"label": "Sight-Read (Staff Only)",
+		"desc": "Real black-ink sheet music only — hides keyboards & finger guides.",
+		"color": UITheme.PURPLE,
+	},
+]
+
+const MIX_VOLUME_STEPS: Array[float] = [0.0, 0.25, 0.5, 0.7, 0.85, 1.0, 1.2]
+
+const MIX_CHANNEL_DEFS := [
+	{"id": "melody", "label": "Guide Melody", "color": UITheme.BLUE},
+	{"id": "backing", "label": "Backing Band", "color": UITheme.ORANGE},
+	{"id": "metronome", "label": "Metronome", "color": UITheme.TEAL},
+]
+
 var _margin: MarginContainer
 var _col: VBoxContainer
 var _profiles_box: VBoxContainer
@@ -37,8 +66,19 @@ var _companion_box: GridContainer
 var _companion_btns: Dictionary = {}
 
 var _color_keys_btn: Button
-var _hide_cues_btn: Button
+var _cue_stage_grid: GridContainer
+var _cue_stage_btns: Dictionary = {}
+var _cue_stage_desc_lbl: Label
 var _free_explore_btn: Button
+
+var _mix_grid: GridContainer
+var _mix_controls: Dictionary = {} # "melody" | "backing" | "metronome" -> {bar, pct_lbl, color}
+
+var _midi_box: BoxContainer
+var _midi_badge_pill: PanelContainer
+var _midi_badge_lbl: Label
+var _midi_status_lbl: Label
+var _midi_refresh_btn: Button
 
 var _avatar_btns: Dictionary = {}
 var _inst_btns: Dictionary = {}
@@ -53,9 +93,16 @@ var _cloud_signout_btn: Button
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_build_ui()
+	if not MidiInputEngine.devices_changed.is_connected(_on_midi_devices_changed):
+		MidiInputEngine.devices_changed.connect(_on_midi_devices_changed)
 	resized.connect(_update_responsive_layout)
 	_update_responsive_layout()
 	refresh()
+
+
+func _exit_tree() -> void:
+	if MidiInputEngine.devices_changed.is_connected(_on_midi_devices_changed):
+		MidiInputEngine.devices_changed.disconnect(_on_midi_devices_changed)
 
 
 func _build_ui() -> void:
@@ -235,23 +282,64 @@ func _build_ui() -> void:
 
 		_companion_btns[cid] = {"btn": b, "lbl": nm, "color": ccol}
 
+	# 3-Stage Reading Scaffolding selector (Guided -> Bridge -> Sight-Read)
+	var cue_panel := PanelContainer.new()
+	cue_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var cue_sb := StyleBoxFlat.new()
+	cue_sb.bg_color = UITheme.BG_SUBTLE
+	cue_sb.border_color = UITheme.BORDER_HAIRLINE
+	cue_sb.set_border_width_all(1)
+	cue_sb.set_corner_radius_all(14)
+	cue_sb.anti_aliasing = true
+	cue_sb.content_margin_left = 12
+	cue_sb.content_margin_right = 12
+	cue_sb.content_margin_top = 10
+	cue_sb.content_margin_bottom = 10
+	cue_panel.add_theme_stylebox_override("panel", cue_sb)
+	set_v.add_child(cue_panel)
+
+	var cue_v := VBoxContainer.new()
+	cue_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	cue_v.add_theme_constant_override("separation", 8)
+	cue_panel.add_child(cue_v)
+
+	cue_v.add_child(UITheme.make_heading("Reading Scaffolding (3-Stage Sheet Cues)", 15, UITheme.TEXT_DARK))
+	_cue_stage_desc_lbl = UITheme.make_label("", 12, UITheme.TEXT_MUTED)
+	cue_v.add_child(_cue_stage_desc_lbl)
+
+	_cue_stage_grid = GridContainer.new()
+	_cue_stage_grid.columns = 3
+	_cue_stage_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_cue_stage_grid.add_theme_constant_override("h_separation", 8)
+	_cue_stage_grid.add_theme_constant_override("v_separation", 8)
+	cue_v.add_child(_cue_stage_grid)
+
+	for raw_cs in CUE_STAGE_CHOICES:
+		var cs: Dictionary = raw_cs
+		var st_idx: int = int(cs["stage"])
+		var b := Button.new()
+		b.text = str(cs["label"])
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.custom_minimum_size = Vector2(0, 42)
+		b.pressed.connect(func():
+			AppState.set_cue_stage(st_idx)
+			AudioEngine.play_sfx_tap()
+			_refresh_pref_controls()
+		)
+		_cue_stage_btns[st_idx] = {
+			"btn": b,
+			"color": cs["color"],
+			"desc": str(cs["desc"]),
+		}
+		_cue_stage_grid.add_child(b)
+
 	# High-contrast unmistakable toggle rows (44px touch targets)
 	_color_keys_btn = _add_toggle_row(
 		set_v,
 		"Rainbow Note Colors",
-		"Color-coded piano keys & sheet noteheads — great for beginners and kids!",
+		"Color-coded piano keys & sheet noteheads in Guided stage — great for beginners and kids!",
 		func(on: bool):
 			AppState.set_color_keys_enabled(on)
-			AudioEngine.play_sfx_tap()
-			_refresh_pref_controls()
-	)
-
-	_hide_cues_btn = _add_toggle_row(
-		set_v,
-		"Sight-Reading Mode (Hide Visual Cues)",
-		"Hide on-screen keyboards & finger guides to read real black-ink sheet music.",
-		func(on: bool):
-			AppState.set_hide_visual_cues(on)
 			AudioEngine.play_sfx_tap()
 			_refresh_pref_controls()
 	)
@@ -265,6 +353,171 @@ func _build_ui() -> void:
 			AudioEngine.play_sfx_tap()
 			_refresh_pref_controls()
 	)
+
+	# Audio Balance Mix Row (Guide Melody, Backing Band, Metronome)
+	var mix_panel := PanelContainer.new()
+	mix_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var mix_sb := StyleBoxFlat.new()
+	mix_sb.bg_color = UITheme.BG_SUBTLE
+	mix_sb.border_color = UITheme.BORDER_HAIRLINE
+	mix_sb.set_border_width_all(1)
+	mix_sb.set_corner_radius_all(14)
+	mix_sb.anti_aliasing = true
+	mix_sb.content_margin_left = 12
+	mix_sb.content_margin_right = 12
+	mix_sb.content_margin_top = 10
+	mix_sb.content_margin_bottom = 10
+	mix_panel.add_theme_stylebox_override("panel", mix_sb)
+	set_v.add_child(mix_panel)
+
+	var mix_v := VBoxContainer.new()
+	mix_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	mix_v.add_theme_constant_override("separation", 8)
+	mix_panel.add_child(mix_v)
+
+	mix_v.add_child(UITheme.make_heading("Audio Balance Mix", 15, UITheme.TEXT_DARK))
+	mix_v.add_child(UITheme.make_label("Fine-tune Guide Melody, Backing Band, and Metronome levels independently.", 12, UITheme.TEXT_MUTED))
+
+	_mix_grid = GridContainer.new()
+	_mix_grid.columns = 3
+	_mix_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_mix_grid.add_theme_constant_override("h_separation", 8)
+	_mix_grid.add_theme_constant_override("v_separation", 8)
+	mix_v.add_child(_mix_grid)
+
+	for raw_ch in MIX_CHANNEL_DEFS:
+		var ch: Dictionary = raw_ch
+		var cid: String = str(ch["id"])
+		var ccol: Color = ch["color"] as Color
+		var cell := PanelContainer.new()
+		cell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var csb := StyleBoxFlat.new()
+		csb.bg_color = UITheme.BG_SURFACE
+		csb.border_color = UITheme.BORDER_HAIRLINE
+		csb.set_border_width_all(1)
+		csb.set_corner_radius_all(12)
+		csb.anti_aliasing = true
+		csb.content_margin_left = 10
+		csb.content_margin_right = 10
+		csb.content_margin_top = 8
+		csb.content_margin_bottom = 8
+		cell.add_theme_stylebox_override("panel", csb)
+		_mix_grid.add_child(cell)
+
+		var cv_ch := VBoxContainer.new()
+		cv_ch.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		cv_ch.add_theme_constant_override("separation", 6)
+		cell.add_child(cv_ch)
+
+		var ch_top := HBoxContainer.new()
+		ch_top.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		ch_top.add_theme_constant_override("separation", 6)
+		cv_ch.add_child(ch_top)
+
+		var ch_lbl := UITheme.make_heading(str(ch["label"]), 13, UITheme.TEXT_DARK)
+		ch_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
+		ch_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		ch_top.add_child(ch_lbl)
+
+		var pct_lbl := Label.new()
+		pct_lbl.text = "100%"
+		pct_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
+		pct_lbl.add_theme_font_override("font", UITheme.get_display_font())
+		pct_lbl.add_theme_font_size_override("font_size", 12)
+		pct_lbl.add_theme_color_override("font_color", ccol.darkened(0.12))
+		ch_top.add_child(pct_lbl)
+
+		var ctrl_hb := HBoxContainer.new()
+		ctrl_hb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		ctrl_hb.add_theme_constant_override("separation", 6)
+		cv_ch.add_child(ctrl_hb)
+
+		var minus_btn := Button.new()
+		minus_btn.text = "−"
+		minus_btn.custom_minimum_size = Vector2(36, 36)
+		UITheme.style_soft_button(minus_btn, UITheme.BG_SUBTLE, UITheme.TEXT_DARK, 16, 10)
+		minus_btn.pressed.connect(func(): _step_mix_channel(cid, -1))
+		ctrl_hb.add_child(minus_btn)
+
+		var bar := ProgressBar.new()
+		bar.min_value = 0.0
+		bar.max_value = 120.0
+		bar.value = 100.0
+		bar.show_percentage = false
+		bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		bar.custom_minimum_size = Vector2(48, 12)
+		UITheme.style_progress_bar(bar, ccol)
+		ctrl_hb.add_child(bar)
+
+		var plus_btn := Button.new()
+		plus_btn.text = "+"
+		plus_btn.custom_minimum_size = Vector2(36, 36)
+		UITheme.style_soft_button(plus_btn, UITheme.BG_SUBTLE, UITheme.TEXT_DARK, 16, 10)
+		plus_btn.pressed.connect(func(): _step_mix_channel(cid, 1))
+		ctrl_hb.add_child(plus_btn)
+
+		_mix_controls[cid] = {
+			"bar": bar,
+			"pct_lbl": pct_lbl,
+			"color": ccol,
+		}
+
+	# USB / Bluetooth MIDI Keyboard Status Row
+	var midi_panel := PanelContainer.new()
+	midi_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var midi_sb := StyleBoxFlat.new()
+	midi_sb.bg_color = UITheme.BG_SUBTLE
+	midi_sb.border_color = UITheme.BORDER_HAIRLINE
+	midi_sb.set_border_width_all(1)
+	midi_sb.set_corner_radius_all(14)
+	midi_sb.anti_aliasing = true
+	midi_sb.content_margin_left = 12
+	midi_sb.content_margin_right = 12
+	midi_sb.content_margin_top = 10
+	midi_sb.content_margin_bottom = 10
+	midi_panel.add_theme_stylebox_override("panel", midi_sb)
+	set_v.add_child(midi_panel)
+
+	_midi_box = BoxContainer.new()
+	_midi_box.vertical = false
+	_midi_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_midi_box.add_theme_constant_override("separation", 10)
+	midi_panel.add_child(_midi_box)
+
+	var midi_tv := VBoxContainer.new()
+	midi_tv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	midi_tv.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	midi_tv.add_theme_constant_override("separation", 4)
+	_midi_box.add_child(midi_tv)
+
+	var midi_hdr := HFlowContainer.new()
+	midi_hdr.add_theme_constant_override("h_separation", 8)
+	midi_hdr.add_theme_constant_override("v_separation", 4)
+	midi_tv.add_child(midi_hdr)
+
+	var midi_title := UITheme.make_heading("USB / Bluetooth MIDI Keyboard", 15, UITheme.TEXT_DARK)
+	midi_title.autowrap_mode = TextServer.AUTOWRAP_OFF
+	midi_hdr.add_child(midi_title)
+
+	_midi_badge_pill = UITheme.make_pill("Offline", Color("#E5DCCB"), UITheme.TEXT_MUTED, 11)
+	_midi_badge_lbl = _midi_badge_pill.get_child(0) as Label
+	midi_hdr.add_child(_midi_badge_pill)
+
+	_midi_status_lbl = UITheme.make_label(
+		"No MIDI keyboard detected — plug in USB-C or pair Bluetooth MIDI and tap Refresh",
+		12,
+		UITheme.TEXT_MUTED
+	)
+	midi_tv.add_child(_midi_status_lbl)
+
+	_midi_refresh_btn = Button.new()
+	_midi_refresh_btn.text = "Refresh MIDI"
+	_midi_refresh_btn.custom_minimum_size = Vector2(126, 40)
+	_midi_refresh_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	UITheme.style_soft_button(_midi_refresh_btn, UITheme.SKY_TINT, UITheme.BLUE_SHADOW, 13, 12)
+	_midi_refresh_btn.pressed.connect(_on_refresh_midi_pressed)
+	_midi_box.add_child(_midi_refresh_btn)
 
 	# --- CARD 3: OFFLINE-FIRST FAMILY CLOUD SYNC ---
 	var cloud_card := PanelContainer.new()
@@ -513,6 +766,14 @@ func _update_responsive_layout() -> void:
 		_goal_grid.columns = 3 if vp_w >= 400.0 else 1
 	if _companion_box != null:
 		_companion_box.columns = 3 if vp_w >= 720.0 else (2 if vp_w >= 420.0 else 1)
+	if _cue_stage_grid != null:
+		_cue_stage_grid.columns = 3 if vp_w >= 580.0 else 1
+	if _mix_grid != null:
+		_mix_grid.columns = 3 if vp_w >= 680.0 else 1
+	if _midi_box != null:
+		_midi_box.vertical = (vp_w < 540.0)
+	if _midi_refresh_btn != null:
+		_midi_refresh_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL if vp_w < 540.0 else Control.SIZE_SHRINK_END
 
 
 func refresh() -> void:
@@ -629,9 +890,111 @@ func _refresh_pref_controls() -> void:
 			UITheme.style_outline_button(b, UITheme.BORDER_HAIRLINE, UITheme.TEXT_DARK, 14)
 			lbl.add_theme_color_override("font_color", UITheme.TEXT_DARK)
 
+	var cur_stage: int = AppState.get_cue_stage()
+	for raw_st in _cue_stage_btns.keys():
+		var st_idx: int = int(raw_st)
+		var entry: Dictionary = _cue_stage_btns[st_idx]
+		var b: Button = entry["btn"] as Button
+		var accent: Color = entry["color"] as Color
+		var selected: bool = (st_idx == cur_stage)
+		UITheme.style_segmented_button(b, selected, accent, 13)
+		if not selected:
+			var nsb := b.get_theme_stylebox("normal") as StyleBoxFlat
+			if nsb != null:
+				nsb.bg_color = UITheme.BG_SURFACE
+				nsb.border_color = UITheme.BORDER_HAIRLINE
+		if selected and _cue_stage_desc_lbl != null:
+			_cue_stage_desc_lbl.text = str(entry["desc"])
+
 	_style_toggle_pill(_color_keys_btn, AppState.get_color_keys_enabled())
-	_style_toggle_pill(_hide_cues_btn, AppState.get_hide_visual_cues())
 	_style_toggle_pill(_free_explore_btn, AppState.get_free_explore_mode())
+	_refresh_audio_mix_ui()
+	_refresh_midi_ui()
+
+
+func _step_mix_channel(channel_id: String, dir: int) -> void:
+	var levels: Dictionary = AudioEngine.get_mix_levels()
+	var cur: float = float(levels.get(channel_id, 1.0))
+	var best_idx: int = 0
+	var best_dist: float = 999.0
+	for i in range(MIX_VOLUME_STEPS.size()):
+		var d: float = absf(MIX_VOLUME_STEPS[i] - cur)
+		if d < best_dist:
+			best_dist = d
+			best_idx = i
+	var next_idx: int = clampi(best_idx + dir, 0, MIX_VOLUME_STEPS.size() - 1)
+	var next_val: float = MIX_VOLUME_STEPS[next_idx]
+	match channel_id:
+		"melody":
+			AudioEngine.set_melody_volume(next_val)
+			if next_val > 0.01:
+				AudioEngine.play_note(72, 0.22, "piano", 0.75)
+		"backing":
+			AudioEngine.set_backing_volume(next_val)
+			if next_val > 0.01:
+				AudioEngine.play_drum("kick", 0.7)
+		"metronome":
+			AudioEngine.set_metronome_volume(next_val)
+			if next_val > 0.01:
+				AudioEngine.play_metronome_tick(true)
+	_refresh_audio_mix_ui()
+
+
+func _refresh_audio_mix_ui() -> void:
+	var levels: Dictionary = AudioEngine.get_mix_levels()
+	for raw_k in _mix_controls.keys():
+		var cid: String = str(raw_k)
+		var entry: Dictionary = _mix_controls[cid]
+		var bar: ProgressBar = entry["bar"] as ProgressBar
+		var pct_lbl: Label = entry["pct_lbl"] as Label
+		var val: float = float(levels.get(cid, 1.0))
+		var pct: int = int(round(val * 100.0))
+		if bar != null:
+			bar.value = float(pct)
+		if pct_lbl != null:
+			pct_lbl.text = "OFF" if pct <= 0 else ("%d%%" % pct)
+
+
+func _on_refresh_midi_pressed() -> void:
+	MidiInputEngine.refresh_devices()
+	AudioEngine.play_sfx_tap()
+	_refresh_midi_ui()
+
+
+func _on_midi_devices_changed(_devices: PackedStringArray) -> void:
+	_refresh_midi_ui()
+
+
+func _refresh_midi_ui() -> void:
+	if _midi_status_lbl == null:
+		return
+	var devices: PackedStringArray = MidiInputEngine.get_device_names()
+	var connected: bool = not devices.is_empty()
+	if connected:
+		var names: Array[String] = []
+		for i in range(devices.size()):
+			names.append(str(devices[i]))
+		_midi_status_lbl.text = "Connected: %s" % ", ".join(names)
+		if _midi_badge_lbl != null:
+			_midi_badge_lbl.text = "Connected"
+			_midi_badge_lbl.add_theme_color_override("font_color", Color.WHITE)
+		if _midi_badge_pill != null:
+			var sb := _midi_badge_pill.get_theme_stylebox("panel")
+			if sb is StyleBoxFlat:
+				var dup := sb.duplicate() as StyleBoxFlat
+				dup.bg_color = UITheme.GREEN
+				_midi_badge_pill.add_theme_stylebox_override("panel", dup)
+	else:
+		_midi_status_lbl.text = "No MIDI keyboard detected — plug in USB-C or pair Bluetooth MIDI and tap Refresh"
+		if _midi_badge_lbl != null:
+			_midi_badge_lbl.text = "Offline"
+			_midi_badge_lbl.add_theme_color_override("font_color", UITheme.TEXT_MUTED)
+		if _midi_badge_pill != null:
+			var sb := _midi_badge_pill.get_theme_stylebox("panel")
+			if sb is StyleBoxFlat:
+				var dup := sb.duplicate() as StyleBoxFlat
+				dup.bg_color = Color("#E5DCCB")
+				_midi_badge_pill.add_theme_stylebox_override("panel", dup)
 
 
 func _refresh_cloud_ui() -> void:
