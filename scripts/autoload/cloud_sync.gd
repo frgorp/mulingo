@@ -499,6 +499,59 @@ static func _merge_profile(a: Dictionary, b: Dictionary) -> Dictionary:
 		var fallback_av := str(out.get("avatar", "pip"))
 		out["companion"] = fallback_av if AppState.COMPANION_IDS.has(fallback_av) else "pip"
 
+	# Merge note_mastery per MIDI key taking max hits and max misses
+	var mastery: Dictionary = {}
+	var a_mastery = a.get("note_mastery", {})
+	if typeof(a_mastery) == TYPE_DICTIONARY:
+		for raw_mk in (a_mastery as Dictionary).keys():
+			var mkey: String = str(raw_mk)
+			var ae = (a_mastery as Dictionary)[raw_mk]
+			if typeof(ae) == TYPE_DICTIONARY:
+				mastery[mkey] = {
+					"hits": maxi(0, int((ae as Dictionary).get("hits", 0))),
+					"misses": maxi(0, int((ae as Dictionary).get("misses", 0))),
+				}
+	var b_mastery = b.get("note_mastery", {})
+	if typeof(b_mastery) == TYPE_DICTIONARY:
+		for raw_mk in (b_mastery as Dictionary).keys():
+			var mkey: String = str(raw_mk)
+			var be = (b_mastery as Dictionary)[raw_mk]
+			if typeof(be) == TYPE_DICTIONARY:
+				var bh: int = maxi(0, int((be as Dictionary).get("hits", 0)))
+				var bm: int = maxi(0, int((be as Dictionary).get("misses", 0)))
+				if mastery.has(mkey):
+					var cur: Dictionary = mastery[mkey]
+					cur["hits"] = maxi(int(cur.get("hits", 0)), bh)
+					cur["misses"] = maxi(int(cur.get("misses", 0)), bm)
+					mastery[mkey] = cur
+				else:
+					mastery[mkey] = {"hits": bh, "misses": bm}
+	out["note_mastery"] = mastery
+
+	# Merge cue_stage (0=Guided, 1=Bridge, 2=Sight-Read) & keep hide_visual_cues synced
+	var a_has_cs := a.has("cue_stage")
+	var b_has_cs := b.has("cue_stage")
+	var a_cs: int = clampi(int(a.get("cue_stage", 2 if bool(a.get("hide_visual_cues", false)) else 0)), 0, 2)
+	var b_cs: int = clampi(int(b.get("cue_stage", 2 if bool(b.get("hide_visual_cues", false)) else 0)), 0, 2)
+	var merged_cs: int = 0
+	if a_has_cs and b_has_cs:
+		if a_cs == b_cs:
+			merged_cs = a_cs
+		elif b_date > a_date:
+			merged_cs = b_cs
+		elif a_date > b_date:
+			merged_cs = a_cs
+		else:
+			merged_cs = maxi(a_cs, b_cs)
+	elif b_has_cs:
+		merged_cs = b_cs if b_date >= a_date else maxi(a_cs, b_cs)
+	elif a_has_cs:
+		merged_cs = a_cs if a_date >= b_date else maxi(a_cs, b_cs)
+	else:
+		merged_cs = maxi(a_cs, b_cs)
+	out["cue_stage"] = merged_cs
+	out["hide_visual_cues"] = (merged_cs == 2)
+
 	return out
 
 

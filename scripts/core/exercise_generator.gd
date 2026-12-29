@@ -105,11 +105,57 @@ static func generate_for_lesson(
 		"scales_minor_play":
 			return _gen_scale_lesson("minor", instrument_id, home)
 		"staff_treble_spaces":
-			return _gen_staff_notes([65, 69, 72, 76], "treble", timbre)
+			return _gen_staff_notes(
+				[65, 69, 72, 76],
+				"treble",
+				timbre,
+				{
+					"title": "Meet the Treble Spaces: F – A – C – E",
+					"body": "The 4 spaces between the Treble staff lines spell F-A-C-E from bottom to top. Tap Listen to hear them climb!",
+					"clef": "treble",
+					"midis": [65, 69, 72, 76],
+					"key_signature": "C",
+					"time_signature": "",
+					"rhythm_symbol": "",
+					"timbre": timbre,
+				}
+			)
 		"staff_treble_lines":
-			return _gen_staff_notes([64, 67, 71, 74, 77], "treble", timbre)
+			return _gen_staff_notes(
+				[64, 67, 71, 74, 77],
+				"treble",
+				timbre,
+				{
+					"title": "Meet the Treble Lines: E – G – B – D – F",
+					"body": "The 5 Treble lines spell Every Good Boy Does Fine from bottom to top. Tap Listen to hear all 5 line notes!",
+					"clef": "treble",
+					"midis": [64, 67, 71, 74, 77],
+					"key_signature": "C",
+					"time_signature": "",
+					"rhythm_symbol": "",
+					"timbre": timbre,
+				}
+			)
+		"staff_play_first_notes":
+			return _gen_staff_play_first_notes(instrument_id, timbre, home)
 		"staff_bass_basics":
-			return _gen_staff_notes([43, 45, 47, 48, 50, 52, 55], "bass", timbre)
+			return _gen_staff_notes(
+				[43, 45, 47, 48, 50, 52, 55],
+				"bass",
+				timbre,
+				{
+					"title": "Meet the Bass Clef: Low Notes (G – B – D – F – A)",
+					"body": "The two Bass Clef dots frame the F3 line! Bass lines are G-B-D-F-A (Good Boys Do Fine Always) and spaces are A-C-E-G.",
+					"clef": "bass",
+					"midis": [43, 47, 50, 53, 57],
+					"key_signature": "C",
+					"time_signature": "",
+					"rhythm_symbol": "",
+					"timbre": timbre,
+				}
+			)
+		"staff_keys_accidentals":
+			return _gen_staff_keys_accidentals(instrument_id, timbre)
 		"staff_ledger_lines":
 			return _gen_staff_ledger_and_grand(timbre, false)
 		"multi_oct_range_explorer":
@@ -130,6 +176,8 @@ static func generate_for_lesson(
 			return _gen_pop_keys_and_capo(timbre)
 		"rhythm_values":
 			return _gen_rhythm_values()
+		"rhythm_rests_ties":
+			return _gen_rhythm_rests_ties()
 		"rhythm_tap_steady":
 			return _gen_rhythm_taps(false)
 		"rhythm_tap_groove":
@@ -225,6 +273,128 @@ static func generate_daily_pitch(
 	exs.append(_make_major_minor_ex(65, "minor", timbre))
 	exs.append(_make_mic_note_ex(home + 4, "Final Daily Pitch! Hold %s steady!" % MusicTheory.midi_to_full_name(home + 4), timbre))
 	return exs
+
+
+static func generate_sight_reading_sprint(
+	instrument_id: String,
+	weak_midis: Array = [],
+	count: int = 12
+) -> Array[Dictionary]:
+	var target_count: int = maxi(1, count)
+	var inst_info: Dictionary = MusicTheory.INSTRUMENTS.get(instrument_id, MusicTheory.INSTRUMENTS[MusicTheory.INSTRUMENT_PIANO])
+	var timbre: String = str(inst_info["timbre"])
+
+	var clef: String = "treble"
+	var key_sig: String = "C"
+	var prefer_flats: bool = false
+	var pool: Array[int] = [60, 62, 64, 65, 67, 69, 71, 72, 74, 76]
+
+	match instrument_id:
+		MusicTheory.INSTRUMENT_PIANO:
+			clef = "grand"
+			pool = [48, 50, 52, 53, 55, 57, 59, 60, 62, 64, 65, 67, 69, 71, 72, 74, 76, 77, 79]
+		MusicTheory.INSTRUMENT_CELLO:
+			clef = "bass"
+			pool = [36, 38, 40, 41, 43, 45, 47, 48, 50, 52, 53, 55, 57, 59, 60]
+		MusicTheory.INSTRUMENT_VIOLIN:
+			clef = "treble"
+			pool = [55, 57, 59, 60, 62, 64, 65, 67, 69, 71, 72, 74, 76, 77, 79, 81]
+		MusicTheory.INSTRUMENT_GUITAR:
+			clef = "treble"
+			pool = [52, 53, 55, 57, 59, 60, 62, 64, 65, 67, 69, 71, 72]
+		MusicTheory.INSTRUMENT_UKULELE:
+			clef = "treble"
+			pool = [60, 62, 64, 65, 67, 69, 71, 72, 74, 76]
+		MusicTheory.INSTRUMENT_FLUTE:
+			clef = "treble"
+			pool = [62, 64, 65, 67, 69, 71, 72, 74, 76, 77, 79, 81, 83, 84]
+		MusicTheory.INSTRUMENT_DIZI:
+			clef = "treble"
+			key_sig = "D"
+			pool = [69, 71, 74, 76, 78, 79, 81, 83, 86]
+		MusicTheory.INSTRUMENT_TRUMPET:
+			clef = "treble"
+			pool = [60, 62, 64, 65, 67, 69, 71, 72, 74]
+		MusicTheory.INSTRUMENT_VOICE:
+			clef = "treble"
+			pool = [60, 62, 64, 65, 67, 69, 71, 72]
+
+	# Sanitize weak_midis into unique playable integers
+	var clean_weak: Array[int] = []
+	for raw_w in weak_midis:
+		var wm: int = int(raw_w)
+		if wm >= 24 and wm <= 108 and not clean_weak.has(wm):
+			clean_weak.append(wm)
+
+	# Build a fast-paced queue biased toward weak_midis (~60% when available) with no consecutive duplicates
+	var rng := RandomNumberGenerator.new()
+	rng.randomize()
+	var selected_midis: Array[int] = []
+	var selected_weak_flags: Array[bool] = []
+	var weak_cursor: int = 0
+	var pool_cursor: int = rng.randi() % pool.size()
+	var prev_midi: int = -1
+
+	for i in range(target_count):
+		var use_weak: bool = (not clean_weak.is_empty()) and (i % 5 != 1 and i % 5 != 3)
+		var picked: int = pool[0]
+		if use_weak:
+			picked = clean_weak[weak_cursor % clean_weak.size()]
+			weak_cursor += 1
+			if picked == prev_midi and clean_weak.size() > 1:
+				picked = clean_weak[weak_cursor % clean_weak.size()]
+				weak_cursor += 1
+			elif picked == prev_midi:
+				use_weak = false
+		if not use_weak:
+			var step_skip: int = 1 + (rng.randi() % maxi(1, mini(3, pool.size() - 1)))
+			pool_cursor = (pool_cursor + step_skip) % pool.size()
+			picked = pool[pool_cursor]
+			if picked == prev_midi and pool.size() > 1:
+				pool_cursor = (pool_cursor + 1) % pool.size()
+				picked = pool[pool_cursor]
+		selected_midis.append(picked)
+		selected_weak_flags.append(clean_weak.has(picked))
+		prev_midi = picked
+
+	var all_letters := ["C", "D", "E", "F", "G", "A", "B"]
+	var clef_title: String = "Grand" if clef == "grand" else clef.capitalize()
+	var out: Array[Dictionary] = []
+
+	for i in range(selected_midis.size()):
+		var m: int = selected_midis[i]
+		var correct_name: String = MusicTheory.midi_to_note_name(m)
+		var choices: Array[String] = [correct_name]
+		for raw_c in all_letters:
+			var c_str: String = str(raw_c)
+			if c_str != correct_name and choices.size() < 4:
+				choices.append(c_str)
+		var shift: int = (i + m) % choices.size()
+		var rotated: Array[String] = []
+		for k in range(choices.size()):
+			rotated.append(choices[(k + shift) % choices.size()])
+		out.append({
+			"type": "sight_read_note",
+			"prompt": "Sight-Read Sprint: Name or play this %s Staff note!" % clef_title,
+			"hint": "Read the note's line or space position in classic black ink!",
+			"target_midi": m,
+			"note_name": correct_name,
+			"full_name": MusicTheory.midi_to_full_name(m),
+			"solfege": MusicTheory.midi_to_solfege(m),
+			"clef": clef,
+			"staff_clef": clef,
+			"staff_midis": [m],
+			"key_signature": key_sig,
+			"prefer_flats": prefer_flats,
+			"force_black_ink": true,
+			"is_weak_review": selected_weak_flags[i],
+			"instrument_id": instrument_id,
+			"timbre": timbre,
+			"audio_note": m,
+			"choices": rotated,
+			"correct_index": rotated.find(correct_name),
+		})
+	return out
 
 
 # --- Lesson Generators ---
@@ -591,34 +761,313 @@ static func _gen_sing_melodies(home: int) -> Array[Dictionary]:
 	]
 
 
-static func _gen_staff_notes(midis: Array, clef: String, timbre: String) -> Array[Dictionary]:
+static func _gen_staff_notes(midis: Array, clef: String, timbre: String, teach_card: Dictionary = {}) -> Array[Dictionary]:
 	var exs: Array[Dictionary] = []
 	var all_choices := ["C", "D", "E", "F", "G", "A", "B"]
 	for i in range(mini(5, midis.size())):
-		var m := int(midis[i])
+		var m: int = int(midis[i])
 		var correct := MusicTheory.midi_to_note_name(m)
 		var choices: Array[String] = [correct]
-		for c in all_choices:
+		for raw_c in all_choices:
+			var c: String = str(raw_c)
 			if c != correct and choices.size() < 4:
 				choices.append(c)
-		var shift := (i + m) % choices.size()
+		var shift: int = (i + m) % choices.size()
 		var rotated: Array[String] = []
 		for k in range(choices.size()):
 			rotated.append(choices[(k + shift) % choices.size()])
 		var correct_idx := rotated.find(correct)
 		var hint := "Treble spaces spell F-A-C-E; lines are E-G-B-D-F." if clef == "treble" else "Bass lines are G-B-D-F-A; spaces are A-C-E-G."
-		exs.append({
+		var ex: Dictionary = {
 			"type": "multiple_choice",
 			"prompt": "Which note is shown on the %s staff?" % clef.capitalize(),
 			"hint": hint,
 			"staff_clef": clef,
 			"staff_midis": [m],
+			"key_signature": "C",
+			"force_black_ink": true,
 			"audio_note": m,
 			"timbre": timbre,
 			"choices": rotated,
 			"correct_index": correct_idx,
-		})
+		}
+		if i == 0 and not teach_card.is_empty():
+			ex["teach_card"] = teach_card
+		exs.append(ex)
 	return exs
+
+
+static func _make_staff_play_phrase_ex(
+	instrument_id: String,
+	timbre: String,
+	clef: String,
+	key_sig: String,
+	time_sig: String,
+	notes: Array,
+	durations: Array,
+	prompt: String,
+	hint: String,
+	prefer_flats: bool = false,
+	teach_card: Dictionary = {}
+) -> Dictionary:
+	var clean_notes: Array[int] = []
+	for raw_n in notes:
+		clean_notes.append(int(raw_n))
+	var clean_durs: Array[float] = []
+	for i in range(clean_notes.size()):
+		var d: float = float(durations[i]) if i < durations.size() else 1.0
+		clean_durs.append(d)
+	var ex: Dictionary = {
+		"type": "staff_play_phrase",
+		"prompt": prompt,
+		"hint": hint,
+		"clef": clef,
+		"staff_clef": clef,
+		"key_signature": key_sig,
+		"time_signature": time_sig,
+		"prefer_flats": prefer_flats,
+		"notes": clean_notes,
+		"target_midis": clean_notes,
+		"audio_melody": clean_notes,
+		"durations": clean_durs,
+		"force_black_ink": true,
+		"instrument_id": instrument_id,
+		"timbre": timbre,
+	}
+	if not teach_card.is_empty():
+		ex["teach_card"] = teach_card
+	return ex
+
+
+static func _gen_staff_play_first_notes(instrument_id: String, timbre: String, home: int) -> Array[Dictionary]:
+	var clef: String = "treble"
+	var key_sig: String = "C"
+	var prefer_flats: bool = false
+	var intro_midis: Array[int] = [60, 62, 64, 65, 67]
+	var phrases: Array[Dictionary] = [
+		{"notes": [60, 62, 64], "durs": [1.0, 1.0, 2.0], "prompt": "Read & Play from the Staff: Step up C – D – E!"},
+		{"notes": [64, 62, 60], "durs": [1.0, 1.0, 2.0], "prompt": "Hot Cross Buns from Black-Ink Staff: Play E – D – C!"},
+		{"notes": [64, 64, 65, 67], "durs": [1.0, 1.0, 1.0, 1.0], "prompt": "Ode to Joy Opening: Read & play E – E – F – G!"},
+		{"notes": [67, 65, 64, 62, 60], "durs": [1.0, 1.0, 1.0, 1.0, 2.0], "prompt": "5-Note Melody Walk Home: Read G – F – E – D – C!"},
+	]
+	var teach_title: String = "Read & Play Your First 5 Staff Notes (C – D – E – F – G)"
+	var teach_body: String = "Watch how notes alternate Line → Space → Line → Space as they climb! Read the black-ink noteheads from left to right and tap Listen first."
+
+	match instrument_id:
+		MusicTheory.INSTRUMENT_CELLO:
+			clef = "bass"
+			intro_midis = [48, 50, 52, 53, 55]
+			phrases = [
+				{"notes": [48, 50, 52], "durs": [1.0, 1.0, 2.0], "prompt": "Bass Staff Play-Along: Step up C3 – D3 – E3!"},
+				{"notes": [52, 50, 48], "durs": [1.0, 1.0, 2.0], "prompt": "Hot Cross Buns in Bass Clef: Play E3 – D3 – C3!"},
+				{"notes": [52, 52, 53, 55], "durs": [1.0, 1.0, 1.0, 1.0], "prompt": "Ode to Joy Opening in Bass Clef: E3 – E3 – F3 – G3!"},
+				{"notes": [55, 53, 52, 50, 48], "durs": [1.0, 1.0, 1.0, 1.0, 2.0], "prompt": "5-Note Bass Walk Home: G3 – F3 – E3 – D3 – C3!"},
+			]
+			teach_title = "Read & Play Your First 5 Bass Staff Notes (C3 – G3)"
+			teach_body = "C3 sits in the 2nd Bass space, D3 on the middle line, then E3, F3, and G3 climb right up! Read the black-ink notes left to right."
+		MusicTheory.INSTRUMENT_VIOLIN:
+			intro_midis = [62, 64, 65, 67, 69]
+			phrases = [
+				{"notes": [62, 64, 65], "durs": [1.0, 1.0, 2.0], "prompt": "Violin Staff Reading: Play D4 – E4 – F4 from the staff!"},
+				{"notes": [65, 64, 62], "durs": [1.0, 1.0, 2.0], "prompt": "Step Down on D String: Read & play F4 – E4 – D4!"},
+				{"notes": [64, 64, 65, 67], "durs": [1.0, 1.0, 1.0, 1.0], "prompt": "Ode to Joy Motif on Violin: Read E4 – E4 – F4 – G4!"},
+				{"notes": [69, 67, 65, 64, 62], "durs": [1.0, 1.0, 1.0, 1.0, 2.0], "prompt": "D-to-A Staff Walk Home: A4 – G4 – F4 – E4 – D4!"},
+			]
+			teach_title = "Read & Play Your First 5 Violin Staff Notes (D4 – A4)"
+			teach_body = "D4 sits right below the bottom line, E4 is Line 1, F4 is Space 1, G4 is Line 2, and A4 is Space 2! Read the black-ink notes left to right."
+		MusicTheory.INSTRUMENT_FLUTE:
+			intro_midis = [67, 69, 71, 72, 74]
+			phrases = [
+				{"notes": [67, 69, 71], "durs": [1.0, 1.0, 2.0], "prompt": "Flute Staff Reading: Step up G4 – A4 – B4!"},
+				{"notes": [71, 69, 67], "durs": [1.0, 1.0, 2.0], "prompt": "Hot Cross Buns on Flute: Read B4 – A4 – G4!"},
+				{"notes": [71, 71, 72, 74], "durs": [1.0, 1.0, 1.0, 1.0], "prompt": "Ode to Joy Motif on Flute: Read B4 – B4 – C5 – D5!"},
+				{"notes": [74, 72, 71, 69, 67], "durs": [1.0, 1.0, 1.0, 1.0, 2.0], "prompt": "5-Note Flute Walk Home: D5 – C5 – B4 – A4 – G4!"},
+			]
+			teach_title = "Read & Play Your First 5 Flute Staff Notes (G4 – D5)"
+			teach_body = "G4 sits on Line 2 (where the Treble Clef curls!), A4 is Space 2, B4 is the middle line, C5 is Space 3, and D5 is Line 4."
+		MusicTheory.INSTRUMENT_DIZI:
+			key_sig = "D"
+			intro_midis = [74, 76, 78, 79, 81]
+			phrases = [
+				{"notes": [74, 76, 78], "durs": [1.0, 1.0, 2.0], "prompt": "Dizi Staff Reading (Key of D): Play D5 – E5 – F#5 (Do–Re–Mi)!"},
+				{"notes": [78, 76, 74], "durs": [1.0, 1.0, 2.0], "prompt": "Step Down on Dizi: Read F#5 – E5 – D5 (Mi–Re–Do)!"},
+				{"notes": [78, 78, 79, 81], "durs": [1.0, 1.0, 1.0, 1.0], "prompt": "Ode to Joy Motif on Dizi: Read F#5 – F#5 – G5 – A5!"},
+				{"notes": [81, 79, 78, 76, 74], "durs": [1.0, 1.0, 1.0, 1.0, 2.0], "prompt": "5-Note Dizi Walk Home: A5 – G5 – F#5 – E5 – D5!"},
+			]
+			teach_title = "Read & Play Your First 5 Dizi Staff Notes (D5 – A5)"
+			teach_body = "In Key of D (2 sharps: F# and C#), D5 is Line 4, E5 is Space 4, F#5 is the top line, G5 sits on top, and A5 is the first ledger line!"
+		MusicTheory.INSTRUMENT_TRUMPET:
+			key_sig = "Bb"
+			prefer_flats = true
+			intro_midis = [58, 60, 62, 63, 65]
+			phrases = [
+				{"notes": [58, 60, 62], "durs": [1.0, 1.0, 2.0], "prompt": "Trumpet Staff Reading (Key of Bb): Play Bb3 – C4 – D4!"},
+				{"notes": [62, 60, 58], "durs": [1.0, 1.0, 2.0], "prompt": "Hot Cross Buns on Trumpet: Read D4 – C4 – Bb3!"},
+				{"notes": [62, 62, 63, 65], "durs": [1.0, 1.0, 1.0, 1.0], "prompt": "Ode to Joy Motif on Trumpet: Read D4 – D4 – Eb4 – F4!"},
+				{"notes": [65, 63, 62, 60, 58], "durs": [1.0, 1.0, 1.0, 1.0, 2.0], "prompt": "5-Note Trumpet Walk Home: F4 – Eb4 – D4 – C4 – Bb3!"},
+			]
+			teach_title = "Read & Play Your First 5 Trumpet Notes (Bb3 – F4)"
+			teach_body = "Read each black-ink note on the staff in Key of Bb (2 flats: Bb and Eb) and match your 3 brass valves + breath!"
+		MusicTheory.INSTRUMENT_VOICE:
+			if home <= 52:
+				clef = "bass"
+				intro_midis = [48, 50, 52, 53, 55]
+				phrases = [
+					{"notes": [48, 50, 52], "durs": [1.0, 1.0, 2.0], "prompt": "Read & Sing from Bass Staff: Do – Re – Mi (C3 – D3 – E3)!"},
+					{"notes": [52, 50, 48], "durs": [1.0, 1.0, 2.0], "prompt": "Read & Sing Down: Mi – Re – Do (E3 – D3 – C3)!"},
+					{"notes": [52, 52, 53, 55], "durs": [1.0, 1.0, 1.0, 1.0], "prompt": "Ode to Joy Singing Motif: E3 – E3 – F3 – G3!"},
+					{"notes": [55, 53, 52, 50, 48], "durs": [1.0, 1.0, 1.0, 1.0, 2.0], "prompt": "5-Note Scale Walk Home: Sol – Fa – Mi – Re – Do!"},
+				]
+
+	var teach_card: Dictionary = {
+		"title": teach_title,
+		"body": teach_body,
+		"clef": clef,
+		"midis": intro_midis,
+		"key_signature": key_sig,
+		"time_signature": "4/4",
+		"rhythm_symbol": "",
+		"timbre": timbre,
+	}
+
+	var exs: Array[Dictionary] = []
+	for i in range(phrases.size()):
+		var ph: Dictionary = phrases[i]
+		var hint_txt: String = "Read each black-ink notehead from left to right — tap Listen if you want to hear the tune first!"
+		exs.append(_make_staff_play_phrase_ex(
+			instrument_id,
+			timbre,
+			clef,
+			key_sig,
+			"4/4",
+			ph["notes"],
+			ph["durs"],
+			str(ph["prompt"]),
+			hint_txt,
+			prefer_flats,
+			teach_card if i == 0 else {}
+		))
+	return exs
+
+
+static func _gen_staff_keys_accidentals(instrument_id: String, timbre: String) -> Array[Dictionary]:
+	var is_cello: bool = (instrument_id == MusicTheory.INSTRUMENT_CELLO)
+	var clef: String = "bass" if is_cello else "treble"
+	var g_scale_midis: Array[int] = [67, 69, 71, 72, 74, 76, 78, 79]
+	if is_cello:
+		g_scale_midis = [43, 45, 47, 48, 50, 52, 54, 55]
+
+	var teach_card: Dictionary = {
+		"title": "Key Signatures: Sharps (♯), Flats (♭) & Naturals (♮)",
+		"body": "A Key Signature right next to the clef changes notes for the whole piece! 1 Sharp (♯) = G Major (every F is F#). 1 Flat (♭) = F Major (every B is Bb). A Natural sign (♮) cancels a sharp or flat!",
+		"clef": clef,
+		"midis": g_scale_midis,
+		"key_signature": "G",
+		"time_signature": "4/4",
+		"rhythm_symbol": "",
+		"timbre": timbre,
+	}
+
+	var phrase_key: String = "G"
+	var phrase_flats: bool = false
+	var phrase_notes: Array[int] = [62, 64, 66, 67]
+	var phrase_prompt: String = "Play in G Major (1♯): Read D – E – F# – G from the staff!"
+	var phrase_hint: String = "Remember the 1 Sharp in G Major — the note on the F space is played as F#!"
+	if is_cello:
+		phrase_notes = [50, 52, 54, 55]
+		phrase_prompt = "Play in G Major (1♯ Bass Clef): Read D3 – E3 – F#3 – G3!"
+	elif instrument_id == MusicTheory.INSTRUMENT_DIZI:
+		phrase_notes = [74, 76, 78, 79]
+		phrase_prompt = "Play in G Major (1♯ on Dizi): Read D5 – E5 – F#5 – G5!"
+	elif instrument_id == MusicTheory.INSTRUMENT_TRUMPET:
+		phrase_key = "F"
+		phrase_flats = true
+		phrase_notes = [65, 67, 69, 70]
+		phrase_prompt = "Play in F Major (1♭ on Trumpet): Read F4 – G4 – A4 – Bb4!"
+		phrase_hint = "Watch the 1 Flat in F Major — the note on the B line is played as Bb!"
+
+	return [
+		{
+			"type": "multiple_choice",
+			"prompt": "Look at this Key Signature with 1 Sharp (♯ on the F line). Which key is it?",
+			"hint": "1 Sharp on F means G Major — every F in the piece automatically becomes F#!",
+			"staff_clef": clef,
+			"staff_midis": [54] if is_cello else [66],
+			"key_signature": "G",
+			"time_signature": "4/4",
+			"prefer_flats": false,
+			"force_black_ink": true,
+			"audio_melody": g_scale_midis,
+			"timbre": timbre,
+			"choices": [
+				"G Major (every F is F#)",
+				"C Major (no sharps or flats)",
+				"F Major (every B is Bb)",
+				"Bb Major (Bb and Eb)",
+			],
+			"correct_index": 0,
+			"teach_card": teach_card,
+		},
+		{
+			"type": "multiple_choice",
+			"prompt": "This staff is in F Major (1 Flat ♭ on the B line). What pitch do you play for a note on the B line?",
+			"hint": "The flat in the F Major key signature lowers every B down 1 half-step to Bb!",
+			"staff_clef": clef,
+			"staff_midis": [46] if is_cello else [70],
+			"key_signature": "F",
+			"prefer_flats": true,
+			"force_black_ink": true,
+			"audio_note": 46 if is_cello else 70,
+			"timbre": timbre,
+			"choices": ["B Natural", "Bb (B-Flat!)", "F# (F-Sharp)", "C Natural"],
+			"correct_index": 1,
+		},
+		{
+			"type": "multiple_choice",
+			"prompt": "Many pop, jazz, and brass songs use Bb Major (2 Flats ♭). Which TWO notes are flat in Bb Major?",
+			"hint": "Order of flats starts B – E – A – D, so 2 flats are always Bb and Eb!",
+			"staff_clef": clef,
+			"staff_midis": [46, 51] if is_cello else [70, 75],
+			"key_signature": "Bb",
+			"prefer_flats": true,
+			"force_black_ink": true,
+			"audio_melody": [46, 48, 50, 51, 53] if is_cello else [70, 72, 74, 75, 77],
+			"timbre": timbre,
+			"choices": ["F# and C#", "Bb and Eb", "Ab and Db", "C# and G#"],
+			"correct_index": 1,
+		},
+		{
+			"type": "multiple_choice",
+			"prompt": "In G Major (1♯ F#), you spot a Natural sign (♮) right before an F note! What does it tell you?",
+			"hint": "A Natural sign (♮) cancels the sharp or flat for the rest of that bar!",
+			"staff_clef": clef,
+			"staff_midis": [54, 53] if is_cello else [66, 65],
+			"key_signature": "G",
+			"prefer_flats": false,
+			"force_black_ink": true,
+			"audio_melody": [54, 53] if is_cello else [66, 65],
+			"timbre": timbre,
+			"choices": [
+				"Play F Natural (cancels the F#)",
+				"Play it an octave higher",
+				"Skip the note as a rest",
+				"Play F# twice as loud",
+			],
+			"correct_index": 0,
+		},
+		_make_staff_play_phrase_ex(
+			instrument_id,
+			timbre,
+			clef,
+			phrase_key,
+			"4/4",
+			phrase_notes,
+			[1.0, 1.0, 1.0, 2.0],
+			phrase_prompt,
+			phrase_hint,
+			phrase_flats
+		),
+	]
 
 
 static func _gen_rhythm_values() -> Array[Dictionary]:
@@ -630,6 +1079,16 @@ static func _gen_rhythm_values() -> Array[Dictionary]:
 			"rhythm_symbol": "quarter",
 			"choices": ["1 beat", "2 beats", "4 beats", "Half a beat"],
 			"correct_index": 0,
+			"teach_card": {
+				"title": "Beat Values: Whole, Half, Quarter & Eighth Notes",
+				"body": "Every note shape tells you how long to hold a beat: Whole = 4 beats, Half = 2 beats, Quarter = 1 beat, and Two Eighth Notes = 1 beat (ti-ti)!",
+				"clef": "treble",
+				"midis": [60, 60, 60, 60],
+				"key_signature": "C",
+				"time_signature": "4/4",
+				"rhythm_symbol": "quarter",
+				"timbre": "piano",
+			},
 		},
 		{
 			"type": "multiple_choice",
@@ -654,6 +1113,62 @@ static func _gen_rhythm_values() -> Array[Dictionary]:
 			"rhythm_symbol": "eighth_pair",
 			"choices": ["1 beat", "2 beats", "3 beats", "4 beats"],
 			"correct_index": 0,
+		},
+	]
+
+
+static func _gen_rhythm_rests_ties() -> Array[Dictionary]:
+	return [
+		{
+			"type": "multiple_choice",
+			"prompt": "You spot this Quarter Rest in sheet music. How many beats do you stay silent?",
+			"hint": "A Quarter Rest equals 1 silent beat — whisper 'Shh!' inside your head!",
+			"rhythm_symbol": "quarter_rest",
+			"choices": ["1 silent beat", "2 silent beats", "4 silent beats", "Play twice as fast"],
+			"correct_index": 0,
+			"teach_card": {
+				"title": "Rests, Dotted Notes & Pop Syncopation",
+				"body": "Silence gives music its groove! A Quarter Rest = 1 silent beat, a Half Rest = 2 silent beats (sits like a hat on line 3), and a Dot adds HALF of a note's beats (Dotted Half = 3 beats)!",
+				"clef": "treble",
+				"midis": [60, -1, 64, -1],
+				"key_signature": "C",
+				"time_signature": "4/4",
+				"rhythm_symbol": "quarter_rest",
+				"timbre": "piano",
+			},
+		},
+		{
+			"type": "multiple_choice",
+			"prompt": "This Half Rest sits on top of the middle line like a tiny hat. How many silent beats is it?",
+			"hint": "Just like a Half Note holds 2 beats of sound, a Half Rest holds 2 beats of silence!",
+			"rhythm_symbol": "half_rest",
+			"choices": ["1 beat", "2 beats", "3 beats", "4 beats"],
+			"correct_index": 1,
+		},
+		{
+			"type": "multiple_choice",
+			"prompt": "A dot after a note adds HALF its length! How many beats does a Dotted Half Note get?",
+			"hint": "Half Note (2 beats) + Dot (1 beat) = 3 beats — the classic 3/4 waltz rhythm!",
+			"rhythm_symbol": "dotted_half",
+			"choices": ["2 beats", "3 beats", "4 beats", "1.5 beats"],
+			"correct_index": 1,
+		},
+		{
+			"type": "multiple_choice",
+			"prompt": "Look at the three accidental symbols (♯, ♭, ♮). Which symbol CANCELS a sharp or flat?",
+			"hint": "Sharp (♯) raises, Flat (♭) lowers, and Natural (♮) resets the note back to plain!",
+			"rhythm_symbol": "sharp_flat_natural",
+			"choices": ["Sharp (♯)", "Flat (♭)", "Natural (♮)", "Quarter Rest"],
+			"correct_index": 2,
+		},
+		{
+			"type": "rhythm_tap",
+			"prompt": "Pop Rest & Syncopation Groove: Tap 1, (REST on 2!), 2-and, 3, 4!",
+			"hint": "Keep Beat 2 completely silent, then bounce right onto the 'and' of 2!",
+			"bpm": 86,
+			"beats": [0.0, 1.5, 2.0, 3.0],
+			"rest_beats": [1.0],
+			"total_beats": 4.0,
 		},
 	]
 
@@ -1109,6 +1624,7 @@ static func _gen_staff_ledger_and_grand(timbre: String, include_grand: bool) -> 
 			"hint": "Count step-by-step from the top/bottom staff line onto each ledger line!",
 			"staff_clef": cl,
 			"staff_midis": [m],
+			"force_black_ink": true,
 			"audio_note": m,
 			"timbre": timbre,
 			"choices": rotated,
@@ -1166,6 +1682,16 @@ static func _gen_pop_four_chord_formula(instrument_id: String, timbre: String, h
 			"timbre": timbre,
 			"choices": ["Lowercase = Minor chord, UPPERCASE = Major chord!", "Lowercase means play quieter", "Lowercase means skip that bar"],
 			"correct_index": 0,
+			"teach_card": {
+				"title": "The 4-Chord Pop Formula: I – V – vi – IV",
+				"body": "Hundreds of hit pop songs use the same 4-chord recipe! UPPERCASE numbers (I, IV, V) are bright Major chords (C, F, G), while lowercase (vi) is a warm Minor chord (Am).",
+				"clef": "treble",
+				"midis": [60, 64, 67],
+				"key_signature": "C",
+				"time_signature": "4/4",
+				"rhythm_symbol": "",
+				"timbre": timbre,
+			},
 		},
 		{
 			"type": "multiple_choice",
@@ -1226,22 +1752,33 @@ static func _gen_pop_grooves_strumming() -> Array[Dictionary]:
 
 
 static func _gen_pop_color_chords(instrument_id: String, timbre: String, home: int) -> Array[Dictionary]:
+	var is_cello: bool = (instrument_id == MusicTheory.INSTRUMENT_CELLO)
+	var color_teach_card: Dictionary = {
+		"title": "Pop Color Chords: 7ths, Add9 & Sus4",
+		"body": "Adding one extra sparkle note transforms plain triads into dreamy modern pop chords: Fmaj7 (F–A–C–E), Am7 (A–C–E–G), Cadd9, and floating Dsus4!",
+		"clef": "bass" if is_cello else "treble",
+		"midis": [41, 45, 48, 52] if is_cello else [65, 69, 72, 76],
+		"key_signature": "C",
+		"time_signature": "4/4",
+		"rhythm_symbol": "",
+		"timbre": timbre,
+	}
+	var exs: Array[Dictionary] = []
 	if instrument_id == MusicTheory.INSTRUMENT_GUITAR:
-		return [
+		exs = [
 			_make_guitar_chord_ex("Fmaj7", true),
 			_make_guitar_chord_ex("Cadd9", true),
 			_make_guitar_chord_ex("Em7", true),
 			_make_guitar_chord_ex("Dsus4", true),
 		]
-	if instrument_id == MusicTheory.INSTRUMENT_UKULELE:
-		return [
+	elif instrument_id == MusicTheory.INSTRUMENT_UKULELE:
+		exs = [
 			_make_ukulele_chord_ex("Am7", true),
 			_make_ukulele_chord_ex("Em7", true),
 			_make_ukulele_chord_ex("Cadd9", true),
 			_make_ukulele_chord_ex("G7", true),
 		]
-	if instrument_id == MusicTheory.INSTRUMENT_PIANO:
-		var exs: Array[Dictionary] = []
+	elif instrument_id == MusicTheory.INSTRUMENT_PIANO:
 		for sym in ["Fmaj7", "Am7", "G_inv", "F_inv"]:
 			var ch: Dictionary = MusicTheory.PIANO_CHORDS[sym]
 			exs.append({
@@ -1253,24 +1790,27 @@ static func _gen_pop_color_chords(instrument_id: String, timbre: String, home: i
 				"show_guide": true,
 				"timbre": "piano",
 			})
-		return exs
-	if instrument_id == MusicTheory.INSTRUMENT_VIOLIN:
-		return [
+	elif instrument_id == MusicTheory.INSTRUMENT_VIOLIN:
+		exs = [
 			_make_bowed_ex(MusicTheory.INSTRUMENT_VIOLIN, [65, 69, 72, 76], "Pop Fmaj7 Arpeggio on Violin (F – A – C – E)!", false, 76),
 			_make_bowed_ex(MusicTheory.INSTRUMENT_VIOLIN, [69, 72, 76, 79], "Pop Am7 Arpeggio on Violin (A – C – E – G)!", false, 76),
 			_make_bowed_ex(MusicTheory.INSTRUMENT_VIOLIN, [67, 71, 74, 77], "Pop G7 Tension Arpeggio (G – B – D – F)!", true, 78),
 		]
-	if instrument_id == MusicTheory.INSTRUMENT_CELLO:
-		return [
+	elif instrument_id == MusicTheory.INSTRUMENT_CELLO:
+		exs = [
 			_make_bowed_ex(MusicTheory.INSTRUMENT_CELLO, [41, 45, 48, 52], "Pop Fmaj7 Arpeggio on Cello (F – A – C – E)!", false, 72),
 			_make_bowed_ex(MusicTheory.INSTRUMENT_CELLO, [45, 48, 52, 55], "Pop Am7 Arpeggio on Cello (A – C – E – G)!", false, 72),
 			_make_bowed_ex(MusicTheory.INSTRUMENT_CELLO, [43, 47, 50, 53], "Pop G7 Arpeggio on Cello (G – B – D – F)!", true, 74),
 		]
-	return [
-		_make_mic_melody_ex([home, home + 4, home + 7, home + 11], "Sing a dreamy Pop Major 7th Arpeggio!", "voice"),
-		_make_mic_melody_ex([home, home + 3, home + 7, home + 10], "Sing a smooth Pop Minor 7th Arpeggio!", "voice"),
-		_make_major_minor_ex(65, "major", timbre),
-	]
+	else:
+		exs = [
+			_make_mic_melody_ex([home, home + 4, home + 7, home + 11], "Sing a dreamy Pop Major 7th Arpeggio!", "voice"),
+			_make_mic_melody_ex([home, home + 3, home + 7, home + 10], "Sing a smooth Pop Minor 7th Arpeggio!", "voice"),
+			_make_major_minor_ex(65, "major", timbre),
+		]
+	if not exs.is_empty():
+		exs[0]["teach_card"] = color_teach_card
+	return exs
 
 
 static func _gen_pop_keys_and_capo(timbre: String) -> Array[Dictionary]:
