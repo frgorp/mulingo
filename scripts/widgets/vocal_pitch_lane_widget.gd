@@ -49,6 +49,10 @@ var _last_voice_dir: int = 0 # -1 below target (sing higher), 0 on target/free, 
 var _last_note_label: String = ""
 var _last_cents: float = 0.0
 
+# Optional subtle 1-line live Vocal Coach hint badge (VocalCoachAnalyzer.get_live_hint())
+var _coach_hint: String = ""
+var _coach_hint_col: Color = Color("#6EEB83")
+
 const MAX_TRAIL := 84
 const COL_VOICE_FREE := Color("#7CE8FF")
 const COL_VOICE_LOW := Color("#7CE8FF")
@@ -67,6 +71,30 @@ func set_compact_mode(enabled: bool) -> void:
 	compact_mode = enabled
 	custom_minimum_size = Vector2(200, 112) if compact_mode else Vector2(220, 220)
 	queue_redraw()
+
+
+# Shows a calm 1-line coach badge (e.g. "STEADY ✓", "A TOUCH FLAT ▲") in the bottom-right corner
+# (header-right in compact mode) — never overlapping Y-axis labels, target bars, or the Voice Dot.
+func set_coach_hint(badge: String, col: Color) -> void:
+	var clean: String = badge.strip_edges()
+	if clean == _coach_hint and col == _coach_hint_col:
+		return
+	_coach_hint = clean
+	_coach_hint_col = col
+	if is_visible_in_tree():
+		queue_redraw()
+
+
+func clear_coach_hint() -> void:
+	if _coach_hint.is_empty():
+		return
+	_coach_hint = ""
+	if is_visible_in_tree():
+		queue_redraw()
+
+
+func get_coach_hint() -> String:
+	return _coach_hint
 
 
 func get_display_midi() -> float:
@@ -674,10 +702,37 @@ func _draw() -> void:
 		status_text = "Pitch Nailed! Awesome!" if is_narrow else "AWESOME SINGING! Pitch nailed!"
 		status_col = COL_VOICE_LOCK
 
+	# Live Vocal Coach hint pill: bottom-right strip (beside MIC meter) or header-right in compact mode
+	var hint_reserved_w: float = 0.0
+	if font != null and not _coach_hint.is_empty():
+		var hint_fs: int = 11 if compact_mode else 12
+		var hint_h: float = 17.0 if compact_mode else 18.0
+		var hint_max_w: float
+		if compact_mode:
+			hint_max_w = minf(170.0, size.x * 0.42)
+		else:
+			var meter_end: float = left_pad + minf(160.0 if is_narrow else 180.0, size.x * 0.45)
+			hint_max_w = size.x - right_pad - meter_end - 10.0
+		if hint_max_w >= 56.0:
+			var hint_txt: String = _fit_text(font, _coach_hint, hint_fs, hint_max_w - 14.0)
+			var hint_w: float = minf(hint_max_w, font.get_string_size(hint_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, hint_fs).x + 14.0)
+			var hint_x: float = size.x - right_pad - hint_w
+			var hint_y: float = (5.0 if compact_mode else size.y - hint_h - 4.0)
+			_draw_rounded_pill(
+				Rect2(hint_x, hint_y, hint_w, hint_h),
+				hint_h * 0.5,
+				Color(0.09, 0.12, 0.20, 0.90),
+				Color(_coach_hint_col.r, _coach_hint_col.g, _coach_hint_col.b, 0.70),
+				1.2
+			)
+			draw_string(font, Vector2(hint_x, hint_y + hint_h * 0.5 + float(hint_fs) * 0.36), hint_txt, HORIZONTAL_ALIGNMENT_CENTER, hint_w, hint_fs, _coach_hint_col)
+			if compact_mode:
+				hint_reserved_w = hint_w + 8.0
+
 	# Top status header (15px bold on mobile & desktop, cleanly fitted so it never clips)
 	if font != null:
 		var header_fs := 13 if compact_mode else 15
-		var header_max_w := maxf(60.0, size.x - 24.0)
+		var header_max_w := maxf(60.0, size.x - 24.0 - hint_reserved_w)
 		var fitted_hdr := _fit_text(font, status_text, header_fs, header_max_w)
 		draw_string(
 			font,

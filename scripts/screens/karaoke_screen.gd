@@ -6,6 +6,9 @@ extends VBoxContainer
 # - Precision PitchMeterWidget showing exact cents error (-50c Flat ... 0c IN TUNE ... +50c Sharp)
 # - Vocal Trouble-Note Coach: detects notes the singer struggled with and launches a slow-loop coaching drill!
 # - YouTube URL Importer (lyrics + pitch extraction via yt-dlp/ffmpeg) + LRC/VTT/Plain lyrics paste!
+# - Key: Auto / Orig pill: VocalCoachAnalyzer.compute_optimal_transpose() fits the melody bars, guide tones
+#   and pitch grading into the singer's personal range (AppState.get_personal_vocal_range())
+# - 1-tap Key Anchor (Do-Mi-Sol-Do in the sung key) + post-song Vocal Stability & Breath Coaching card
 
 signal celebration_requested
 
@@ -30,6 +33,20 @@ var _coaching_mode: bool = false
 var _coach_trouble_list: Array[Dictionary] = []
 var _song_entries: Array[Dictionary] = [] # [{kind: "builtin"|"saved", idx: int, chart: Dictionary}]
 
+# Personal-range Key Transposer ("auto" fits the singer's range, "orig" keeps the chart key)
+var _key_mode: String = "auto"
+var _transpose_semi: int = 0
+var _orig_chart: Dictionary = {}
+var _song_root_midi: int = 60
+var _last_range_sig: String = ""
+# Live Vocal Coach (VocalCoachAnalyzer)
+var _coach: VocalCoachAnalyzer = VocalCoachAnalyzer.new()
+var _last_mic_usec: int = 0
+var _hint_tick: float = 0.0
+var _live_hint_txt: String = ""
+var _live_hint_col: Color = Color("#6EEB83")
+var _last_vocal_summary: Dictionary = {}
+
 const SMALL_MOBILE_BREAKPOINT := 560.0
 
 var _hdr_box: BoxContainer
@@ -53,7 +70,16 @@ var _ctrl_secondary_row: HBoxContainer
 var _play_btn: Button
 var _speed_btn: Button
 var _guide_btn: Button
+var _ctrl_key_row: HBoxContainer
+var _key_btn: Button
+var _anchor_btn: Button
 var _coach_card: PanelContainer
+var _coach_vbox: VBoxContainer
+var _vocal_coach_title: Label
+var _vocal_coach_row: BoxContainer
+var _vocal_badge_pill: PanelContainer
+var _vocal_badge_lbl: Label
+var _vocal_tip_lbl: Label
 var _coach_row: BoxContainer
 var _coach_summary_lbl: Label
 var _coach_drill_btn: Button
@@ -292,6 +318,29 @@ func _build_ui() -> void:
 	)
 	_ctrl_secondary_row.add_child(_guide_btn)
 
+	# Key Transposer pill (shares the Speed/Guide row so 360px phones keep ONE compact secondary row)
+	_key_btn = Button.new()
+	_key_btn.text = "Key: Auto"
+	_key_btn.custom_minimum_size = Vector2(0, 46)
+	_key_btn.tooltip_text = "Auto-fit the song into your personal vocal range (tap for original key)"
+	UITheme.style_soft_button(_key_btn, Color("#F9EEF2"), UITheme.ROSE_SHADOW, 14)
+	_key_btn.pressed.connect(_toggle_key_mode)
+	_ctrl_secondary_row.add_child(_key_btn)
+
+	# 1-tap Key Anchor (tablet/desktop; phones hear the same anchor automatically in the 1s lead-in)
+	_ctrl_key_row = HBoxContainer.new()
+	_ctrl_key_row.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	_ctrl_key_row.add_theme_constant_override("separation", 10)
+	_ctrl_box.add_child(_ctrl_key_row)
+
+	_anchor_btn = Button.new()
+	_anchor_btn.text = "Key Anchor"
+	_anchor_btn.custom_minimum_size = Vector2(0, 46)
+	_anchor_btn.tooltip_text = "Hear Do–Mi–Sol–Do in the song's home key before you sing"
+	UITheme.style_soft_button(_anchor_btn, UITheme.GOLD_TINT, UITheme.YELLOW_SHADOW, 14)
+	_anchor_btn.pressed.connect(play_key_anchor)
+	_ctrl_key_row.add_child(_anchor_btn)
+
 	# Vocal Coach Trouble-Note Feedback Card
 	_coach_card = PanelContainer.new()
 	_coach_card.visible = false
@@ -299,11 +348,40 @@ func _build_ui() -> void:
 	_coach_card.add_theme_stylebox_override("panel", UITheme.make_card_style(UITheme.SAGE_TINT, UITheme.GREEN.lerp(UITheme.BORDER_HAIRLINE, 0.45), 18, true))
 	add_child(_coach_card)
 
+	_coach_vbox = VBoxContainer.new()
+	_coach_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_coach_vbox.add_theme_constant_override("separation", 10)
+	_coach_card.add_child(_coach_vbox)
+
+	# Vocal Stability & Breath Coaching (VocalCoachAnalyzer summary)
+	_vocal_coach_title = UITheme.make_heading("Vocal Stability & Breath Coach", 16, UITheme.TEXT_DARK)
+	_coach_vbox.add_child(_vocal_coach_title)
+
+	_vocal_coach_row = BoxContainer.new()
+	_vocal_coach_row.vertical = false
+	_vocal_coach_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_vocal_coach_row.add_theme_constant_override("separation", 10)
+	_coach_vbox.add_child(_vocal_coach_row)
+
+	_vocal_badge_pill = UITheme.make_pill("Rock-Steady Pitch", UITheme.ROSE, Color.WHITE, 13)
+	_vocal_badge_pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_vocal_badge_pill.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	_vocal_badge_lbl = _vocal_badge_pill.get_child(0) as Label
+	_vocal_coach_row.add_child(_vocal_badge_pill)
+
+	_vocal_tip_lbl = UITheme.make_label("", 15, UITheme.TEXT_DARK)
+	_vocal_tip_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_vocal_coach_row.add_child(_vocal_tip_lbl)
+
+	var sep := HSeparator.new()
+	sep.add_theme_constant_override("separation", 2)
+	_coach_vbox.add_child(sep)
+
 	_coach_row = BoxContainer.new()
 	_coach_row.vertical = false
 	_coach_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_coach_row.add_theme_constant_override("separation", 12)
-	_coach_card.add_child(_coach_row)
+	_coach_vbox.add_child(_coach_row)
 
 	_coach_summary_lbl = UITheme.make_label("", 15, UITheme.TEXT_DARK)
 	_coach_summary_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -349,9 +427,117 @@ func _effective_width() -> float:
 
 func refresh() -> void:
 	var cur_vr: String = AppState.get_vocal_range_id()
-	if not _last_vocal_range_id.is_empty() and cur_vr != _last_vocal_range_id and not _playing and _is_current_builtin and not _coaching_mode:
-		_load_builtin_song(_current_builtin_idx)
+	var cur_sig: String = _compute_range_sig()
+	if not _playing and not _coaching_mode:
+		if not _last_vocal_range_id.is_empty() and cur_vr != _last_vocal_range_id and _is_current_builtin:
+			_load_builtin_song(_current_builtin_idx)
+		elif not _last_range_sig.is_empty() and cur_sig != _last_range_sig and not _orig_chart.is_empty():
+			if _is_current_builtin:
+				_load_builtin_song(_current_builtin_idx)
+			else:
+				load_chart(_orig_chart)
 	_update_responsive_layout()
+
+
+# ------------------------------------------------------------------------------
+# Personal-Range Key Transposer
+# ------------------------------------------------------------------------------
+
+# Singer's comfortable range: calibrated personal range, else the voice bucket widened slightly.
+func get_singer_range() -> Vector2i:
+	var pr: Dictionary = AppState.get_personal_vocal_range()
+	if bool(pr.get("calibrated", false)):
+		return Vector2i(int(pr.get("low", 60)), int(pr.get("high", 72)))
+	var vr: Dictionary = MusicTheory.get_vocal_range(AppState.get_vocal_range_id())
+	return Vector2i(int(vr["min_midi"]) - 3, int(vr["max_midi"]) + 3)
+
+
+func _compute_range_sig() -> String:
+	var r: Vector2i = get_singer_range()
+	return "%d-%d" % [r.x, r.y]
+
+
+func get_key_mode() -> String:
+	return _key_mode
+
+
+func get_transpose_semitones() -> int:
+	return _transpose_semi
+
+
+func set_key_mode(mode: String) -> void:
+	var clean: String = "orig" if mode == "orig" else "auto"
+	if clean == _key_mode:
+		return
+	_key_mode = clean
+	if not _coaching_mode and not _orig_chart.is_empty():
+		load_chart(_orig_chart)
+	_refresh_key_btn(_effective_width() < SMALL_MOBILE_BREAKPOINT)
+
+
+func _toggle_key_mode() -> void:
+	set_key_mode("orig" if _key_mode == "auto" else "auto")
+	play_key_anchor()
+
+
+func _compute_key_shift(raw_events: Array) -> int:
+	if _key_mode == "orig" or raw_events.is_empty():
+		return 0
+	var midis: Array[int] = []
+	for raw_ev in raw_events:
+		var ev: Dictionary = raw_ev as Dictionary
+		midis.append(int(ev.get("midi", 60)))
+	var r: Vector2i = get_singer_range()
+	return VocalCoachAnalyzer.compute_optimal_transpose(midis, r.x, r.y)
+
+
+func _guess_song_root(raw_events: Array) -> int:
+	if _is_current_builtin and not raw_events.is_empty():
+		var vr: Dictionary = MusicTheory.get_vocal_range(_last_vocal_range_id if not _last_vocal_range_id.is_empty() else AppState.get_vocal_range_id())
+		return int(vr["home_midi"])
+	if raw_events.is_empty():
+		return 60
+	# Imported charts: melodies almost always resolve home on their final note
+	var last_ev: Dictionary = raw_events[raw_events.size() - 1] as Dictionary
+	return int(last_ev.get("midi", 60))
+
+
+func get_key_anchor_root() -> int:
+	return _song_root_midi + _transpose_semi
+
+
+func play_key_anchor() -> void:
+	if _playing:
+		return
+	VocalCoachAnalyzer.play_tonal_anchor(get_key_anchor_root())
+
+
+func _refresh_key_btn(small_mob: bool) -> void:
+	if _key_btn == null or _anchor_btn == null:
+		return
+	var fs: int = 15 if small_mob else 14
+	var txt: String = "Key Orig" if small_mob else "Key: Orig"
+	if _key_mode == "auto":
+		if _transpose_semi == 0:
+			txt = "Key Auto" if small_mob else "Key: Auto"
+		else:
+			txt = ("Key %+d" % _transpose_semi) if small_mob else ("Key: Auto %+d" % _transpose_semi)
+	_key_btn.text = txt
+	_key_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL if small_mob else Control.SIZE_SHRINK_BEGIN
+	_key_btn.custom_minimum_size = Vector2(0, 46)
+	if _key_mode == "auto":
+		UITheme.style_soft_button(_key_btn, Color("#F9EEF2"), UITheme.ROSE_SHADOW, fs)
+	else:
+		UITheme.style_soft_button(_key_btn, UITheme.BG_SUBTLE, UITheme.TEXT_MUTED, fs)
+	_anchor_btn.text = "Key Anchor (Do–Mi–Sol–Do)" if _effective_width() >= 1100.0 else "Key Anchor"
+	_anchor_btn.custom_minimum_size = Vector2(0, 46)
+	UITheme.style_soft_button(_anchor_btn, UITheme.GOLD_TINT, UITheme.YELLOW_SHADOW, fs)
+	if small_mob:
+		for st_name in ["normal", "hover", "pressed", "focus", "disabled"]:
+			var sb := _key_btn.get_theme_stylebox(st_name) as StyleBoxFlat
+			if sb != null:
+				sb.content_margin_left = 8
+				sb.content_margin_right = 8
 
 
 func select_song_by_id(song_id: String) -> bool:
@@ -427,18 +613,18 @@ func _refresh_speed_btn(small_mob: bool) -> void:
 	_speed_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL if small_mob else Control.SIZE_SHRINK_BEGIN
 	_speed_btn.custom_minimum_size = Vector2(0, 46)
 	if absf(_speed - 0.85) < 0.02:
-		_speed_btn.text = "Speed: 0.85x" if small_mob else "Speed: 0.85x (Coach)"
+		_speed_btn.text = "Speed .85" if small_mob else "Speed: 0.85x (Coach)"
 	elif _speed < 0.85:
-		_speed_btn.text = "Speed: 0.72x" if small_mob else "Speed: 0.72x (Slow)"
+		_speed_btn.text = "Speed .72" if small_mob else "Speed: 0.72x (Slow)"
 	else:
-		_speed_btn.text = "Speed: 1.0x"
+		_speed_btn.text = "Speed 1x" if small_mob else "Speed: 1.0x"
 	UITheme.style_soft_button(_speed_btn, UITheme.SKY_TINT, UITheme.BLUE_SHADOW, fs)
 	if small_mob:
 		for st_name in ["normal", "hover", "pressed", "focus", "disabled"]:
 			var sb := _speed_btn.get_theme_stylebox(st_name) as StyleBoxFlat
 			if sb != null:
-				sb.content_margin_left = 10
-				sb.content_margin_right = 10
+				sb.content_margin_left = 8
+				sb.content_margin_right = 8
 
 
 func _refresh_guide_btn(small_mob: bool) -> void:
@@ -448,7 +634,7 @@ func _refresh_guide_btn(small_mob: bool) -> void:
 	_guide_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL if small_mob else Control.SIZE_SHRINK_BEGIN
 	_guide_btn.custom_minimum_size = Vector2(0, 46)
 	if small_mob:
-		_guide_btn.text = "Guide: ON" if _guide_voice else "Guide: OFF"
+		_guide_btn.text = "Guide ON" if _guide_voice else "Guide OFF"
 	else:
 		_guide_btn.text = "Guide Voice: ON" if _guide_voice else "Guide Voice: OFF"
 	if _guide_voice:
@@ -459,8 +645,8 @@ func _refresh_guide_btn(small_mob: bool) -> void:
 		for st_name in ["normal", "hover", "pressed", "focus", "disabled"]:
 			var sb := _guide_btn.get_theme_stylebox(st_name) as StyleBoxFlat
 			if sb != null:
-				sb.content_margin_left = 10
-				sb.content_margin_right = 10
+				sb.content_margin_left = 8
+				sb.content_margin_right = 8
 
 
 func _refresh_idle_lyrics(small_mob: bool) -> void:
@@ -538,6 +724,10 @@ func _update_responsive_layout() -> void:
 		_paste_row.vertical = (w < 600.0)
 	if _coach_row != null:
 		_coach_row.vertical = (w < 600.0)
+	if _vocal_coach_row != null:
+		_vocal_coach_row.vertical = (w < 600.0)
+	if _vocal_coach_title != null:
+		_vocal_coach_title.add_theme_font_size_override("font_size", 18 if small_mob else 16)
 	if _coach_drill_btn != null:
 		_coach_drill_btn.custom_minimum_size = Vector2(0, 48 if small_mob else 46)
 
@@ -569,15 +759,20 @@ func _update_responsive_layout() -> void:
 		if _pitch_meter.thin_mode != small_mob:
 			_pitch_meter.set_thin_mode(small_mob)
 		_pitch_meter.custom_minimum_size = Vector2(0, 54 if small_mob else 126)
+	var stack_ctrls: bool = small_mob or w < 780.0
 	if _ctrl_box != null:
-		_ctrl_box.vertical = small_mob
+		_ctrl_box.vertical = stack_ctrls
 		_ctrl_box.add_theme_constant_override("separation", 7 if small_mob else 10)
 	if _ctrl_secondary_row != null:
 		_ctrl_secondary_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL if small_mob else Control.SIZE_SHRINK_BEGIN
 		_ctrl_secondary_row.add_theme_constant_override("separation", 8 if small_mob else 10)
+	if _ctrl_key_row != null:
+		_ctrl_key_row.visible = not small_mob
+		_ctrl_key_row.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	_refresh_play_btn(small_mob)
 	_refresh_speed_btn(small_mob)
 	_refresh_guide_btn(small_mob)
+	_refresh_key_btn(small_mob)
 
 
 func _rebuild_song_options() -> void:
@@ -626,7 +821,16 @@ func _load_builtin_song(idx: int) -> void:
 func load_chart(chart: Dictionary, is_coach_drill: bool = false) -> void:
 	stop_karaoke()
 	_chart = chart
-	_events = chart.get("events", [])
+	var raw_events: Array = chart.get("events", [])
+	if is_coach_drill:
+		# Drill events are already in the sung key — never transpose twice
+		_events = raw_events
+	else:
+		_orig_chart = chart
+		_last_range_sig = _compute_range_sig()
+		_song_root_midi = _guess_song_root(raw_events)
+		_transpose_semi = _compute_key_shift(raw_events)
+		_events = _transpose_events(raw_events, _transpose_semi)
 	_coaching_mode = is_coach_drill
 	_play_time = 0.0
 	_last_triggered_idx = -1
@@ -640,10 +844,22 @@ func load_chart(chart: Dictionary, is_coach_drill: bool = false) -> void:
 	_last_mic_detected = false
 	_reset_stats()
 	_coach_card.visible = false
+	_live_hint_txt = ""
 	_refresh_idle_lyrics(_effective_width() < SMALL_MOBILE_BREAKPOINT)
+	_refresh_key_btn(_effective_width() < SMALL_MOBILE_BREAKPOINT)
 	if not _events.is_empty():
 		_pitch_meter.set_target_midi(int(_events[0]["midi"]), MusicTheory.INSTRUMENT_VOICE)
 	_canvas.queue_redraw()
+
+
+static func _transpose_events(raw_events: Array, semi: int) -> Array:
+	var out: Array = []
+	for raw_ev in raw_events:
+		var ev: Dictionary = (raw_ev as Dictionary).duplicate()
+		if semi != 0:
+			ev["midi"] = clampi(int(ev.get("midi", 60)) + semi, 36, 96)
+		out.append(ev)
+	return out
 
 
 func _reset_stats() -> void:
@@ -670,7 +886,14 @@ func _toggle_play() -> void:
 		_last_triggered_idx = -1
 		_pitch_trail.clear()
 		_reset_stats()
+		_coach.reset()
+		_last_mic_usec = 0
+		_hint_tick = 0.0
+		_live_hint_txt = ""
 		_coach_card.visible = false
+		# Quick 1-second tonal anchor (Do-Mi-Sol-Do in the sung key) during the lead-in
+		if _guide_voice and float((_events[0] as Dictionary).get("start", 0.0)) >= 0.95:
+			VocalCoachAnalyzer.play_tonal_anchor(get_key_anchor_root(), 0.19, 0.34)
 		_refresh_play_btn(_effective_width() < SMALL_MOBILE_BREAKPOINT)
 		MicPitchEngine.start_listening()
 
@@ -763,6 +986,25 @@ func _on_mic_pitch(info: Dictionary) -> void:
 			_canvas.queue_redraw()
 		return
 
+	# Feed the live Vocal Coach (real-time dt, independent of playback speed)
+	var now_us: int = Time.get_ticks_usec()
+	var frame_dt: float = 0.05
+	if _last_mic_usec > 0:
+		frame_dt = clampf(float(now_us - _last_mic_usec) / 1000000.0, 0.01, 0.12)
+	_last_mic_usec = now_us
+	if active_idx >= 0:
+		var coach_target: int = int(_events[active_idx]["midi"])
+		var coach_cents: float = MusicTheory.signed_cents_error(midi_f, coach_target) if detected else 0.0
+		_coach.feed_sample(coach_target, midi_f if detected else -1.0, coach_cents, float(info.get("rms", -1.0)), frame_dt, active_idx)
+	else:
+		_coach.feed_sample(-1, -1.0, 0.0, 0.0, frame_dt)
+	_hint_tick += frame_dt
+	if _hint_tick >= 0.5:
+		_hint_tick = 0.0
+		var hint: Dictionary = _coach.get_live_hint()
+		_live_hint_txt = str(hint.get("badge", ""))
+		_live_hint_col = hint.get("color", Color.WHITE) as Color
+
 	if active_idx >= 0 and detected:
 		var target_m := int(_events[active_idx]["midi"])
 		var cents := MusicTheory.signed_cents_error(midi_f, target_m)
@@ -786,10 +1028,14 @@ func _on_mic_pitch(info: Dictionary) -> void:
 func _finish_karaoke_run() -> void:
 	stop_karaoke()
 	_coach_trouble_list.clear()
+	_coach.flush()
+	_live_hint_txt = ""
 
 	var total_notes := _events.size()
 	var nailed := 0
 	var tricky_notes_desc: Array[String] = []
+	var per_pitch: Dictionary = {} # midi -> {samples, hits}
+	var any_mic_samples: bool = false
 
 	for i in range(_events.size()):
 		var ev: Dictionary = _events[i]
@@ -797,6 +1043,13 @@ func _finish_karaoke_run() -> void:
 		var samples := int(st["samples"])
 		var hits := int(st["hits"])
 		var ratio := float(hits) / maxf(1.0, float(samples))
+		var ev_midi: int = int(ev["midi"])
+		if samples > 0:
+			any_mic_samples = true
+		var pp: Dictionary = per_pitch.get(ev_midi, {"samples": 0, "hits": 0}) as Dictionary
+		pp["samples"] = int(pp["samples"]) + samples
+		pp["hits"] = int(pp["hits"]) + hits
+		per_pitch[ev_midi] = pp
 		if samples >= 2 and ratio >= 0.45:
 			nailed += 1
 		else:
@@ -808,6 +1061,12 @@ func _finish_karaoke_run() -> void:
 
 	var acc := float(nailed) / maxf(1.0, float(total_notes))
 	AppState.record_session_complete("karaoke_" + str(_chart.get("id", "song")), false, maxf(0.5, acc), 40, 15, MusicTheory.INSTRUMENT_VOICE)
+
+	# Spaced-repetition memory: only when the mic actually heard the singer (never punish a silent run)
+	if any_mic_samples and not _coaching_mode:
+		_record_pitch_skill_attempts(per_pitch)
+	_last_vocal_summary = _coach.summarize()
+	_show_vocal_coach_summary(_last_vocal_summary)
 
 	if _coach_trouble_list.is_empty():
 		AudioEngine.play_sfx_fanfare()
@@ -821,6 +1080,54 @@ func _finish_karaoke_run() -> void:
 		]
 		_coach_drill_btn.visible = true
 	_coach_card.visible = true
+
+
+func _record_pitch_skill_attempts(per_pitch: Dictionary) -> void:
+	var song_id: String = str(_chart.get("id", "song"))
+	for raw_m in per_pitch.keys():
+		var m: int = int(raw_m)
+		var pp: Dictionary = per_pitch[raw_m] as Dictionary
+		var samples: int = int(pp.get("samples", 0))
+		var hits: int = int(pp.get("hits", 0))
+		var correct: bool = samples >= 2 and float(hits) / float(maxi(1, samples)) >= 0.45
+		AppState.record_skill_attempt(
+			"vocal_%d" % m,
+			"vocal",
+			MusicTheory.midi_to_full_name(m),
+			correct,
+			{"midi": m, "source": "karaoke", "song_id": song_id},
+			MusicTheory.INSTRUMENT_VOICE
+		)
+
+
+func get_last_vocal_summary() -> Dictionary:
+	return _last_vocal_summary
+
+
+func _show_vocal_coach_summary(summary: Dictionary) -> void:
+	if _vocal_tip_lbl == null or _vocal_badge_lbl == null:
+		return
+	var issue: String = str(summary.get("issue", "steady"))
+	var valid: bool = bool(summary.get("valid", false))
+	var pill_col: Color = UITheme.GREEN
+	if not valid:
+		pill_col = UITheme.TEXT_MUTED
+	elif issue == "flat_drift" or issue == "onset_scoop":
+		pill_col = UITheme.BLUE
+	elif issue == "sharp_drift" or issue == "overshoot":
+		pill_col = UITheme.ORANGE
+	elif issue == "wide_pitch":
+		pill_col = UITheme.ROSE
+	_vocal_badge_lbl.text = str(summary.get("badge", ""))
+	var psb := _vocal_badge_pill.get_theme_stylebox("panel")
+	if psb is StyleBoxFlat:
+		var dup := psb.duplicate() as StyleBoxFlat
+		dup.bg_color = pill_col
+		_vocal_badge_pill.add_theme_stylebox_override("panel", dup)
+	var tip: String = str(summary.get("tip", ""))
+	if valid:
+		tip += "  (%d%% steady · avg %dc)" % [int(round(float(summary.get("steady_ratio", 0.0)) * 100.0)), int(round(float(summary.get("avg_abs_cents", 0.0))))]
+	_vocal_tip_lbl.text = tip
 
 
 func _start_trouble_note_coach() -> void:
@@ -966,6 +1273,20 @@ func _draw_karaoke_canvas() -> void:
 	if font != null:
 		var now_fs: int = 13 if is_mob_canvas else 11
 		_canvas.draw_string(font, Vector2(now_x - 18.0, s.y - 7.0), "NOW", HORIZONTAL_ALIGNMENT_LEFT, -1, now_fs, UITheme.YELLOW)
+
+	# Live Vocal Coach hint badge (bottom-right strip, clear of the NOW label, bars & Voice Dot)
+	if font != null and _playing and not _live_hint_txt.is_empty():
+		var h_fs: int = 12 if is_mob_canvas else 11
+		var h_h: float = 18.0 if is_mob_canvas else 16.0
+		var h_max_w: float = plot.end.x - (now_x + 30.0)
+		if h_max_w >= 60.0:
+			var h_txt: String = _fit_text_width(font, _live_hint_txt, h_fs, h_max_w - 14.0)
+			var h_w: float = minf(h_max_w, font.get_string_size(h_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, h_fs).x + 14.0)
+			var h_x: float = plot.end.x - h_w
+			var h_y: float = s.y - h_h - 4.0
+			_canvas.draw_rect(Rect2(h_x, h_y, h_w, h_h), Color(0.09, 0.12, 0.20, 0.90), true)
+			_canvas.draw_rect(Rect2(h_x, h_y, h_w, h_h), Color(_live_hint_col.r, _live_hint_col.g, _live_hint_col.b, 0.70), false, 1.2)
+			_canvas.draw_string(font, Vector2(h_x, h_y + h_h * 0.5 + float(h_fs) * 0.36), h_txt, HORIZONTAL_ALIGNMENT_CENTER, h_w, h_fs, _live_hint_col)
 
 	# Draw live sung pitch curve (breaks cleanly across silence/breaths > 0.25s!)
 	var curve_glow_w: float = 9.5 if is_mob_canvas else 7.5
