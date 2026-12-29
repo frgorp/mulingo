@@ -2,7 +2,7 @@ class_name KaraokeScreen
 extends VBoxContainer
 
 # Singing Karaoke Mode with:
-# - Live scrolling Pitch Lane + synchronized Lyrics
+# - Live scrolling Pitch Lane + synchronized Lyrics (Pitch Bar Only — 3-tier notation policy)
 # - Precision PitchMeterWidget showing exact cents error (-50c Flat ... 0c IN TUNE ... +50c Sharp)
 # - Vocal Trouble-Note Coach: detects notes the singer struggled with and launches a slow-loop coaching drill!
 # - YouTube URL Importer (lyrics + pitch extraction via yt-dlp/ffmpeg) + LRC/VTT/Plain lyrics paste!
@@ -20,8 +20,11 @@ var _pitch_trail: Array[Dictionary] = [] # [{t: float, midi: float, on_target: b
 var _event_stats: Array[Dictionary] = [] # per-event {hits, samples, sum_cents}
 var _coaching_mode: bool = false
 var _coach_trouble_list: Array[Dictionary] = []
+var _song_entries: Array[Dictionary] = [] # [{kind: "builtin"|"saved", idx: int, chart: Dictionary}]
 
-var _song_flow: HFlowContainer
+var _hdr_box: BoxContainer
+var _hdr_actions: HFlowContainer
+var _song_opt: OptionButton
 var _mascot: MascotWidget
 var _canvas: Control
 var _lyric_curr_lbl: Label
@@ -31,9 +34,12 @@ var _play_btn: Button
 var _speed_btn: Button
 var _guide_btn: Button
 var _coach_card: PanelContainer
+var _coach_row: BoxContainer
 var _coach_summary_lbl: Label
 var _coach_drill_btn: Button
 var _import_panel: PanelContainer
+var _yt_row: BoxContainer
+var _paste_row: BoxContainer
 var _yt_url_input: LineEdit
 var _paste_title_input: LineEdit
 var _paste_text_input: TextEdit
@@ -45,128 +51,169 @@ const WINDOW_FUTURE := 4.0
 
 
 func _ready() -> void:
+	size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	add_theme_constant_override("separation", 12)
 	_build_ui()
 	MicPitchEngine.pitch_updated.connect(_on_mic_pitch)
+	resized.connect(_update_responsive_layout)
 	_load_builtin_song(0)
+	_update_responsive_layout()
 
 
 func _build_ui() -> void:
-	# Header row
-	var hdr := HBoxContainer.new()
-	hdr.add_theme_constant_override("separation", 12)
-	add_child(hdr)
+	# Calm responsive header: Mascot + Title on left, compact Song Dropdown + Import on right
+	_hdr_box = BoxContainer.new()
+	_hdr_box.vertical = false
+	_hdr_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_hdr_box.add_theme_constant_override("separation", 12)
+	add_child(_hdr_box)
+
+	var hdr_left := HBoxContainer.new()
+	hdr_left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hdr_left.add_theme_constant_override("separation", 10)
+	_hdr_box.add_child(hdr_left)
 
 	_mascot = MascotWidget.new()
-	_mascot.custom_minimum_size = Vector2(72, 72)
+	_mascot.custom_minimum_size = Vector2(60, 60)
 	_mascot.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_mascot.set_character("bramble")
 	_mascot.set_mood("singing")
-	hdr.add_child(_mascot)
+	hdr_left.add_child(_mascot)
 
 	var tv := VBoxContainer.new()
 	tv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	tv.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	hdr.add_child(tv)
-	tv.add_child(UITheme.make_label("Singing Karaoke & Vocal Coach", 24, UITheme.TEXT_DARK))
-	tv.add_child(UITheme.make_label("Sing along with live pitch tracking, a precision pitch meter, and automatic trouble-note coaching!", 14, UITheme.TEXT_MUTED))
+	tv.add_theme_constant_override("separation", 2)
+	hdr_left.add_child(tv)
+	tv.add_child(UITheme.make_heading("Singing Karaoke & Vocal Coach", 22, UITheme.TEXT_DARK))
+	tv.add_child(UITheme.make_label("Sing along with live pitch tracking, a precision pitch meter, and trouble-note coaching!", 13, UITheme.TEXT_MUTED))
+
+	_hdr_actions = HFlowContainer.new()
+	_hdr_actions.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_hdr_actions.add_theme_constant_override("h_separation", 8)
+	_hdr_actions.add_theme_constant_override("v_separation", 8)
+	_hdr_box.add_child(_hdr_actions)
+
+	_song_opt = OptionButton.new()
+	_song_opt.custom_minimum_size = Vector2(180, 44)
+	_song_opt.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	UITheme.style_option_button(_song_opt, UITheme.BORDER_SOFT, UITheme.TEXT_DARK, 14)
+	_song_opt.item_selected.connect(_on_song_option_selected)
+	_hdr_actions.add_child(_song_opt)
 
 	var import_toggle := Button.new()
 	import_toggle.text = "+ YouTube / Lyrics"
+	import_toggle.custom_minimum_size = Vector2(0, 44)
 	import_toggle.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	UITheme.style_button(import_toggle, UITheme.RED, UITheme.RED_SHADOW, Color.WHITE, 14)
+	UITheme.style_soft_button(import_toggle, Color("#FBECE9"), UITheme.RED_SHADOW, 14)
 	import_toggle.pressed.connect(func(): _import_panel.visible = not _import_panel.visible)
-	hdr.add_child(import_toggle)
+	_hdr_actions.add_child(import_toggle)
+
+	_rebuild_song_options()
 
 	# Collapsible YouTube / Lyrics Import Panel
 	_import_panel = PanelContainer.new()
 	_import_panel.visible = false
-	_import_panel.add_theme_stylebox_override("panel", UITheme.make_panel_style(Color("#FBF1EE"), UITheme.RED, 16, 2, 3))
+	_import_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_import_panel.add_theme_stylebox_override("panel", UITheme.make_card_style(Color("#FBF4F1"), UITheme.RED.lerp(UITheme.BORDER_HAIRLINE, 0.45), 18, true))
 	add_child(_import_panel)
 
 	var iv := VBoxContainer.new()
+	iv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	iv.add_theme_constant_override("separation", 8)
 	_import_panel.add_child(iv)
-	iv.add_child(UITheme.make_label("Import a Song from YouTube URL (Desktop yt-dlp) or Paste Lyrics", 16, UITheme.TEXT_DARK))
+	iv.add_child(UITheme.make_heading("Import from YouTube URL or Paste Lyrics", 16, UITheme.TEXT_DARK))
 
-	var yt_row := HBoxContainer.new()
-	yt_row.add_theme_constant_override("separation", 8)
-	iv.add_child(yt_row)
+	_yt_row = BoxContainer.new()
+	_yt_row.vertical = false
+	_yt_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_yt_row.add_theme_constant_override("separation", 8)
+	iv.add_child(_yt_row)
 
 	_yt_url_input = LineEdit.new()
 	_yt_url_input.placeholder_text = "Paste YouTube URL (https://www.youtube.com/watch?v=...)..."
 	_yt_url_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_yt_url_input.custom_minimum_size = Vector2(0, 40)
-	yt_row.add_child(_yt_url_input)
+	_yt_url_input.custom_minimum_size = Vector2(0, 44)
+	_style_text_input(_yt_url_input)
+	_yt_row.add_child(_yt_url_input)
 
 	var yt_btn := Button.new()
 	yt_btn.text = "Import YouTube"
+	yt_btn.custom_minimum_size = Vector2(0, 44)
 	UITheme.style_button(yt_btn, UITheme.RED, UITheme.RED_SHADOW, Color.WHITE, 14)
 	yt_btn.pressed.connect(_on_import_youtube)
-	yt_row.add_child(yt_btn)
+	_yt_row.add_child(yt_btn)
 
 	_pitch_only_check = CheckBox.new()
 	_pitch_only_check.text = "Extract melody pitch from audio (uses ffmpeg + built-in YIN pitch detector)"
 	_pitch_only_check.button_pressed = true
+	_pitch_only_check.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_pitch_only_check.add_theme_color_override("font_color", UITheme.TEXT_DARK)
+	_pitch_only_check.add_theme_color_override("font_pressed_color", UITheme.TEXT_DARK)
+	_pitch_only_check.add_theme_color_override("font_hover_color", UITheme.TEXT_DARK)
+	_pitch_only_check.add_theme_color_override("font_hover_pressed_color", UITheme.TEXT_DARK)
+	_pitch_only_check.add_theme_color_override("font_focus_color", UITheme.TEXT_DARK)
 	iv.add_child(_pitch_only_check)
 
-	iv.add_child(UITheme.make_label("Or Paste Lyrics Offline (Plain text, LRC [00:12.50], or WebVTT):", 14, UITheme.TEXT_MUTED))
+	iv.add_child(UITheme.make_label("Or Paste Lyrics Offline (Plain text, LRC [00:12.50], or WebVTT):", 13, UITheme.TEXT_MUTED))
 	_paste_title_input = LineEdit.new()
 	_paste_title_input.placeholder_text = "Song Title..."
+	_paste_title_input.custom_minimum_size = Vector2(0, 40)
+	_style_text_input(_paste_title_input)
 	iv.add_child(_paste_title_input)
 
 	_paste_text_input = TextEdit.new()
 	_paste_text_input.placeholder_text = "[00:01.00] Paste timestamped LRC/VTT lyrics or plain song lines here..."
 	_paste_text_input.custom_minimum_size = Vector2(0, 72)
+	_style_text_input(_paste_text_input)
 	iv.add_child(_paste_text_input)
 
-	var paste_row := HBoxContainer.new()
-	paste_row.add_theme_constant_override("separation", 10)
-	iv.add_child(paste_row)
+	_paste_row = BoxContainer.new()
+	_paste_row.vertical = false
+	_paste_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_paste_row.add_theme_constant_override("separation", 10)
+	iv.add_child(_paste_row)
 
 	var paste_btn := Button.new()
 	paste_btn.text = "Create Karaoke Track"
+	paste_btn.custom_minimum_size = Vector2(0, 44)
 	UITheme.style_button(paste_btn, UITheme.PURPLE, UITheme.PURPLE_SHADOW, Color.WHITE, 14)
 	paste_btn.pressed.connect(_on_create_from_paste)
-	paste_row.add_child(paste_btn)
+	_paste_row.add_child(paste_btn)
 
 	_import_status_lbl = UITheme.make_label("", 13, UITheme.TEXT_MUTED)
 	_import_status_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	paste_row.add_child(_import_status_lbl)
+	_paste_row.add_child(_import_status_lbl)
 
-	# Song Picker Row
-	_song_flow = HFlowContainer.new()
-	_song_flow.add_theme_constant_override("h_separation", 8)
-	_song_flow.add_theme_constant_override("v_separation", 8)
-	add_child(_song_flow)
-	_rebuild_song_buttons()
-
-	# Main Karaoke Stage Card
+	# Main Karaoke Stage Card (calm unified cream stage with twilight pitch lane inside)
 	var stage := PanelContainer.new()
-	stage.add_theme_stylebox_override("panel", UITheme.make_panel_style(UITheme.BG_CARD, UITheme.ROSE, 18, 2, 4))
+	stage.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	stage.add_theme_stylebox_override("panel", UITheme.make_card_style(UITheme.BG_SURFACE, UITheme.BORDER_HAIRLINE, 20, true))
 	add_child(stage)
 
 	var sv := VBoxContainer.new()
+	sv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	sv.add_theme_constant_override("separation", 10)
 	stage.add_child(sv)
 
 	# Big Karaoke Lyrics Banner (Warm Koriko Twilight)
 	var lyr_panel := PanelContainer.new()
-	lyr_panel.add_theme_stylebox_override("panel", UITheme.make_panel_style(Color("#2D263C"), UITheme.PURPLE, 14, 2, 0))
+	lyr_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lyr_panel.add_theme_stylebox_override("panel", UITheme.make_panel_style(Color("#2D263C"), UITheme.PURPLE, 14, 1, 0))
 	sv.add_child(lyr_panel)
 
 	var lv := VBoxContainer.new()
 	lv.add_theme_constant_override("separation", 2)
 	lyr_panel.add_child(lv)
-	_lyric_curr_lbl = UITheme.make_label("Press SING KARAOKE to start!", 22, Color("#F3CB76"), HORIZONTAL_ALIGNMENT_CENTER)
+	_lyric_curr_lbl = UITheme.make_heading("Press SING KARAOKE to start!", 20, Color("#F3CB76"), HORIZONTAL_ALIGNMENT_CENTER)
 	lv.add_child(_lyric_curr_lbl)
-	_lyric_next_lbl = UITheme.make_label("", 14, Color("#C9C2E6"), HORIZONTAL_ALIGNMENT_CENTER)
+	_lyric_next_lbl = UITheme.make_label("", 13, Color("#C9C2E6"), HORIZONTAL_ALIGNMENT_CENTER)
 	lv.add_child(_lyric_next_lbl)
 
 	# Scrolling Pitch + Lyric Canvas
 	_canvas = Control.new()
-	_canvas.custom_minimum_size = Vector2(320, 188)
+	_canvas.custom_minimum_size = Vector2(0, 184)
+	_canvas.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_canvas.draw.connect(_draw_karaoke_canvas)
 	sv.add_child(_canvas)
 
@@ -174,82 +221,169 @@ func _build_ui() -> void:
 	_pitch_meter = PitchMeterWidget.new()
 	_pitch_meter.instrument_id = MusicTheory.INSTRUMENT_VOICE
 	_pitch_meter.tolerance_cents = 28.0
+	_pitch_meter.custom_minimum_size = Vector2(0, 126)
+	_pitch_meter.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	sv.add_child(_pitch_meter)
 
-	# Transport Controls
+	# Transport Controls (all >= 44px touch height, wrapping cleanly in HFlowContainer)
 	var ctrl := HFlowContainer.new()
+	ctrl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	ctrl.add_theme_constant_override("h_separation", 10)
 	ctrl.add_theme_constant_override("v_separation", 8)
 	sv.add_child(ctrl)
 
 	_play_btn = Button.new()
 	_play_btn.text = "SING KARAOKE!"
-	_play_btn.custom_minimum_size = Vector2(170, 48)
+	_play_btn.custom_minimum_size = Vector2(168, 48)
 	UITheme.style_button(_play_btn, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, 16)
 	_play_btn.pressed.connect(_toggle_play)
 	ctrl.add_child(_play_btn)
 
 	_speed_btn = Button.new()
 	_speed_btn.text = "Speed: 1.0x"
-	UITheme.style_outline_button(_speed_btn, UITheme.BLUE, UITheme.BLUE_SHADOW, 14)
+	_speed_btn.custom_minimum_size = Vector2(0, 46)
+	UITheme.style_soft_button(_speed_btn, UITheme.SKY_TINT, UITheme.BLUE_SHADOW, 14)
 	_speed_btn.pressed.connect(_toggle_speed)
 	ctrl.add_child(_speed_btn)
 
 	_guide_btn = Button.new()
 	_guide_btn.text = "Guide Voice: ON"
-	UITheme.style_outline_button(_guide_btn, UITheme.PURPLE, UITheme.PURPLE_SHADOW, 14)
+	_guide_btn.custom_minimum_size = Vector2(0, 46)
+	UITheme.style_soft_button(_guide_btn, Color("#F1ECF7"), UITheme.PURPLE_SHADOW, 14)
 	_guide_btn.pressed.connect(func():
 		_guide_voice = not _guide_voice
 		_guide_btn.text = "Guide Voice: ON" if _guide_voice else "Guide Voice: OFF"
+		if _guide_voice:
+			UITheme.style_soft_button(_guide_btn, Color("#F1ECF7"), UITheme.PURPLE_SHADOW, 14)
+		else:
+			UITheme.style_soft_button(_guide_btn, UITheme.BG_SUBTLE, UITheme.TEXT_MUTED, 14)
 	)
 	ctrl.add_child(_guide_btn)
 
 	# Vocal Coach Trouble-Note Feedback Card
 	_coach_card = PanelContainer.new()
 	_coach_card.visible = false
-	_coach_card.add_theme_stylebox_override("panel", UITheme.make_panel_style(Color("#F6FFF0"), UITheme.GREEN, 16, 2, 3))
+	_coach_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_coach_card.add_theme_stylebox_override("panel", UITheme.make_card_style(UITheme.SAGE_TINT, UITheme.GREEN.lerp(UITheme.BORDER_HAIRLINE, 0.45), 18, true))
 	add_child(_coach_card)
 
-	var chb := HBoxContainer.new()
-	chb.add_theme_constant_override("separation", 12)
-	_coach_card.add_child(chb)
+	_coach_row = BoxContainer.new()
+	_coach_row.vertical = false
+	_coach_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_coach_row.add_theme_constant_override("separation", 12)
+	_coach_card.add_child(_coach_row)
 
 	_coach_summary_lbl = UITheme.make_label("", 15, UITheme.TEXT_DARK)
 	_coach_summary_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	chb.add_child(_coach_summary_lbl)
+	_coach_row.add_child(_coach_summary_lbl)
 
 	_coach_drill_btn = Button.new()
 	_coach_drill_btn.text = "Coach Tricky Notes!"
+	_coach_drill_btn.custom_minimum_size = Vector2(0, 46)
 	_coach_drill_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	UITheme.style_button(_coach_drill_btn, UITheme.ORANGE, UITheme.ORANGE_SHADOW, Color.WHITE, 15)
 	_coach_drill_btn.pressed.connect(_start_trouble_note_coach)
-	chb.add_child(_coach_drill_btn)
+	_coach_row.add_child(_coach_drill_btn)
 
 
-func _rebuild_song_buttons() -> void:
-	for c in _song_flow.get_children():
-		c.queue_free()
+func _style_text_input(ctrl: Control) -> void:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = UITheme.BG_SURFACE
+	sb.border_color = UITheme.BORDER_SOFT
+	sb.set_border_width_all(1)
+	sb.set_corner_radius_all(12)
+	sb.content_margin_left = 10
+	sb.content_margin_right = 10
+	sb.content_margin_top = 8
+	sb.content_margin_bottom = 8
+	var focus_sb := sb.duplicate() as StyleBoxFlat
+	focus_sb.border_color = UITheme.RED
+	ctrl.add_theme_stylebox_override("normal", sb)
+	ctrl.add_theme_stylebox_override("focus", focus_sb)
+	ctrl.add_theme_color_override("font_color", UITheme.TEXT_DARK)
+	ctrl.add_theme_color_override("font_placeholder_color", UITheme.TEXT_MUTED)
+	ctrl.add_theme_color_override("caret_color", UITheme.TEXT_DARK)
+	ctrl.add_theme_font_override("font", UITheme.get_body_font())
+	ctrl.add_theme_font_size_override("font_size", 14)
+
+
+func _effective_width() -> float:
+	if size.x > 1.0:
+		return size.x
+	var vp := get_viewport()
+	return vp.get_visible_rect().size.x if vp != null else 1280.0
+
+
+func _sync_flow_min_width(flow: HFlowContainer, single_row: bool) -> void:
+	if flow == null:
+		return
+	if not single_row:
+		flow.custom_minimum_size.x = 0.0
+		flow.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		return
+	var h_sep := flow.get_theme_constant("h_separation")
+	var total_w := 0.0
+	var count := 0
+	for child in flow.get_children():
+		if child is Control and (child as Control).visible:
+			if count > 0:
+				total_w += float(h_sep)
+			total_w += (child as Control).get_combined_minimum_size().x
+			count += 1
+	flow.custom_minimum_size.x = total_w
+	flow.size_flags_horizontal = Control.SIZE_SHRINK_END
+
+
+func _update_responsive_layout() -> void:
+	var w := _effective_width()
+	var compact_hdr := (w < 640.0)
+	if _hdr_box != null:
+		_hdr_box.vertical = compact_hdr
+	if _mascot != null:
+		_mascot.visible = (w >= 520.0)
+	_sync_flow_min_width(_hdr_actions, not compact_hdr)
+	if _yt_row != null:
+		_yt_row.vertical = (w < 600.0)
+	if _paste_row != null:
+		_paste_row.vertical = (w < 600.0)
+	if _coach_row != null:
+		_coach_row.vertical = (w < 600.0)
+
+
+func _rebuild_song_options() -> void:
+	if _song_opt == null:
+		return
+	_song_opt.clear()
+	_song_entries.clear()
 
 	for i in range(MusicTheory.KARAOKE_SONGS.size()):
 		var s: Dictionary = MusicTheory.KARAOKE_SONGS[i]
-		var b := Button.new()
-		b.text = str(s["title"])
-		UITheme.style_outline_button(b, UITheme.PURPLE, UITheme.TEXT_DARK, 14)
-		var idx := i
-		b.pressed.connect(func(): _load_builtin_song(idx))
-		_song_flow.add_child(b)
+		_song_opt.add_item(str(s["title"]), _song_entries.size())
+		_song_entries.append({"kind": "builtin", "idx": i})
 
 	for saved in YouTubeImporter.list_saved_songs():
-		var b := Button.new()
-		b.text = "[YT] " + str(saved.get("title", "Imported"))
-		UITheme.style_outline_button(b, UITheme.RED, UITheme.RED_SHADOW, 14)
-		var chart_copy := saved
-		b.pressed.connect(func(): load_chart(chart_copy))
-		_song_flow.add_child(b)
+		var saved_dict: Dictionary = saved
+		_song_opt.add_item("[YT] " + str(saved_dict.get("title", "Imported")), _song_entries.size())
+		_song_entries.append({"kind": "saved", "chart": saved_dict})
+
+	_update_responsive_layout()
+
+
+func _on_song_option_selected(idx: int) -> void:
+	if idx < 0 or idx >= _song_entries.size():
+		return
+	var entry: Dictionary = _song_entries[idx]
+	if str(entry["kind"]) == "builtin":
+		_load_builtin_song(int(entry["idx"]))
+	else:
+		load_chart(entry["chart"])
 
 
 func _load_builtin_song(idx: int) -> void:
-	var s: Dictionary = MusicTheory.KARAOKE_SONGS[clampi(idx, 0, MusicTheory.KARAOKE_SONGS.size() - 1)]
+	var clamped := clampi(idx, 0, MusicTheory.KARAOKE_SONGS.size() - 1)
+	if _song_opt != null and clamped < _song_opt.item_count:
+		_song_opt.select(clamped)
+	var s: Dictionary = MusicTheory.KARAOKE_SONGS[clamped]
 	load_chart(MusicTheory.build_karaoke_chart(s, AppState.get_vocal_range_id()))
 
 
@@ -325,7 +459,7 @@ func _process(delta: float) -> void:
 			_last_triggered_idx = active_idx
 			if _guide_voice:
 				AudioEngine.play_note(midi, minf(1.6, float(ev["duration"]) / _speed), "voice", 0.65)
-		_lyric_curr_lbl.text = "%s   [%s]" % [str(ev["lyric"]), MusicTheory.midi_to_full_name(midi)]
+		_lyric_curr_lbl.text = "%s   [%s · %s]" % [str(ev["lyric"]), MusicTheory.midi_to_full_name(midi), MusicTheory.midi_to_solfege(midi)]
 		if active_idx + 1 < _events.size():
 			_lyric_next_lbl.text = "Next: " + str(_events[active_idx + 1]["lyric"])
 		else:
@@ -447,6 +581,7 @@ func _start_trouble_note_coach() -> void:
 	_speed_btn.text = "Speed: 0.85x (Coach)"
 	_guide_voice = true
 	_guide_btn.text = "Guide Voice: ON"
+	UITheme.style_soft_button(_guide_btn, Color("#F1ECF7"), UITheme.PURPLE_SHADOW, 14)
 	load_chart(drill_chart, true)
 	_toggle_play()
 
@@ -458,7 +593,9 @@ func _on_import_youtube() -> void:
 	var res := YouTubeImporter.import_from_youtube(url, _pitch_only_check.button_pressed, int(vr["home_midi"]))
 	_import_status_lbl.text = str(res.get("message", ""))
 	if bool(res.get("ok", false)):
-		_rebuild_song_buttons()
+		_rebuild_song_options()
+		if _song_opt != null and _song_opt.item_count > 0:
+			_song_opt.select(_song_opt.item_count - 1)
 		load_chart(res["chart"])
 		_import_panel.visible = false
 
@@ -468,14 +605,18 @@ func _on_create_from_paste() -> void:
 	var res := YouTubeImporter.create_chart_from_pasted_text(_paste_title_input.text, _paste_text_input.text, int(vr["home_midi"]))
 	_import_status_lbl.text = str(res.get("message", ""))
 	if bool(res.get("ok", false)):
-		_rebuild_song_buttons()
+		_rebuild_song_options()
+		if _song_opt != null and _song_opt.item_count > 0:
+			_song_opt.select(_song_opt.item_count - 1)
 		load_chart(res["chart"])
 		_import_panel.visible = false
 
 
 func _draw_karaoke_canvas() -> void:
 	var s := _canvas.size
-	var font := ThemeDB.fallback_font
+	var font: Font = UITheme.get_body_bold_font()
+	if font == null:
+		font = ThemeDB.fallback_font
 	_canvas.draw_rect(Rect2(Vector2.ZERO, s), Color("#252B3D"), true)
 	_canvas.draw_rect(Rect2(Vector2.ZERO, s), Color("#46506D"), false, 2.0)
 
