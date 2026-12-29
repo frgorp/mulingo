@@ -19,6 +19,9 @@ static func get_units_for_instrument(instrument_id: String) -> Array[Dictionary]
 	# 2. Instrument Technique & Lab (+ Milestone Song)
 	var mod: InstrumentModule = InstrumentRegistry.get_module(instrument_id)
 	var spotlight: Dictionary = mod.get_spotlight_unit().duplicate(true)
+	# Ear-to-Instrument Echo opens Unit 2 so it is the 4th guided lesson (right after
+	# basics_simple_melodies) while Unit 1 stays purely hands-on (notes -> octave -> melodies).
+	_insert_ear_echo_lesson(spotlight, 0, _make_ear_echo_lesson(instrument_id))
 	if not spotlight.has("song_milestone"):
 		spotlight["song_milestone"] = {
 			"mode": "songbook",
@@ -51,6 +54,7 @@ static func _get_voice_units() -> Array[Dictionary]:
 		var ld: Dictionary = raw_l
 		if str(ld.get("id", "")) != "sing_sirens":
 			unit2_lessons.append(ld)
+	unit2_lessons.insert(mini(2, unit2_lessons.size()), _make_ear_echo_lesson(MusicTheory.INSTRUMENT_VOICE))
 	var unit2: Dictionary = {
 		"id": str(spotlight_raw.get("id", "unit_singing")),
 		"title": "Unit 2: Pitch Control, Solfège & Acoustic Tone",
@@ -486,6 +490,39 @@ static func get_theory_and_composition_units() -> Array[Dictionary]:
 			],
 		},
 	]
+
+
+# "Ear-to-Instrument Echo" Call-and-Response lesson (generator handled by ExerciseGenerator).
+static func _make_ear_echo_lesson(instrument_id: String) -> Dictionary:
+	if instrument_id == MusicTheory.INSTRUMENT_VOICE:
+		return {
+			"id": "ear_echo_play",
+			"title": "Echo Back What You Hear!",
+			"subtitle": "Listen to short phrases, feel which way they move, then sing them right back by ear!",
+			"xp": 40,
+			"gems": 18,
+			"icon": "EAR",
+			"generator": "ear_echo_play",
+		}
+	var dname: String = InstrumentRegistry.get_module(instrument_id).get_display_name()
+	return {
+		"id": "ear_echo_play",
+		"title": "Ear-to-Instrument Echo",
+		"subtitle": "Hear a short phrase, picture its shape, then play it back on your %s by ear!" % dname,
+		"xp": 40,
+		"gems": 18,
+		"icon": "EAR",
+		"generator": "ear_echo_play",
+	}
+
+
+static func _insert_ear_echo_lesson(unit: Dictionary, at_index: int, lesson: Dictionary) -> void:
+	var lessons: Array = (unit.get("lessons", []) as Array).duplicate()
+	for raw_l in lessons:
+		if str((raw_l as Dictionary).get("id", "")) == str(lesson.get("id", "")):
+			return
+	lessons.insert(clampi(at_index, 0, lessons.size()), lesson)
+	unit["lessons"] = lessons
 
 
 static func _unit_instrument_fundamentals(instrument_id: String) -> Dictionary:
