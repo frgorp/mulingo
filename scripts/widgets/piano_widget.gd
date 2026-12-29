@@ -2,9 +2,11 @@ class_name PianoWidget
 extends Control
 
 # Interactive custom-drawn Piano Keyboard widget (mouse, touch, and PC keyboard friendly).
-# Supports single-note tapping, multi-note chord building, Boomwhacker learner colors, and guide dots.
-# Scales fluidly from compact 360px mobile screens (with a finger-playable 1-octave window + octave pills)
-# up to 1280x800 tablets and 1440x900+ desktops.
+# Supports single-note tapping, true multi-touch chords (2-5 fingers via InputEventScreenTouch),
+# multi-note chord building with a soft "Harmony Roll" preview, Boomwhacker learner colors,
+# guide dots and Piano Finger Number badges (1-5).
+# Scales fluidly from compact 360px mobile screens (with a finger-playable 1-octave window + octave pills,
+# auto-widening to frame every chord tone of wide chords like G4-B4-D5) up to 1280x800 tablets and desktops.
 
 signal note_pressed(midi: int)
 signal selection_changed(selected_midis: Array)
@@ -12,6 +14,9 @@ signal selection_changed(selected_midis: Array)
 const MOBILE_NARROW_WIDTH := 520.0
 const MOBILE_ONE_OCTAVE_WIDTH := 480.0
 const MOBILE_OCT_BAR_H := 36.0
+const CHORD_FRAME_MIN_WHITE := 8
+const CHORD_FRAME_MAX_WHITE := 10
+const EMULATED_DEVICE_ID := -1 # InputEvent.DEVICE_ID_EMULATION (mouse<->touch emulation)
 
 @export var start_midi: int = 60 # C4
 @export var end_midi: int = 76   # E5 (10 white keys, 7 black keys)
@@ -20,11 +25,17 @@ const MOBILE_OCT_BAR_H := 36.0
 @export var chord_select_mode: bool = false
 @export var keyboard_input_enabled: bool = false
 @export var auto_mobile_one_octave: bool = true
+@export var harmony_roll_enabled: bool = true
 
 var selected_midis: Array[int] = []
 var guide_midis: Array[int] = []
 var highlight_correct: Array[int] = []
 var highlight_wrong: Array[int] = []
+var finger_hints: Dictionary = {} # midi (int) -> finger label (String, e.g. "1", "3", "5")
+
+var _touch_midis: Dictionary = {} # finger index (int) -> held midi (int)
+var _roll_serial: int = 0
+var _frame_manual: bool = false # learner tapped an octave pill while a wide-chord frame was active
 
 var _pressed_timers: Dictionary = {} # midi -> remaining highlight sec
 var _white_rects: Array[Dictionary] = [] # {midi, rect}
@@ -68,6 +79,7 @@ func set_range(new_start_midi: int, new_end_midi: int) -> void:
 	if _mobile_view_start < min_s or _mobile_view_start > max_s:
 		_mobile_view_start = _default_mobile_start()
 	_mobile_oct_offset = _mobile_view_start - start_midi
+	_frame_manual = false
 	if not guide_midis.is_empty():
 		_center_mobile_window_on(guide_midis)
 	elif not selected_midis.is_empty():
@@ -81,16 +93,52 @@ func reset_state() -> void:
 	highlight_correct.clear()
 	highlight_wrong.clear()
 	_pressed_timers.clear()
+	_touch_midis.clear()
+	finger_hints.clear()
+	_frame_manual = false
+	cancel_harmony_roll()
+	if _is_mobile_one_octave_active():
+		_rebuild_layout()
 	queue_redraw()
 
 
 func set_guides(midis: Array) -> void:
+	var prev: Array[int] = guide_midis.duplicate()
 	guide_midis.clear()
 	for m in midis:
 		guide_midis.append(int(m))
+	if prev != guide_midis:
+		_frame_manual = false
 	if not guide_midis.is_empty():
 		_center_mobile_window_on(guide_midis)
+	if _is_mobile_one_octave_active():
+		_rebuild_layout()
 	queue_redraw()
+
+
+# Piano Finger Numbers (1 = thumb ... 5 = pinky) drawn as subtle numbered badges on hinted keys.
+func set_finger_hints(hints: Dictionary) -> void:
+	finger_hints.clear()
+	for k in hints.keys():
+		var lbl: String = str(hints[k]).strip_edges()
+		if not lbl.is_empty():
+			finger_hints[int(k)] = lbl
+	queue_redraw()
+
+
+# Midis currently held down by touch fingers (multi-touch chords).
+func get_held_midis() -> Array[int]:
+	var out: Array[int] = []
+	for k in _touch_midis.keys():
+		var mv: int = int(_touch_midis[k])
+		if not out.has(mv):
+			out.append(mv)
+	out.sort()
+	return out
+
+
+func cancel_harmony_roll() -> void:
+	_roll_serial += 1
 
 
 func set_targets(midis: Array) -> void:
@@ -112,6 +160,8 @@ func set_selected(midis: Array) -> void:
 		selected_midis.append(int(m))
 	if not selected_midis.is_empty():
 		_center_mobile_window_on(selected_midis)
+	if _is_mobile_one_octave_active():
+		_rebuild_layout()
 	queue_redraw()
 
 
@@ -127,6 +177,12 @@ func get_visible_midi_range() -> Vector2i:
 func shift_mobile_octave(dir: int) -> void:
 	if not _is_mobile_one_octave_active():
 		return
+	var frame := _compute_chord_frame()
+	if frame.x >= 0:
+		# Learner takes manual control: drop the wide-chord frame and continue from its position
+		_frame_manual = true
+		_mobile_view_start = clampi(_snap_to_white_key(frame.x, true), _min_mobile_start(), _max_mobile_start())
+		_mobile_oct_offset = _mobile_view_start - start_midi
 	var min_s := _min_mobile_start()
 	var max_s := _max_mobile_start()
 	var next_s := _mobile_view_start
@@ -181,9 +237,85 @@ func _default_mobile_start() -> int:
 	return min_s
 
 
+func _count_white_keys(lo: int, hi: int) -> int:
+	var n := 0
+	for m in range(lo, hi + 1):
+		if not MusicTheory.is_black_key(m):
+			n += 1
+	return n
+
+
+# Notes the mobile frame should keep fully visible (guides take priority so tapping never re-frames mid-chord).
+func _chord_frame_focus() -> Array[int]:
+	var out: Array[int] = []
+	var src: Array[int] = guide_midis if not guide_midis.is_empty() else (selected_midis if chord_select_mode else ([] as Array[int]))
+	for mv in src:
+		if mv >= start_midi and mv <= end_midi and not out.has(mv):
+			out.append(mv)
+	out.sort()
+	return out
+
+
+# Returns the un-shifted wide-chord frame [lo, hi] or (-1, -1) when the classic 1-octave window applies.
+func _compute_chord_frame_base() -> Vector2i:
+	var none := Vector2i(-1, -1)
+	var focus := _chord_frame_focus()
+	var wide_guides: bool = guide_midis.size() >= 3 and not focus.is_empty() and (floori(float(focus[0]) / 12.0) != floori(float(focus[focus.size() - 1]) / 12.0))
+	if not chord_select_mode and not wide_guides:
+		return none
+	if chord_select_mode and guide_midis.is_empty() and _count_white_keys(start_midi, end_midi) <= CHORD_FRAME_MAX_WHITE:
+		# Whole keyboard fits (e.g. C4-E5): keep it rock-steady while the learner taps chord tones
+		return Vector2i(_snap_to_white_key(start_midi, false), _snap_to_white_key(end_midi, true))
+
+	var lo: int
+	var hi: int
+	if focus.is_empty():
+		# Chord mode with no guides (Bridge / Sight-Read): show as much as fits (up to 10 white keys)
+		if _count_white_keys(start_midi, end_midi) <= CHORD_FRAME_MAX_WHITE:
+			return Vector2i(_snap_to_white_key(start_midi, false), _snap_to_white_key(end_midi, true))
+		lo = clampi(_snap_to_white_key(_default_mobile_start(), true), start_midi, end_midi)
+		hi = lo
+	else:
+		if focus[focus.size() - 1] - focus[0] > 16:
+			return none # Spans wider than 10 white keys: fall back to the 1-octave window
+		lo = focus[0] - 1
+		hi = focus[focus.size() - 1] + 1
+
+	lo = maxi(start_midi, _snap_to_white_key(lo, true))
+	hi = mini(end_midi, _snap_to_white_key(hi, false))
+	# Expand symmetrically (alternating up/down) to at least one full octave of white keys
+	var guard := 0
+	while _count_white_keys(lo, hi) < CHORD_FRAME_MIN_WHITE and guard < 24:
+		guard += 1
+		var grew := false
+		if guard % 2 == 1 and hi < end_midi:
+			hi = mini(end_midi, _snap_to_white_key(hi + 1, false))
+			grew = true
+		elif lo > start_midi:
+			lo = maxi(start_midi, _snap_to_white_key(lo - 1, true))
+			grew = true
+		elif hi < end_midi:
+			hi = mini(end_midi, _snap_to_white_key(hi + 1, false))
+			grew = true
+		if not grew:
+			break
+	if _count_white_keys(lo, hi) > CHORD_FRAME_MAX_WHITE:
+		return none
+	return Vector2i(lo, hi)
+
+
+func _compute_chord_frame() -> Vector2i:
+	if _frame_manual:
+		return Vector2i(-1, -1)
+	return _compute_chord_frame_base()
+
+
 func _get_effective_range() -> Vector2i:
 	if not _is_mobile_one_octave_active():
 		return Vector2i(start_midi, end_midi)
+	var frame := _compute_chord_frame()
+	if frame.x >= 0:
+		return frame
 	var min_s := _min_mobile_start()
 	var max_s := _max_mobile_start()
 	var v_start := clampi(_snap_to_white_key(_mobile_view_start, true), min_s, max_s)
@@ -288,19 +420,62 @@ func _unhandled_key_input(event: InputEvent) -> void:
 				get_viewport().set_input_as_handled()
 
 
+# Returns true when the press landed on the mobile octave bar (and was handled there).
+func _handle_oct_bar_press(pos: Vector2) -> bool:
+	if not _is_mobile_one_octave_active():
+		return false
+	if _oct_can_prev and _oct_prev_hit.has_point(pos):
+		shift_mobile_octave(-1)
+		return true
+	if _oct_can_next and _oct_next_hit.has_point(pos):
+		shift_mobile_octave(1)
+		return true
+	return pos.y < MOBILE_OCT_BAR_H
+
+
 func _gui_input(event: InputEvent) -> void:
+	# True multi-touch: every finger index is tracked independently so 2-5 fingers can press chords at once.
+	if event is InputEventScreenTouch:
+		var st := event as InputEventScreenTouch
+		if st.device == EMULATED_DEVICE_ID:
+			return # Touch emulated from a desktop mouse: the mouse path below handles it
+		if st.pressed:
+			if _handle_oct_bar_press(st.position):
+				accept_event()
+				return
+			var tm := _hit_test(st.position)
+			if tm >= 0:
+				_touch_midis[st.index] = tm
+				_trigger_midi(tm)
+				accept_event()
+		else:
+			if _touch_midis.has(st.index):
+				_touch_midis.erase(st.index)
+				queue_redraw()
+				accept_event()
+		return
+
+	if event is InputEventScreenDrag:
+		var sd := event as InputEventScreenDrag
+		if sd.device == EMULATED_DEVICE_ID or not _touch_midis.has(sd.index):
+			return
+		var dm := _hit_test(sd.position)
+		if dm >= 0 and dm != int(_touch_midis[sd.index]):
+			_touch_midis[sd.index] = dm
+			if not chord_select_mode:
+				# Finger glissando across keys in free-play / melody modes
+				_trigger_midi(dm)
+			else:
+				queue_redraw()
+		accept_event()
+		return
+
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
-		if _is_mobile_one_octave_active():
-			if _oct_can_prev and _oct_prev_hit.has_point(event.position):
-				shift_mobile_octave(-1)
-				accept_event()
-				return
-			if _oct_can_next and _oct_next_hit.has_point(event.position):
-				shift_mobile_octave(1)
-				accept_event()
-				return
-			if event.position.y < MOBILE_OCT_BAR_H:
-				return
+		if event.device == EMULATED_DEVICE_ID:
+			return # Mouse emulated from a touchscreen: the ScreenTouch path above already handled it
+		if _handle_oct_bar_press(event.position):
+			accept_event()
+			return
 		var midi := _hit_test(event.position)
 		if midi >= 0:
 			_trigger_midi(midi)
@@ -310,14 +485,46 @@ func _trigger_midi(midi: int) -> void:
 	_pressed_timers[midi] = 0.28
 	AudioEngine.play_note(midi, 0.85, "piano", 0.85)
 	if chord_select_mode:
+		var added := false
 		if selected_midis.has(midi):
 			selected_midis.erase(midi)
 		else:
 			selected_midis.append(midi)
 			selected_midis.sort()
+			added = true
+		if added and selected_midis.size() >= 2:
+			_schedule_harmony_roll()
+		else:
+			cancel_harmony_roll()
 		selection_changed.emit(selected_midis.duplicate())
 	note_pressed.emit(midi)
 	queue_redraw()
+
+
+# Harmony Roll Preview: after the 2nd/3rd key is added, gently arpeggiate the growing chord so learners
+# HEAR the triad assemble. Debounced so a 3-finger multi-touch press rolls once, not three times.
+func _schedule_harmony_roll() -> void:
+	if not harmony_roll_enabled or not is_inside_tree():
+		return
+	_roll_serial += 1
+	var serial := _roll_serial
+	get_tree().create_timer(0.16).timeout.connect(func():
+		if not is_instance_valid(self) or serial != _roll_serial or not is_inside_tree():
+			return
+		if not chord_select_mode or selected_midis.size() < 2:
+			return
+		var notes: Array[int] = selected_midis.duplicate()
+		notes.sort()
+		for i in range(notes.size()):
+			var nm: int = notes[i]
+			if i == 0:
+				AudioEngine.play_note(nm, 0.95, "piano", 0.42)
+			else:
+				get_tree().create_timer(0.075 * float(i)).timeout.connect(func():
+					if is_instance_valid(self) and serial == _roll_serial:
+						AudioEngine.play_note(nm, 0.95 - 0.06 * float(i), "piano", 0.42)
+				)
+	)
 
 
 func _hit_test(pos: Vector2) -> int:
@@ -462,6 +669,7 @@ func _draw() -> void:
 	var pulse := 0.5 + 0.5 * sin(_pulse_time * 5.0)
 	var narrow := _is_narrow_mobile()
 	var one_oct := _is_mobile_one_octave_active()
+	var held: Array[int] = get_held_midis()
 
 	# Slim mobile 1-octave switcher top bar (◀ Oct | C4 – C5 | Oct ▶)
 	if one_oct:
@@ -500,7 +708,7 @@ func _draw() -> void:
 		var m: int = int(wk["midi"])
 		var r: Rect2 = wk["rect"]
 		var wk_w := r.size.x
-		var is_pressed := _pressed_timers.has(m)
+		var is_pressed := _pressed_timers.has(m) or held.has(m)
 		var is_selected := selected_midis.has(m)
 		var note_col := MusicTheory.midi_to_color(m)
 
@@ -527,13 +735,22 @@ func _draw() -> void:
 		if is_selected:
 			draw_rect(r.grow(-1.5 if wk_w < 22.0 else -2.0), note_col, false, 2.5 if wk_w < 22.0 else 3.5)
 
-		if guide_midis.has(m) and not is_selected:
+		var has_finger: bool = finger_hints.has(m)
+		var is_guided: bool = guide_midis.has(m) and not is_selected
+		var dot_y := r.end.y - (38.0 if wk_w < 24.0 else 46.0)
+		var dot_pos := Vector2(r.position.x + wk_w * 0.5, dot_y)
+		if is_guided:
 			var dot_r := clampf(wk_w * 0.24, 3.6, 8.0)
+			if has_finger:
+				dot_r = clampf(wk_w * 0.27, 6.5, 10.0)
 			var halo_r := dot_r + 2.0 + pulse * clampf(wk_w * 0.08, 0.8, 3.2)
-			var dot_y := r.end.y - (38.0 if wk_w < 24.0 else 46.0)
-			var dot_pos := Vector2(r.position.x + wk_w * 0.5, dot_y)
 			draw_circle(dot_pos, halo_r, Color(note_col.r, note_col.g, note_col.b, 0.35))
 			draw_circle(dot_pos, dot_r, note_col)
+			if has_finger:
+				_draw_finger_badge(dot_pos, dot_r, str(finger_hints[m]), font, Color(0, 0, 0, 0), Color.WHITE, Color(0, 0, 0, 0))
+		elif has_finger:
+			var fb_r := clampf(wk_w * 0.25, 6.5, 9.5)
+			_draw_finger_badge(dot_pos, fb_r, str(finger_hints[m]), font, Color("#FFF7E8"), UITheme.TEXT_DARK, Color("#8C7462"))
 
 		if show_labels and font != null:
 			var is_c := (posmod(m, 12) == 0)
@@ -567,7 +784,7 @@ func _draw() -> void:
 	for bk in _black_rects:
 		var m: int = int(bk["midi"])
 		var r: Rect2 = bk["rect"]
-		var is_pressed := _pressed_timers.has(m)
+		var is_pressed := _pressed_timers.has(m) or held.has(m)
 		var is_selected := selected_midis.has(m)
 		var note_col := MusicTheory.midi_to_color(m)
 
@@ -590,5 +807,29 @@ func _draw() -> void:
 			var bdot_r := clampf(r.size.x * 0.28, 2.8, 6.0)
 			var bhalo_r := bdot_r + 1.6 + pulse * clampf(r.size.x * 0.10, 0.8, 2.4)
 			var dot_pos := Vector2(r.position.x + r.size.x * 0.5, r.end.y - maxf(10.0, bdot_r * 2.4))
+			if finger_hints.has(m):
+				bdot_r = clampf(r.size.x * 0.34, 6.0, 8.5)
+				bhalo_r = bdot_r + 1.6 + pulse * clampf(r.size.x * 0.10, 0.8, 2.4)
+				dot_pos = Vector2(r.position.x + r.size.x * 0.5, r.end.y - bdot_r - 6.0)
 			draw_circle(dot_pos, bhalo_r, Color(note_col.r, note_col.g, note_col.b, 0.5))
 			draw_circle(dot_pos, bdot_r, Color.WHITE)
+			if finger_hints.has(m):
+				_draw_finger_badge(dot_pos, bdot_r, str(finger_hints[m]), font, Color(0, 0, 0, 0), Color("#232B3A"), Color(0, 0, 0, 0))
+		elif finger_hints.has(m):
+			var fb_r := clampf(r.size.x * 0.34, 6.0, 8.5)
+			var fb_pos := Vector2(r.position.x + r.size.x * 0.5, r.end.y - fb_r - 6.0)
+			_draw_finger_badge(fb_pos, fb_r, str(finger_hints[m]), font, Color("#FFF7E8"), UITheme.TEXT_DARK, Color("#8C7462"))
+
+
+func _draw_finger_badge(center: Vector2, radius: float, label: String, font: Font, fill: Color, ink: Color, ring: Color) -> void:
+	if fill.a > 0.0:
+		draw_circle(center, radius, fill)
+	if ring.a > 0.0:
+		draw_arc(center, radius, 0.0, TAU, 24, ring, 1.25, true)
+	if font == null:
+		return
+	var fsize: int = clampi(int(round(radius * 1.35)), 9, 13)
+	var ascent := font.get_ascent(fsize)
+	var descent := font.get_descent(fsize)
+	var baseline_y := center.y + (ascent - descent) * 0.5
+	draw_string(font, Vector2(center.x - radius, baseline_y), label, HORIZONTAL_ALIGNMENT_CENTER, radius * 2.0, fsize, ink)

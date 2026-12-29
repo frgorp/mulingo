@@ -68,6 +68,11 @@ var _strum_down_btn: Button
 var _strum_up_btn: Button
 var _active_inst_built: String = ""
 
+# 1-Tap Smart Chord Pads (one warm pill per unique chord in the active Pop song)
+var _chord_pad_flow: HFlowContainer
+var _chord_pad_btns: Dictionary = {} # chord symbol -> Button
+var _pad_active_sym: String = ""
+
 
 func _ready() -> void:
 	size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -93,6 +98,11 @@ func refresh() -> void:
 
 	if active_inst != _active_inst_built or stage_changed:
 		_rebuild_instrument_stage()
+	elif active_inst in [MusicTheory.INSTRUMENT_PIANO, MusicTheory.INSTRUMENT_GUITAR, MusicTheory.INSTRUMENT_UKULELE] and not _hide_cues:
+		# Practice Input Mode changed (Touch <-> Mic/MIDI): show/hide the Smart Chord Pads
+		var has_pads: bool = _chord_pad_flow != null and is_instance_valid(_chord_pad_flow)
+		if has_pads != _chord_pads_allowed():
+			_rebuild_instrument_stage()
 	_refresh_capo_banner()
 	_sync_stage_to_current_bar()
 	_update_responsive_layout()
@@ -404,6 +414,7 @@ func _rebuild_chart() -> void:
 	_stage_widget.hide_cues = _hide_cues
 	_stage_widget.groove_hits = 0
 	_stage_widget.queue_redraw()
+	_refresh_chord_pads()
 	_sync_stage_to_current_bar()
 
 
@@ -426,6 +437,9 @@ func _rebuild_instrument_stage() -> void:
 	_vocal_lane = null
 	_strum_down_btn = null
 	_strum_up_btn = null
+	_chord_pad_flow = null
+	_chord_pad_btns.clear()
+	_pad_active_sym = ""
 
 	var inst_id: String = AppState.get_active_instrument()
 	var mod: InstrumentModule = InstrumentRegistry.get_module(inst_id)
@@ -507,6 +521,7 @@ func _rebuild_instrument_stage() -> void:
 		"guided_cues": guided_cues,
 		"staff_colors": staff_colors,
 		"on_groove_hit": _trigger_player_groove_hit,
+		"on_piano_note": _on_pop_piano_note,
 	}
 	var handles: Dictionary = mod.build_pop_stage(_inst_stage, ctx)
 	_piano = handles.get("piano") as PianoWidget
@@ -530,6 +545,9 @@ func _rebuild_instrument_stage() -> void:
 	var srow: Variant = handles.get("strum_row", null)
 	if srow is BoxContainer:
 		_strum_rows.append(srow as BoxContainer)
+
+	if inst_id in [MusicTheory.INSTRUMENT_PIANO, MusicTheory.INSTRUMENT_GUITAR, MusicTheory.INSTRUMENT_UKULELE] and _chord_pads_allowed():
+		_build_chord_pads()
 
 	_update_responsive_layout()
 	_sync_stage_to_current_bar()
@@ -566,8 +584,12 @@ func _sync_stage_to_current_bar() -> void:
 	var chord_sym: String = str(b["chord"])
 	var base_chord: String = str(b["base_chord"])
 	var cur_mel_midi: int = _active_syncopated_midi(b, inst_id)
+	_highlight_chord_pads(chord_sym)
 
 	if _piano != null:
+		if not _piano.highlight_wrong.is_empty() and _is_playing:
+			_piano.highlight_wrong.clear()
+			_piano.queue_redraw()
 		if not guided_cues:
 			_piano.set_guides([])
 		else:
@@ -717,12 +739,144 @@ func _on_midi_note_on(midi: int, velocity: float, _channel: int) -> void:
 	if _bars.is_empty():
 		return
 	var b: Dictionary = _bars[clampi(_bar_idx, 0, _bars.size() - 1)]
-	if _is_playing and _count_in_beats <= 0.0:
-		_hits += 1
-		b["hit"] = true
-		_stage_widget.groove_hits = _hits
-		_stage_widget.trigger_hit_flash()
+	if _is_playing and _count_in_beats <= 0.0 and _is_valid_groove_midi(midi, b, inst_id):
+		_register_groove_hit(b)
 		AppState.record_note_attempt(midi, true)
+
+
+# Validates a played key/MIDI note against the active bar: chord instruments must hit a chord tone
+# (or the bass root); melody instruments may hit the current melody note or a supporting chord tone.
+func _is_valid_groove_midi(midi: int, b: Dictionary, inst_id: String) -> bool:
+	var pc: int = posmod(midi, 12)
+	var chord_midis: Array[int] = MusicTheory.chord_symbol_to_midis(str(b.get("chord", "C")), 4)
+	for cm in chord_midis:
+		if posmod(cm, 12) == pc:
+			return true
+	var mod: InstrumentModule = InstrumentRegistry.get_module(inst_id)
+	if not mod.is_chord_instrument() and not mod.supports_two_hand():
+		return posmod(_active_syncopated_midi(b, inst_id), 12) == pc
+	return false
+
+
+func _register_groove_hit(b: Dictionary) -> void:
+	if not _is_playing or _count_in_beats > 0.0:
+		return
+	_hits += 1
+	b["hit"] = true
+	_stage_widget.groove_hits = _hits
+	_stage_widget.trigger_hit_flash()
+
+
+# Piano keys in Pop Band are scored only when they belong to the current bar's chord (or bass root).
+func _on_pop_piano_note(midi: int) -> void:
+	if _bars.is_empty():
+		return
+	var b: Dictionary = _bars[clampi(_bar_idx, 0, _bars.size() - 1)]
+	if _is_valid_groove_midi(midi, b, AppState.get_active_instrument()):
+		if _piano != null and not _piano.highlight_wrong.is_empty():
+			_piano.highlight_wrong.clear()
+			_piano.queue_redraw()
+		_register_groove_hit(b)
+	elif _piano != null:
+		_piano.highlight_wrong = [midi]
+		_piano.queue_redraw()
+
+
+# --- 1-Tap Smart Chord Pads (Piano / Guitar / Ukulele) ---
+
+func _chord_pads_allowed() -> bool:
+	return AppState.get_practice_input_mode() == AppState.PRACTICE_MODE_TOUCH or _effective_width() < 560.0
+
+
+func _build_chord_pads() -> void:
+	_chord_pad_flow = HFlowContainer.new()
+	_chord_pad_flow.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_chord_pad_flow.alignment = FlowContainer.ALIGNMENT_CENTER
+	_chord_pad_flow.add_theme_constant_override("h_separation", 8)
+	_chord_pad_flow.add_theme_constant_override("v_separation", 6)
+	_inst_stage.add_child(_chord_pad_flow)
+	_refresh_chord_pads()
+
+
+func _unique_song_chords() -> Array[String]:
+	var out: Array[String] = []
+	for raw_b in _bars:
+		var bd: Dictionary = raw_b
+		var sym: String = str(bd.get("chord", ""))
+		if not sym.is_empty() and not out.has(sym):
+			out.append(sym)
+	return out
+
+
+func _refresh_chord_pads() -> void:
+	if _chord_pad_flow == null or not is_instance_valid(_chord_pad_flow):
+		return
+	for c in _chord_pad_flow.get_children():
+		_chord_pad_flow.remove_child(c)
+		c.queue_free()
+	_chord_pad_btns.clear()
+	_pad_active_sym = ""
+	var lbl := UITheme.make_label("Chord Pads:", 13, UITheme.TEXT_MUTED)
+	lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
+	lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_chord_pad_flow.add_child(lbl)
+	for sym in _unique_song_chords():
+		var btn := Button.new()
+		btn.text = sym
+		btn.custom_minimum_size = Vector2(62, 46)
+		btn.tooltip_text = "Tap to play %s (scores a groove hit when it matches the glowing bar!)" % sym
+		UITheme.style_soft_button(btn, UITheme.BG_SUBTLE, UITheme.TEXT_DARK, 16, 23)
+		var psym: String = sym
+		btn.pressed.connect(func(): _on_chord_pad(psym))
+		_chord_pad_flow.add_child(btn)
+		_chord_pad_btns[sym] = btn
+	if not _bars.is_empty():
+		_highlight_chord_pads(str(_bars[clampi(_bar_idx, 0, _bars.size() - 1)]["chord"]))
+
+
+func _highlight_chord_pads(active_sym: String) -> void:
+	if _chord_pad_btns.is_empty() or active_sym == _pad_active_sym:
+		return
+	_pad_active_sym = active_sym
+	for raw_sym in _chord_pad_btns.keys():
+		var sym: String = str(raw_sym)
+		var btn: Button = _chord_pad_btns[raw_sym] as Button
+		if btn == null or not is_instance_valid(btn):
+			continue
+		if sym == active_sym:
+			UITheme.style_button(btn, UITheme.ORANGE, UITheme.ORANGE_SHADOW, Color.WHITE, 16, 23)
+		else:
+			UITheme.style_soft_button(btn, UITheme.BG_SUBTLE, UITheme.TEXT_DARK, 16, 23)
+
+
+func _on_chord_pad(sym: String) -> void:
+	var inst_id: String = AppState.get_active_instrument()
+	var mod: InstrumentModule = InstrumentRegistry.get_module(inst_id)
+	var cur_sym: String = ""
+	if not _bars.is_empty():
+		cur_sym = str(_bars[clampi(_bar_idx, 0, _bars.size() - 1)]["chord"])
+	var midis: Array[int] = MusicTheory.chord_symbol_to_midis(sym, 4)
+	if _piano != null:
+		var bass_m: int = midis[0] - 12
+		_piano.flash_note(bass_m, 0.45)
+		for m in midis:
+			_piano.flash_note(m, 0.45)
+	if sym == cur_sym:
+		# Genuine groove hit: plays the real voicing/strum + animates the instrument
+		_trigger_player_groove_hit("B" if mod.supports_two_hand() else "D")
+		return
+	# Off-bar pad: still sounds musical (practice), but never awards a fake groove hit
+	if inst_id == MusicTheory.INSTRUMENT_GUITAR:
+		AudioEngine.play_chord(midis, 0.85, mod.get_timbre(), 0.022)
+		if _guitar != null:
+			_guitar._strum_anim = 0.0
+	elif inst_id == MusicTheory.INSTRUMENT_UKULELE:
+		AudioEngine.play_chord(midis, 0.75, mod.get_timbre(), 0.018)
+		if _ukulele != null:
+			_ukulele._strum_anim = 0.0
+	else:
+		AudioEngine.play_note(midis[0] - 12, 0.9, mod.get_timbre(), 0.7)
+		AudioEngine.play_chord(midis, 0.85, mod.get_timbre(), 0.015)
 
 
 func _trigger_player_groove_hit(kind: String) -> void:
@@ -758,11 +912,7 @@ func _trigger_player_groove_hit(kind: String) -> void:
 	else:
 		AudioEngine.play_note(_active_syncopated_midi(b, inst_id), 0.72, mod.get_timbre(), 0.80)
 
-	if _is_playing and _count_in_beats <= 0.0:
-		_hits += 1
-		b["hit"] = true
-		_stage_widget.groove_hits = _hits
-		_stage_widget.trigger_hit_flash()
+	_register_groove_hit(b)
 
 
 func _process(delta: float) -> void:

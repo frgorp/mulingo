@@ -136,6 +136,35 @@ var _active_voice_meter_adaptive: bool = false
 var _active_glide_targets: Array[int] = []
 var _active_tone_pill: ToneCoachPill
 
+# --- Live Chord Slot Strip, Auto-Advance & Mic Arpeggio Chord Check ---
+const CHORD_AUTO_ADVANCE_SEC := 0.22
+var _ex_token: int = 0
+var _chord_slot_row: HFlowContainer
+var _chord_slot_pills: Array[PanelContainer] = []
+var _chord_slot_extra_pill: PanelContainer
+var _chord_slot_clear_btn: Button
+var _chord_target_pcs: Array[int] = [] # unique pitch classes of the target chord (low -> high)
+var _chord_target_midis: Array[int] = [] # representative MIDI per pitch class (same order)
+var _chord_locked_pcs: Array[int] = [] # pitch classes heard via Mic arpeggio
+var _chord_auto_pending: bool = false
+var _chord_mic_active: bool = false
+var _chord_mic_kind: String = ""
+var _chord_mic_hold_pc: int = -1
+var _chord_mic_hold: float = 0.0
+var _mic_ignore_until_msec: int = 0 # ignore mic frames while prompt audio is still sounding
+var _anchor_tip_lbl: Label
+
+# --- Echo Play (Call-and-Response "Play Back What You Hear") ---
+var _echo_active: bool = false
+var _echo_instrument: String = MusicTheory.INSTRUMENT_PIANO
+var _echo_notes: Array[int] = []
+var _echo_step: int = 0
+var _echo_mistakes: int = 0
+var _echo_exact_octave: bool = false
+var _echo_mic_hold: float = 0.0
+var _echo_pills: Array[PanelContainer] = []
+var _echo_bowed: BowedStringWidget
+
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -471,6 +500,9 @@ func _exit_session() -> void:
 	_bowed_metro_running = false
 	_wb_active = false
 	_combo_metro_on = false
+	_chord_mic_active = false
+	_echo_active = false
+	_ex_token += 1
 	MicPitchEngine.stop_listening()
 	AudioEngine.stop_all()
 	session_closed.emit(false)
@@ -552,6 +584,28 @@ func _show_exercise() -> void:
 	_using_piano_fallback = false
 	_fallback_melody_step = 0
 	_feedback_panel.visible = false
+	_ex_token += 1
+	_chord_slot_row = null
+	_chord_slot_pills.clear()
+	_chord_slot_extra_pill = null
+	_chord_slot_clear_btn = null
+	_chord_target_pcs.clear()
+	_chord_target_midis.clear()
+	_chord_locked_pcs.clear()
+	_chord_auto_pending = false
+	_chord_mic_active = false
+	_chord_mic_kind = ""
+	_chord_mic_hold_pc = -1
+	_chord_mic_hold = 0.0
+	_mic_ignore_until_msec = 0
+	_anchor_tip_lbl = null
+	_echo_active = false
+	_echo_notes.clear()
+	_echo_step = 0
+	_echo_mistakes = 0
+	_echo_mic_hold = 0.0
+	_echo_pills.clear()
+	_echo_bowed = null
 
 	for c in _stage_box.get_children():
 		c.queue_free()
@@ -585,7 +639,7 @@ func _show_exercise() -> void:
 	_sight_read_btn.visible = ex_type in [
 		"piano_find", "piano_chord_build", "guitar_chord_build", "ukulele_chord_build",
 		"chord_progression", "scale_play", "bowed_play_along", "wind_brass_play",
-		"staff_play_phrase"
+		"staff_play_phrase", "echo_play"
 	]
 
 	_prompt_lbl.text = str(ex.get("prompt", ""))
@@ -597,7 +651,7 @@ func _show_exercise() -> void:
 	var has_audio := ex.has("audio_note") or ex.has("audio_melody") or ex.has("audio_chord") or ex.has("audio_guitar_chord") or ex.has("audio_ukulele_chord") or ex_type in [
 		"piano_find", "piano_chord_build", "guitar_chord_build", "ukulele_chord_build", "mic_pitch_match",
 		"mic_melody_sing", "mic_vocal_glide", "bowed_play_along", "wind_brass_play", "chord_progression", "scale_play",
-		"staff_play_phrase"
+		"staff_play_phrase", "echo_play"
 	]
 	_listen_btn.visible = has_audio
 
@@ -636,6 +690,8 @@ func _show_exercise() -> void:
 			_mount_mic_vocal_glide(ex)
 		"compose_melody":
 			_mount_compose_melody(ex)
+		"echo_play":
+			_mount_echo_play(ex)
 
 	if has_audio and ex_type != "bowed_play_along" and ex_type != "staff_play_phrase":
 		get_tree().create_timer(0.22).timeout.connect(func():
@@ -672,6 +728,7 @@ func _play_current_prompt_audio() -> void:
 	var ex: Dictionary = _exercises[_ex_index]
 	var timbre: String = str(ex.get("timbre", "piano"))
 	var ex_type: String = str(ex.get("type", ""))
+	_gate_mic_for_prompt_audio(ex, ex_type)
 
 	if ex.has("audio_note"):
 		AudioEngine.play_note(int(ex["audio_note"]), 1.0, timbre)
@@ -715,6 +772,21 @@ func _play_current_prompt_audio() -> void:
 		var gp: int = int(ex.get("peak_midi", gs + 7))
 		var ge: int = int(ex.get("end_midi", gs))
 		AudioEngine.play_melody([gs, gp, ge], 0.52, "voice", 0.48)
+	elif ex_type == "echo_play":
+		AudioEngine.play_melody(_echo_notes, 0.55, timbre, 0.5)
+
+
+# While the prompt chord/melody is still sounding through the speakers, ignore Mic frames for the
+# chord-arpeggio & echo checks so Mulingo never "hears itself" and auto-credits the learner.
+func _gate_mic_for_prompt_audio(ex: Dictionary, ex_type: String) -> void:
+	var dur_sec: float = 1.7
+	if ex.has("audio_melody"):
+		dur_sec = float((ex["audio_melody"] as Array).size()) * 0.55 + 0.6
+	elif ex_type == "echo_play":
+		dur_sec = float(_echo_notes.size()) * 0.55 + 0.6
+	elif ex_type in ["guitar_chord_build", "ukulele_chord_build"] or ex.has("audio_guitar_chord"):
+		dur_sec = 2.0
+	_mic_ignore_until_msec = Time.get_ticks_msec() + int(dur_sec * 1000.0)
 
 
 func _mount_multiple_choice(ex: Dictionary) -> void:
@@ -1266,10 +1338,19 @@ func _mount_piano_chord_build(ex: Dictionary) -> void:
 	piano.visible = not hide_cues
 	if show_guide:
 		piano.set_guides(target_midis)
+	if cue_stage == AppState.CUE_STAGE_GUIDED:
+		piano.set_finger_hints(_finger_hints_for_chord(target_midis))
 	_active_piano = piano
+
+	# Live Chord Slot Strip ([ C4 ✓ ] [ E4 ✓ ] [ G4 ? ] + Clear) right above the keys
+	_mount_chord_slot_strip(target_midis, true)
+	if _chord_mic_mode_enabled():
+		_start_chord_mic_check("piano_chord_build")
+
 	_stage_box.add_child(piano)
 	piano.custom_minimum_size = Vector2(280, 178 if is_mob else 220)
 	piano.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	piano.selection_changed.connect(_on_chord_selection_live)
 
 	var btn_row := HFlowContainer.new()
 	btn_row.alignment = FlowContainer.ALIGNMENT_CENTER
@@ -1294,7 +1375,7 @@ func _mount_piano_chord_build(ex: Dictionary) -> void:
 	check_btn.pressed.connect(func():
 		if _answered_current:
 			return
-		if _piano_matches_chord(piano.selected_midis, target_midis):
+		if _piano_matches_chord(_current_chord_input(piano.selected_midis), target_midis):
 			AudioEngine.play_chord(target_midis, 1.4, "piano", 0.03)
 			piano.highlight_correct.clear()
 			for tm in target_midis:
@@ -1365,6 +1446,9 @@ func _mount_guitar_chord_build(ex: Dictionary) -> void:
 	if not show_guide:
 		gf.guide_frets.clear()
 	_active_guitar = gf
+	if _chord_mic_mode_enabled():
+		_mount_chord_slot_strip(MusicTheory.guitar_chord_midis(chord_sym), false)
+		_start_chord_mic_check("guitar_chord_build")
 	_stage_box.add_child(gf)
 	gf.custom_minimum_size = Vector2(240, 265)
 	gf.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1436,6 +1520,9 @@ func _mount_ukulele_chord_build(ex: Dictionary) -> void:
 	if not show_guide:
 		uf.guide_frets.clear()
 	_active_ukulele = uf
+	if _chord_mic_mode_enabled():
+		_mount_chord_slot_strip(MusicTheory.ukulele_chord_midis(chord_sym), false)
+		_start_chord_mic_check("ukulele_chord_build")
 	_stage_box.add_child(uf)
 	uf.custom_minimum_size = Vector2(220, 260)
 	uf.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1512,6 +1599,15 @@ func _mount_chord_progression(ex: Dictionary) -> void:
 	)
 	top_bar.add_child(metro_btn)
 
+	# Guitar & Ukulele Anchor-Finger Tip (shared fretted positions between consecutive chords)
+	if inst_id == MusicTheory.INSTRUMENT_GUITAR or inst_id == MusicTheory.INSTRUMENT_UKULELE:
+		var tip_pill := UITheme.make_pill("", UITheme.GOLD_TINT, UITheme.ORANGE_SHADOW, 14)
+		tip_pill.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_anchor_tip_lbl = tip_pill.get_child(0) as Label
+		_anchor_tip_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_stage_box.add_child(tip_pill)
+		_refresh_anchor_tip(inst_id)
+
 	if inst_id == MusicTheory.INSTRUMENT_GUITAR:
 		var gf := GuitarFretboardWidget.new()
 		gf.mode = "chord_build"
@@ -1519,9 +1615,18 @@ func _mount_chord_progression(ex: Dictionary) -> void:
 		if AppState.get_hide_visual_cues():
 			gf.guide_frets.clear()
 		_active_guitar = gf
+		if _chord_mic_mode_enabled():
+			_mount_chord_slot_strip(MusicTheory.guitar_chord_midis(str(_combo_chords[0])), false)
+			_start_chord_mic_check("chord_progression")
 		_stage_box.add_child(gf)
 		gf.custom_minimum_size = Vector2(240, 250)
 		gf.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		gf.chord_shape_changed.connect(func(_frets: Array):
+			if _answered_current or _chord_auto_pending or _combo_step >= _combo_chords.size():
+				return
+			if gf.matches_chord(str(_combo_chords[_combo_step])):
+				_trigger_chord_auto_complete()
+		)
 
 		var row := HFlowContainer.new()
 		row.alignment = FlowContainer.ALIGNMENT_CENTER
@@ -1561,9 +1666,18 @@ func _mount_chord_progression(ex: Dictionary) -> void:
 		if AppState.get_hide_visual_cues():
 			uf.guide_frets.clear()
 		_active_ukulele = uf
+		if _chord_mic_mode_enabled():
+			_mount_chord_slot_strip(MusicTheory.ukulele_chord_midis(str(_combo_chords[0])), false)
+			_start_chord_mic_check("chord_progression")
 		_stage_box.add_child(uf)
 		uf.custom_minimum_size = Vector2(220, 245)
 		uf.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		uf.chord_shape_changed.connect(func(_frets: Array):
+			if _answered_current or _chord_auto_pending or _combo_step >= _combo_chords.size():
+				return
+			if uf.matches_chord(str(_combo_chords[_combo_step])):
+				_trigger_chord_auto_complete()
+		)
 
 		var urow := HFlowContainer.new()
 		urow.alignment = FlowContainer.ALIGNMENT_CENTER
@@ -1605,12 +1719,18 @@ func _mount_chord_progression(ex: Dictionary) -> void:
 		piano.chord_select_mode = true
 		piano.keyboard_input_enabled = true
 		piano.visible = not hide_c
+		var first_target: Array = MusicTheory.PIANO_CHORDS[str(_combo_chords[0])]["midis"]
 		if cue_st == AppState.CUE_STAGE_GUIDED:
-			piano.set_guides(MusicTheory.PIANO_CHORDS[str(_combo_chords[0])]["midis"])
+			piano.set_guides(first_target)
+			piano.set_finger_hints(_finger_hints_for_chord(first_target))
 		_active_piano = piano
+		_mount_chord_slot_strip(first_target, true)
+		if _chord_mic_mode_enabled():
+			_start_chord_mic_check("chord_progression")
 		_stage_box.add_child(piano)
 		piano.custom_minimum_size = Vector2(280, 178 if _is_mobile_view() else 215)
 		piano.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		piano.selection_changed.connect(_on_chord_selection_live)
 
 		var row := HFlowContainer.new()
 		row.alignment = FlowContainer.ALIGNMENT_CENTER
@@ -1627,7 +1747,7 @@ func _mount_chord_progression(ex: Dictionary) -> void:
 				return
 			var sym := str(_combo_chords[_combo_step])
 			var target: Array = MusicTheory.PIANO_CHORDS[sym]["midis"]
-			if _piano_matches_chord(piano.selected_midis, target):
+			if _piano_matches_chord(_current_chord_input(piano.selected_midis), target):
 				AudioEngine.play_chord(target, 1.3, "piano", 0.03)
 				_advance_chord_combo(inst_id)
 			else:
@@ -1640,6 +1760,7 @@ func _mount_chord_progression(ex: Dictionary) -> void:
 
 
 func _advance_chord_combo(inst_id: String) -> void:
+	_chord_auto_pending = false
 	# Color completed pill green
 	if _combo_step < _combo_pills.size():
 		var sb := _combo_pills[_combo_step].get_theme_stylebox("panel") as StyleBoxFlat
@@ -1664,14 +1785,378 @@ func _advance_chord_combo(inst_id: String) -> void:
 		_active_guitar.load_chord_diagram(next_sym, true)
 		if AppState.get_hide_visual_cues():
 			_active_guitar.guide_frets.clear()
+		if _chord_slot_row != null:
+			_set_chord_slot_targets(MusicTheory.guitar_chord_midis(next_sym))
 	elif inst_id == MusicTheory.INSTRUMENT_UKULELE and _active_ukulele != null:
 		_active_ukulele.load_chord_diagram(next_sym, true)
 		if AppState.get_hide_visual_cues():
 			_active_ukulele.guide_frets.clear()
+		if _chord_slot_row != null:
+			_set_chord_slot_targets(MusicTheory.ukulele_chord_midis(next_sym))
 	elif _active_piano != null:
+		var next_target: Array = MusicTheory.PIANO_CHORDS[next_sym]["midis"]
 		_active_piano.reset_state()
 		if not AppState.get_hide_visual_cues():
-			_active_piano.set_guides(MusicTheory.PIANO_CHORDS[next_sym]["midis"])
+			_active_piano.set_guides(next_target)
+		if AppState.get_cue_stage() == AppState.CUE_STAGE_GUIDED:
+			_active_piano.set_finger_hints(_finger_hints_for_chord(next_target))
+		if _chord_slot_row != null:
+			_set_chord_slot_targets(next_target)
+	_refresh_anchor_tip(inst_id)
+	if _chord_mic_active:
+		# Let the bloom chord ring out before listening for the next arpeggio (no self-hearing!)
+		_mic_ignore_until_msec = Time.get_ticks_msec() + 1500
+
+
+# --- Live Chord Slot Strip, Auto-Advance, Mic Arpeggio Chord Check & Finger Numbers ---
+
+func _chord_mic_mode_enabled() -> bool:
+	return AppState.get_practice_input_mode() == AppState.PRACTICE_MODE_MIC or AppState.get_hide_visual_cues()
+
+
+func _mount_chord_slot_strip(target_midis: Array, show_clear: bool) -> void:
+	_chord_slot_row = HFlowContainer.new()
+	_chord_slot_row.alignment = FlowContainer.ALIGNMENT_CENTER
+	_chord_slot_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_chord_slot_row.add_theme_constant_override("h_separation", 8)
+	_chord_slot_row.add_theme_constant_override("v_separation", 6)
+	_stage_box.add_child(_chord_slot_row)
+	if show_clear:
+		_chord_slot_clear_btn = Button.new()
+		_chord_slot_clear_btn.text = "Clear"
+		_chord_slot_clear_btn.custom_minimum_size = Vector2(72, 38)
+		_chord_slot_clear_btn.tooltip_text = "Clear all selected keys"
+		UITheme.style_soft_button(_chord_slot_clear_btn, UITheme.BG_SUBTLE, UITheme.TEXT_DARK, 14, 19)
+		_chord_slot_clear_btn.pressed.connect(_clear_chord_selection)
+		_chord_slot_row.add_child(_chord_slot_clear_btn)
+	_set_chord_slot_targets(target_midis)
+
+
+func _set_chord_slot_targets(target_midis: Array) -> void:
+	_chord_target_pcs.clear()
+	_chord_target_midis.clear()
+	_chord_locked_pcs.clear()
+	_chord_mic_hold_pc = -1
+	_chord_mic_hold = 0.0
+	var sorted_midis: Array[int] = []
+	for tm in target_midis:
+		sorted_midis.append(int(tm))
+	sorted_midis.sort()
+	for mv in sorted_midis:
+		var pc: int = posmod(mv, 12)
+		if not _chord_target_pcs.has(pc):
+			_chord_target_pcs.append(pc)
+			_chord_target_midis.append(mv)
+	if _chord_slot_row == null:
+		return
+	for c in _chord_slot_row.get_children():
+		if c != _chord_slot_clear_btn:
+			_chord_slot_row.remove_child(c)
+			c.queue_free()
+	_chord_slot_pills.clear()
+	var fs: int = 15 if _is_small_mobile() else 16
+	for i in range(_chord_target_midis.size()):
+		var pill := UITheme.make_pill("?", Color("#EFE6D4"), UITheme.TEXT_DARK, fs)
+		pill.custom_minimum_size = Vector2(58, 38)
+		_chord_slot_row.add_child(pill)
+		_chord_slot_pills.append(pill)
+	_chord_slot_extra_pill = UITheme.make_pill("", Color("#F6DADA"), UITheme.RED_SHADOW, 13)
+	_chord_slot_extra_pill.custom_minimum_size = Vector2(0, 38)
+	_chord_slot_extra_pill.visible = false
+	_chord_slot_row.add_child(_chord_slot_extra_pill)
+	if _chord_slot_clear_btn != null:
+		_chord_slot_row.move_child(_chord_slot_clear_btn, _chord_slot_row.get_child_count() - 1)
+	_refresh_chord_slots([])
+
+
+func _style_slot_pill(pill: PanelContainer, text: String, bg: Color, fg: Color) -> void:
+	if pill == null or not is_instance_valid(pill):
+		return
+	var sb := pill.get_theme_stylebox("panel") as StyleBoxFlat
+	if sb != null:
+		sb.bg_color = bg
+	var lbl := pill.get_child(0) as Label
+	if lbl != null:
+		lbl.text = text
+		lbl.add_theme_color_override("font_color", fg)
+
+
+# Selected keys (touch / MIDI) merged with any chord tones already locked in by the Mic arpeggio.
+func _current_chord_input(selected: Array) -> Array[int]:
+	var out: Array[int] = []
+	for m in selected:
+		out.append(int(m))
+	for i in range(_chord_target_pcs.size()):
+		if _chord_locked_pcs.has(_chord_target_pcs[i]) and not out.has(_chord_target_midis[i]):
+			out.append(_chord_target_midis[i])
+	return out
+
+
+func _refresh_chord_slots(selected: Array) -> void:
+	if _chord_slot_pills.is_empty():
+		return
+	var user_pcs: Array[int] = []
+	for m in _current_chord_input(selected):
+		var pc: int = posmod(int(m), 12)
+		if not user_pcs.has(pc):
+			user_pcs.append(pc)
+	var guided: bool = AppState.get_cue_stage() == AppState.CUE_STAGE_GUIDED
+	for i in range(mini(_chord_slot_pills.size(), _chord_target_pcs.size())):
+		var name_txt: String = MusicTheory.midi_to_full_name(_chord_target_midis[i])
+		if user_pcs.has(_chord_target_pcs[i]):
+			_style_slot_pill(_chord_slot_pills[i], "%s ✓" % name_txt, UITheme.GREEN, Color.WHITE)
+		else:
+			_style_slot_pill(_chord_slot_pills[i], ("%s ?" % name_txt) if guided else "?", Color("#EFE6D4"), UITheme.TEXT_DARK)
+	var extras: Array[String] = []
+	for pc in user_pcs:
+		if not _chord_target_pcs.has(pc):
+			extras.append(MusicTheory.midi_to_note_name(60 + pc))
+	if _chord_slot_extra_pill != null and is_instance_valid(_chord_slot_extra_pill):
+		_chord_slot_extra_pill.visible = not extras.is_empty()
+		if not extras.is_empty():
+			_style_slot_pill(_chord_slot_extra_pill, "Extra: %s ✗" % ", ".join(extras), Color("#F6DADA"), UITheme.RED_SHADOW)
+
+
+func _clear_chord_selection() -> void:
+	if _answered_current:
+		return
+	_chord_locked_pcs.clear()
+	_chord_mic_hold_pc = -1
+	_chord_mic_hold = 0.0
+	if _active_piano != null:
+		_active_piano.selected_midis.clear()
+		_active_piano.highlight_wrong.clear()
+		_active_piano.cancel_harmony_roll()
+		_active_piano.queue_redraw()
+	AudioEngine.play_sfx_tap()
+	_refresh_chord_slots([])
+
+
+func _on_chord_selection_live(selected: Array) -> void:
+	if _answered_current:
+		return
+	_refresh_chord_slots(selected)
+	if _chord_auto_pending or _chord_target_midis.is_empty():
+		return
+	if _piano_matches_chord(_current_chord_input(selected), _chord_target_midis):
+		_trigger_chord_auto_complete()
+
+
+# Plays the warm chord bloom, lights up the keys/fretboard and auto-credits/advances after ~0.22s.
+func _trigger_chord_auto_complete(source: String = "touch") -> void:
+	if _answered_current or _chord_auto_pending or _ex_index >= _exercises.size():
+		return
+	var ex: Dictionary = _exercises[_ex_index]
+	var ex_type: String = str(ex.get("type", ""))
+	var inst_id: String = str(ex.get("instrument_id", _instrument_id))
+	var chord_sym: String = str(ex.get("chord_symbol", ""))
+	if ex_type == "chord_progression" and _combo_step < _combo_chords.size():
+		chord_sym = str(_combo_chords[_combo_step])
+	_chord_auto_pending = true
+	var token: int = _ex_token
+	var step_at: int = _combo_step
+	var heard_by_mic: bool = (source == "mic")
+
+	if _active_guitar != null and (ex_type == "guitar_chord_build" or (ex_type == "chord_progression" and inst_id == MusicTheory.INSTRUMENT_GUITAR)):
+		if not heard_by_mic:
+			_active_guitar.strum_current()
+		else:
+			_active_guitar._strum_anim = 0.0
+			_active_guitar.queue_redraw()
+	elif _active_ukulele != null and (ex_type == "ukulele_chord_build" or (ex_type == "chord_progression" and inst_id == MusicTheory.INSTRUMENT_UKULELE)):
+		if not heard_by_mic:
+			_active_ukulele.strum_current()
+		else:
+			_active_ukulele._strum_anim = 0.0
+			_active_ukulele.queue_redraw()
+	else:
+		if _active_piano != null:
+			_active_piano.cancel_harmony_roll()
+			_active_piano.highlight_correct.clear()
+			for tm in _chord_target_midis:
+				_active_piano.highlight_correct.append(int(tm))
+			_active_piano.queue_redraw()
+		if not heard_by_mic:
+			AudioEngine.play_chord(_chord_target_midis, 1.3, "piano", 0.03)
+	if heard_by_mic and ex_type == "chord_progression":
+		_mic_ignore_until_msec = Time.get_ticks_msec() + 900
+
+	get_tree().create_timer(CHORD_AUTO_ADVANCE_SEC).timeout.connect(func():
+		if not is_inside_tree() or token != _ex_token or _answered_current:
+			return
+		if ex_type == "chord_progression":
+			if step_at == _combo_step and _chord_auto_pending:
+				_advance_chord_combo(inst_id)
+			return
+		var via: String = " (heard on your real instrument!)" if heard_by_mic else ""
+		if ex_type == "guitar_chord_build":
+			_handle_answer(true, "Awesome! You played the %s guitar chord%s" % [chord_sym, via])
+		elif ex_type == "ukulele_chord_build":
+			_handle_answer(true, "Island vibes! You played the %s ukulele chord%s" % [chord_sym, via])
+		else:
+			_handle_answer(true, "Beautiful %s chord%s! %s" % [chord_sym, via, str(ex.get("hint", ""))])
+	)
+
+
+func _start_chord_mic_check(kind: String) -> void:
+	_chord_mic_active = true
+	_chord_mic_kind = kind
+	_chord_mic_hold_pc = -1
+	_chord_mic_hold = 0.0
+	var banner := UITheme.make_pill(
+		"Real Instrument Mic: Roll/arpeggiate the chord notes one by one (low → high)!",
+		UITheme.PURPLE.lerp(UITheme.BG_SURFACE, 0.86), UITheme.PURPLE_SHADOW, 14
+	)
+	banner.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var blbl := banner.get_child(0) as Label
+	if blbl != null:
+		blbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_stage_box.add_child(banner)
+	MicPitchEngine.start_listening()
+
+
+func _feed_chord_mic(info: Dictionary) -> void:
+	if _chord_auto_pending or _chord_target_pcs.is_empty():
+		return
+	if Time.get_ticks_msec() < _mic_ignore_until_msec:
+		return
+	if not bool(info.get("detected", false)):
+		_chord_mic_hold = maxf(0.0, _chord_mic_hold - 0.02)
+		return
+	var mf: float = float(info.get("midi_float", -1.0))
+	if mf < 0.0:
+		return
+	var nearest: int = roundi(mf)
+	if absf(mf - float(nearest)) * 100.0 > 40.0:
+		_chord_mic_hold = maxf(0.0, _chord_mic_hold - 0.02)
+		return
+	var pc: int = posmod(nearest, 12)
+	if not _chord_target_pcs.has(pc) or _chord_locked_pcs.has(pc):
+		_chord_mic_hold_pc = -1
+		_chord_mic_hold = 0.0
+		return
+	if pc != _chord_mic_hold_pc:
+		_chord_mic_hold_pc = pc
+		_chord_mic_hold = 0.0
+	_chord_mic_hold += 0.05
+	if _chord_mic_hold >= 0.2:
+		_lock_chord_pc(pc)
+
+
+# Locks a Mic-heard chord tone into the slot strip and lights it up on the piano / fretboard.
+func _lock_chord_pc(pc: int) -> void:
+	if _chord_locked_pcs.has(pc) or not _chord_target_pcs.has(pc):
+		return
+	_chord_locked_pcs.append(pc)
+	_chord_mic_hold_pc = -1
+	_chord_mic_hold = 0.0
+	var idx: int = _chord_target_pcs.find(pc)
+	var rep_midi: int = _chord_target_midis[idx]
+	var sel: Array[int] = []
+	if _active_piano != null:
+		_active_piano.flash_note(rep_midi, 0.6)
+		sel = _active_piano.selected_midis.duplicate()
+		if not sel.has(rep_midi):
+			_active_piano.selected_midis.append(rep_midi)
+			_active_piano.selected_midis.sort()
+			_active_piano.queue_redraw()
+		sel = _active_piano.selected_midis.duplicate()
+
+	var ex: Dictionary = _exercises[_ex_index] if _ex_index < _exercises.size() else {}
+	var sym: String = str(ex.get("chord_symbol", ""))
+	if str(ex.get("type", "")) == "chord_progression" and _combo_step < _combo_chords.size():
+		sym = str(_combo_chords[_combo_step])
+	if _active_guitar != null and MusicTheory.GUITAR_CHORDS.has(sym):
+		var gfrets: Array = MusicTheory.GUITAR_CHORDS[sym]["frets"]
+		for s in range(mini(gfrets.size(), _active_guitar.placed_frets.size())):
+			var gf_fret: int = int(gfrets[s])
+			if gf_fret >= 0 and posmod(MusicTheory.guitar_midi_at(s, gf_fret), 12) == pc:
+				_active_guitar.placed_frets[s] = gf_fret
+				_active_guitar._string_vibrations[s] = 0.55
+		_active_guitar.queue_redraw()
+	if _active_ukulele != null and MusicTheory.UKULELE_CHORDS.has(sym):
+		var ufrets: Array = MusicTheory.UKULELE_CHORDS[sym]["frets"]
+		for s in range(mini(ufrets.size(), _active_ukulele.placed_frets.size())):
+			var uf_fret: int = int(ufrets[s])
+			if uf_fret >= 0 and posmod(MusicTheory.ukulele_midi_at(s, uf_fret), 12) == pc:
+				_active_ukulele.placed_frets[s] = uf_fret
+				_active_ukulele._string_vibrations[s] = 0.55
+		_active_ukulele.queue_redraw()
+
+	_refresh_chord_slots(sel)
+	if _chord_locked_pcs.size() >= _chord_target_pcs.size():
+		_trigger_chord_auto_complete("mic")
+
+
+# Standard Piano Finger Numbers: 1-3-5 for triads, 1-2-3-5 for 4-note chords.
+func _finger_hints_for_chord(midis: Array) -> Dictionary:
+	var notes: Array[int] = []
+	for m in midis:
+		if not notes.has(int(m)):
+			notes.append(int(m))
+	notes.sort()
+	var pattern: Array[String] = []
+	if notes.size() == 3:
+		pattern = ["1", "3", "5"]
+	elif notes.size() == 4:
+		pattern = ["1", "2", "3", "5"]
+	elif notes.size() == 2:
+		pattern = ["1", "5"]
+	var out: Dictionary = {}
+	for i in range(mini(pattern.size(), notes.size())):
+		out[notes[i]] = pattern[i]
+	return out
+
+
+# Right-hand scale fingering (thumb-under): 1-2-3-1-2-3-4-5 for 1-octave C/G/D/F-style scales.
+func _finger_hints_for_scale(midis: Array) -> Dictionary:
+	var asc: Array[int] = []
+	for m in midis:
+		var mv: int = int(m)
+		if not asc.is_empty() and mv <= asc[asc.size() - 1]:
+			break
+		asc.append(mv)
+	var pattern: Array[String] = []
+	if asc.size() == 8:
+		pattern = ["1", "2", "3", "1", "2", "3", "4", "5"]
+	elif asc.size() == 15:
+		pattern = ["1", "2", "3", "1", "2", "3", "4", "1", "2", "3", "1", "2", "3", "4", "5"]
+	elif asc.size() == 5:
+		pattern = ["1", "2", "3", "4", "5"]
+	var out: Dictionary = {}
+	for i in range(mini(pattern.size(), asc.size())):
+		out[asc[i]] = pattern[i]
+	return out
+
+
+# Guitar & Ukulele Anchor-Finger Tip: shared non-zero fret positions between consecutive chords.
+func _anchor_tip_text(inst_id: String, prev_sym: String, next_sym: String) -> String:
+	var table: Dictionary = MusicTheory.GUITAR_CHORDS if inst_id == MusicTheory.INSTRUMENT_GUITAR else MusicTheory.UKULELE_CHORDS
+	if not table.has(prev_sym) or not table.has(next_sym) or prev_sym == next_sym:
+		return ""
+	var pf: Array = table[prev_sym]["frets"]
+	var nf: Array = table[next_sym]["frets"]
+	var n_strings: int = pf.size()
+	var parts: Array[String] = []
+	for s in range(mini(pf.size(), nf.size())):
+		var f: int = int(pf[s])
+		if f > 0 and f == int(nf[s]):
+			parts.append("String %d Fret %d" % [n_strings - s, f])
+	if parts.is_empty():
+		return "Switch Tip: Lift all fingers together and land the %s shape as one unit (%s → %s)!" % [next_sym, prev_sym, next_sym]
+	return "Anchor Tip: Keep %s planted from %s → %s!" % [" & ".join(parts), prev_sym, next_sym]
+
+
+func _refresh_anchor_tip(inst_id: String) -> void:
+	if _anchor_tip_lbl == null or not is_instance_valid(_anchor_tip_lbl):
+		return
+	var pill := _anchor_tip_lbl.get_parent() as Control
+	var txt: String = ""
+	if _combo_step + 1 < _combo_chords.size():
+		txt = _anchor_tip_text(inst_id, str(_combo_chords[_combo_step]), str(_combo_chords[_combo_step + 1]))
+	_anchor_tip_lbl.text = txt
+	if pill != null:
+		pill.visible = not txt.is_empty()
 
 
 # --- NEW: Major & Minor Scale Play Exercise (Piano & Guitar) ---
@@ -1786,6 +2271,8 @@ func _mount_scale_play(ex: Dictionary) -> void:
 		piano.keyboard_input_enabled = true
 		if cue_st == AppState.CUE_STAGE_GUIDED:
 			piano.set_guides([_scale_notes[0]])
+			if inst_id == MusicTheory.INSTRUMENT_PIANO:
+				piano.set_finger_hints(_finger_hints_for_scale(_scale_notes))
 		_active_piano = piano
 		_stage_box.add_child(piano)
 		piano.custom_minimum_size = Vector2(280, 175 if _is_mobile_view() else 210)
@@ -2411,6 +2898,14 @@ func _on_mic_pitch(info: Dictionary) -> void:
 				_wb_hold = maxf(0.0, _wb_hold - 0.02)
 		return
 
+	if _chord_mic_active:
+		_feed_chord_mic(info)
+		return
+
+	if _echo_active:
+		_feed_echo_mic(info)
+		return
+
 	if _active_pitch_meter != null and not _using_piano_fallback:
 		if _active_vocal_lane != null and not _active_glide_targets.is_empty() and _active_vocal_lane.has_method("get_glide_stage"):
 			var gstage: int = clampi(int(_active_vocal_lane.call("get_glide_stage")), 0, _active_glide_targets.size() - 1)
@@ -2613,6 +3108,14 @@ func _unhandled_key_input(event: InputEvent) -> void:
 				AudioEngine.play_note(midi, 0.65, str(ex.get("timbre", "piano")), 0.85)
 				_handle_scale_midi_input(midi, ex)
 				get_viewport().set_input_as_handled()
+			elif (ex_type == "piano_chord_build" or ex_type == "chord_progression") and _active_piano != null:
+				# Sight-Read Mode (keyboard hidden): PC keys still toggle chord tones on the hidden piano
+				_active_piano._trigger_midi(midi)
+				get_viewport().set_input_as_handled()
+			elif ex_type == "echo_play" and _echo_active:
+				AudioEngine.play_note(midi, 0.65, str(ex.get("timbre", "piano")), 0.85)
+				_echo_input(midi, "key")
+				get_viewport().set_input_as_handled()
 
 
 func _on_midi_note_on(midi: int, velocity: float, _channel: int) -> void:
@@ -2638,6 +3141,7 @@ func _on_midi_note_on(midi: int, velocity: float, _channel: int) -> void:
 			var active_midis: Array[int] = MidiInputEngine.get_active_midis()
 			if _active_piano != null:
 				_active_piano.set_selected(active_midis)
+			_refresh_chord_slots(active_midis)
 			var target_midis: Array = ex.get("target_midis", [])
 			if _piano_matches_chord(active_midis, target_midis):
 				var chord_sym: String = str(ex.get("chord_symbol", ""))
@@ -2659,6 +3163,7 @@ func _on_midi_note_on(midi: int, velocity: float, _channel: int) -> void:
 				var active_midis: Array[int] = MidiInputEngine.get_active_midis()
 				if _active_piano != null:
 					_active_piano.set_selected(active_midis)
+					_refresh_chord_slots(active_midis)
 				var target_midis: Array = []
 				if MusicTheory.PIANO_CHORDS.has(sym):
 					target_midis = MusicTheory.PIANO_CHORDS[sym]["midis"]
@@ -2673,6 +3178,10 @@ func _on_midi_note_on(midi: int, velocity: float, _channel: int) -> void:
 			if _phrase_active:
 				AudioEngine.play_note(midi, 0.65, timbre, vel_clamped)
 				_on_phrase_note_input(midi, "midi")
+		"echo_play":
+			if _echo_active:
+				AudioEngine.play_note(midi, 0.65, timbre, vel_clamped)
+				_echo_input(midi, "midi")
 
 
 func _handle_scale_midi_input(midi: int, ex: Dictionary) -> void:
@@ -2696,6 +3205,387 @@ func _handle_scale_midi_input(midi: int, ex: Dictionary) -> void:
 		AudioEngine.play_sfx_wrong()
 
 
+# --- Echo Play: Call-and-Response "Play Back What You Hear" (respects the 3-Tier Notation Policy) ---
+
+func _mount_echo_play(ex: Dictionary) -> void:
+	_echo_instrument = str(ex.get("instrument_id", _instrument_id))
+	_echo_notes.clear()
+	for m in ex.get("target_midis", []):
+		_echo_notes.append(int(m))
+	if _echo_notes.is_empty():
+		_echo_notes = [60, 62, 64] as Array[int]
+	_echo_active = true
+	_echo_step = 0
+	_echo_mistakes = 0
+	_echo_mic_hold = 0.0
+	_echo_exact_octave = bool(ex.get("exact_octave", false))
+	var timbre: String = str(ex.get("timbre", InstrumentRegistry.get_module(_echo_instrument).get_timbre()))
+	var melody: Array = ex.get("audio_melody", _echo_notes)
+	var nmode: String = MusicTheory.get_notation_mode(_echo_instrument)
+	var small_mob: bool = _is_small_mobile()
+	var is_mob: bool = _is_mobile_view()
+	_mic_ignore_until_msec = Time.get_ticks_msec() + int((0.22 + float(melody.size()) * 0.55 + 0.6) * 1000.0)
+
+	# Mystery slots [ ? ] [ ? ] [ ? ] that reveal C4 ✓ / D4 ✓ as the learner echoes each note
+	var slot_row := HFlowContainer.new()
+	slot_row.alignment = FlowContainer.ALIGNMENT_CENTER
+	slot_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	slot_row.add_theme_constant_override("h_separation", 8)
+	slot_row.add_theme_constant_override("v_separation", 6)
+	_stage_box.add_child(slot_row)
+	_echo_pills.clear()
+	for i in range(_echo_notes.size()):
+		var pill := UITheme.make_pill("?", Color("#EFE6D4"), UITheme.TEXT_DARK, 16)
+		pill.custom_minimum_size = Vector2(60, 40)
+		slot_row.add_child(pill)
+		_echo_pills.append(pill)
+
+	var tools := HFlowContainer.new()
+	tools.alignment = FlowContainer.ALIGNMENT_CENTER
+	tools.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tools.add_theme_constant_override("h_separation", 10)
+	tools.add_theme_constant_override("v_separation", 8)
+	_stage_box.add_child(tools)
+
+	var replay_btn := Button.new()
+	replay_btn.text = "Replay Melody"
+	replay_btn.custom_minimum_size = Vector2(150, 46)
+	UITheme.style_outline_button(replay_btn, UITheme.BLUE, UITheme.BLUE_SHADOW, 15)
+	replay_btn.pressed.connect(func():
+		if _answered_current:
+			return
+		_mic_ignore_until_msec = Time.get_ticks_msec() + int((float(melody.size()) * 0.55 + 0.6) * 1000.0)
+		AudioEngine.play_melody(melody, 0.55, timbre, 0.5)
+	)
+	tools.add_child(replay_btn)
+
+	var first_btn := Button.new()
+	first_btn.text = "Show 1st Note"
+	first_btn.custom_minimum_size = Vector2(150, 46)
+	UITheme.style_soft_button(first_btn, UITheme.GOLD_TINT, UITheme.ORANGE_SHADOW, 15)
+	tools.add_child(first_btn)
+
+	_stage_box.add_child(UITheme.make_label(
+		"Listen, then play it back by ear! Tap, use MIDI, or play/sing into the Mic.",
+		14, UITheme.TEXT_MUTED, HORIZONTAL_ALIGNMENT_CENTER
+	))
+
+	if nmode == MusicTheory.NOTATION_PITCH_BAR_ONLY:
+		# Singing: live rising/falling voice pitch lane + target note pill meter (NO staff)
+		var lane := VocalPitchLaneWidget.new()
+		lane.configure_targets(_echo_notes, 0.42, false)
+		lane.target_note_locked.connect(func(step_idx: int):
+			if _answered_current or not _echo_active:
+				return
+			if step_idx == _echo_step and step_idx < _echo_notes.size():
+				_echo_input(_echo_notes[step_idx], "mic")
+		)
+		_active_vocal_lane = lane
+		_stage_box.add_child(lane)
+		lane.custom_minimum_size = Vector2(240, 220 if small_mob else 215)
+		lane.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+
+		var meter := PitchMeterWidget.new()
+		meter.instrument_id = _echo_instrument
+		meter.tolerance_cents = 32.0
+		meter.set_target_midi(_echo_notes[0], _echo_instrument)
+		_active_pitch_meter = meter
+		_active_voice_meter_adaptive = true
+		_stage_box.add_child(meter)
+		meter.set_thin_mode(small_mob)
+		meter.custom_minimum_size = Vector2(220, 54 if small_mob else 130)
+		meter.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_attach_tone_coach_pill(_stage_box)
+
+		var sim_btn := Button.new()
+		sim_btn.text = "Quiet Room: Simulate Echo"
+		sim_btn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		sim_btn.custom_minimum_size = Vector2(0, 50)
+		sim_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		UITheme.style_soft_button(sim_btn, UITheme.BG_SUBTLE, UITheme.TEXT_DARK, 15, 14)
+		sim_btn.pressed.connect(func():
+			if _answered_current or not _echo_active:
+				return
+			while _echo_active and _echo_step < _echo_notes.size():
+				_echo_input(_echo_notes[_echo_step], "sim")
+		)
+		_stage_box.add_child(sim_btn)
+	elif _echo_instrument == MusicTheory.INSTRUMENT_GUITAR:
+		var gf := GuitarFretboardWidget.new()
+		gf.mode = "free_play"
+		gf.set_fret_window(1, 4)
+		gf.chord_title = "Echo it back on the fretboard!"
+		_active_guitar = gf
+		_stage_box.add_child(gf)
+		gf.custom_minimum_size = Vector2(240, 240)
+		gf.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		gf.string_fret_tapped.connect(func(_s: int, _f: int, midi: int): _echo_input(midi, "touch"))
+	elif _echo_instrument == MusicTheory.INSTRUMENT_UKULELE:
+		var uf := UkuleleFretboardWidget.new()
+		uf.mode = "free_play"
+		uf.set_fret_window(1, 4)
+		uf.chord_title = "Echo it back on the ukulele!"
+		_active_ukulele = uf
+		_stage_box.add_child(uf)
+		uf.custom_minimum_size = Vector2(220, 240)
+		uf.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		uf.string_fret_tapped.connect(func(_s: int, _f: int, midi: int): _echo_input(midi, "touch"))
+	elif nmode == MusicTheory.NOTATION_STAFF_AND_THIN_PITCH:
+		# Violin/Cello: fingerboard (target dot hidden) + sleek thin pitch bar
+		var bw := BowedStringWidget.new()
+		bw.set_instrument(_echo_instrument)
+		var hi_note: int = _echo_notes[0]
+		for nm in _echo_notes:
+			hi_note = maxi(hi_note, nm)
+		bw.set_target_note(hi_note)
+		bw.sight_read_mode = true
+		_echo_bowed = bw
+		_stage_box.add_child(bw)
+		bw.custom_minimum_size = Vector2(220, 210 if is_mob else 240)
+		bw.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		bw.note_tapped.connect(func(midi: int): _echo_input(midi, "touch"))
+
+		var bmeter := PitchMeterWidget.new()
+		bmeter.instrument_id = _echo_instrument
+		bmeter.tolerance_cents = 28.0
+		bmeter.set_target_midi(_echo_notes[0], _echo_instrument)
+		_active_pitch_meter = bmeter
+		_stage_box.add_child(bmeter)
+		bmeter.set_thin_mode(true)
+		bmeter.custom_minimum_size = Vector2(240, 54)
+		bmeter.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_attach_tone_coach_pill(_stage_box)
+	elif _echo_instrument == MusicTheory.INSTRUMENT_FLUTE or _echo_instrument == MusicTheory.INSTRUMENT_DIZI:
+		# Set-pitch winds: interactive fingering (spoiler-free) + Mic in the background (no pitch bar!)
+		_wb_wind = WindFingeringWidget.new()
+		_wb_wind.set_instrument(_echo_instrument)
+		_wb_wind.interactive_mode = true
+		_wb_wind.show_fingering = false
+		_wb_wind.set_target_note(_echo_notes[0], true)
+		_wb_wind.fingering_submitted.connect(func(matched: bool, detail: Dictionary):
+			if not _echo_active or _echo_step >= _echo_notes.size():
+				return
+			_echo_input(_echo_notes[_echo_step] if matched else int(detail.get("user_midi", -1)), "touch")
+		)
+		_stage_box.add_child(_wb_wind)
+		_wb_wind.custom_minimum_size = Vector2(260, 160)
+		_wb_wind.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_attach_tone_coach_pill(_stage_box)
+	elif _echo_instrument == MusicTheory.INSTRUMENT_TRUMPET:
+		_wb_trumpet = TrumpetValveWidget.new()
+		_wb_trumpet.mode = "interactive"
+		_wb_trumpet.show_guide = false
+		_wb_trumpet.set_target_note(_echo_notes[0], false)
+		_wb_trumpet.note_blown.connect(func(_m: int, _v: Array):
+			if not _echo_active or _echo_step >= _echo_notes.size():
+				return
+			_echo_input(_echo_notes[_echo_step] if _wb_trumpet.matches_target() else -1, "touch")
+		)
+		_stage_box.add_child(_wb_trumpet)
+		_wb_trumpet.custom_minimum_size = Vector2(260, 174)
+		_wb_trumpet.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_attach_tone_coach_pill(_stage_box)
+	else:
+		# Piano (and any custom set-pitch module): finger-playable keyboard, no guides until hinted
+		var lo_n: int = _echo_notes[0]
+		var hi_n: int = _echo_notes[0]
+		for nm in _echo_notes:
+			lo_n = mini(lo_n, nm)
+			hi_n = maxi(hi_n, nm)
+		var p_start: int = int(ex.get("piano_start_midi", 60))
+		var p_end: int = int(ex.get("piano_end_midi", 76))
+		if lo_n < p_start or hi_n > p_end:
+			p_start = lo_n - posmod(lo_n, 12)
+			p_end = maxi(p_start + 16, hi_n + 2)
+		var piano := PianoWidget.new()
+		piano.set_range(p_start, p_end)
+		piano.color_keys = AppState.should_use_color_notes()
+		piano.show_labels = AppState.get_cue_stage() == AppState.CUE_STAGE_GUIDED
+		piano.keyboard_input_enabled = true
+		_active_piano = piano
+		_stage_box.add_child(piano)
+		piano.custom_minimum_size = Vector2(280, 178 if is_mob else 215)
+		piano.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		piano.note_pressed.connect(func(midi: int): _echo_input(midi, "touch"))
+
+	first_btn.pressed.connect(func():
+		if _answered_current or _echo_notes.is_empty():
+			return
+		var fm: int = _echo_notes[0]
+		if _echo_step == 0 and not _echo_pills.is_empty():
+			_style_slot_pill(_echo_pills[0], "%s ?" % MusicTheory.midi_to_full_name(fm), UITheme.GOLD_TINT, UITheme.ORANGE_SHADOW)
+		if _active_piano != null and _echo_step == 0:
+			_active_piano.set_guides([fm])
+		_mic_ignore_until_msec = Time.get_ticks_msec() + 1100
+		AudioEngine.play_note(fm, 0.9, timbre, 0.85)
+		first_btn.disabled = true
+	)
+
+	MicPitchEngine.start_listening()
+
+
+func _echo_input(midi: int, source: String) -> void:
+	if _answered_current or not _echo_active or _echo_step >= _echo_notes.size():
+		return
+	var expected: int = _echo_notes[_echo_step]
+	var ok: bool = midi >= 0 and (midi == expected or ((not _echo_exact_octave) and posmod(midi, 12) == posmod(expected, 12)))
+	if ok:
+		if _echo_step < _echo_pills.size():
+			_style_slot_pill(_echo_pills[_echo_step], "%s ✓" % MusicTheory.midi_to_full_name(expected), UITheme.GREEN, Color.WHITE)
+		if _active_piano != null:
+			_active_piano.highlight_wrong.clear()
+			_active_piano.set_guides([])
+			_active_piano.flash_note(midi, 0.45)
+		_echo_step += 1
+		_echo_mic_hold = 0.0
+		if _echo_step >= _echo_notes.size():
+			_echo_active = false
+			var names: Array[String] = []
+			for nm in _echo_notes:
+				names.append(MusicTheory.midi_to_full_name(nm))
+			_handle_answer(true, "Perfect echo! You played back %s by ear!" % " → ".join(names))
+			return
+		var next_m: int = _echo_notes[_echo_step]
+		if _active_pitch_meter != null:
+			_active_pitch_meter.set_target_midi(next_m, _echo_instrument)
+		if _wb_wind != null:
+			_wb_wind.set_target_note(next_m, true)
+		if _wb_trumpet != null:
+			_wb_trumpet.set_target_note(next_m, false)
+		return
+
+	# Mic noise never counts as a mistake; only deliberate taps/keys/MIDI do
+	if source == "mic" or source == "sim":
+		return
+	_echo_mistakes += 1
+	AudioEngine.play_sfx_wrong()
+	_mascot.set_mood("oops")
+	if _active_piano != null and midi >= 0:
+		_active_piano.highlight_wrong = [midi]
+		_active_piano.queue_redraw()
+	if _echo_mistakes >= 3:
+		_echo_active = false
+		var ans: Array[String] = []
+		for nm in _echo_notes:
+			ans.append(MusicTheory.midi_to_full_name(nm))
+		for i in range(_echo_pills.size()):
+			if i >= _echo_step:
+				_style_slot_pill(_echo_pills[i], MusicTheory.midi_to_full_name(_echo_notes[i]), Color("#F6DADA"), UITheme.RED_SHADOW)
+		_handle_answer(false, "The melody was %s — tap Listen and echo it back next time!" % " → ".join(ans))
+	else:
+		_hint_lbl.text = "Not quite! Listen again (Replay Melody) — %d tries left before we reveal it." % (3 - _echo_mistakes)
+		_hint_lbl.visible = true
+
+
+func _feed_echo_mic(info: Dictionary) -> void:
+	if _answered_current or _echo_step >= _echo_notes.size():
+		return
+	if Time.get_ticks_msec() < _mic_ignore_until_msec:
+		return
+	var expected: int = _echo_notes[_echo_step]
+	if _active_pitch_meter != null:
+		_active_pitch_meter.feed_pitch(info)
+	if _active_tone_pill != null:
+		_active_tone_pill.feed_pitch(_echo_instrument, expected, info)
+	if _active_vocal_lane != null:
+		# Singing: the live pitch lane locks each target and fires target_note_locked -> _echo_input
+		_active_vocal_lane.feed_pitch(info, 0.05)
+		return
+	if _echo_bowed != null:
+		_echo_bowed.feed_live_pitch(info)
+	if not bool(info.get("detected", false)):
+		_echo_mic_hold = maxf(0.0, _echo_mic_hold - 0.02)
+		return
+	var mf: float = float(info.get("midi_float", -1.0))
+	var tol: float = 28.0 if MusicTheory.uses_thin_pitch_bar(_echo_instrument) else 38.0
+	var oct_eq: bool = (not _echo_exact_octave) and (not MusicTheory.uses_thin_pitch_bar(_echo_instrument))
+	if MusicTheory.pitch_matches_target(mf, expected, tol, oct_eq):
+		_echo_mic_hold += 0.05
+		if _echo_mic_hold >= 0.3:
+			_echo_mic_hold = 0.0
+			_echo_input(expected, "mic")
+	else:
+		_echo_mic_hold = maxf(0.0, _echo_mic_hold - 0.02)
+
+
+# --- Spaced Repetition feed: every answered exercise updates AppState skill_memory (Smart Daily Review) ---
+
+func _skill_concepts_for(ex: Dictionary) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var ex_type: String = str(ex.get("type", ""))
+	if ex.has("skill_concept") and typeof(ex["skill_concept"]) == TYPE_DICTIONARY:
+		var sc: Dictionary = ex["skill_concept"] as Dictionary
+		var cid: String = str(sc.get("concept_id", sc.get("id", ""))).strip_edges()
+		if not cid.is_empty():
+			var smeta: Dictionary = {}
+			if typeof(sc.get("meta")) == TYPE_DICTIONARY:
+				smeta = (sc["meta"] as Dictionary).duplicate(true)
+			out.append({"id": cid, "kind": str(sc.get("kind", "note")), "label": str(sc.get("label", cid)), "meta": smeta})
+			return out
+
+	if ex_type == "chord_progression":
+		for raw_sym in ex.get("chords", []):
+			var psym: String = str(raw_sym)
+			var pid: String = "chord_%s" % psym
+			var dup := false
+			for e in out:
+				if str(e["id"]) == pid:
+					dup = true
+			if not dup:
+				out.append({"id": pid, "kind": "chord", "label": "%s chord" % psym, "meta": {"chord_symbol": psym}})
+		return out
+	if ex.has("chord_symbol"):
+		var csym: String = str(ex["chord_symbol"])
+		out.append({"id": "chord_%s" % csym, "kind": "chord", "label": "%s chord" % csym, "meta": {"chord_symbol": csym}})
+		return out
+	if ex.has("rhythm_symbol"):
+		var rsym: String = str(ex["rhythm_symbol"])
+		out.append({"id": "rhythm_%s" % rsym, "kind": "rhythm", "label": "Rhythm: %s" % rsym, "meta": {"rhythm_symbol": rsym}})
+		return out
+	if ex_type == "mic_vocal_glide":
+		var gs: int = int(ex.get("start_midi", 60))
+		out.append({"id": "vocal_%d" % gs, "kind": "vocal", "label": "Siren from %s" % MusicTheory.midi_to_full_name(gs), "meta": {"midi": gs}})
+		return out
+	var single: int = -1
+	if ex.has("target_midi"):
+		single = int(ex["target_midi"])
+	elif ex.has("audio_note"):
+		single = int(ex["audio_note"])
+	elif ex.has("staff_midis") and (ex["staff_midis"] as Array).size() == 1:
+		single = int((ex["staff_midis"] as Array)[0])
+	if single >= 0:
+		if _instrument_id == MusicTheory.INSTRUMENT_VOICE and ex_type.begins_with("mic_"):
+			out.append({"id": "vocal_%d" % single, "kind": "vocal", "label": "Sing %s" % MusicTheory.midi_to_full_name(single), "meta": {"midi": single}})
+		else:
+			out.append({"id": "note_%d" % single, "kind": "note", "label": MusicTheory.midi_to_full_name(single), "meta": {"midi": single}})
+		return out
+	var multi: Array = ex.get("target_midis", ex.get("notes", []))
+	if multi.size() == 1:
+		var one: int = int(multi[0])
+		out.append({"id": "note_%d" % one, "kind": "note", "label": MusicTheory.midi_to_full_name(one), "meta": {"midi": one}})
+	elif multi.size() >= 2:
+		var ids: Array[String] = []
+		var names: Array[String] = []
+		var mids: Array[int] = []
+		for i in range(mini(4, multi.size())):
+			var mv: int = int(multi[i])
+			if mv < 0:
+				continue
+			ids.append(str(mv))
+			names.append(MusicTheory.midi_to_full_name(mv))
+			mids.append(mv)
+		if mids.size() >= 2:
+			out.append({"id": "echo_%s" % "_".join(ids), "kind": "echo", "label": "Echo: %s" % " ".join(names), "meta": {"midis": mids}})
+	return out
+
+
+func _record_skill_concepts(ex: Dictionary, is_correct: bool) -> void:
+	if not AppState.has_method("record_skill_attempt"):
+		return
+	for sc in _skill_concepts_for(ex):
+		AppState.record_skill_attempt(str(sc["id"]), str(sc["kind"]), str(sc["label"]), is_correct, sc["meta"] as Dictionary, _instrument_id)
+
+
 func _attach_tone_coach_pill(parent: Control) -> ToneCoachPill:
 	var pill := ToneCoachPill.new()
 	pill.auto_hide_when_good = true
@@ -2714,6 +3604,8 @@ func _handle_answer(is_correct: bool, detail_msg: String) -> void:
 	_bowed_metro_running = false
 	_wb_active = false
 	_combo_metro_on = false
+	_chord_mic_active = false
+	_echo_active = false
 	if _active_tone_pill != null:
 		_active_tone_pill.reset()
 	MicPitchEngine.stop_listening()
@@ -2721,6 +3613,7 @@ func _handle_answer(is_correct: bool, detail_msg: String) -> void:
 	# Record per-note mastery & queue missed exercise for end-of-lesson Quick Review
 	if _ex_index < _exercises.size():
 		var cur_ex: Dictionary = _exercises[_ex_index]
+		_record_skill_concepts(cur_ex, is_correct)
 		if str(cur_ex.get("type", "")) != "staff_play_phrase":
 			if cur_ex.has("target_midi"):
 				AppState.record_note_attempt(int(cur_ex["target_midi"]), is_correct, _instrument_id)

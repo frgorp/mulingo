@@ -360,6 +360,24 @@ func _gen_chord_combos() -> Array[Dictionary]:
 # 8. POLYMORPHIC UI STAGE BUILDERS (Studio, Songbook, Pop Band, Duet)
 # ==============================================================================
 
+# Standard right-hand chord fingering badges for PianoWidget.set_finger_hints (1-3-5 triads, 1-2-3-5 sevenths).
+static func chord_finger_hints(midis: Array) -> Dictionary:
+	var notes: Array[int] = []
+	for m in midis:
+		if not notes.has(int(m)):
+			notes.append(int(m))
+	notes.sort()
+	var pattern: Array[String] = []
+	if notes.size() == 3:
+		pattern = ["1", "3", "5"]
+	elif notes.size() == 4:
+		pattern = ["1", "2", "3", "5"]
+	var out: Dictionary = {}
+	for i in range(mini(pattern.size(), notes.size())):
+		out[notes[i]] = pattern[i]
+	return out
+
+
 func build_studio_pane(parent: Control, _ctx: Dictionary) -> Dictionary:
 	var pane := VBoxContainer.new()
 	pane.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -404,6 +422,7 @@ func build_studio_pane(parent: Control, _ctx: Dictionary) -> Dictionary:
 	piano.keyboard_input_enabled = true
 	piano.note_pressed.connect(func(midi: int):
 		piano.selected_midis.clear()
+		piano.set_finger_hints({})
 		staff.show_notes([midi], "grand")
 		info_lbl.text = "Note: %s (%s) — %.1f Hz" % [
 			MusicTheory.midi_to_full_name(midi),
@@ -469,6 +488,7 @@ func build_studio_pane(parent: Control, _ctx: Dictionary) -> Dictionary:
 			var cdata: Dictionary = MusicTheory.PIANO_CHORDS[csym]
 			var midis: Array = cdata["midis"]
 			piano.set_selected(midis)
+			piano.set_finger_hints(chord_finger_hints(midis))
 			staff.show_notes(midis, "treble")
 			AudioEngine.play_chord(midis, 1.5, "piano", 0.03)
 			info_lbl.text = "%s: %s" % [str(cdata["name"]), str(cdata["hint"])]
@@ -517,6 +537,9 @@ func build_pop_stage(parent: Control, ctx: Dictionary) -> Dictionary:
 	var guided_cues: bool = bool(ctx.get("guided_cues", true))
 	var staff_colors: bool = bool(ctx.get("staff_colors", guided_cues and AppState.get_color_keys_enabled()))
 	var on_groove_hit: Callable = ctx.get("on_groove_hit", Callable())
+	# Optional validated key scoring: PopStageScreen checks each played key against the active bar's
+	# chord tones (or bass root) so random wrong keys never award fake groove hits.
+	var on_piano_note: Callable = ctx.get("on_piano_note", Callable())
 
 	var hb := BoxContainer.new()
 	hb.vertical = false
@@ -531,8 +554,10 @@ func build_pop_stage(parent: Control, ctx: Dictionary) -> Dictionary:
 	piano.color_keys = staff_colors
 	piano.show_labels = guided_cues
 	piano.keyboard_input_enabled = true
-	piano.note_pressed.connect(func(_m: int):
-		if on_groove_hit.is_valid():
+	piano.note_pressed.connect(func(m: int):
+		if on_piano_note.is_valid():
+			on_piano_note.call(m)
+		elif on_groove_hit.is_valid():
 			on_groove_hit.call("C")
 	)
 	hb.add_child(piano)
