@@ -91,8 +91,9 @@ func matches_chord(chord_symbol: String) -> bool:
 
 
 func _process(delta: float) -> void:
-	_pulse_time += delta
-	var need_redraw := not guide_frets.is_empty()
+	if not is_visible_in_tree():
+		return
+	var need_redraw := false
 	for i in range(NUM_STRINGS):
 		if _string_vibrations[i] > 0.0:
 			_string_vibrations[i] = maxf(0.0, _string_vibrations[i] - delta)
@@ -102,6 +103,11 @@ func _process(delta: float) -> void:
 		if _strum_anim > 1.2:
 			_strum_anim = -1.0
 		need_redraw = true
+	if not guide_frets.is_empty():
+		var prev_step := int(floor(_pulse_time * 12.0))
+		_pulse_time += delta
+		if int(floor(_pulse_time * 12.0)) != prev_step:
+			need_redraw = true
 	if need_redraw:
 		queue_redraw()
 

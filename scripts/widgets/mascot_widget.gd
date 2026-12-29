@@ -12,12 +12,13 @@ extends Control
 # Tap/click the mascot anytime to cycle companions with a playful hop & chime!
 # Also supports custom drop-in PNGs in user://custom_mascot/.
 #
-# Low-processor friendly: throttles idle bobbing redraws (~15 fps idle, ~30 fps during
-# active taps/celebrations) and halts processing completely whenever hidden!
+# True 0%-idle low-processor friendly: sleeps completely (_process disabled, 0 draws/sec)
+# whenever idle/resting or hidden, and wakes smoothly (~30 fps) ONLY during taps,
+# character swaps, celebrations ("excited"), singing ("singing"), or oops reactions!
 
 const CHARACTER_ORDER := ["pip", "bramble", "sootie", "ember", "mochi", "koda"]
-const IDLE_REDRAW_INTERVAL := 1.0 / 15.0
 const ACTIVE_REDRAW_INTERVAL := 1.0 / 30.0
+const SINGING_REDRAW_INTERVAL := 1.0 / 20.0
 
 var character: String = "pip"
 var mood: String = "idle"     # "idle", "happy", "excited", "thinking", "oops", "singing"
@@ -35,15 +36,27 @@ func _ready() -> void:
 	mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	tooltip_text = "Tap to swap between Pip, Bramble, Sootie, Ember, Mochi & Koda!"
 	_load_sprites()
-	set_process(is_visible_in_tree())
+	_sync_processing()
+
+
+func _needs_animation() -> bool:
+	if not is_visible_in_tree():
+		return false
+	return _bounce > 0.001 or _wiggle > 0.001 or mood == "excited" or mood == "singing" or mood == "oops"
+
+
+func _sync_processing() -> void:
+	var active := _needs_animation()
+	set_process(active)
+	if not active:
+		_t = 0.0
+		_redraw_accum = 0.0
 
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_VISIBILITY_CHANGED or what == NOTIFICATION_ENTER_TREE:
-		var vis := is_visible_in_tree()
-		set_process(vis)
-		if vis:
-			_redraw_accum = 0.0
+		_sync_processing()
+		if is_visible_in_tree():
 			queue_redraw()
 	elif what == NOTIFICATION_EXIT_TREE:
 		set_process(false)
@@ -69,6 +82,7 @@ func set_character(char_id: String) -> void:
 	_bounce = 1.0
 	_wiggle = 0.9
 	_redraw_accum = 0.0
+	_sync_processing()
 	if is_visible_in_tree():
 		queue_redraw()
 
@@ -94,12 +108,15 @@ func _get_active_texture() -> Texture2D:
 
 func set_mood(new_mood: String) -> void:
 	mood = new_mood
-	_bounce = 1.0
+	_bounce = 1.0 if new_mood != "idle" else 0.0
 	if new_mood == "excited":
 		_wiggle = 1.3
 	elif new_mood == "oops":
 		_wiggle = 0.9
+	elif new_mood == "idle":
+		_wiggle = 0.0
 	_redraw_accum = 0.0
+	_sync_processing()
 	if is_visible_in_tree():
 		queue_redraw()
 
@@ -111,6 +128,7 @@ func _gui_input(event: InputEvent) -> void:
 		_bounce = 1.0
 		_wiggle = 1.1
 		_redraw_accum = 0.0
+		_sync_processing()
 		match character:
 			"bramble":
 				AudioEngine.play_note(74, 0.14, "voice", 0.6)
@@ -144,7 +162,15 @@ func _process(delta: float) -> void:
 		_wiggle = maxf(0.0, _wiggle - delta * 1.4)
 
 	var is_energetic := _bounce > 0.001 or _wiggle > 0.001 or mood == "excited" or mood == "oops"
-	var interval := ACTIVE_REDRAW_INTERVAL if is_energetic else IDLE_REDRAW_INTERVAL
+	if not is_energetic and mood != "singing":
+		# Animation settled — redraw cleanly at rest and sleep completely (0% idle GPU!)
+		_t = 0.0
+		_redraw_accum = 0.0
+		queue_redraw()
+		set_process(false)
+		return
+
+	var interval := ACTIVE_REDRAW_INTERVAL if is_energetic else SINGING_REDRAW_INTERVAL
 	_redraw_accum += delta
 	if _redraw_accum >= interval:
 		_redraw_accum = fmod(_redraw_accum, interval)

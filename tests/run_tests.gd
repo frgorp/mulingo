@@ -2456,15 +2456,58 @@ func _test_audio_multisamples_and_low_processor() -> void:
 	AudioEngine.stop_all()
 	_assert(AudioEngine.get_active_voice_count() == 0, "stop_all() releases both sample and procedural voices cleanly")
 
-	# 4. MascotWidget pauses _process when hidden to keep low_processor_mode asleep
+	# 4. MascotWidget sleeps completely when idle or hidden (true 0% idle GPU!) and wakes on active moods/taps
 	var mascot := MascotWidget.new()
 	add_child(mascot)
+	_assert(not mascot.is_processing(), "Idle MascotWidget disables _process completely (0% idle GPU)")
+	mascot.set_mood("excited")
+	_assert(mascot.is_processing(), "Excited MascotWidget wakes _process for smooth celebration animation")
 	mascot.visible = false
 	_assert(not mascot.is_processing(), "Hidden MascotWidget disables _process completely")
 	mascot.visible = true
-	_assert(mascot.is_processing(), "Visible MascotWidget re-enables _process cleanly")
+	_assert(mascot.is_processing(), "Visible excited MascotWidget re-enables _process cleanly")
+	mascot.set_mood("idle")
+	_assert(not mascot.is_processing(), "Returning MascotWidget to idle puts _process back to sleep")
 	remove_child(mascot)
 	mascot.free()
+
+	# 5. Early-Exit 2x-Decimated YIN accuracy + speed & MicPitchEngine background worker Thread + idle sleep
+	var sr := 44100.0
+	var test_buf := PackedFloat32Array()
+	test_buf.resize(2048)
+	for i in range(2048):
+		var t := float(i) / sr
+		test_buf[i] = 0.55 * sin(TAU * 329.6276 * t) + 0.24 * sin(TAU * 659.2552 * t + 0.3) + 0.11 * sin(TAU * 988.8828 * t)
+	var t_yin0 := Time.get_ticks_usec()
+	var yin_e4: Dictionary = YinDetector.detect(test_buf, sr)
+	var yin_e4_ms: float = float(Time.get_ticks_usec() - t_yin0) / 1000.0
+	_assert(bool(yin_e4["detected"]) and absf(float(yin_e4["frequency"]) - 329.6276) < 2.0, "Early-exit 2x YIN detects Singing E4 accurately (got %.2f Hz)" % float(yin_e4["frequency"]))
+	_assert(yin_e4_ms < 25.0, "Early-exit 2x YIN runs rapidly in pure GDScript (%.2f ms < 25 ms)" % yin_e4_ms)
+
+	# Cello C2 low-frequency accuracy (65.41 Hz)
+	var cello_buf := PackedFloat32Array()
+	cello_buf.resize(2048)
+	for i in range(2048):
+		var t := float(i) / sr
+		cello_buf[i] = 0.65 * sin(TAU * 65.4064 * t) + 0.25 * sin(TAU * 130.8128 * t)
+	var yin_c2: Dictionary = YinDetector.detect(cello_buf, sr, 60.0, 1100.0)
+	_assert(bool(yin_c2["detected"]) and absf(float(yin_c2["frequency"]) - 65.4064) < 1.5, "Early-exit 2x YIN detects low Cello C2 accurately (got %.2f Hz)" % float(yin_c2["frequency"]))
+
+	# MicPitchEngine idle sleep + background worker Thread lifecycle + synchronous analyzer
+	MicPitchEngine.stop_listening()
+	_assert(not MicPitchEngine.is_processing() and not MicPitchEngine.is_worker_running(), "MicPitchEngine sleeps _process and worker thread when idle")
+	var sync_info: Dictionary = MicPitchEngine.analyze_buffer_sync(test_buf, sr)
+	_assert(bool(sync_info["detected"]) and str(sync_info["full_name"]) == "E4", "MicPitchEngine.analyze_buffer_sync detects E4 with acoustic features")
+	MicPitchEngine.start_listening()
+	_assert(MicPitchEngine.is_processing() and MicPitchEngine.is_worker_running(), "MicPitchEngine activates background DSP worker thread when listening")
+	MicPitchEngine.stop_listening()
+	_assert(not MicPitchEngine.is_processing() and not MicPitchEngine.is_worker_running(), "MicPitchEngine joins worker thread and sleeps cleanly on stop_listening()")
+
+	# Asset diet verification (Lossy WebP mascot import + duplicate icon exclusion)
+	var pip_imp: String = FileAccess.get_file_as_string("res://assets/mascot/pip_idle.png.import")
+	_assert(pip_imp.contains("compress/mode=1"), "Mascot sprites use compact Lossy WebP import compression (compress/mode=1)")
+	var ep_txt: String = FileAccess.get_file_as_string("res://export_presets.cfg")
+	_assert(ep_txt.contains("assets/icons/android_*"), "export_presets.cfg excludes duplicate build-time launcher icons from runtime .pck")
 
 
 func _test_flagship_singing_course() -> void:

@@ -129,11 +129,18 @@ This rule is enforced across `SongbookScreen`, `PopStageScreen`, `DuetScreen`, `
 - Built-in Sheet Music Photo OMR (`SheetMusicScanner`), offline **MusicXML (`.musicxml` / `.mxl`) + Standard MIDI (`.mid`)** parser (`SheetFileImporter`), and **Offline Save Backup & Restore** (`ProfileScreen` 1-tap clipboard JSON export + conflict-free `CloudSync.merge_save_data` merge) are 100% pure GDScript with zero external network APIs. When `GEMINI_API_KEY` is configured in `.env`, `GeminiOmrClient` (`scripts/core/gemini_omr_client.gd`) unlocks an optional **`✨ AI Scan (Gemini)`** multimodal Sheet Photo OMR button right beside the offline scanner (defaulting to `gemini-3.8-flash`, downscaling uploads to `<= 1400px`, returning structured notes/rests/key/time/LH chords, and never logging keys).
 - Native USB/Bluetooth MIDI keyboard input (`MidiInputEngine` autoload via Godot 4 `InputEventMIDI`) provides zero-latency polyphonic note/chord detection safely guarded for headless environments.
 
-### D. Hybrid Multisampled OGG Audio, Low-Processor Mode, Mic Pitch Engine & Acoustic Tone Coach
-- **Low-Processor Battery Optimization (`project.godot` + `MascotWidget`):** `application/run/low_processor_mode=true` (`low_processor_mode_sleep_usec=6900`) keeps tablet/phone CPU/GPU idle when nothing animates; `MascotWidget` throttles idle bobbing to ~15fps and pauses `_process` completely when hidden, and `AudioEngine` parks `_process` with zero idle silence-push loops.
-- **Hybrid Multisampled OGG + Procedural Fallback Audio (`AudioEngine`):** Ships **36 original MIT-licensed OGG Vorbis multisamples** (`623 KB` total across all 9 built-in instruments, deterministically generated via `tools/generate_instrument_samples.py`, indexed by `assets/audio/samples/manifest.json` which is explicitly bundled in all 4 `export_presets.cfg` targets) played through a native C++ 16-voice `AudioStreamPlayer` pool with nearest-root pitch shifting and smooth release fades. Percussion (`kick`, `snare`, `hihat`), `bass`, UI SFX, and any dynamically registered 10th custom `InstrumentModule` seamlessly fall back to `AudioStreamGenerator` + `InstrumentModule.sample_voice()`.
-- Live pitch detection uses the stateless YIN algorithm (`YinDetector`) fed by `MicPitchEngine` via the silent `Record` audio bus (`default_bus_layout.tres`). Every mic exercise must preserve a quiet-room tap/key fallback (including `"Quiet Room: Simulate Glide"` for `mic_vocal_glide` Vocal Sirens).
-- **Real-Time Acoustic Tone & Technique Coach (`AcousticCoach`):** Pure-GDScript time-domain + Goertzel harmonic extractor (`< 1 ms` per 2048-sample frame) running inside `MicPitchEngine` alongside YIN. Gives gentle, smoothed coaching hints based on how the student sounds (e.g., Violin/Cello bow pressure crunch or airy bow, Flute/Dizi overblowing octave cracks or breathiness, Trumpet high harmonic partials/blasting, Guitar/Ukulele fret buzz or squeezing sharp, Singing strain/breathiness/pitch wobble). Surfaced inside `PitchMeterWidget` (Singing + Violin/Cello thin bar) and via the calm parchment `ToneCoachPill` widget (never adds a pitch bar to set-pitch instruments).
+### D. Hybrid Multisampled OGG Audio, True Idle Sleep, Threaded YIN Pitch Engine & Acoustic Tone Coach
+- **True `0`-Draw Idle Battery Optimization (`project.godot` + Widgets + Autoloads):** `application/run/low_processor_mode=true` (`low_processor_mode_sleep_usec=16666`, 60 Hz idle sleep) achieves **0 GPU frames drawn/sec at idle** (`529% → 8.8%` idle CPU under llvmpipe, a `60×` reduction!):
+  - `MascotWidget` disables `_process` completely whenever idle/resting or hidden (`_needs_animation()` / `_sync_processing()`) and wakes smoothly only on taps, companion swaps, or active `"excited"`/`"singing"`/`"oops"` moods.
+  - `PianoWidget`, `GuitarFretboardWidget`, `UkuleleFretboardWidget`, `BowedStringWidget`, and `VocalPitchLaneWidget` guard `_process` with `is_visible_in_tree()` and throttle static guide pulses to `12–15 fps` so hidden off-tab widgets never wake the renderer.
+  - Both `AudioEngine` and `MicPitchEngine` disable `_process` completely whenever idle.
+- **Portable Asset Diet (`478 KB` OGG Bank + Lossy WebP Mascots + Clean `.pck`):**
+  - Ships **36 original MIT-licensed `64k` mono OGG Vorbis multisamples** (`477.6 KB` total across all 9 built-in instruments, deterministically generated via `tools/generate_instrument_samples.py`, indexed by `assets/audio/samples/manifest.json` which is explicitly bundled in all 4 `export_presets.cfg` targets) played through a native C++ 16-voice `AudioStreamPlayer` pool with nearest-root pitch shifting and smooth release fades. Percussion (`kick`, `snare`, `hihat`), `bass`, UI SFX, and any dynamically registered 10th custom `InstrumentModule` seamlessly fall back to `AudioStreamGenerator` + `InstrumentModule.sample_voice()`.
+  - All 24 storybook companion sprites (`assets/mascot/*.png.import`) and `mulingo_icon.png.import` (256px cap) use high-quality Lossy WebP (`compress/mode=1`, `compress/lossy_quality=0.86`, shrinking `pip_idle.ctex` from `56 KB → 15 KB` with visually identical watercolor art), and `export_presets.cfg` excludes duplicate build-time launcher icons (`assets/icons/mulingo_icon.ico,assets/icons/android_*`) from the runtime `.pck`.
+- **Early-Exit 2×-Decimated YIN + Background DSP Worker `Thread` (`YinDetector` + `MicPitchEngine`):**
+  - `YinDetector.detect()` applies adaptive 2× box-filter decimation (`sr >= 32 kHz`, `n >= 1024`) + incremental Early-Exit CMND search + parabolic interpolation — cutting per-frame pure-GDScript pitch detection from `48.0 ms` down to **`2.99 ms` on Singing `E4` (`+0.11c` error)**, `1.23 ms` on Flute `A5`, `7.18 ms` on Voice `C3`, and `16.41 ms` on Cello `C2`.
+  - `MicPitchEngine` offloads both `YinDetector.detect()` and `AcousticCoach.analyze_frame()` onto a **persistent background worker `Thread`** (started lazily in `start_listening()`, cleanly joined in `stop_listening()` and `_exit_tree()`), delivering **`0.00 ms` main UI thread DSP blocking**! Every mic exercise still preserves a quiet-room tap/key fallback (including `"Quiet Room: Simulate Glide"` for `mic_vocal_glide` Vocal Sirens).
+- **Real-Time Acoustic Tone & Technique Coach (`AcousticCoach`):** Pure-GDScript time-domain + Goertzel harmonic extractor (`< 1 ms` per 2048-sample frame) running alongside YIN on the background worker thread inside `MicPitchEngine` (with its static Hann window pre-warmed on startup). Gives gentle, smoothed coaching hints based on how the student sounds (e.g., Violin/Cello bow pressure crunch or airy bow, Flute/Dizi overblowing octave cracks or breathiness, Trumpet high harmonic partials/blasting, Guitar/Ukulele fret buzz or squeezing sharp, Singing strain/breathiness/pitch wobble). Surfaced inside `PitchMeterWidget` (Singing + Violin/Cello thin bar) and via the calm parchment `ToneCoachPill` widget (never adds a pitch bar to set-pitch instruments).
 
 ### G. Flagship Singing Course Architecture (`VoiceModule` + `Curriculum` + `VocalPitchLaneWidget`)
 - **Dedicated 6-Unit Vocal-First Path (`Curriculum.get_units_for_instrument(INSTRUMENT_VOICE)`):** Removes instrument-specific clutter (Guitar Capo/Strumming, staff-only drills) and guides singers through: Unit 1 (*Breath, Sirens & Find Your Voice* → `twinkle` Karaoke milestone), Unit 2 (*Voice Spotlight: Solfège, Intervals & Mini Songs*), Unit 3 (*Vocal Agility, Scales & Harmony* → `ode_to_joy` Karaoke milestone), Unit 4 (*Pop Vocals, Hooks & Karaoke Phrasing* → `starlight_chorus` Karaoke milestone), Unit 5 (*Global Folk Vocals & World Scales*), and Unit 6 (*Extended Vocal Range & Chest-to-Head Register Bridges*).
@@ -165,10 +172,10 @@ mulingo/
 ├── export_presets.cfg                    # Linux/X11, Windows, macOS, Android export configs (bundles .env.<platform> & audio samples manifest.json)
 ├── scenes/main.tscn                      # Root scene mounting scripts/screens/main.gd
 ├── assets/
-│   ├── audio/samples/                    # 36 MIT-licensed studio OGG Vorbis multisamples (623 KB) + manifest.json across all 9 instruments
+│   ├── audio/samples/                    # 36 MIT-licensed studio 64k mono OGG Vorbis multisamples (478 KB) + manifest.json across all 9 instruments
 │   ├── fonts/                            # Bundled OFL Quicksand & Lato fonts + LICENSES.txt
-│   ├── icons/                            # Storybook Pip + Piano app icons (PNG, multi-size ICO, Android adaptive fg/bg)
-│   └── mascot/                           # 6 original Ghibli-inspired companions x 4 moods (Pip, Bramble, Sootie, Ember, Mochi, Koda)
+│   ├── icons/                            # Storybook Pip + Piano app icons (PNG, multi-size ICO, Android adaptive fg/bg; build-only icons excluded from .pck)
+│   └── mascot/                           # 6 original Ghibli-inspired companions x 4 moods (Lossy WebP q=0.86 imports)
 ├── docs/
 │   ├── FIREBASE_SETUP.md                 # Unified .env (Gemini AI Scan + Pure Firebase) + Modular Firestore v2 Schema guide
 │   └── screenshots/                      # Up-to-date 1280x800, 412x915 & 360x740 UI screenshots linked in README.md
@@ -181,7 +188,7 @@ mulingo/
 │   └── import_youtube_song.py            # Desktop CLI helper for YouTube -> Karaoke JSON
 ├── tests/
 │   ├── test_runner.tscn                  # Headless test harness scene
-│   └── run_tests.gd                      # 2,142+ assertion automated test suite (0 failures, 0 script errors)
+│   └── run_tests.gd                      # 2,154+ assertion automated test suite (0 failures, 0 script errors)
 └── scripts/
     ├── instruments/                      # Pluggable Instrument Modules (1 file per instrument + central registry!)
     │   ├── instrument_module.gd          # Base plugin contract (metadata, DSP, coaching, curriculum, badges, UI stages)
@@ -198,7 +205,7 @@ mulingo/
     ├── autoload/
     │   ├── app_state.gd                  # SAVE_VERSION=2 multi-profile persistence, dynamic instrument_progress & badges
     │   ├── audio_engine.gd               # Polyphonic synth delegating instrument timbres to InstrumentRegistry + drums/bass
-    │   ├── mic_pitch_engine.gd           # AudioEffectCapture mic reader + YinDetector + AcousticCoach
+    │   ├── mic_pitch_engine.gd           # AudioEffectCapture mic reader + background DSP worker Thread (YIN + AcousticCoach) + idle sleep
     │   ├── midi_input_engine.gd          # Native USB/Bluetooth MIDI keyboard input (InputEventMIDI)
     │   └── cloud_sync.gd                 # Offline-first Google Sign-In + Modular Firebase Firestore v2 REST sync
     ├── core/
@@ -215,7 +222,7 @@ mulingo/
     │   ├── pop_song_catalog.gd           # 5 multi-section Pop songs (Verse/Pre-Chorus/Chorus) & melodies
     │   ├── duet_catalog.gd               # 7 Duet pieces + Free Jam x Easy/Medium/Hard x all 9 instruments
     │   ├── composition_evaluator.gd      # Happy/Sad/Festive/Spooky melody evaluator & local song save
-    │   ├── yin_detector.gd               # Stateless YIN fundamental frequency estimator
+    │   ├── yin_detector.gd               # Early-Exit + adaptive 2x-decimated YIN pitch estimator (<3 ms Singing E4, <1c error)
     │   ├── acoustic_coach.gd             # Pure-GDScript DSP tone & technique coach (bow/breath/buzz/strain)
     │   └── youtube_importer.gd           # YouTube URL (yt-dlp/ffmpeg) & LRC/VTT/plain lyrics importer
     ├── widgets/

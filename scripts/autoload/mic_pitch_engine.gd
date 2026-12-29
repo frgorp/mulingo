@@ -1,7 +1,12 @@
 extends Node
 
 # Real-time microphone pitch detection autoload using AudioStreamMicrophone + AudioEffectCapture + YIN.
-# Safe in headless/no-mic environments and supports simulated pitch injection for testing & demo mode.
+# Performance-optimized for mobile & battery life:
+#   - Offloads YinDetector.detect() + AcousticCoach.analyze_frame() onto a persistent background
+#     worker Thread so the main UI thread never drops frames (0.0 ms UI DSP cost!).
+#   - Disables _process completely whenever neither listening nor simulated pitch is active so
+#     low_processor_mode stays asleep at 0% idle CPU.
+#   - Safe in headless/no-mic environments and supports deterministic simulated pitch injection.
 
 signal pitch_updated(info: Dictionary)
 
@@ -20,6 +25,17 @@ var _ring_filled := 0
 var _accum_time := 0.0
 var _median_history: Array[float] = []
 var _acoustic_history: Array[Dictionary] = []
+
+# Persistent background DSP worker thread state (started lazily on start_listening)
+var _worker_thread: Thread = null
+var _worker_mutex := Mutex.new()
+var _worker_sem := Semaphore.new()
+var _worker_should_quit := false
+var _pending_job: Dictionary = {}
+var _has_pending := false
+var _ready_result: Dictionary = {}
+var _has_result := false
+var _listen_gen := 0
 
 var _sim_midi := -1.0
 var _sim_acoustic: Dictionary = {}
@@ -47,8 +63,18 @@ var latest_info: Dictionary = {
 func _ready() -> void:
 	_ring.resize(BUFFER_SIZE)
 	_ring.fill(0.0)
+	# Pre-warm AcousticCoach's static Hann window on main thread before any worker reads it
+	AcousticCoach._get_hann_window(BUFFER_SIZE)
 	latest_info = _empty_info(false)
 	_setup_mic_bus()
+	set_process(false)
+
+
+func _exit_tree() -> void:
+	_listening = false
+	_stop_worker()
+	if _mic_player != null and _mic_player.playing:
+		_mic_player.stop()
 
 
 func _setup_mic_bus() -> void:
@@ -82,23 +108,111 @@ func is_listening() -> bool:
 	return _listening
 
 
+func is_worker_running() -> bool:
+	return _worker_thread != null and _worker_thread.is_started()
+
+
+func _sync_processing() -> void:
+	set_process(_listening or _sim_active or _sim_ttl > 0.0)
+
+
+func _start_worker() -> void:
+	if _worker_thread != null and _worker_thread.is_started():
+		return
+	_worker_mutex.lock()
+	_worker_should_quit = false
+	_has_pending = false
+	_has_result = false
+	_pending_job.clear()
+	_ready_result.clear()
+	_worker_mutex.unlock()
+	_worker_thread = Thread.new()
+	var err := _worker_thread.start(_worker_loop)
+	if err != OK:
+		_worker_thread = null
+
+
+func _stop_worker() -> void:
+	if _worker_thread == null:
+		return
+	_worker_mutex.lock()
+	_worker_should_quit = true
+	_has_pending = false
+	_has_result = false
+	_pending_job.clear()
+	_ready_result.clear()
+	_worker_mutex.unlock()
+	_worker_sem.post()
+	if _worker_thread.is_started():
+		_worker_thread.wait_to_finish()
+	_worker_thread = null
+
+
+func _worker_loop() -> void:
+	while true:
+		_worker_sem.wait()
+		_worker_mutex.lock()
+		var quit_now := _worker_should_quit
+		var has_job := _has_pending
+		var job: Dictionary = _pending_job if has_job else {}
+		_has_pending = false
+		_pending_job = {}
+		_worker_mutex.unlock()
+
+		if quit_now:
+			break
+		if not has_job or job.is_empty():
+			continue
+
+		var linear: PackedFloat32Array = job["samples"]
+		var sr: float = float(job["sr"])
+		var gen: int = int(job["gen"])
+
+		var yin := YinDetector.detect(linear, sr, 75.0, 1150.0, 0.16, 0.012)
+		var yin_rms: float = float(yin.get("rms", 0.0))
+		var features: Dictionary = {}
+		if bool(yin.get("detected", false)) or yin_rms >= ACOUSTIC_MIN_RMS:
+			features = AcousticCoach.analyze_frame(linear, sr, yin)
+
+		_worker_mutex.lock()
+		if not _worker_should_quit:
+			_ready_result = {
+				"yin": yin,
+				"features": features,
+				"gen": gen,
+			}
+			_has_result = true
+		_worker_mutex.unlock()
+
+
 func start_listening() -> void:
 	if _listening:
 		return
 	_listening = true
+	_listen_gen += 1
 	_ring.fill(0.0)
 	_ring_write = 0
 	_ring_filled = 0
+	_accum_time = 0.0
 	_median_history.clear()
 	_acoustic_history.clear()
 	if _capture != null:
 		_capture.clear_buffer()
 	if _mic_player != null and not _mic_player.playing:
 		_mic_player.play()
+	_start_worker()
+	_sync_processing()
 
 
 func stop_listening() -> void:
+	var was_listening := _listening
 	_listening = false
+	_listen_gen += 1
+	_sim_midi = -1.0
+	_sim_acoustic = {}
+	_sim_active = false
+	_sim_ttl = 0.0
+	_stop_worker()
 	if _mic_player != null and _mic_player.playing:
 		_mic_player.stop()
 	if _capture != null:
@@ -106,7 +220,9 @@ func stop_listening() -> void:
 	_median_history.clear()
 	_acoustic_history.clear()
 	latest_info = _empty_info(false)
-	pitch_updated.emit(latest_info)
+	_sync_processing()
+	if was_listening:
+		pitch_updated.emit(latest_info)
 
 
 # Helpful for tests or keyboard-assisted demo when no physical mic is plugged in
@@ -115,6 +231,7 @@ func inject_simulated_midi(midi_float: float, duration_sec: float = 0.25) -> voi
 	_sim_acoustic = {}
 	_sim_active = midi_float >= 0.0
 	_sim_ttl = duration_sec if _sim_active else 0.0
+	_sync_processing()
 
 
 # Injects simulated pitch + custom acoustic features for testing & demos (midi_float < 0 simulates unpitched noise/scratch)
@@ -127,6 +244,17 @@ func inject_simulated_acoustic(
 	_sim_acoustic = acoustic_override.duplicate(true)
 	_sim_active = true
 	_sim_ttl = duration_sec
+	_sync_processing()
+
+
+# Synchronous single-buffer analysis helper (useful for unit tests & deterministic fallback)
+func analyze_buffer_sync(linear: PackedFloat32Array, sr: float) -> Dictionary:
+	var yin := YinDetector.detect(linear, sr, 75.0, 1150.0, 0.16, 0.012)
+	var yin_rms: float = float(yin.get("rms", 0.0))
+	var features: Dictionary = {}
+	if bool(yin.get("detected", false)) or yin_rms >= ACOUSTIC_MIN_RMS:
+		features = AcousticCoach.analyze_frame(linear, sr, yin)
+	return _build_info_from_dsp(yin, features)
 
 
 func _process(delta: float) -> void:
@@ -136,11 +264,33 @@ func _process(delta: float) -> void:
 			_sim_midi = -1.0
 			_sim_acoustic = {}
 			_sim_active = false
+			if not _listening:
+				_sync_processing()
 
 	if not _listening:
 		return
 
-	# Pull audio frames from AudioEffectCapture into ring buffer
+	# 1. Harvest any finished background DSP result on the main thread (0ms blocking!)
+	var harvested: Dictionary = {}
+	var got_result := false
+	if _worker_thread != null:
+		_worker_mutex.lock()
+		if _has_result:
+			harvested = _ready_result
+			_ready_result = {}
+			_has_result = false
+			got_result = true
+		_worker_mutex.unlock()
+
+	if got_result and not (_sim_active or _sim_midi >= 0.0):
+		if int(harvested.get("gen", -1)) == _listen_gen:
+			latest_info = _build_info_from_dsp(
+				harvested.get("yin", {}) as Dictionary,
+				harvested.get("features", {}) as Dictionary
+			)
+			pitch_updated.emit(latest_info)
+
+	# 2. Pull audio frames from AudioEffectCapture into ring buffer
 	if _capture != null:
 		var avail := _capture.get_frames_available()
 		if avail > 0:
@@ -158,62 +308,9 @@ func _process(delta: float) -> void:
 		return
 	_accum_time = 0.0
 
-	# Simulated input overrides real mic when active
+	# 3. Simulated input overrides real mic when active (synchronous & deterministic)
 	if _sim_active or _sim_midi >= 0.0:
-		var sim_rms: float = float(_sim_acoustic.get("rms", 0.16))
-		var sim_aper: float = float(_sim_acoustic.get("aperiodicity", 0.02 if _sim_midi >= 0.0 else 1.0))
-		var sim_noise: float = float(_sim_acoustic.get("noise_ratio", 1.0))
-		var sim_features: Dictionary = {
-			"rms": sim_rms,
-			"peak": float(_sim_acoustic.get("peak", clampf(sim_rms * 1.45, 0.0, 1.0))),
-			"clip_ratio": float(_sim_acoustic.get("clip_ratio", 0.0)),
-			"zcr": float(_sim_acoustic.get("zcr", 0.0)),
-			"noise_ratio": sim_noise,
-			"aperiodicity": sim_aper,
-			"h1": float(_sim_acoustic.get("h1", 0.18 if _sim_midi >= 0.0 else 0.0)),
-			"h2": float(_sim_acoustic.get("h2", 0.05 if _sim_midi >= 0.0 else 0.0)),
-			"h3": float(_sim_acoustic.get("h3", 0.02 if _sim_midi >= 0.0 else 0.0)),
-			"h4": float(_sim_acoustic.get("h4", 0.01 if _sim_midi >= 0.0 else 0.0)),
-			"harmonic_brightness": float(_sim_acoustic.get("harmonic_brightness", 0.44 if _sim_midi >= 0.0 else 0.0)),
-			"octave_ratio": float(_sim_acoustic.get("octave_ratio", 0.28 if _sim_midi >= 0.0 else 0.0)),
-			"valid": true,
-		}
-		for k in _sim_acoustic.keys():
-			sim_features[k] = _sim_acoustic[k]
-
-		if _sim_midi >= 0.0:
-			var sim_freq := MusicTheory.midi_to_freq(_sim_midi)
-			var sim_info := MusicTheory.freq_to_note_info(sim_freq)
-			if float(sim_features["zcr"]) <= 0.0:
-				sim_features["zcr"] = 2.0 * sim_freq * float(sim_features["noise_ratio"])
-			_push_acoustic_history(float(sim_info["midi_float"]), sim_features)
-			latest_info = {
-				"active": true,
-				"detected": true,
-				"frequency": sim_freq,
-				"midi_float": sim_info["midi_float"],
-				"midi_nearest": sim_info["midi_nearest"],
-				"note_name": sim_info["note_name"],
-				"full_name": sim_info["full_name"],
-				"solfege": sim_info["solfege"],
-				"cents": sim_info["cents"],
-				"confidence": clampf(1.0 - float(sim_features["aperiodicity"]), 0.0, 1.0),
-				"rms": float(sim_features["rms"]),
-				"acoustic": sim_features,
-				"tone_features": sim_features,
-				"acoustic_history": _copy_acoustic_history(),
-			}
-		else:
-			if float(sim_features["rms"]) >= ACOUSTIC_MIN_RMS:
-				_push_acoustic_history(-1.0, sim_features)
-			else:
-				_acoustic_history.clear()
-			latest_info = _empty_info(true)
-			latest_info["rms"] = float(sim_features["rms"])
-			latest_info["acoustic"] = sim_features
-			latest_info["tone_features"] = sim_features
-			latest_info["acoustic_history"] = _copy_acoustic_history()
-		pitch_updated.emit(latest_info)
+		_emit_simulated_frame()
 		return
 
 	if _ring_filled < BUFFER_SIZE:
@@ -221,7 +318,7 @@ func _process(delta: float) -> void:
 		pitch_updated.emit(latest_info)
 		return
 
-	# Linearize ring buffer for YIN & AcousticCoach analysis
+	# 4. Linearize ring buffer and dispatch to background worker Thread
 	var linear := PackedFloat32Array()
 	linear.resize(BUFFER_SIZE)
 	var first_part := BUFFER_SIZE - _ring_write
@@ -231,24 +328,37 @@ func _process(delta: float) -> void:
 		linear[first_part + i] = _ring[i]
 
 	var sr := float(AudioServer.get_mix_rate())
-	var yin := YinDetector.detect(linear, sr, 75.0, 1150.0, 0.16, 0.012)
-	var yin_rms: float = float(yin.get("rms", 0.0))
+	if _worker_thread != null and _worker_thread.is_started():
+		var queued := false
+		_worker_mutex.lock()
+		if not _has_pending:
+			_pending_job = {"samples": linear, "sr": sr, "gen": _listen_gen}
+			_has_pending = true
+			queued = true
+		_worker_mutex.unlock()
+		if queued:
+			_worker_sem.post()
+	else:
+		# Fallback if Thread couldn't start
+		latest_info = analyze_buffer_sync(linear, sr)
+		pitch_updated.emit(latest_info)
 
-	if not bool(yin["detected"]):
+
+func _build_info_from_dsp(yin: Dictionary, features: Dictionary) -> Dictionary:
+	var yin_rms: float = float(yin.get("rms", 0.0))
+	if not bool(yin.get("detected", false)):
 		_median_history.clear()
-		latest_info = _empty_info(true)
-		latest_info["rms"] = yin_rms
-		if yin_rms >= ACOUSTIC_MIN_RMS:
-			var unpitched_features: Dictionary = AcousticCoach.analyze_frame(linear, sr, yin)
-			_push_acoustic_history(-1.0, unpitched_features)
-			latest_info["acoustic"] = unpitched_features
-			latest_info["tone_features"] = unpitched_features
-			latest_info["acoustic_history"] = _copy_acoustic_history()
+		var info := _empty_info(true)
+		info["rms"] = yin_rms
+		if yin_rms >= ACOUSTIC_MIN_RMS and not features.is_empty():
+			_push_acoustic_history(-1.0, features)
+			info["acoustic"] = features
+			info["tone_features"] = features
+			info["acoustic_history"] = _copy_acoustic_history()
 		else:
 			_acoustic_history.clear()
-			latest_info["acoustic_history"] = _copy_acoustic_history()
-		pitch_updated.emit(latest_info)
-		return
+			info["acoustic_history"] = _copy_acoustic_history()
+		return info
 
 	var raw_midi := MusicTheory.freq_to_midi_float(float(yin["frequency"]))
 	_median_history.append(raw_midi)
@@ -260,11 +370,10 @@ func _process(delta: float) -> void:
 	var smooth_midi := float(sorted[int(sorted.size() / 2)])
 	var smooth_freq := MusicTheory.midi_to_freq(smooth_midi)
 	var note_info := MusicTheory.freq_to_note_info(smooth_freq)
+	var feat_out: Dictionary = features if not features.is_empty() else AcousticCoach.empty_features()
+	_push_acoustic_history(float(note_info["midi_float"]), feat_out)
 
-	var features: Dictionary = AcousticCoach.analyze_frame(linear, sr, yin)
-	_push_acoustic_history(float(note_info["midi_float"]), features)
-
-	latest_info = {
+	return {
 		"active": true,
 		"detected": true,
 		"frequency": smooth_freq,
@@ -275,11 +384,67 @@ func _process(delta: float) -> void:
 		"solfege": note_info["solfege"],
 		"cents": note_info["cents"],
 		"confidence": float(yin["confidence"]),
-		"rms": float(yin["rms"]),
-		"acoustic": features,
-		"tone_features": features,
+		"rms": yin_rms,
+		"acoustic": feat_out,
+		"tone_features": feat_out,
 		"acoustic_history": _copy_acoustic_history(),
 	}
+
+
+func _emit_simulated_frame() -> void:
+	var sim_rms: float = float(_sim_acoustic.get("rms", 0.16))
+	var sim_aper: float = float(_sim_acoustic.get("aperiodicity", 0.02 if _sim_midi >= 0.0 else 1.0))
+	var sim_noise: float = float(_sim_acoustic.get("noise_ratio", 1.0))
+	var sim_features: Dictionary = {
+		"rms": sim_rms,
+		"peak": float(_sim_acoustic.get("peak", clampf(sim_rms * 1.45, 0.0, 1.0))),
+		"clip_ratio": float(_sim_acoustic.get("clip_ratio", 0.0)),
+		"zcr": float(_sim_acoustic.get("zcr", 0.0)),
+		"noise_ratio": sim_noise,
+		"aperiodicity": sim_aper,
+		"h1": float(_sim_acoustic.get("h1", 0.18 if _sim_midi >= 0.0 else 0.0)),
+		"h2": float(_sim_acoustic.get("h2", 0.05 if _sim_midi >= 0.0 else 0.0)),
+		"h3": float(_sim_acoustic.get("h3", 0.02 if _sim_midi >= 0.0 else 0.0)),
+		"h4": float(_sim_acoustic.get("h4", 0.01 if _sim_midi >= 0.0 else 0.0)),
+		"harmonic_brightness": float(_sim_acoustic.get("harmonic_brightness", 0.44 if _sim_midi >= 0.0 else 0.0)),
+		"octave_ratio": float(_sim_acoustic.get("octave_ratio", 0.28 if _sim_midi >= 0.0 else 0.0)),
+		"valid": true,
+	}
+	for k in _sim_acoustic.keys():
+		sim_features[k] = _sim_acoustic[k]
+
+	if _sim_midi >= 0.0:
+		var sim_freq := MusicTheory.midi_to_freq(_sim_midi)
+		var sim_info := MusicTheory.freq_to_note_info(sim_freq)
+		if float(sim_features["zcr"]) <= 0.0:
+			sim_features["zcr"] = 2.0 * sim_freq * float(sim_features["noise_ratio"])
+		_push_acoustic_history(float(sim_info["midi_float"]), sim_features)
+		latest_info = {
+			"active": true,
+			"detected": true,
+			"frequency": sim_freq,
+			"midi_float": sim_info["midi_float"],
+			"midi_nearest": sim_info["midi_nearest"],
+			"note_name": sim_info["note_name"],
+			"full_name": sim_info["full_name"],
+			"solfege": sim_info["solfege"],
+			"cents": sim_info["cents"],
+			"confidence": clampf(1.0 - float(sim_features["aperiodicity"]), 0.0, 1.0),
+			"rms": float(sim_features["rms"]),
+			"acoustic": sim_features,
+			"tone_features": sim_features,
+			"acoustic_history": _copy_acoustic_history(),
+		}
+	else:
+		if float(sim_features["rms"]) >= ACOUSTIC_MIN_RMS:
+			_push_acoustic_history(-1.0, sim_features)
+		else:
+			_acoustic_history.clear()
+		latest_info = _empty_info(true)
+		latest_info["rms"] = float(sim_features["rms"])
+		latest_info["acoustic"] = sim_features
+		latest_info["tone_features"] = sim_features
+		latest_info["acoustic_history"] = _copy_acoustic_history()
 	pitch_updated.emit(latest_info)
 
 

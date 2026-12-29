@@ -52,7 +52,8 @@ func feed_live_pitch(info: Dictionary) -> void:
 
 
 func _process(delta: float) -> void:
-	_pulse += delta
+	if not is_visible_in_tree():
+		return
 	var changed := false
 	for i in range(4):
 		if _string_vib[i] > 0.0:
@@ -61,7 +62,12 @@ func _process(delta: float) -> void:
 	if _last_tap_flash > 0.0:
 		_last_tap_flash = maxf(0.0, _last_tap_flash - delta * 2.2)
 		changed = true
-	if changed or is_visible_in_tree():
+	if live_detected or target_midi >= 0:
+		var prev_step := int(floor(_pulse * 12.0))
+		_pulse += delta
+		if live_detected or int(floor(_pulse * 12.0)) != prev_step:
+			changed = true
+	if changed:
 		queue_redraw()
 
 

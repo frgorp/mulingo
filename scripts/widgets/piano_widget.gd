@@ -30,6 +30,7 @@ var _pressed_timers: Dictionary = {} # midi -> remaining highlight sec
 var _white_rects: Array[Dictionary] = [] # {midi, rect}
 var _black_rects: Array[Dictionary] = [] # {midi, rect}
 var _pulse_time := 0.0
+var _pulse_redraw_accum := 0.0
 
 var _mobile_view_start: int = 60
 var _mobile_oct_offset: int = 0
@@ -252,16 +253,25 @@ func _center_mobile_window_on(midis: Array) -> void:
 
 
 func _process(delta: float) -> void:
-	_pulse_time += delta
-	var changed := not guide_midis.is_empty()
-	var keys := _pressed_timers.keys()
-	for k in keys:
-		var t: float = float(_pressed_timers[k]) - delta
-		if t <= 0.0:
-			_pressed_timers.erase(k)
-		else:
-			_pressed_timers[k] = t
-		changed = true
+	if not is_visible_in_tree():
+		return
+	var has_pressed := not _pressed_timers.is_empty()
+	var changed := false
+	if has_pressed:
+		var keys := _pressed_timers.keys()
+		for k in keys:
+			var t: float = float(_pressed_timers[k]) - delta
+			if t <= 0.0:
+				_pressed_timers.erase(k)
+			else:
+				_pressed_timers[k] = t
+			changed = true
+	if not guide_midis.is_empty():
+		_pulse_time += delta
+		_pulse_redraw_accum += delta
+		if changed or _pulse_redraw_accum >= (1.0 / 15.0):
+			_pulse_redraw_accum = 0.0
+			changed = true
 	if changed:
 		queue_redraw()
 

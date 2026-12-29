@@ -28,8 +28,8 @@ from typing import Dict, List, Tuple
 import numpy as np
 
 SAMPLE_RATE = 44100
-DEFAULT_BITRATE = "92k"
-MAX_TOTAL_BYTES = int(1.2 * 1024 * 1024)  # 1.2 MB hard budget
+DEFAULT_BITRATE = "64k"
+MAX_TOTAL_BYTES = int(1.0 * 1024 * 1024)  # 1.0 MB hard budget
 
 # Canonical multisample root layout for all 9 built-in Mulingo instruments.
 INSTRUMENT_SPECS: Dict[str, Dict[str, object]] = {

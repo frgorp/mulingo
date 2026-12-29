@@ -343,17 +343,28 @@ func feed_pitch(info: Dictionary, delta: float) -> void:
 
 
 func _process(delta: float) -> void:
-	_pulse += delta
+	if not is_visible_in_tree():
+		return
 	var detected := bool(_live_info.get("detected", false))
+	var dirty := false
 	if detected and _target_voice_midi >= 0.0:
 		_smooth_midi = lerpf(_smooth_midi, _target_voice_midi, clampf(delta * 20.0, 0.0, 1.0))
 		_voice_alpha = minf(1.0, _voice_alpha + delta * 12.0)
+		dirty = true
 	elif _voice_alpha > 0.0:
 		_voice_alpha = maxf(0.0, _voice_alpha - delta * 2.6)
+		dirty = true
 	if _glide_mode and absf(_glide_progress - _glide_target_progress) > 0.002:
 		_glide_progress = lerpf(_glide_progress, _glide_target_progress, clampf(delta * 12.0, 0.0, 1.0))
-	if is_visible_in_tree():
+		dirty = true
+	if dirty:
+		_pulse += delta
 		queue_redraw()
+	elif _glide_mode or not target_midis.is_empty():
+		var prev_tick := int(floor(_pulse * 12.0))
+		_pulse += delta
+		if int(floor(_pulse * 12.0)) != prev_tick:
+			queue_redraw()
 
 
 func _midi_to_y(midi_val: float, plot_rect: Rect2) -> float:
