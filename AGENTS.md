@@ -140,7 +140,7 @@ This rule is enforced across `SongbookScreen`, `PopStageScreen`, `DuetScreen`, `
 ```text
 mulingo/
 ├── LICENSE                               # MIT License (code & original artwork)
-├── Makefile                              # Turnkey make initenv, make apk, make apk-release, make win64, make linux, make test, make clean
+├── Makefile                              # Turnkey make initenv, make apk, make apk-release, make distribute, make win64, make linux, make test, make clean
 ├── .env.example                          # Single unified .env template (`make initenv` -> gitignored .env for Gemini & Firebase)
 ├── secrets.example.json                  # Legacy JSON secret template (optional fallback)
 ├── project.godot                         # 1280x800 landscape, GL Compatibility, 5 autoloads
@@ -156,6 +156,7 @@ mulingo/
 │   └── screenshots/                      # Up-to-date 1280x800 & mobile UI screenshots linked in README.md
 ├── tools/
 │   ├── build_apk.sh                      # One-command sideloadable Android APK builder (~/.cache/mulingo-toolchain)
+│   ├── distribute_firebase.sh            # Build & upload Android APK to Firebase App Distribution (`make distribute`)
 │   ├── capture_screenshots.tscn          # Automated multi-device screenshot & layout audit scene
 │   ├── capture_screenshots.gd            # Captures Tablet/Desktop/Mobile PNGs + checks overflow/clipping
 │   └── import_youtube_song.py            # Desktop CLI helper for YouTube -> Karaoke JSON
@@ -277,7 +278,7 @@ make linux          # Native Linux x86_64 binary -> builds/linux/Mulingo.x86_64
 ```
 - The build toolchain caches cleanly outside the repo at `~/.cache/mulingo-toolchain`; `builds/` is gitignored.
 - If a gitignored `secrets.json` exists in the repo root, `make apk` and `make linux` automatically bundle it into `res://secrets.json` (never logging values).
-- **Godot 4.3 Android Export Gotcha:** Because `export_presets.cfg` uses fast non-Gradle template packaging (`gradle_build/use_gradle_build=false`), keep `gradle_build/min_sdk=""` and `gradle_build/target_sdk=""` so Godot 4.3 does not reject export.
+- **Native Android Google Sign-In (`android/mulingo_auth/`):** On Android, `make apk` uses Godot 4.3 Gradle Build (`gradle_build/use_gradle_build=true`, with `android/build/` auto-unpacked and gitignored) to bundle the pure-Java `MulingoAndroidAuth` Godot v2 plugin (`androidx.credentials` + `googleid`). It launches Android's native Google Account bottom-sheet directly over Mulingo (zero browser redirect / zero `localhost` callback) and hands the Google ID token to `CloudSync.sign_in_with_google_id_token()` for Firebase Auth REST exchange (`accounts:signInWithIdp`). Web Client ID is auto-extracted from gitignored `google-services.json` (or `FIREBASE_GOOGLE_WEB_CLIENT_ID` in `.env`).
 
 ### 3. Capture & Visually Inspect Multi-Device Screenshots (Linux Software GL)
 When making UI changes, run the automated screenshot & layout audit scene (`tools/capture_screenshots.tscn`) under `xvfb-run` + Mesa software rendering across **Tablet (`1280×800`)**, **Desktop (`1440×900`)**, and **Mobile (`412×915`)**, then **open and visually inspect rendered PNGs** for overlapping text, clipped widgets, horizontal overflow, missing font glyphs, or theme mismatches:

@@ -38,7 +38,7 @@ const DEPRECATED_GEMINI_MODEL_UPGRADES := {
 }
 
 const FIREBASE_PLATFORMS := ["android", "windows", "linux", "macos", "web", "ios"]
-const FIREBASE_FIELDS := ["api_key", "project_id", "app_id", "auth_domain"]
+const FIREBASE_FIELDS := ["api_key", "project_id", "app_id", "auth_domain", "google_web_client_id"]
 
 const ENV_RES_PATH := "res://.env"
 const ENV_USER_PATH := "user://.env"
@@ -249,6 +249,7 @@ static func resolve_firebase_for_platform(secrets_dict: Dictionary, platform_ove
 		"project_id": str(fb.get("project_id", "")).strip_edges(),
 		"app_id": str(fb.get("app_id", "")).strip_edges(),
 		"auth_domain": str(fb.get("auth_domain", "")).strip_edges(),
+		"google_web_client_id": str(fb.get("google_web_client_id", "")).strip_edges(),
 		"has_platform_override": false,
 	}
 
@@ -311,6 +312,7 @@ static func _empty_platform_entry() -> Dictionary:
 		"project_id": "",
 		"app_id": "",
 		"auth_domain": "",
+		"google_web_client_id": "",
 	}
 
 
@@ -326,6 +328,7 @@ static func _empty_schema() -> Dictionary:
 			"project_id": "",
 			"app_id": "",
 			"auth_domain": "",
+			"google_web_client_id": "",
 			"platforms": plats,
 		},
 	}
@@ -436,6 +439,7 @@ static func _apply_env_dict(target: Dictionary, env_map: Dictionary) -> void:
 		"project_id": "FIREBASE_PROJECT_ID",
 		"app_id": "FIREBASE_APP_ID",
 		"auth_domain": "FIREBASE_AUTH_DOMAIN",
+		"google_web_client_id": "FIREBASE_GOOGLE_WEB_CLIENT_ID",
 	}
 	for dst_k in env_fb.keys():
 		var v: String = str(env_map.get(str(env_fb[dst_k]), "")).strip_edges()
@@ -451,6 +455,7 @@ static func _apply_env_dict(target: Dictionary, env_map: Dictionary) -> void:
 			"project_id": "FIREBASE_%s_PROJECT_ID" % up,
 			"app_id": "FIREBASE_%s_APP_ID" % up,
 			"auth_domain": "FIREBASE_%s_AUTH_DOMAIN" % up,
+			"google_web_client_id": "FIREBASE_%s_GOOGLE_WEB_CLIENT_ID" % up,
 		}
 		for dst_k in k_map.keys():
 			var pv: String = str(env_map.get(str(k_map[dst_k]), "")).strip_edges()
@@ -471,6 +476,7 @@ static func _apply_platform_scoped_env(target: Dictionary, env_map: Dictionary, 
 	filtered.erase("FIREBASE_PROJECT_ID")
 	filtered.erase("FIREBASE_APP_ID")
 	filtered.erase("FIREBASE_AUTH_DOMAIN")
+	filtered.erase("FIREBASE_GOOGLE_WEB_CLIENT_ID")
 	_apply_env_dict(target, filtered)
 
 	var fb: Dictionary = target["firebase"] as Dictionary
@@ -481,6 +487,7 @@ static func _apply_platform_scoped_env(target: Dictionary, env_map: Dictionary, 
 		"project_id": "FIREBASE_PROJECT_ID",
 		"app_id": "FIREBASE_APP_ID",
 		"auth_domain": "FIREBASE_AUTH_DOMAIN",
+		"google_web_client_id": "FIREBASE_GOOGLE_WEB_CLIENT_ID",
 	}
 	for dst_k in scoped_map.keys():
 		var v: String = str(env_map.get(str(scoped_map[dst_k]), "")).strip_edges()

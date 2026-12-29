@@ -2416,3 +2416,11 @@ func _test_sight_read_instrument_underneath() -> void:
 
 	sprint.queue_free()
 	AppState.set_active_instrument(prev_inst)
+
+	# 4. Verify Native Android Auth LocalSecrets & CloudSync REST ID-token exchange payload
+	var merged_wcid: Dictionary = LocalSecrets.merge_dotenv_text({}, "FIREBASE_API_KEY=AIzaTestKey\nFIREBASE_PROJECT_ID=demo-proj\nFIREBASE_GOOGLE_WEB_CLIENT_ID=12345-abc.apps.googleusercontent.com\n")
+	var resolved_and: Dictionary = LocalSecrets.resolve_firebase_for_platform(merged_wcid, "android")
+	_assert(str(resolved_and.get("google_web_client_id", "")) == "12345-abc.apps.googleusercontent.com", "LocalSecrets resolves FIREBASE_GOOGLE_WEB_CLIENT_ID for Android")
+	var id_tok_payload: Dictionary = CloudSync.build_google_id_token_payload("eyJhbGciOiJSUzI1NiJ9.demo")
+	_assert(str(id_tok_payload.get("postBody", "")).contains("id_token=eyJhbGciOiJSUzI1NiJ9.demo") and str(id_tok_payload.get("postBody", "")).contains("providerId=google.com"), "CloudSync builds valid Firebase signInWithIdp Google ID token payload")
+	_assert(CloudSync.get_status().has("native_android_auth"), "CloudSync status reports native_android_auth availability")

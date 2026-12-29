@@ -30,7 +30,10 @@ var _refresh_token: String = ""
 var _token_expiry_unix: int = 0
 var last_sync_status: String = "Offline (Local Save)"
 
-# Pure Firebase Google Sign-In local loopback bridge state
+# Pure Firebase Google Sign-In state:
+# - On Android: Native AndroidX Credential Manager plugin (`MulingoAndroidAuth`) -> zero browser/callback!
+# - On Desktop: Local loopback Firebase Auth JS bridge.
+var _android_auth: Object = null
 var _callback_server: TCPServer
 var _callback_port: int = 0
 var _pending_state: String = ""
@@ -44,8 +47,46 @@ var _http: HTTPRequest
 func _ready() -> void:
 	_http = HTTPRequest.new()
 	add_child(_http)
+	_init_android_auth_plugin()
 	load_config()
 	_load_cached_auth()
+
+
+func _init_android_auth_plugin() -> void:
+	if not Engine.has_singleton("MulingoAndroidAuth"):
+		return
+	_android_auth = Engine.get_singleton("MulingoAndroidAuth")
+	if _android_auth == null:
+		return
+	if _android_auth.has_signal("google_id_token_received") and not _android_auth.is_connected("google_id_token_received", _on_android_google_id_token):
+		_android_auth.connect("google_id_token_received", _on_android_google_id_token)
+	if _android_auth.has_signal("auth_failed") and not _android_auth.is_connected("auth_failed", _on_android_auth_failed):
+		_android_auth.connect("auth_failed", _on_android_auth_failed)
+
+
+func has_native_android_auth() -> bool:
+	return _android_auth != null
+
+
+func _on_android_google_id_token(id_token: String, email: String, display_name: String) -> void:
+	_auth_pending = false
+	if not email.is_empty():
+		user_email = email
+	if not display_name.is_empty():
+		user_name = display_name
+	last_sync_status = "Completing Google Sign-In with Firebase..."
+	auth_changed.emit(get_status())
+	call_deferred("sign_in_with_google_id_token", id_token)
+
+
+func _on_android_auth_failed(code: String, message: String) -> void:
+	_auth_pending = false
+	if code == "CANCELLED":
+		last_sync_status = "Google Sign-In cancelled (Local offline save active)"
+	else:
+		last_sync_status = message if not message.is_empty() else ("Native Android Google Sign-In failed (%s)." % code)
+	sync_finished.emit(false, last_sync_status)
+	auth_changed.emit(get_status())
 
 
 func load_config(platform_override: String = "") -> void:
@@ -66,6 +107,7 @@ func get_status() -> Dictionary:
 		"configured": is_configured,
 		"platform": active_platform,
 		"app_id": str(config.get("app_id", "")),
+		"native_android_auth": has_native_android_auth(),
 		"signed_in": is_signed_in,
 		"auth_pending": _auth_pending,
 		"syncing": _sync_in_progress,
@@ -127,6 +169,8 @@ func cancel_pending_sign_in() -> void:
 
 func sign_out() -> void:
 	cancel_pending_sign_in()
+	if _android_auth != null and _android_auth.has_method("sign_out"):
+		_android_auth.call("sign_out")
 	_sync_in_progress = false
 	is_signed_in = false
 	user_uid = ""
@@ -416,6 +460,15 @@ func start_google_sign_in() -> void:
 		_callback_server.stop()
 		_callback_server = null
 
+	# Native Android Google Sign-In (AndroidX Credential Manager -> zero browser / zero callback!)
+	if _android_auth != null and _android_auth.has_method("sign_in"):
+		_auth_pending = true
+		last_sync_status = "Choose your Google account..."
+		auth_changed.emit(get_status())
+		var web_client_id: String = str(config.get("google_web_client_id", "")).strip_edges()
+		_android_auth.call("sign_in", web_client_id)
+		return
+
 	if not OS.has_feature("web"):
 		_callback_server = TCPServer.new()
 		var err := _callback_server.listen(0, "127.0.0.1")
@@ -629,24 +682,25 @@ func complete_google_sign_in_from_uri(callback_uri: String) -> void:
 		auth_changed.emit(get_status())
 
 
-# Direct Firebase Auth REST exchange for callers that already hold a Google OIDC ID token.
+# Direct Firebase Auth REST exchange for callers that already hold a Google OIDC ID token
+# (used automatically by the native Android Credential Manager plugin!).
 func sign_in_with_google_id_token(google_id_token: String) -> void:
 	if not is_configured or google_id_token.strip_edges().is_empty():
 		return
 	var api_key := str(config.get("api_key", "")).strip_edges()
 	var url := "%s/accounts:signInWithIdp?key=%s" % [FIREBASE_AUTH_BASE, api_key.uri_encode()]
-	_http.request(
+	var res := await _do_http_request(
 		url,
-		["Content-Type: application/json"],
+		PackedStringArray(["Content-Type: application/json"]),
 		HTTPClient.METHOD_POST,
 		JSON.stringify(build_google_id_token_payload(google_id_token))
 	)
-	var resp: Array = await _http.request_completed
-	var status: int = int(resp[1])
-	var parsed: Variant = JSON.parse_string((resp[3] as PackedByteArray).get_string_from_utf8())
+	var status: int = int(res.get("status", 0))
+	var parsed: Variant = res.get("parsed", null)
 	if status == 200 and typeof(parsed) == TYPE_DICTIONARY and (parsed as Dictionary).has("idToken"):
 		_apply_auth_response(parsed as Dictionary)
-		last_sync_status = "Signed in with Google via Firebase (%s)" % user_email
+		var who := user_email if not user_email.is_empty() else user_uid
+		last_sync_status = "Signed in with Google via Firebase (%s)" % who
 		auth_changed.emit(get_status())
 		await sync_now()
 	else:

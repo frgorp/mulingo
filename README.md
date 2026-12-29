@@ -242,7 +242,7 @@ adb install -r builds/android/Mulingo.apk
 ```
 
 - Automatically downloads & caches Godot 4.3, official export templates, Android `build-tools` (`apksigner` / `zipalign`), and a local debug keystore in `~/.cache/mulingo-toolchain` (keeping the repo clean).
-- Also includes `make apk-release` (supports `KEYSTORE`, `KEYSTORE_PASS`, `KEY_ALIAS` env vars), `make win64` (native Windows x86_64 `.exe`), `make linux`, `make test`, `make clean`, and `make help`.
+- Also includes `make apk-release` (supports `KEYSTORE`, `KEYSTORE_USER`, `KEYSTORE_PASS` env vars), **`make distribute` / `make distribute-release`** (build & upload Android APK to **Firebase App Distribution**; run `make firebase-login` once — see [docs/FIREBASE_SETUP.md](docs/FIREBASE_SETUP.md)), `make win64` (native Windows x86_64 `.exe`), `make linux`, `make test`, `make clean`, and `make help`.
 
 ### Other Targets (`export_presets.cfg`)
 
@@ -256,7 +256,7 @@ adb install -r builds/android/Mulingo.apk
 ```text
 mulingo/
 ├── LICENSE                               # MIT License
-├── Makefile                              # Turnkey make initenv, make apk, make apk-release, make win64, make linux, make test, make clean
+├── Makefile                              # Turnkey make initenv, make apk, make apk-release, make distribute, make win64, make linux, make test, make clean
 ├── .env.example                          # Unified .env secret template (`make initenv` -> gitignored .env)
 ├── secrets.example.json                  # Legacy JSON secret template (optional fallback)
 ├── project.godot
