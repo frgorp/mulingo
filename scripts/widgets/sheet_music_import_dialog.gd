@@ -5,11 +5,20 @@ extends Control
 #  1. Photo Scanner (OMR) — built-in offline OMR scanner (SheetMusicScanner) with note editor
 #  2. MusicXML / MIDI File — offline .musicxml / .xml / .mxl / .mid / .midi parser (SheetFileImporter)
 #     with live multi-hand SheetPageWidget preview, metadata pills, audio preview & Songbook save!
+#  3. Record Melody (Mic) — 100% offline mic & MIDI melody recorder (MelodyTranscriber)
+#     with live rising/falling voice contour, count-in metronome, auto key/rhythm/chord engraving & Songbook save!
 
 signal song_imported(song: Dictionary)
 signal closed
 
-var _active_tab: String = "omr" # "omr" or "file"
+const REC_IDLE := 0
+const REC_COUNT_IN := 1
+const REC_RECORDING := 2
+const REC_MAX_SECONDS := 60.0
+const REC_BPM_OPTIONS := [72, 96, 112, 128]
+const REC_TS_OPTIONS := ["4/4", "3/4"]
+
+var _active_tab: String = "photo" # "photo", "file", or "record"
 
 # --- Photo Scanner (OMR) state ---
 var _clef: String = "treble"
@@ -29,11 +38,38 @@ var _file_preview_end_beat: float = 0.0
 var _file_preview_rh_done: Dictionary = {}
 var _file_preview_lh_done: Dictionary = {}
 
+# --- Record Melody (Mic / MIDI) state ---
+var _rec_state: int = REC_IDLE
+var _rec_bpm: int = 96
+var _rec_time_sig: String = "4/4"
+var _rec_beats_per_bar: int = 4
+var _rec_quantize_step: float = 0.5
+var _rec_metronome_on: bool = true
+var _rec_count_in_elapsed: float = 0.0
+var _rec_count_in_total: int = 4
+var _rec_count_in_last_tick: int = -1
+var _rec_elapsed: float = 0.0
+var _rec_last_beat_tick: int = -1
+var _rec_ui_accum: float = 0.0
+var _rec_midi_note: int = -1
+var _rec_midi_vel: float = 0.85
+var _rec_midi_last_pitch: int = -1
+var _rec_midi_sample_accum: float = 0.0
+var _recorded_frames: Array[Dictionary] = []
+var _recorded_song: Dictionary = {}
+var _rec_rh_events: Array[Dictionary] = []
+var _rec_octave_shift: int = 0
+var _rec_preview_playing: bool = false
+var _rec_preview_beat: float = 0.0
+var _rec_preview_end_beat: float = 0.0
+var _rec_preview_done: Dictionary = {}
+
 # --- Shared Dialog Chrome ---
 var _card: PanelContainer
 var _hdr_box: BoxContainer
 var _tab_omr_btn: Button
 var _tab_file_btn: Button
+var _tab_record_btn: Button
 
 # --- OMR Pane Controls ---
 var _split: BoxContainer
@@ -67,21 +103,64 @@ var _file_preview_btn: Button
 var _file_save_btn: Button
 var _sheet_file_dialog: FileDialog
 
+# --- Record Melody Pane Controls ---
+var _record_pane: VBoxContainer
+var _rec_controls_flow: HFlowContainer
+var _rec_title_input: LineEdit
+var _rec_bpm_opt: OptionButton
+var _rec_ts_opt: OptionButton
+var _rec_quant_btn: Button
+var _rec_metro_btn: Button
+var _rec_actions_flow: HFlowContainer
+var _rec_record_btn: Button
+var _rec_sample_btn: Button
+var _rec_status_pill: PanelContainer
+var _rec_status_pill_lbl: Label
+var _rec_pitch_lane: VocalPitchLaneWidget
+var _rec_status_lbl: Label
+var _rec_page_preview: SheetPageWidget
+var _rec_foot_row: BoxContainer
+var _rec_foot_tools: HBoxContainer
+var _rec_hear_btn: Button
+var _rec_oct_down_btn: Button
+var _rec_oct_up_btn: Button
+var _rec_save_btn: Button
+
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	visible = false
 	_build_ui()
+	if not MicPitchEngine.pitch_updated.is_connected(_on_rec_mic_pitch):
+		MicPitchEngine.pitch_updated.connect(_on_rec_mic_pitch)
+	if not MidiInputEngine.note_on.is_connected(_on_rec_midi_note_on):
+		MidiInputEngine.note_on.connect(_on_rec_midi_note_on)
+	if not MidiInputEngine.note_off.is_connected(_on_rec_midi_note_off):
+		MidiInputEngine.note_off.connect(_on_rec_midi_note_off)
 	resized.connect(_update_responsive_layout)
 	_update_responsive_layout()
 
 
-func open_dialog() -> void:
+func _exit_tree() -> void:
+	_cancel_recording()
 	_stop_file_preview()
-	select_import_tab("omr")
+	_stop_rec_preview()
+	if MicPitchEngine.pitch_updated.is_connected(_on_rec_mic_pitch):
+		MicPitchEngine.pitch_updated.disconnect(_on_rec_mic_pitch)
+	if MidiInputEngine.note_on.is_connected(_on_rec_midi_note_on):
+		MidiInputEngine.note_on.disconnect(_on_rec_midi_note_on)
+	if MidiInputEngine.note_off.is_connected(_on_rec_midi_note_off):
+		MidiInputEngine.note_off.disconnect(_on_rec_midi_note_off)
+
+
+func open_dialog(initial_tab: String = "photo") -> void:
+	_cancel_recording()
+	_stop_file_preview()
+	_stop_rec_preview()
+	select_import_tab(initial_tab)
 	_update_responsive_layout()
 	visible = true
-	if _notes.is_empty():
+	if _active_tab == "photo" and _notes.is_empty():
 		_load_sample_sheet()
 
 
@@ -90,23 +169,92 @@ func get_import_tab() -> String:
 
 
 func select_import_tab(tab_id: String) -> void:
+	_cancel_recording()
 	_stop_file_preview()
-	_active_tab = "file" if tab_id.strip_edges().to_lower() == "file" else "omr"
-	var is_omr: bool = (_active_tab == "omr")
+	_stop_rec_preview()
+
+	var clean: String = tab_id.strip_edges().to_lower()
+	if clean == "file":
+		_active_tab = "file"
+	elif clean == "record" or clean == "mic":
+		_active_tab = "record"
+	else:
+		# Accepts "photo" and legacy "omr"
+		_active_tab = "photo"
+
+	var is_photo: bool = (_active_tab == "photo")
+	var is_file: bool = (_active_tab == "file")
+	var is_record: bool = (_active_tab == "record")
+
 	if _split != null:
-		_split.visible = is_omr
+		_split.visible = is_photo
 	if _foot_row != null:
-		_foot_row.visible = is_omr
+		_foot_row.visible = is_photo
 	if _file_pane != null:
-		_file_pane.visible = not is_omr
+		_file_pane.visible = is_file
 	if _file_foot_row != null:
-		_file_foot_row.visible = not is_omr
+		_file_foot_row.visible = is_file
+	if _record_pane != null:
+		_record_pane.visible = is_record
+	if _rec_foot_row != null:
+		_rec_foot_row.visible = is_record
 
 	_style_tab_buttons()
 
-	if not is_omr and _imported_file_song.is_empty():
+	if is_photo and _notes.is_empty():
+		_load_sample_sheet()
+	elif is_file and _imported_file_song.is_empty():
 		load_sample_musicxml()
 	_update_responsive_layout()
+
+
+func get_recorded_song() -> Dictionary:
+	return _recorded_song
+
+
+func is_recording_melody() -> bool:
+	return _rec_state != REC_IDLE
+
+
+func start_melody_recording() -> void:
+	if _rec_state != REC_IDLE:
+		return
+	_start_recording_session()
+
+
+func stop_melody_recording() -> void:
+	if _rec_state == REC_IDLE:
+		return
+	_stop_recording_and_transcribe()
+
+
+func load_sample_hum() -> void:
+	_cancel_recording()
+	_stop_rec_preview()
+	_rec_octave_shift = 0
+	if _rec_title_input != null and (_rec_title_input.text.strip_edges().is_empty() or _rec_title_input.text.strip_edges() == "My Recorded Melody"):
+		_rec_title_input.text = "Sunny Hummed Tune"
+	var sample_frames: Array[Dictionary] = MelodyTranscriber.build_sample_recording_frames(float(_rec_bpm))
+	_recorded_frames = sample_frames
+
+	# Populate the live voice contour lane with the sample melody contour so users see the pitch ribbon!
+	if _rec_pitch_lane != null:
+		_rec_pitch_lane.configure_targets([67], 0.65, true)
+		var start_idx: int = maxi(0, sample_frames.size() - 84)
+		for i in range(start_idx, sample_frames.size()):
+			var fr: Dictionary = sample_frames[i]
+			var det: bool = bool(fr["detected"])
+			var mf: float = float(fr["midi_float"])
+			var info: Dictionary = {
+				"detected": det,
+				"midi_float": mf,
+				"rms": float(fr["rms"]),
+				"full_name": MusicTheory.midi_to_full_name(int(round(mf))) if det else "",
+				"cents": (mf - round(mf)) * 100.0 if det else 0.0,
+			}
+			_rec_pitch_lane.feed_pitch(info, 0.05)
+
+	_transcribe_recorded_frames("Loaded sample hum! Hear it, adjust octave or grid, then Save & Learn!")
 
 
 func load_sample_musicxml() -> void:
@@ -135,7 +283,9 @@ func import_sheet_file(path: String) -> void:
 
 
 func _close_dialog() -> void:
+	_cancel_recording()
 	_stop_file_preview()
+	_stop_rec_preview()
 	visible = false
 	closed.emit()
 
@@ -176,7 +326,7 @@ func _build_ui() -> void:
 	tv.add_theme_constant_override("separation", 2)
 	_hdr_box.add_child(tv)
 	tv.add_child(UITheme.make_heading("Import Sheet Music", 20, UITheme.TEXT_DARK))
-	tv.add_child(UITheme.make_label("Scan a sheet music photo (OMR) or open a MusicXML / MIDI file to play in your Songbook!", 13, UITheme.TEXT_MUTED))
+	tv.add_child(UITheme.make_label("Scan a photo, open a MusicXML / MIDI file, or record a melody to generate playable sheet music!", 13, UITheme.TEXT_MUTED))
 
 	var close_btn := Button.new()
 	close_btn.text = "Close"
@@ -186,7 +336,7 @@ func _build_ui() -> void:
 	close_btn.pressed.connect(_close_dialog)
 	_hdr_box.add_child(close_btn)
 
-	# 2-Tab Segmented Switcher Tray: Photo Scanner (OMR) | MusicXML / MIDI File
+	# 3-Tab Segmented Switcher Tray: Photo Scanner (OMR) | MusicXML / MIDI File | Record Melody (Mic)
 	var tab_tray := PanelContainer.new()
 	tab_tray.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var tray_sb := StyleBoxFlat.new()
@@ -211,7 +361,7 @@ func _build_ui() -> void:
 	_tab_omr_btn.text = "Photo Scanner (OMR)"
 	_tab_omr_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_tab_omr_btn.custom_minimum_size = Vector2(0, 38)
-	_tab_omr_btn.pressed.connect(func(): select_import_tab("omr"))
+	_tab_omr_btn.pressed.connect(func(): select_import_tab("photo"))
 	tab_hb.add_child(_tab_omr_btn)
 
 	_tab_file_btn = Button.new()
@@ -221,7 +371,14 @@ func _build_ui() -> void:
 	_tab_file_btn.pressed.connect(func(): select_import_tab("file"))
 	tab_hb.add_child(_tab_file_btn)
 
-	# Scrollable Responsive Body (hosts both OMR pane and MusicXML/MIDI pane)
+	_tab_record_btn = Button.new()
+	_tab_record_btn.text = "Record Melody (Mic)"
+	_tab_record_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_tab_record_btn.custom_minimum_size = Vector2(0, 38)
+	_tab_record_btn.pressed.connect(func(): select_import_tab("record"))
+	tab_hb.add_child(_tab_record_btn)
+
+	# Scrollable Responsive Body (hosts Photo OMR, MusicXML/MIDI, and Record Melody panes)
 	var body_scroll := ScrollContainer.new()
 	body_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	body_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -237,6 +394,7 @@ func _build_ui() -> void:
 
 	_build_omr_pane(body_stack, root_v)
 	_build_file_pane(body_stack, root_v)
+	_build_record_pane(body_stack, root_v)
 
 	# Native FileDialog for picking sheet music photos (PNG/JPG/WEBP)
 	_file_dialog = FileDialog.new()
@@ -587,29 +745,210 @@ func _build_file_pane(body_parent: Control, root_v: Control) -> void:
 	_file_foot_row.add_child(_file_save_btn)
 
 
+func _build_record_pane(body_parent: Control, root_v: Control) -> void:
+	_record_pane = VBoxContainer.new()
+	_record_pane.visible = false
+	_record_pane.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_record_pane.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_record_pane.add_theme_constant_override("separation", 7)
+	body_parent.add_child(_record_pane)
+
+	# 1. Compact Top Controls Row (wraps cleanly on both 1280x800 tablet and 412x915 mobile!)
+	_rec_controls_flow = HFlowContainer.new()
+	_rec_controls_flow.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_rec_controls_flow.add_theme_constant_override("h_separation", 7)
+	_rec_controls_flow.add_theme_constant_override("v_separation", 6)
+	_record_pane.add_child(_rec_controls_flow)
+
+	_rec_title_input = LineEdit.new()
+	_rec_title_input.placeholder_text = "My Recorded Melody..."
+	_rec_title_input.text = "My Recorded Melody"
+	_rec_title_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_rec_title_input.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_rec_title_input.custom_minimum_size = Vector2(180, 36)
+	_rec_title_input.add_theme_font_override("font", UITheme.get_body_bold_font())
+	_rec_title_input.add_theme_font_size_override("font_size", 13)
+	_rec_title_input.add_theme_color_override("font_color", UITheme.TEXT_DARK)
+	_rec_title_input.add_theme_color_override("font_placeholder_color", UITheme.TEXT_MUTED)
+	var rec_title_sb: StyleBoxFlat = UITheme.make_panel_style(UITheme.BG_SUBTLE, UITheme.BORDER_SOFT, 10, 1, 0)
+	rec_title_sb.content_margin_top = 5
+	rec_title_sb.content_margin_bottom = 5
+	rec_title_sb.content_margin_left = 10
+	rec_title_sb.content_margin_right = 10
+	_rec_title_input.add_theme_stylebox_override("normal", rec_title_sb)
+	_rec_controls_flow.add_child(_rec_title_input)
+
+	_rec_bpm_opt = OptionButton.new()
+	_rec_bpm_opt.custom_minimum_size = Vector2(0, 36)
+	for i in range(REC_BPM_OPTIONS.size()):
+		var b_val: int = int(REC_BPM_OPTIONS[i])
+		_rec_bpm_opt.add_item("%d BPM" % b_val, i)
+	_rec_bpm_opt.select(1) # 96 BPM default
+	UITheme.style_option_button(_rec_bpm_opt, UITheme.BORDER_SOFT, UITheme.TEXT_DARK, 12)
+	_rec_bpm_opt.item_selected.connect(func(idx: int):
+		_rec_bpm = int(REC_BPM_OPTIONS[clampi(idx, 0, REC_BPM_OPTIONS.size() - 1)])
+		if _rec_state == REC_IDLE and not _recorded_frames.is_empty():
+			_transcribe_recorded_frames()
+	)
+	_rec_controls_flow.add_child(_rec_bpm_opt)
+
+	_rec_ts_opt = OptionButton.new()
+	_rec_ts_opt.custom_minimum_size = Vector2(0, 36)
+	for i in range(REC_TS_OPTIONS.size()):
+		_rec_ts_opt.add_item(str(REC_TS_OPTIONS[i]), i)
+	_rec_ts_opt.select(0) # 4/4 default
+	UITheme.style_option_button(_rec_ts_opt, UITheme.BORDER_SOFT, UITheme.TEXT_DARK, 12)
+	_rec_ts_opt.item_selected.connect(func(idx: int):
+		_rec_time_sig = str(REC_TS_OPTIONS[clampi(idx, 0, REC_TS_OPTIONS.size() - 1)])
+		_rec_beats_per_bar = 3 if _rec_time_sig == "3/4" else 4
+		if _rec_state == REC_IDLE and not _recorded_frames.is_empty():
+			_transcribe_recorded_frames()
+	)
+	_rec_controls_flow.add_child(_rec_ts_opt)
+
+	_rec_quant_btn = Button.new()
+	_rec_quant_btn.custom_minimum_size = Vector2(0, 36)
+	_rec_quant_btn.pressed.connect(func():
+		_rec_quantize_step = 1.0 if _rec_quantize_step < 0.75 else 0.5
+		_refresh_rec_toggle_buttons()
+		if _rec_state == REC_IDLE and not _recorded_frames.is_empty():
+			_transcribe_recorded_frames()
+	)
+	_rec_controls_flow.add_child(_rec_quant_btn)
+
+	_rec_metro_btn = Button.new()
+	_rec_metro_btn.custom_minimum_size = Vector2(0, 36)
+	_rec_metro_btn.pressed.connect(func():
+		_rec_metronome_on = not _rec_metronome_on
+		_refresh_rec_toggle_buttons()
+	)
+	_rec_controls_flow.add_child(_rec_metro_btn)
+
+	# 2. Recording Action Row + Status Pill
+	_rec_actions_flow = HFlowContainer.new()
+	_rec_actions_flow.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_rec_actions_flow.add_theme_constant_override("h_separation", 8)
+	_rec_actions_flow.add_theme_constant_override("v_separation", 6)
+	_record_pane.add_child(_rec_actions_flow)
+
+	_rec_record_btn = Button.new()
+	_rec_record_btn.text = "● Record Melody"
+	_rec_record_btn.custom_minimum_size = Vector2(0, 40)
+	UITheme.style_button(_rec_record_btn, UITheme.RED, UITheme.RED_SHADOW, Color.WHITE, 14, 12)
+	_rec_record_btn.pressed.connect(_on_record_btn_pressed)
+	_rec_actions_flow.add_child(_rec_record_btn)
+
+	_rec_sample_btn = Button.new()
+	_rec_sample_btn.text = "Try Sample Hum"
+	_rec_sample_btn.custom_minimum_size = Vector2(0, 40)
+	UITheme.style_soft_button(_rec_sample_btn, Color("#EAF4F3"), UITheme.TEAL_SHADOW, 13, 12)
+	_rec_sample_btn.pressed.connect(load_sample_hum)
+	_rec_actions_flow.add_child(_rec_sample_btn)
+
+	_rec_status_pill = UITheme.make_pill("Ready · Mic or MIDI", UITheme.SKY_TINT, UITheme.BLUE_SHADOW, 12)
+	_rec_status_pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_rec_status_pill_lbl = _rec_status_pill.get_child(0) as Label
+	_rec_actions_flow.add_child(_rec_status_pill)
+
+	# 3. Live Rising/Falling Voice Pitch Contour (108px compact free-tuner mode!)
+	_rec_pitch_lane = VocalPitchLaneWidget.new()
+	_rec_pitch_lane.compact_mode = true
+	_rec_pitch_lane.free_tuner_mode = true
+	_rec_pitch_lane.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_rec_pitch_lane.custom_minimum_size = Vector2(0, 108)
+	_record_pane.add_child(_rec_pitch_lane)
+	_rec_pitch_lane.configure_targets([60], 0.65, true)
+	_rec_pitch_lane.custom_minimum_size = Vector2(0, 108)
+
+	_rec_status_lbl = UITheme.make_label("Hum, sing, or play a MIDI keyboard — tap Stop to auto-generate real sheet music with chords!", 12, UITheme.TEXT_MUTED)
+	_record_pane.add_child(_rec_status_lbl)
+
+	# 4. Transcribed Sheet Music Preview (SheetPageWidget, >= 172px height, expands to fill card)
+	_rec_page_preview = SheetPageWidget.new()
+	_rec_page_preview.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_rec_page_preview.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_rec_page_preview.set_instrument(MusicTheory.INSTRUMENT_PIANO)
+	_rec_page_preview.set_cue_stage(AppState.CUE_STAGE_GUIDED)
+	_rec_page_preview.custom_minimum_size = Vector2(0, 172)
+	_record_pane.add_child(_rec_page_preview)
+
+	# 5. Bottom Action Row (Record Melody — pinned cleanly at modal footer)
+	_rec_foot_row = BoxContainer.new()
+	_rec_foot_row.visible = false
+	_rec_foot_row.vertical = false
+	_rec_foot_row.add_theme_constant_override("separation", 8)
+	root_v.add_child(_rec_foot_row)
+
+	_rec_foot_tools = HBoxContainer.new()
+	_rec_foot_tools.add_theme_constant_override("separation", 6)
+	_rec_foot_row.add_child(_rec_foot_tools)
+
+	_rec_hear_btn = Button.new()
+	_rec_hear_btn.text = "▶ Hear Melody"
+	_rec_hear_btn.custom_minimum_size = Vector2(138, 44)
+	UITheme.style_button(_rec_hear_btn, UITheme.BLUE, UITheme.BLUE_SHADOW, Color.WHITE, 13, 12)
+	_rec_hear_btn.disabled = true
+	_rec_hear_btn.pressed.connect(_toggle_rec_preview_audio)
+	_rec_foot_tools.add_child(_rec_hear_btn)
+
+	_rec_oct_down_btn = Button.new()
+	_rec_oct_down_btn.text = "-1 Oct"
+	_rec_oct_down_btn.custom_minimum_size = Vector2(68, 44)
+	UITheme.style_soft_button(_rec_oct_down_btn, UITheme.BG_SUBTLE, UITheme.TEXT_DARK, 13, 12)
+	_rec_oct_down_btn.disabled = true
+	_rec_oct_down_btn.pressed.connect(func(): _transpose_recorded_song(-1))
+	_rec_foot_tools.add_child(_rec_oct_down_btn)
+
+	_rec_oct_up_btn = Button.new()
+	_rec_oct_up_btn.text = "+1 Oct"
+	_rec_oct_up_btn.custom_minimum_size = Vector2(68, 44)
+	UITheme.style_soft_button(_rec_oct_up_btn, UITheme.BG_SUBTLE, UITheme.TEXT_DARK, 13, 12)
+	_rec_oct_up_btn.disabled = true
+	_rec_oct_up_btn.pressed.connect(func(): _transpose_recorded_song(1))
+	_rec_foot_tools.add_child(_rec_oct_up_btn)
+
+	_rec_save_btn = Button.new()
+	_rec_save_btn.text = "Save & Learn in Songbook!"
+	_rec_save_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_rec_save_btn.custom_minimum_size = Vector2(0, 44)
+	UITheme.style_button(_rec_save_btn, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, 14, 12)
+	_rec_save_btn.disabled = true
+	_rec_save_btn.pressed.connect(_on_save_recorded_song)
+	_rec_foot_row.add_child(_rec_save_btn)
+
+	_refresh_rec_toggle_buttons()
+
+
 func _style_tab_buttons() -> void:
-	if _tab_omr_btn == null or _tab_file_btn == null:
+	if _tab_omr_btn == null or _tab_file_btn == null or _tab_record_btn == null:
 		return
-	var is_omr: bool = (_active_tab == "omr")
+	var is_photo: bool = (_active_tab == "photo")
+	var is_file: bool = (_active_tab == "file")
+	var is_record: bool = (_active_tab == "record")
 	var vp_w: float = _effective_viewport_size().x
-	var narrow: bool = vp_w < 520.0
-	_tab_omr_btn.text = "Photo (OMR)" if narrow else "Photo Scanner (OMR)"
-	_tab_file_btn.text = "MusicXML / MIDI" if narrow else "MusicXML / MIDI File"
-	var fs: int = 13 if narrow else 14
+	var narrow: bool = vp_w < 580.0
+	_tab_omr_btn.text = "Photo OMR" if narrow else "Photo Scanner (OMR)"
+	_tab_file_btn.text = "File / MIDI" if narrow else "MusicXML / MIDI File"
+	_tab_record_btn.text = "Record Mic" if narrow else "Record Melody (Mic)"
+	var fs: int = 12 if narrow else 14
 
-	UITheme.style_segmented_button(_tab_omr_btn, is_omr, UITheme.PURPLE, fs)
-	UITheme.style_segmented_button(_tab_file_btn, not is_omr, UITheme.TEAL, fs)
+	UITheme.style_segmented_button(_tab_omr_btn, is_photo, UITheme.PURPLE, fs)
+	UITheme.style_segmented_button(_tab_file_btn, is_file, UITheme.TEAL, fs)
+	UITheme.style_segmented_button(_tab_record_btn, is_record, UITheme.RED, fs)
 
-	if not is_omr:
-		var sb1 := _tab_omr_btn.get_theme_stylebox("normal") as StyleBoxFlat
-		if sb1 != null:
-			sb1.bg_color = Color(0.0, 0.0, 0.0, 0.0)
-			sb1.set_border_width_all(0)
-	else:
-		var sb2 := _tab_file_btn.get_theme_stylebox("normal") as StyleBoxFlat
-		if sb2 != null:
-			sb2.bg_color = Color(0.0, 0.0, 0.0, 0.0)
-			sb2.set_border_width_all(0)
+	var tabs: Array[Array] = [
+		[_tab_omr_btn, is_photo],
+		[_tab_file_btn, is_file],
+		[_tab_record_btn, is_record],
+	]
+	for pair in tabs:
+		var btn: Button = pair[0] as Button
+		var active: bool = bool(pair[1])
+		if not active:
+			var sb := btn.get_theme_stylebox("normal") as StyleBoxFlat
+			if sb != null:
+				sb.bg_color = Color(0.0, 0.0, 0.0, 0.0)
+				sb.set_border_width_all(0)
 
 
 func _effective_viewport_size() -> Vector2:
@@ -652,6 +991,26 @@ func _update_responsive_layout() -> void:
 			_file_preview_btn.text = "▶ Preview" if is_narrow else "▶ Preview Audio"
 	if _file_save_btn != null:
 		_file_save_btn.text = "Save & Play →" if is_narrow else "Save & Play in Songbook →"
+	if _rec_title_input != null:
+		_rec_title_input.custom_minimum_size = Vector2(150 if is_narrow else 185, 36)
+	if _rec_foot_row != null:
+		_rec_foot_row.vertical = is_narrow
+	if _rec_hear_btn != null:
+		_rec_hear_btn.custom_minimum_size = Vector2(114 if is_narrow else 142, 44)
+		_rec_hear_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL if is_narrow else Control.SIZE_SHRINK_BEGIN
+		if not _rec_preview_playing:
+			_rec_hear_btn.text = "▶ Hear" if is_narrow else "▶ Hear Melody"
+	if _rec_oct_down_btn != null:
+		_rec_oct_down_btn.custom_minimum_size = Vector2(62 if is_narrow else 72, 44)
+	if _rec_oct_up_btn != null:
+		_rec_oct_up_btn.custom_minimum_size = Vector2(62 if is_narrow else 72, 44)
+	if _rec_save_btn != null:
+		_rec_save_btn.text = "Save & Learn in Songbook!"
+	if _rec_record_btn != null:
+		_refresh_rec_record_btn()
+	if _rec_page_preview != null:
+		var need_two_sys: bool = (vp.x < 680.0) and _rec_page_preview.get_total_bars() > 2
+		_rec_page_preview.custom_minimum_size = Vector2(0, 214 if need_two_sys else 172)
 	if _preview_tex != null:
 		_preview_tex.custom_minimum_size = Vector2(0, 150 if is_stacked else 200)
 	if _staff_preview != null:
@@ -821,15 +1180,68 @@ func _stop_file_preview() -> void:
 
 
 func _process(delta: float) -> void:
-	if not _file_preview_playing or not visible:
+	if not visible:
 		return
-	var bpm_val: float = maxf(45.0, float(_imported_file_song.get("bpm", 96)))
-	_file_preview_beat += delta * (bpm_val / 60.0)
-	if _file_page_preview != null:
-		_file_page_preview.current_beat = _file_preview_beat
-	_fire_file_preview_notes(_file_preview_beat)
-	if _file_preview_beat >= _file_preview_end_beat:
-		_stop_file_preview()
+
+	# 1. MusicXML / MIDI file audio preview
+	if _file_preview_playing:
+		var bpm_val: float = maxf(45.0, float(_imported_file_song.get("bpm", 96)))
+		_file_preview_beat += delta * (bpm_val / 60.0)
+		if _file_page_preview != null:
+			_file_page_preview.current_beat = _file_preview_beat
+		_fire_file_preview_notes(_file_preview_beat)
+		if _file_preview_beat >= _file_preview_end_beat:
+			_stop_file_preview()
+
+	# 2. Recorded melody sheet playback preview
+	if _rec_preview_playing:
+		var r_bpm: float = maxf(45.0, float(_recorded_song.get("bpm", _rec_bpm)))
+		_rec_preview_beat += delta * (r_bpm / 60.0)
+		if _rec_page_preview != null:
+			_rec_page_preview.current_beat = _rec_preview_beat
+		_fire_rec_preview_notes(_rec_preview_beat)
+		if _rec_preview_beat >= _rec_preview_end_beat:
+			_stop_rec_preview()
+
+	# 3. Record Melody count-in & live recording timeline
+	if _rec_state == REC_COUNT_IN:
+		var spb: float = 60.0 / float(_rec_bpm)
+		_rec_count_in_elapsed += delta
+		var beat_idx: int = int(floor(_rec_count_in_elapsed / spb))
+		if beat_idx > _rec_count_in_last_tick and beat_idx < _rec_count_in_total:
+			_rec_count_in_last_tick = beat_idx
+			if _rec_metronome_on:
+				AudioEngine.play_metronome_tick(beat_idx == 0)
+			var rem_count: int = _rec_count_in_total - beat_idx
+			if _rec_page_preview != null:
+				_rec_page_preview.count_in_num = rem_count
+				_rec_page_preview.queue_redraw()
+			_set_rec_status_pill("Count-In: %d..." % rem_count, UITheme.GOLD_TINT, UITheme.ORANGE_SHADOW)
+		if _rec_count_in_elapsed >= float(_rec_count_in_total) * spb:
+			_begin_active_recording()
+	elif _rec_state == REC_RECORDING:
+		_rec_elapsed += delta
+		var spb_r: float = 60.0 / float(_rec_bpm)
+		if _rec_metronome_on:
+			var beat_now: int = int(floor(_rec_elapsed / spb_r))
+			if beat_now > _rec_last_beat_tick:
+				_rec_last_beat_tick = beat_now
+				AudioEngine.play_metronome_tick((beat_now % _rec_beats_per_bar) == 0)
+
+		# Sustain held MIDI keyboard note at 20Hz into recording buffer
+		if _rec_midi_note >= 0:
+			_rec_midi_sample_accum += delta
+			while _rec_midi_sample_accum >= 0.05:
+				_rec_midi_sample_accum -= 0.05
+				_append_midi_voiced_frame(_rec_midi_note, _rec_midi_vel)
+
+		_rec_ui_accum += delta
+		if _rec_ui_accum >= 0.14:
+			_rec_ui_accum = 0.0
+			_set_rec_status_pill("● REC %.1fs" % _rec_elapsed, Color("#FCEEEA"), UITheme.RED_SHADOW)
+
+		if _rec_elapsed >= REC_MAX_SECONDS:
+			_stop_recording_and_transcribe()
 
 
 func _fire_file_preview_notes(beat_now: float) -> void:
@@ -995,6 +1407,412 @@ func _on_save() -> void:
 	if _notes.is_empty():
 		return
 	var saved: Dictionary = SheetMusicScanner.save_imported_song(_title_input.text, _notes, _bpm, _clef)
+	AudioEngine.play_sfx_correct()
+	visible = false
+	song_imported.emit(saved)
+
+
+# ==============================================================================
+# RECORD MELODY (MIC / MIDI) LOGIC
+# ==============================================================================
+
+func _refresh_rec_toggle_buttons() -> void:
+	if _rec_quant_btn != null:
+		var is_eighth: bool = _rec_quantize_step < 0.75
+		_rec_quant_btn.text = "Grid: 1/8" if is_eighth else "Grid: 1/4"
+		UITheme.style_soft_button(
+			_rec_quant_btn,
+			UITheme.SKY_TINT if is_eighth else UITheme.GOLD_TINT,
+			UITheme.BLUE_SHADOW if is_eighth else UITheme.ORANGE_SHADOW,
+			12,
+			10
+		)
+	if _rec_metro_btn != null:
+		_rec_metro_btn.text = "Click: ON" if _rec_metronome_on else "Click: OFF"
+		UITheme.style_soft_button(
+			_rec_metro_btn,
+			UITheme.SAGE_TINT if _rec_metronome_on else UITheme.BG_SUBTLE,
+			UITheme.GREEN_SHADOW if _rec_metronome_on else UITheme.TEXT_MUTED,
+			12,
+			10
+		)
+
+
+func _refresh_rec_record_btn() -> void:
+	if _rec_record_btn == null:
+		return
+	var is_narrow: bool = _effective_viewport_size().x < 520.0
+	if _rec_state == REC_IDLE:
+		_rec_record_btn.text = "● Record" if is_narrow else "● Record Melody"
+		UITheme.style_button(_rec_record_btn, UITheme.RED, UITheme.RED_SHADOW, Color.WHITE, 14, 12)
+	elif _rec_state == REC_COUNT_IN:
+		_rec_record_btn.text = "■ Cancel Count-In"
+		UITheme.style_button(_rec_record_btn, UITheme.ORANGE, UITheme.ORANGE_SHADOW, Color.WHITE, 14, 12)
+	else:
+		_rec_record_btn.text = "■ Stop & Make Sheet" if is_narrow else "■ Stop & Make Sheet Music"
+		UITheme.style_button(_rec_record_btn, UITheme.RED_SHADOW, Color("#6E1E1E"), Color.WHITE, 14, 12)
+
+
+func _set_rec_status_pill(text: String, bg: Color, fg: Color) -> void:
+	if _rec_status_pill == null or _rec_status_pill_lbl == null:
+		return
+	_rec_status_pill_lbl.text = text
+	_rec_status_pill_lbl.add_theme_color_override("font_color", fg)
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = bg
+	sb.border_color = Color(fg.r, fg.g, fg.b, 0.25)
+	sb.set_border_width_all(1)
+	sb.set_corner_radius_all(999)
+	sb.anti_aliasing = true
+	sb.content_margin_left = 10
+	sb.content_margin_right = 10
+	sb.content_margin_top = 4
+	sb.content_margin_bottom = 4
+	_rec_status_pill.add_theme_stylebox_override("panel", sb)
+
+
+func _on_record_btn_pressed() -> void:
+	if _rec_state == REC_IDLE:
+		_start_recording_session()
+	else:
+		_stop_recording_and_transcribe()
+
+
+func _start_recording_session() -> void:
+	_stop_rec_preview()
+	_stop_file_preview()
+	_recorded_frames.clear()
+	_rec_octave_shift = 0
+	_rec_midi_note = -1
+	_rec_midi_last_pitch = -1
+	_rec_midi_sample_accum = 0.0
+	_rec_elapsed = 0.0
+	_rec_last_beat_tick = -1
+	_rec_ui_accum = 0.0
+
+	if _rec_pitch_lane != null:
+		_rec_pitch_lane.configure_targets([60], 0.65, true)
+
+	MicPitchEngine.start_listening()
+
+	if _rec_metronome_on:
+		_rec_state = REC_COUNT_IN
+		_rec_count_in_elapsed = 0.0
+		_rec_count_in_total = 3 if _rec_time_sig == "3/4" else 4
+		_rec_count_in_last_tick = 0
+		AudioEngine.play_metronome_tick(true)
+		if _rec_page_preview != null:
+			_rec_page_preview.count_in_num = _rec_count_in_total
+			_rec_page_preview.queue_redraw()
+		_set_rec_status_pill("Count-In: %d..." % _rec_count_in_total, UITheme.GOLD_TINT, UITheme.ORANGE_SHADOW)
+		if _rec_status_lbl != null:
+			_rec_status_lbl.text = "Get ready! Count-in running — start singing or playing right on beat 1!"
+			_rec_status_lbl.add_theme_color_override("font_color", UITheme.ORANGE_SHADOW)
+		_refresh_rec_record_btn()
+	else:
+		_begin_active_recording()
+
+
+func _begin_active_recording() -> void:
+	_rec_state = REC_RECORDING
+	_rec_elapsed = 0.0
+	_rec_last_beat_tick = -1
+	_rec_ui_accum = 0.0
+	_rec_midi_note = -1
+	_rec_midi_last_pitch = -1
+	_rec_midi_sample_accum = 0.0
+	if _rec_page_preview != null:
+		_rec_page_preview.count_in_num = 0
+		_rec_page_preview.queue_redraw()
+	if _rec_metronome_on:
+		_rec_last_beat_tick = 0
+		AudioEngine.play_metronome_tick(true)
+	_set_rec_status_pill("● REC 0.0s", Color("#FCEEEA"), UITheme.RED_SHADOW)
+	if _rec_status_lbl != null:
+		_rec_status_lbl.text = "Recording live from Mic & MIDI keyboard — tap Stop when your melody finishes!"
+		_rec_status_lbl.add_theme_color_override("font_color", UITheme.RED_SHADOW)
+	_refresh_rec_record_btn()
+
+
+func _cancel_recording() -> void:
+	var was_active: bool = (_rec_state != REC_IDLE)
+	_rec_state = REC_IDLE
+	_rec_midi_note = -1
+	_rec_midi_last_pitch = -1
+	_rec_midi_sample_accum = 0.0
+	if was_active or MicPitchEngine.is_listening():
+		MicPitchEngine.stop_listening()
+	if _rec_page_preview != null and _rec_page_preview.count_in_num != 0:
+		_rec_page_preview.count_in_num = 0
+		_rec_page_preview.queue_redraw()
+	_refresh_rec_record_btn()
+
+
+func _stop_recording_and_transcribe() -> void:
+	var was_count_in: bool = (_rec_state == REC_COUNT_IN)
+	_rec_state = REC_IDLE
+	_rec_midi_note = -1
+	_rec_midi_last_pitch = -1
+	_rec_midi_sample_accum = 0.0
+	MicPitchEngine.stop_listening()
+	if _rec_page_preview != null:
+		_rec_page_preview.count_in_num = 0
+		_rec_page_preview.queue_redraw()
+	_refresh_rec_record_btn()
+
+	if was_count_in and _recorded_frames.is_empty():
+		_set_rec_status_pill("Ready · Mic or MIDI", UITheme.SKY_TINT, UITheme.BLUE_SHADOW)
+		if _rec_status_lbl != null:
+			_rec_status_lbl.text = "Count-in cancelled — tap Record Melody or Try Sample Hum anytime!"
+			_rec_status_lbl.add_theme_color_override("font_color", UITheme.TEXT_MUTED)
+		return
+
+	_transcribe_recorded_frames()
+
+
+func _on_rec_mic_pitch(info: Dictionary) -> void:
+	if not visible or _active_tab != "record" or _rec_state == REC_IDLE:
+		return
+	if _rec_midi_note >= 0:
+		return
+	if _rec_pitch_lane != null:
+		_rec_pitch_lane.feed_pitch(info, 0.05)
+	if _rec_state == REC_RECORDING:
+		_recorded_frames.append({
+			"t": _rec_elapsed,
+			"detected": bool(info.get("detected", false)),
+			"midi_float": float(info.get("midi_float", -1.0)),
+			"rms": float(info.get("rms", 0.0)),
+		})
+
+
+func _on_rec_midi_note_on(midi: int, velocity: float, _channel: int) -> void:
+	if not visible or _active_tab != "record" or _rec_state != REC_RECORDING:
+		return
+	var clean_m: int = clampi(midi, MelodyTranscriber.MIN_MIDI, MelodyTranscriber.MAX_MIDI)
+	var vel: float = clampf(velocity, 0.25, 1.0)
+	AudioEngine.play_note(clean_m, 0.45, "piano", clampf(vel, 0.35, 0.92))
+
+	# Insert a clean separation dip when re-striking the exact same MIDI pitch
+	if _rec_midi_last_pitch == clean_m and not _recorded_frames.is_empty():
+		_recorded_frames.append({
+			"t": maxf(0.0, _rec_elapsed - 0.005),
+			"detected": true,
+			"midi_float": float(clean_m),
+			"rms": 0.02,
+		})
+
+	_rec_midi_note = clean_m
+	_rec_midi_vel = vel
+	_rec_midi_last_pitch = clean_m
+	_rec_midi_sample_accum = 0.0
+	_append_midi_voiced_frame(clean_m, vel)
+
+
+func _on_rec_midi_note_off(midi: int, _channel: int) -> void:
+	if not visible or _active_tab != "record" or _rec_state != REC_RECORDING:
+		return
+	var clean_m: int = clampi(midi, MelodyTranscriber.MIN_MIDI, MelodyTranscriber.MAX_MIDI)
+	if clean_m == _rec_midi_note:
+		_rec_midi_note = -1
+		_recorded_frames.append({
+			"t": _rec_elapsed,
+			"detected": false,
+			"midi_float": -1.0,
+			"rms": 0.0,
+		})
+		if _rec_pitch_lane != null:
+			_rec_pitch_lane.feed_pitch({"detected": false, "midi_float": -1.0, "rms": 0.0}, 0.05)
+
+
+func _append_midi_voiced_frame(midi: int, vel: float) -> void:
+	var rms_v: float = clampf(0.16 + vel * 0.18, 0.16, 0.36)
+	_recorded_frames.append({
+		"t": _rec_elapsed,
+		"detected": true,
+		"midi_float": float(midi),
+		"rms": rms_v,
+	})
+	if _rec_pitch_lane != null:
+		_rec_pitch_lane.feed_pitch({
+			"detected": true,
+			"midi_float": float(midi),
+			"rms": rms_v,
+			"full_name": MusicTheory.midi_to_full_name(midi),
+			"cents": 0.0,
+		}, 0.05)
+
+
+func _transcribe_recorded_frames(custom_tip: String = "") -> void:
+	_stop_rec_preview()
+	var title_txt: String = _rec_title_input.text.strip_edges() if _rec_title_input != null else "My Recorded Melody"
+	var res: Dictionary = MelodyTranscriber.transcribe_frames(
+		_recorded_frames,
+		float(_rec_bpm),
+		_rec_time_sig,
+		title_txt,
+		_rec_quantize_step
+	)
+	if not bool(res.get("ok", false)):
+		_recorded_song = {}
+		_rec_rh_events.clear()
+		_set_rec_status_pill("No Notes Found", Color("#FCEEEA"), UITheme.RED_SHADOW)
+		if _rec_status_lbl != null:
+			_rec_status_lbl.text = str(res.get("message", "Could not detect steady notes — try again!"))
+			_rec_status_lbl.add_theme_color_override("font_color", UITheme.RED_SHADOW)
+		_refresh_rec_preview_ui()
+		return
+
+	var song: Dictionary = res["song"]
+	if _rec_octave_shift != 0:
+		song = MelodyTranscriber.transpose_song_octaves(song, _rec_octave_shift)
+	_recorded_song = song
+
+	var summary: String = str(res.get("message", ""))
+	_set_rec_status_pill(summary, UITheme.SAGE_TINT, UITheme.GREEN_SHADOW)
+	if _rec_status_lbl != null:
+		_rec_status_lbl.text = custom_tip if not custom_tip.is_empty() else "Generated real sheet music (%s) with auto chords — Hear it or Save & Learn!" % summary
+		_rec_status_lbl.add_theme_color_override("font_color", UITheme.GREEN_SHADOW)
+	_refresh_rec_preview_ui()
+
+
+func _transpose_recorded_song(delta_oct: int) -> void:
+	if _recorded_song.is_empty():
+		return
+	_stop_rec_preview()
+	_rec_octave_shift = clampi(_rec_octave_shift + delta_oct, -2, 2)
+	_recorded_song = MelodyTranscriber.transpose_song_octaves(_recorded_song, delta_oct)
+	_refresh_rec_preview_ui()
+
+	for ev in _rec_rh_events:
+		if not bool(ev.get("is_rest", false)) and int(ev.get("midi", -1)) >= 0:
+			AudioEngine.play_note(int(ev["midi"]), 0.42, "piano", 0.8)
+			break
+
+
+func _refresh_rec_preview_ui() -> void:
+	if _recorded_song.is_empty():
+		_rec_rh_events.clear()
+	else:
+		var bpb: int = maxi(2, int(_recorded_song.get("beats_per_bar", _rec_beats_per_bar)))
+		_rec_rh_events = _build_preview_events(_recorded_song.get("notes", []), bpb)
+
+	var has_notes: bool = _count_pitched(_rec_rh_events) > 0
+	if _rec_hear_btn != null:
+		_rec_hear_btn.disabled = not has_notes
+	if _rec_oct_down_btn != null:
+		_rec_oct_down_btn.disabled = not has_notes
+	if _rec_oct_up_btn != null:
+		_rec_oct_up_btn.disabled = not has_notes
+	if _rec_save_btn != null:
+		_rec_save_btn.disabled = not has_notes
+
+	if _rec_page_preview != null:
+		if _recorded_song.is_empty():
+			_rec_page_preview.events = []
+			_rec_page_preview.lh_events = []
+			_rec_page_preview.custom_minimum_size = Vector2(0, 172)
+			_rec_page_preview.queue_redraw()
+			return
+		var key_sig: String = str(_recorded_song.get("key_signature", "C"))
+		var time_sig: String = str(_recorded_song.get("time_signature", _rec_time_sig))
+		var bpb_v: int = maxi(2, int(_recorded_song.get("beats_per_bar", _rec_beats_per_bar)))
+		var ks_info: Dictionary = MusicTheory.get_key_signature_info(key_sig)
+		_rec_page_preview.set_instrument(MusicTheory.INSTRUMENT_PIANO)
+		_rec_page_preview.key_signature = key_sig
+		_rec_page_preview.time_signature = time_sig
+		_rec_page_preview.beats_per_bar = bpb_v
+		_rec_page_preview.prefer_flats = bool(_recorded_song.get("prefer_flats", bool(ks_info.get("prefer_flats", false))))
+		_rec_page_preview.events = _rec_rh_events
+		_rec_page_preview.lh_events = []
+		_rec_page_preview.active_idx = 0
+		_rec_page_preview.current_beat = 0.0
+		_rec_page_preview.is_running = _rec_preview_playing
+		_rec_page_preview.set_cue_stage(AppState.CUE_STAGE_GUIDED)
+		var is_mobile_prev: bool = _effective_viewport_size().x < 680.0
+		var need_two_sys: bool = is_mobile_prev and _rec_page_preview.get_total_bars() > 2
+		_rec_page_preview.custom_minimum_size = Vector2(0, 214 if need_two_sys else 172)
+		_rec_page_preview.queue_redraw()
+
+
+func _toggle_rec_preview_audio() -> void:
+	if _rec_preview_playing:
+		_stop_rec_preview()
+		return
+	if _rec_rh_events.is_empty():
+		return
+	_cancel_recording()
+	_stop_file_preview()
+	_rec_preview_playing = true
+	_rec_preview_beat = 0.0
+	var max_end: float = 0.0
+	for ev in _rec_rh_events:
+		max_end = maxf(max_end, float(ev.get("beat", 0.0)) + float(ev.get("dur", 1.0)))
+	_rec_preview_end_beat = maxf(1.0, max_end + 0.35)
+	_rec_preview_done.clear()
+	if _rec_hear_btn != null:
+		var is_narrow: bool = _effective_viewport_size().x < 520.0
+		_rec_hear_btn.text = "■ Stop" if is_narrow else "■ Stop Audio"
+		UITheme.style_button(_rec_hear_btn, UITheme.RED, UITheme.RED_SHADOW, Color.WHITE, 13, 12)
+	if _rec_page_preview != null:
+		_rec_page_preview.is_running = true
+		_rec_page_preview.current_beat = 0.0
+	_fire_rec_preview_notes(0.0)
+
+
+func _stop_rec_preview() -> void:
+	if _rec_preview_playing:
+		AudioEngine.stop_all()
+	_rec_preview_playing = false
+	_rec_preview_done.clear()
+	if _rec_hear_btn != null:
+		var is_narrow: bool = _effective_viewport_size().x < 520.0
+		_rec_hear_btn.text = "▶ Hear" if is_narrow else "▶ Hear Melody"
+		UITheme.style_button(_rec_hear_btn, UITheme.BLUE, UITheme.BLUE_SHADOW, Color.WHITE, 13, 12)
+	if _rec_page_preview != null:
+		_rec_page_preview.is_running = false
+		_rec_page_preview.current_beat = 0.0
+		_rec_page_preview.queue_redraw()
+
+
+func _fire_rec_preview_notes(beat_now: float) -> void:
+	var bpm_val: float = maxf(45.0, float(_recorded_song.get("bpm", _rec_bpm)))
+	var sec_per_beat: float = 60.0 / bpm_val
+	var bpb: int = maxi(2, int(_recorded_song.get("beats_per_bar", _rec_beats_per_bar)))
+	var tim: String = str(MusicTheory.INSTRUMENTS.get(AppState.get_active_instrument(), MusicTheory.INSTRUMENTS[MusicTheory.INSTRUMENT_PIANO])["timbre"])
+	if tim == "voice":
+		tim = "piano"
+	for i in range(_rec_rh_events.size()):
+		if _rec_preview_done.has(i):
+			continue
+		var ev: Dictionary = _rec_rh_events[i]
+		var eb: float = float(ev.get("beat", 0.0))
+		if eb <= beat_now + 0.02:
+			_rec_preview_done[i] = true
+			if not bool(ev.get("is_rest", false)):
+				var d_sec: float = clampf(float(ev.get("dur", 1.0)) * sec_per_beat * 0.90, 0.16, 2.2)
+				AudioEngine.play_note(int(ev.get("midi", 60)), d_sec, tim, 0.85)
+			# Soft harmonic bass support on bar downbeats!
+			var local_b: float = fposmod(eb, float(bpb))
+			var ch: String = str(ev.get("chord", ""))
+			if local_b < 0.08 and not ch.is_empty():
+				var ch_midis: Array[int] = MusicTheory.chord_symbol_to_midis(ch, 2)
+				if not ch_midis.is_empty():
+					var root_m: int = clampi(ch_midis[0], 36, 52)
+					AudioEngine.play_note(root_m, clampf(float(bpb) * sec_per_beat * 0.75, 0.4, 2.0), "piano", 0.34)
+
+
+func _on_save_recorded_song() -> void:
+	if _recorded_song.is_empty():
+		return
+	_cancel_recording()
+	_stop_rec_preview()
+	var to_save: Dictionary = _recorded_song.duplicate(true)
+	if _rec_title_input != null:
+		var custom_title: String = _rec_title_input.text.strip_edges()
+		if not custom_title.is_empty():
+			to_save["title"] = custom_title
+	var saved: Dictionary = MelodyTranscriber.save_recorded_song(to_save)
 	AudioEngine.play_sfx_correct()
 	visible = false
 	song_imported.emit(saved)
