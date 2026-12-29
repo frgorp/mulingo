@@ -21,7 +21,7 @@ var _pulse := 0.0
 
 
 func _ready() -> void:
-	custom_minimum_size = Vector2(260, 240)
+	custom_minimum_size = Vector2(220, 256)
 	mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 
 
@@ -59,16 +59,21 @@ func _process(delta: float) -> void:
 
 
 func _get_board_rect() -> Rect2:
-	var top_m := 42.0
+	# Generous top header padding so the title line and open-string "O" marker
+	# above the nut always have clean visual separation at every viewport size.
+	var top_m := 66.0
 	var bot_m := 30.0
-	var w := clampf(size.x * 0.48, 128.0, 210.0)
+	var w := clampf(size.x * 0.48, 120.0, 204.0)
 	var x := (size.x - w) * 0.5
-	var h := maxf(130.0, size.y - top_m - bot_m)
+	var h := maxf(120.0, size.y - top_m - bot_m)
 	return Rect2(x, top_m, w, h)
 
 
 func _gui_input(event: InputEvent) -> void:
 	if not (event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT):
+		return
+	# Ignore taps on the top title header band
+	if event.position.y < 30.0:
 		return
 	var board := _get_board_rect()
 	var tuning: Dictionary = MusicTheory.BOWED_TUNINGS.get(instrument_id, MusicTheory.BOWED_TUNINGS[MusicTheory.INSTRUMENT_VIOLIN])
@@ -99,26 +104,36 @@ func _gui_input(event: InputEvent) -> void:
 
 
 func _draw() -> void:
-	var font := ThemeDB.fallback_font
+	var title_font := UITheme.get_display_font()
+	var label_font := UITheme.get_body_bold_font()
+	if title_font == null:
+		title_font = ThemeDB.fallback_font
+	if label_font == null:
+		label_font = ThemeDB.fallback_font
+
 	var board := _get_board_rect()
 	var tuning: Dictionary = MusicTheory.BOWED_TUNINGS.get(instrument_id, MusicTheory.BOWED_TUNINGS[MusicTheory.INSTRUMENT_VIOLIN])
 	var names: Array = tuning["string_names"]
 	var tapes: Array = tuning["tapes"]
 	var opens: Array = tuning["open_midis"]
 
-	# Card backdrop
-	draw_rect(Rect2(Vector2.ZERO, size), Color("#FFFDF9"), true)
-	draw_rect(Rect2(Vector2.ZERO, size), UITheme.BORDER_SOFT, false, 2.0)
+	# Warm ivory card backdrop with hairline sandstone border
+	draw_rect(Rect2(Vector2.ZERO, size), UITheme.BG_SURFACE, true)
+	draw_rect(Rect2(Vector2.ZERO, size), UITheme.BORDER_SOFT, false, 1.5)
 
-	# Target instruction header
+	# Subtle top header tint band + hairline divider for crisp title/marker separation
+	draw_rect(Rect2(1.5, 1.5, maxf(0.0, size.x - 3.0), 30.0), UITheme.BG_SUBTLE, true)
+	draw_line(Vector2(1.5, 31.5), Vector2(maxf(1.5, size.x - 1.5), 31.5), UITheme.BORDER_HAIRLINE, 1.0)
+
+	# Target instruction header (sits cleanly inside top 31px band)
 	var fpos := MusicTheory.bowed_finger_position(instrument_id, target_midi)
-	if font != null:
+	if title_font != null:
 		var title_txt := "%s  |  %s (%s)" % [
 			"Violin" if instrument_id == MusicTheory.INSTRUMENT_VIOLIN else "Cello",
 			MusicTheory.midi_to_full_name(target_midi),
 			str(fpos["label"]),
 		]
-		draw_string(font, Vector2(12.0, 20.0), title_txt, HORIZONTAL_ALIGNMENT_CENTER, size.x - 24.0, 14, UITheme.TEXT_DARK)
+		draw_string(title_font, Vector2(10.0, 22.0), title_txt, HORIZONTAL_ALIGNMENT_CENTER, maxf(20.0, size.x - 20.0), 14, UITheme.TEXT_DARK)
 
 	# Ebony tapered fingerboard polygon
 	var top_extra := 12.0
@@ -147,8 +162,8 @@ func _draw() -> void:
 				Color(tape_colors[i].r, tape_colors[i].g, tape_colors[i].b, 0.55),
 				3.0
 			)
-			if font != null:
-				draw_string(font, Vector2(board.position.x - extra - 24.0, ty + 4.0), "F%d" % (i + 1), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, UITheme.TEXT_MUTED)
+			if label_font != null:
+				draw_string(label_font, Vector2(maxf(4.0, board.position.x - extra - 24.0), ty + 4.0), "F%d" % (i + 1), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, UITheme.TEXT_MUTED)
 
 	# 4 Strings
 	var spacing := board.size.x / 3.0
@@ -162,23 +177,26 @@ func _draw() -> void:
 			scol = Color("#FFE37A")
 		draw_line(Vector2(sx + wobble, board.position.y), Vector2(sx - wobble * 0.5, board.end.y), scol, thick)
 
-		if font != null:
-			draw_string(font, Vector2(sx - 5.0, board.end.y + 20.0), str(names[s]), HORIZONTAL_ALIGNMENT_LEFT, -1, 14, UITheme.TEXT_DARK)
+		if label_font != null:
+			var sname := str(names[s])
+			var sw := label_font.get_string_size(sname, HORIZONTAL_ALIGNMENT_LEFT, -1, 14).x
+			draw_string(label_font, Vector2(sx - sw * 0.5, board.end.y + 20.0), sname, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, UITheme.TEXT_DARK)
 
 	# Target finger placement marker (on string_idx at semitone_offset)
 	var ts := int(fpos["string_idx"])
 	var toff := int(fpos["semitone_offset"])
 	var tx := board.position.x + float(ts) * spacing
-	var ty_target := board.position.y - 13.0 if toff == 0 else board.position.y + (float(toff) / float(max_semitones)) * board.size.y
+	var ty_target := board.position.y - 16.0 if toff == 0 else board.position.y + (float(toff) / float(max_semitones)) * board.size.y
 	var pulse := 0.5 + 0.5 * sin(_pulse * 5.0)
 	var accent := UITheme.RED if instrument_id == MusicTheory.INSTRUMENT_VIOLIN else UITheme.PURPLE
 
-	draw_circle(Vector2(tx, ty_target), 14.0 + pulse * 3.0, Color(accent.r, accent.g, accent.b, 0.30))
-	draw_circle(Vector2(tx, ty_target), 11.5, accent)
-	draw_arc(Vector2(tx, ty_target), 11.5, 0.0, TAU, 24, Color.WHITE, 2.0)
-	if font != null:
+	draw_circle(Vector2(tx, ty_target), 13.5 + pulse * 2.5, Color(accent.r, accent.g, accent.b, 0.28))
+	draw_circle(Vector2(tx, ty_target), 11.0, accent)
+	draw_arc(Vector2(tx, ty_target), 11.0, 0.0, TAU, 24, Color.WHITE, 2.0, true)
+	if title_font != null:
 		var flbl := "O" if toff == 0 else str(int(fpos["finger"]))
-		draw_string(font, Vector2(tx - 4.0, ty_target + 5.0), flbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color.WHITE)
+		var fw := title_font.get_string_size(flbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x
+		draw_string(title_font, Vector2(tx - fw * 0.5, ty_target + 4.5), flbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color.WHITE)
 
 	# Live intonation ghost dot on the target string (shows visually if player's finger is sharp/flat!)
 	if live_detected and live_midi_float > 0.0:
