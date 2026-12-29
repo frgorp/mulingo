@@ -1,0 +1,1740 @@
+// 60-Second Sight-Reading Sprint & Weak-Notes Focus Trainer
+// (1:1 port of `scripts/screens/sight_reading_sprint_screen.gd`).
+//
+// Enforces Mulingo's 3-Tier Instrument Notation Policy (AGENTS.md §4A):
+//   - Set-Pitch Instruments (Piano, Guitar, Ukulele, Flute, Dizi, Trumpet):
+//       classic black-ink StaffWidget ONLY (NEVER a pitch bar!).
+//   - Variable-Pitch Bowed Strings (Violin, Cello):
+//       classic black-ink StaffWidget + sleek thin PitchMeterWidget.
+//   - Singing (Voice):
+//       VocalPitchLaneWidget + thin PitchMeterWidget + Target/Heard display (NO staff!).
+//
+// Supports 4 seamless answer inputs:
+//   1. Chunky 7-letter Note Pad (+ Flat / Natural / Sharp modifier) OR the
+//      interactive instrument underneath (Piano keys, Guitar/Ukulele neck,
+//      Violin/Cello fingerboard, Flute keys, Dizi holes, Trumpet valves).
+//   2. Native USB / Bluetooth MIDI keyboard (`MidiInputEngine.noteStream`).
+//   3. Live microphone pitch detection (`MicPitchEngine.pitchStream`).
+//   4. PC keyboard shortcuts (A..G letters, [ / ] accidentals, Space to hear,
+//      Enter to blow wind/brass).
+//
+// Every answer is recorded to BOTH `AppState.recordNoteAttempt` (per-note
+// mastery) AND `AppState.recordSkillAttempt` (Spaced-Repetition memory).
+
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../core/music_theory.dart';
+import '../core/ui_theme.dart';
+import '../data/exercise_generator.dart';
+import '../dsp/acoustic_coach.dart';
+import '../instruments/instrument_module.dart';
+import '../instruments/instrument_registry.dart';
+import '../services/audio_engine.dart';
+import '../services/mic_pitch_engine.dart';
+import '../services/midi_input_engine.dart';
+import '../state/app_state.dart';
+import '../widgets/bowed_string_widget.dart';
+import '../widgets/guitar_fretboard_widget.dart';
+import '../widgets/piano_widget.dart';
+import '../widgets/pitch_meter_widget.dart';
+import '../widgets/staff_widget.dart';
+import '../widgets/tone_coach_pill.dart';
+import '../widgets/trumpet_valve_widget.dart';
+import '../widgets/ukulele_fretboard_widget.dart';
+import '../widgets/vocal_pitch_lane_widget.dart';
+import '../widgets/wind_fingering_widget.dart';
+import 'navigation_callbacks.dart';
+
+/// 60-second Sight-Reading Sprint & Weak-Notes Focus drill.
+class SightReadingSprintScreen extends StatefulWidget {
+  const SightReadingSprintScreen({
+    super.key,
+    this.router = const MulingoRouter(),
+    this.onCelebrationRequested,
+  });
+
+  final MulingoRouter router;
+
+  /// Fired after a strong finished run (shell can show confetti).
+  final VoidCallback? onCelebrationRequested;
+
+  static const double sprintDurationSec = 60.0;
+  static const int weakDrillCount = 12;
+  static const double smallMobileBreakpoint = 560.0;
+  static const double narrowBreakpoint = 640.0;
+  static const List<String> noteLetters = ['C', 'D', 'E', 'F', 'G', 'A', 'B'];
+  static const Map<String, int> letterToPc = {
+    'C': 0,
+    'D': 2,
+    'E': 4,
+    'F': 5,
+    'G': 7,
+    'A': 9,
+    'B': 11,
+  };
+
+  /// Treble / Bass staff memory aid for a missed note.
+  static String noteMnemonic(int midi, String clef) {
+    final useBass = clef == 'bass' || (clef == 'grand' && midi < 60);
+    if (useBass) {
+      switch (midi) {
+        case 43:
+          return 'Bass Line 1 (Good Boys Do Fine Always -> G).';
+        case 45:
+          return 'Bass Space 1 (All Cows Eat Grass -> A).';
+        case 47:
+          return 'Bass Line 2 (Good Boys Do Fine Always -> B).';
+        case 48:
+          return 'Bass Space 2 (All Cows Eat Grass -> C).';
+        case 50:
+          return 'Bass Line 3 (Good Boys Do Fine Always -> D).';
+        case 52:
+          return 'Bass Space 3 (All Cows Eat Grass -> E).';
+        case 53:
+          return 'Bass Line 4 (between the Bass clef dots -> F).';
+        case 55:
+          return 'Bass Space 4 (All Cows Eat Grass -> G).';
+        case 57:
+          return 'Bass Line 5 (top line -> A).';
+        case 59:
+          return 'Just above the top Bass line -> B3.';
+        default:
+          return 'Count from F3 (line 4 between the Bass dots)!';
+      }
+    }
+    switch (midi) {
+      case 60:
+        return 'Middle C sits on its own ledger line below Treble!';
+      case 62:
+        return 'D4 hangs just below the bottom Treble line (E4).';
+      case 64:
+        return 'Treble Line 1 (Every Good Boy Does Fine -> E).';
+      case 65:
+        return 'Treble Space 1 (F-A-C-E -> F).';
+      case 67:
+        return 'Treble Line 2 (G-clef swirl -> G).';
+      case 69:
+        return 'Treble Space 2 (F-A-C-E -> A).';
+      case 71:
+        return 'Treble Line 3 (Every Good Boy Does Fine -> B).';
+      case 72:
+        return 'Treble Space 3 (F-A-C-E -> C).';
+      case 74:
+        return 'Treble Line 4 (Every Good Boy Does Fine -> D).';
+      case 76:
+        return 'Treble Space 4 (F-A-C-E -> E).';
+      case 77:
+        return 'Treble Line 5 (Every Good Boy Does Fine -> F).';
+      case 79:
+        return 'G5 sits right on top of the 5th Treble line!';
+      case 81:
+        return 'A5 sits on the first ledger line above Treble!';
+      default:
+        return 'Use Treble spaces F-A-C-E and lines E-G-B-D-F!';
+    }
+  }
+
+  /// Label of the "show instrument underneath" toggle for [inst].
+  static String instrumentToggleLabel(String inst) {
+    switch (inst) {
+      case MusicTheory.instrumentPiano:
+        return 'Piano Keys';
+      case MusicTheory.instrumentGuitar:
+        return 'Guitar Neck';
+      case MusicTheory.instrumentUkulele:
+        return 'Ukulele Neck';
+      case MusicTheory.instrumentViolin:
+        return 'Violin Board';
+      case MusicTheory.instrumentCello:
+        return 'Cello Board';
+      case MusicTheory.instrumentFlute:
+        return 'Flute Keys';
+      case MusicTheory.instrumentDizi:
+        return 'Dizi Holes';
+      case MusicTheory.instrumentTrumpet:
+        return 'Trumpet Valves';
+      default:
+        return 'Instrument';
+    }
+  }
+
+  @override
+  State<SightReadingSprintScreen> createState() => SightReadingSprintScreenState();
+}
+
+class _SummaryPill {
+  const _SummaryPill(this.text, this.bg, this.fg);
+  final String text;
+  final Color bg;
+  final Color fg;
+}
+
+/// Public state so hubs can call [stopSprint] / [refresh] via a GlobalKey.
+class SightReadingSprintScreenState extends State<SightReadingSprintScreen> {
+  static const Color _modeTrayBg = Color(0xFFEDE4D5);
+  static const Color _purpleTint = Color(0xFFF1ECF7);
+  static const Color _orangeSoft = Color(0xFFFBF0E6);
+  static const Color _roseSoft = Color(0xFFF9EEF2);
+  static const Color _missTint = Color(0xFFFCEEEA);
+  static const Color _missFlash = Color(0xFFFDF3EF);
+  static const Duration _tick = Duration(milliseconds: 100);
+
+  /// Best sprint score per instrument (kept for the app session, like Godot).
+  static final Map<String, int> _bestScores = {};
+
+  // Session state
+  String _mode = 'sprint'; // 'sprint' | 'weak'
+  bool _isRunning = false;
+  double _timeRemaining = SightReadingSprintScreen.sprintDurationSec;
+  double _elapsedSec = 0.0;
+  List<Map<String, dynamic>> _cards = [];
+  int _cardIdx = 0;
+  int _score = 0;
+  int _attempts = 0;
+  int _streak = 0;
+  int _bestStreak = 0;
+  final Map<int, int> _missedCounts = {};
+  int _accidentalMod = 0; // -1 flat, 0 natural, +1 sharp
+  bool _useInstrumentInput = false;
+  bool _micEnabled = false;
+  double _micHoldSec = 0.0;
+  double _micCooldown = 0.0;
+  String _flashKind = ''; // 'hit' | 'miss' | ''
+  String _builtInstrument = '';
+  int _currentTargetMidi = 60;
+  double _lastWidth = 1280.0;
+  bool _tickerEnabled = true;
+
+  // Feedback banner
+  String _feedbackText =
+      'Press START SPRINT (or tap a note) — answer with Note Pad, A–G keys, USB/BT MIDI, or Mic!';
+  Color _feedbackBg = UITheme.bgSubtle;
+  Color _feedbackBorder = UITheme.borderHairline;
+  Color _feedbackFg = UITheme.textMuted;
+
+  // Summary banner
+  bool _summaryVisible = false;
+  String _summaryTitle = '60s Sprint Complete!';
+  bool _summaryNewBest = false;
+  List<_SummaryPill> _summaryPills = const [];
+  String _summaryWeakText = '';
+
+  // Controllers & keys
+  final PitchMeterController _pitchCtrl = PitchMeterController(instrumentId: MusicTheory.instrumentViolin);
+  final VocalPitchLaneController _laneCtrl = VocalPitchLaneController(allowOctaveEquiv: true);
+  final ToneCoachController _toneCtrl = ToneCoachController();
+  final ValueNotifier<String> _heardText = ValueNotifier<String>('HEARD: --');
+  final ValueNotifier<Map<String, dynamic>> _bowedLive =
+      ValueNotifier<Map<String, dynamic>>(const {'midi_float': -1.0, 'detected': false});
+  final GlobalKey<PianoWidgetState> _pianoKey = GlobalKey<PianoWidgetState>();
+  final GlobalKey<WindFingeringWidgetState> _windKey = GlobalKey<WindFingeringWidgetState>();
+  final GlobalKey<TrumpetValveWidgetState> _trumpetKey = GlobalKey<TrumpetValveWidgetState>();
+
+  Timer? _loopTimer;
+  Timer? _flashTimer;
+  StreamSubscription<Map<String, dynamic>>? _micSub;
+  StreamSubscription<MidiNoteEvent>? _midiSub;
+
+  // ---------------------------------------------------------------------------
+  // Lifecycle
+  // ---------------------------------------------------------------------------
+
+  @override
+  void initState() {
+    super.initState();
+    _laneCtrl.onAllCompleted = _onVocalLaneLocked;
+    _micSub = MicPitchEngine.instance.pitchStream.listen(_onMicPitch);
+    _midiSub = MidiInputEngine.instance.noteStream.listen(_onMidiNote);
+    MidiInputEngine.instance.addListener(_onMidiDevicesChanged);
+    AppState.instance.addListener(_onAppStateChanged);
+    HardwareKeyboard.instance.addHandler(_onKeyEvent);
+    _rebuildForInstrument(AppState.instance.activeInstrument);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _tickerEnabled = TickerMode.of(context);
+  }
+
+  @override
+  void dispose() {
+    _loopTimer?.cancel();
+    _flashTimer?.cancel();
+    _micSub?.cancel();
+    _midiSub?.cancel();
+    MidiInputEngine.instance.removeListener(_onMidiDevicesChanged);
+    AppState.instance.removeListener(_onAppStateChanged);
+    HardwareKeyboard.instance.removeHandler(_onKeyEvent);
+    if (_micEnabled) {
+      _micEnabled = false;
+      MicPitchEngine.instance.stopListening();
+    }
+    _laneCtrl.onAllCompleted = null;
+    _pitchCtrl.dispose();
+    _laneCtrl.dispose();
+    _toneCtrl.dispose();
+    _heardText.dispose();
+    _bowedLive.dispose();
+    super.dispose();
+  }
+
+  void _onAppStateChanged() {
+    if (!mounted) return;
+    if (AppState.instance.activeInstrument != _builtInstrument) refresh();
+  }
+
+  void _onMidiDevicesChanged() {
+    if (mounted) setState(() {});
+  }
+
+  // ---------------------------------------------------------------------------
+  // Public API (Godot parity)
+  // ---------------------------------------------------------------------------
+
+  String get mode => _mode;
+  bool get isRunning => _isRunning;
+  int get score => _score;
+  int get streak => _streak;
+  int get attempts => _attempts;
+  int get currentTargetMidi => _currentTargetMidi;
+  double get timeRemaining => _timeRemaining;
+  bool get isSummaryVisible => _summaryVisible;
+  String get feedbackText => _feedbackText;
+  String get masteredPillText => 'Mastered: ${_masteredCount()}';
+
+  bool get isUsingInstrumentInput => _useInstrumentInput && _supportsInstrumentUnderneath(_inst);
+
+  void setUseInstrumentInput(bool enabled) {
+    setState(() => _useInstrumentInput = enabled && _supportsInstrumentUnderneath(_inst));
+  }
+
+  /// Re-reads the active instrument from AppState (rebuilding notation if it changed).
+  void refresh() {
+    if (!mounted) return;
+    final inst = _inst;
+    if (inst != _builtInstrument) {
+      if (_isRunning) stopSprint();
+      setState(() => _rebuildForInstrument(inst));
+    } else {
+      setState(() {});
+    }
+  }
+
+  void startSprint([String mode = 'sprint']) {
+    final inst = _inst;
+    setState(() {
+      _mode = mode == 'weak' ? 'weak' : 'sprint';
+      if (inst != _builtInstrument) _rebuildForInstrument(inst);
+      _isRunning = true;
+      _timeRemaining = SightReadingSprintScreen.sprintDurationSec;
+      _elapsedSec = 0.0;
+      _score = 0;
+      _attempts = 0;
+      _streak = 0;
+      _bestStreak = 0;
+      _missedCounts.clear();
+      _accidentalMod = 0;
+      _micHoldSec = 0.0;
+      _micCooldown = 0.0;
+      _clearFlash();
+
+      final weak = AppState.instance.getWeakNotes(inst, limit: 6);
+      final count = _mode == 'weak' ? SightReadingSprintScreen.weakDrillCount : 24;
+      _cards = ExerciseGenerator.generateSightReadingSprint(inst, weakMidis: weak, count: count);
+      _cardIdx = 0;
+      _summaryVisible = false;
+      _displayCurrentCard();
+
+      if (_mode == 'weak') {
+        _setFeedback(
+          'Weak Notes Focus — take your time and build rock-solid recognition!',
+          UITheme.skyTint,
+          UITheme.blue,
+          UITheme.blueShadow,
+        );
+      } else {
+        _setFeedback(
+          'Go! Read each black-ink note as fast as you can — tap, press A–G, or play MIDI!',
+          UITheme.sageTint,
+          UITheme.green,
+          UITheme.greenShadow,
+        );
+      }
+    });
+    _loopTimer?.cancel();
+    _loopTimer = Timer.periodic(_tick, (_) => _onLoopTick(_tick.inMicroseconds / 1e6));
+    AudioEngine.instance.playSfx('tap');
+  }
+
+  void stopSprint() {
+    _loopTimer?.cancel();
+    _loopTimer = null;
+    if (!mounted) {
+      _isRunning = false;
+      return;
+    }
+    setState(() {
+      _isRunning = false;
+      _clearFlash();
+      _micHoldSec = 0.0;
+      if (_micEnabled) {
+        _micEnabled = false;
+        MicPitchEngine.instance.stopListening();
+      }
+    });
+  }
+
+  /// Submits a Note-Pad letter answer (applies the current accidental modifier).
+  void submitLetterAnswer(String letter) => _submitLetterAnswer(letter);
+
+  /// Grades a played MIDI note (piano key / MIDI keyboard / mic lock).
+  void submitMidiAnswer(int midi, {bool fromMidi = false}) {
+    if (!_isRunning) startSprint(_mode);
+    _gradeMidiAnswer(midi, fromMidi);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Internal helpers
+  // ---------------------------------------------------------------------------
+
+  String get _inst => AppState.instance.activeInstrument;
+
+  InstrumentModule _module(String inst) => InstrumentRegistry.getModule(inst);
+
+  bool _supportsInstrumentUnderneath(String inst) =>
+      _module(inst).notationMode != MusicTheory.notationPitchBarOnly;
+
+  int _masteredCount() => AppState.instance.getMasteredNoteCount(instrumentId: _inst);
+
+  bool get _isSmallMobile => _lastWidth < SightReadingSprintScreen.smallMobileBreakpoint;
+
+  void _rebuildForInstrument(String inst) {
+    _builtInstrument = inst;
+    if (!_supportsInstrumentUnderneath(inst)) _useInstrumentInput = false;
+    _pitchCtrl.setTargetMidi(_currentTargetMidi, instrumentId: inst);
+    _toneCtrl.reset();
+    _heardText.value = 'HEARD: --';
+    _bowedLive.value = const {'midi_float': -1.0, 'detected': false};
+    _preparePreviewQueue(inst);
+    _displayCurrentCard();
+  }
+
+  void _preparePreviewQueue(String inst) {
+    final weak = AppState.instance.getWeakNotes(inst, limit: 6);
+    _cards = ExerciseGenerator.generateSightReadingSprint(
+      inst,
+      weakMidis: weak,
+      count: SightReadingSprintScreen.weakDrillCount,
+    );
+    _cardIdx = 0;
+  }
+
+  Map<String, dynamic> _currentCard() {
+    final inst = _inst;
+    if (_cards.isEmpty) _preparePreviewQueue(inst);
+    if (_cardIdx >= _cards.length) {
+      final weak = AppState.instance.getWeakNotes(inst, limit: 6);
+      _cards.addAll(ExerciseGenerator.generateSightReadingSprint(inst, weakMidis: weak, count: 16));
+    }
+    return _cards[_cardIdx];
+  }
+
+  void _displayCurrentCard() {
+    final card = _currentCard();
+    final midi = (card['target_midi'] as num?)?.toInt() ?? 60;
+    _currentTargetMidi = midi;
+    _pitchCtrl.setTargetMidi(midi, instrumentId: _inst);
+    _laneCtrl.configureTargets([midi], holdSec: 0.35);
+  }
+
+  void _clearFlash() {
+    _flashTimer?.cancel();
+    _flashTimer = null;
+    _flashKind = '';
+  }
+
+  void _triggerStageFlash(String kind) {
+    _flashKind = kind;
+    _flashTimer?.cancel();
+    _flashTimer = Timer(Duration(milliseconds: kind == 'hit' ? 280 : 360), () {
+      if (!mounted) return;
+      setState(() => _flashKind = '');
+    });
+  }
+
+  void _setFeedback(String text, Color bg, Color border, Color fg) {
+    _feedbackText = text;
+    _feedbackBg = bg;
+    _feedbackBorder = border;
+    _feedbackFg = fg;
+  }
+
+  void _onLoopTick(double dt) {
+    if (!mounted || !_isRunning) return;
+    if (_micCooldown > 0.0) _micCooldown = math.max(0.0, _micCooldown - dt);
+    _elapsedSec += dt;
+    if (_mode == 'sprint') {
+      final prevSecs = _timeRemaining.ceil();
+      _timeRemaining = math.max(0.0, _timeRemaining - dt);
+      if (_timeRemaining <= 0.0) {
+        _finishSprint();
+        return;
+      }
+      if (_timeRemaining.ceil() != prevSecs) setState(() {});
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Input handlers
+  // ---------------------------------------------------------------------------
+
+  bool _onKeyEvent(KeyEvent event) {
+    if (!mounted || !_isRunning || !_tickerEnabled) return false;
+    if (event is! KeyDownEvent) return false;
+    final kb = HardwareKeyboard.instance;
+    if (kb.isControlPressed || kb.isAltPressed || kb.isMetaPressed) return false;
+    final focusWidget = FocusManager.instance.primaryFocus?.context?.widget;
+    if (focusWidget is EditableText) return false;
+    final route = ModalRoute.of(context);
+    if (route != null && !route.isCurrent) return false;
+
+    final key = event.logicalKey;
+    final Map<LogicalKeyboardKey, String> letters = {
+      LogicalKeyboardKey.keyC: 'C',
+      LogicalKeyboardKey.keyD: 'D',
+      LogicalKeyboardKey.keyE: 'E',
+      LogicalKeyboardKey.keyF: 'F',
+      LogicalKeyboardKey.keyG: 'G',
+      LogicalKeyboardKey.keyA: 'A',
+      LogicalKeyboardKey.keyB: 'B',
+      LogicalKeyboardKey.keyZ: 'C',
+      LogicalKeyboardKey.keyX: 'D',
+      LogicalKeyboardKey.keyV: 'F',
+      LogicalKeyboardKey.keyN: 'A',
+      LogicalKeyboardKey.keyM: 'B',
+    };
+    final letter = letters[key];
+    if (letter != null) {
+      _submitLetterAnswer(letter);
+      return true;
+    }
+    if (key == LogicalKeyboardKey.bracketLeft || key == LogicalKeyboardKey.minus) {
+      _setAccidentalMod(_accidentalMod != -1 ? -1 : 0);
+      return true;
+    }
+    if (key == LogicalKeyboardKey.bracketRight || key == LogicalKeyboardKey.equal) {
+      _setAccidentalMod(_accidentalMod != 1 ? 1 : 0);
+      return true;
+    }
+    if (key == LogicalKeyboardKey.space) {
+      _playCurrentTargetNote();
+      return true;
+    }
+    if ((key == LogicalKeyboardKey.enter || key == LogicalKeyboardKey.numpadEnter) && isUsingInstrumentInput) {
+      final wind = _windKey.currentState;
+      if (wind != null) {
+        wind.blowAndCheck();
+        return true;
+      }
+      final trumpet = _trumpetKey.currentState;
+      if (trumpet != null) {
+        trumpet.blowCurrent();
+        return true;
+      }
+    }
+    return false;
+  }
+
+  void _onLetterButtonPressed(String letter) {
+    if (!_isRunning) startSprint(_mode);
+    _submitLetterAnswer(letter);
+  }
+
+  void _submitLetterAnswer(String letter) {
+    final basePc = SightReadingSprintScreen.letterToPc[letter];
+    if (!_isRunning || basePc == null) return;
+    final ansPc = MusicTheory.posMod(basePc + _accidentalMod, 12);
+    final accLabel = _accidentalMod > 0 ? '♯' : (_accidentalMod < 0 ? '♭' : '');
+    final display = '$letter$accLabel';
+    _accidentalMod = 0;
+    final targetMidi = (_currentCard()['target_midi'] as num?)?.toInt() ?? 60;
+    final hit = ansPc == MusicTheory.posMod(targetMidi, 12);
+    _applyGradeResult(hit, display, '');
+  }
+
+  void _onPianoKeyPressed(int midi) {
+    if (!_isRunning) startSprint(_mode);
+    _gradeMidiAnswer(midi, false);
+  }
+
+  void _onFretboardNoteTapped(int stringIdx, int fret, int midi) {
+    if (!_isRunning) startSprint(_mode);
+    _gradeMidiAnswer(midi, false);
+  }
+
+  void _onWindFingeringSubmitted(bool matched, Map<String, dynamic> detail) {
+    if (!_isRunning) startSprint(_mode);
+    final hint = (detail['hint_label'] ?? '').toString();
+    if (matched) {
+      _applyGradeResult(true, hint, hint.isNotEmpty ? '  ·  $hint' : '');
+      return;
+    }
+    String wrong;
+    if (_inst == MusicTheory.instrumentDizi &&
+        detail['holes_match'] == true &&
+        detail['register_match'] == false) {
+      final needOb = detail['target_overblow'] == true;
+      wrong = 'wrong breath (holes matched — try ${needOb ? 'Overblow High' : 'Gentle Mid'}!)';
+    } else {
+      wrong = 'that fingering (try $hint)';
+    }
+    _applyGradeResult(false, wrong, '');
+  }
+
+  void _onTrumpetBlown(int midi, List<bool> valves) {
+    final trumpet = _trumpetKey.currentState;
+    if (trumpet == null) return;
+    if (!_isRunning) startSprint(_mode);
+    final matched = trumpet.matchesTarget();
+    final combo = (MusicTheory.trumpetValves(_currentTargetMidi)['combo'] ?? 'OPEN').toString();
+    if (matched) {
+      _applyGradeResult(true, combo, '  ·  $combo');
+    } else {
+      _applyGradeResult(false, 'those valves (try $combo)', '');
+    }
+  }
+
+  void _onMidiNote(MidiNoteEvent ev) {
+    if (!ev.isNoteOn || !mounted || !_isRunning || !_tickerEnabled) return;
+    final timbre = _module(_inst).timbre;
+    AudioEngine.instance.playNote(
+      ev.midi,
+      duration: 0.35,
+      timbre: timbre,
+      volume: ev.normalizedVelocity.clamp(0.35, 1.0).toDouble(),
+    );
+    _pianoKey.currentState?.flashNote(ev.midi, seconds: 0.25);
+    _gradeMidiAnswer(ev.midi, true);
+  }
+
+  void _onMicPitch(Map<String, dynamic> info) {
+    if (!mounted || !_micEnabled || !_tickerEnabled) return;
+    final inst = _inst;
+    final mode = _module(inst).notationMode;
+    final detected = info['detected'] == true;
+    if (mode != MusicTheory.notationStaffOnly) _pitchCtrl.feedPitch(info);
+    if (inst == MusicTheory.instrumentViolin || inst == MusicTheory.instrumentCello) {
+      _bowedLive.value = {
+        'midi_float': (info['midi_float'] as num?)?.toDouble() ?? -1.0,
+        'detected': detected,
+      };
+    }
+    if (mode == MusicTheory.notationStaffOnly) {
+      final hist = (info['acoustic_history'] as List?) ?? const [];
+      _toneCtrl.feedAdvice(ToneCoachAdvice.fromMap(AcousticCoach.evaluate(inst, _currentTargetMidi, info, hist)));
+    }
+    final isVoice = mode == MusicTheory.notationPitchBarOnly;
+    if (isVoice) {
+      _laneCtrl.feedPitch(info, MicPitchEngine.analysisInterval);
+      _heardText.value = detected ? 'HEARD: ${info['full_name'] ?? '--'}' : 'HEARD: --';
+    }
+
+    if (!_isRunning || _micCooldown > 0.0) return;
+    // VocalPitchLaneController handles its own hold lock via onAllCompleted.
+    if (isVoice) return;
+
+    const dt = MicPitchEngine.analysisInterval;
+    if (!detected) {
+      _micHoldSec = math.max(0.0, _micHoldSec - dt * 0.6);
+      return;
+    }
+    final midiF = (info['midi_float'] as num?)?.toDouble() ?? -1.0;
+    final matched = MusicTheory.pitchMatchesTarget(
+      midiF,
+      _currentTargetMidi,
+      toleranceCents: 42.0,
+      allowOctaveEquiv: true,
+    );
+    if (matched) {
+      _micHoldSec += dt;
+      if (_micHoldSec >= 0.22) {
+        _micHoldSec = 0.0;
+        _micCooldown = 0.45;
+        _gradeMidiAnswer(_currentTargetMidi, false);
+      }
+    } else {
+      _micHoldSec = math.max(0.0, _micHoldSec - dt * 0.4);
+    }
+  }
+
+  void _onVocalLaneLocked() {
+    if (!mounted || !_isRunning) return;
+    _micCooldown = 0.45;
+    // Defer so we never mutate the lane controller inside its own notify cycle.
+    scheduleMicrotask(() {
+      if (mounted && _isRunning) _gradeMidiAnswer(_currentTargetMidi, false);
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Grading
+  // ---------------------------------------------------------------------------
+
+  void _gradeMidiAnswer(int playedMidi, bool fromMidi) {
+    if (!_isRunning) return;
+    final targetMidi = (_currentCard()['target_midi'] as num?)?.toInt() ?? 60;
+    final hit = playedMidi == targetMidi ||
+        MusicTheory.posMod(playedMidi, 12) == MusicTheory.posMod(targetMidi, 12);
+    final octaveNote = (hit && playedMidi != targetMidi && fromMidi) ? ' (octave match)' : '';
+    _applyGradeResult(hit, MusicTheory.midiToFullName(playedMidi), octaveNote);
+  }
+
+  void _applyGradeResult(bool hit, String givenLabel, String extraTag) {
+    if (!_isRunning) return;
+    final inst = _inst;
+    final mod = _module(inst);
+    final card = _currentCard();
+    final targetMidi = (card['target_midi'] as num?)?.toInt() ?? 60;
+    final clef = (card['clef'] ?? mod.sprintClef).toString();
+    final timbre = (card['timbre'] ?? mod.timbre).toString();
+    final fullName = MusicTheory.midiToFullName(targetMidi);
+    final solfege = MusicTheory.midiToSolfege(targetMidi);
+
+    _attempts += 1;
+    AppState.instance.recordNoteAttempt(targetMidi, hit, instrumentId: inst);
+    // Every Sight-Reading answer also strengthens the learner's Spaced Repetition memory.
+    AppState.instance.recordSkillAttempt(
+      'note_$targetMidi',
+      'note',
+      fullName,
+      hit,
+      meta: {'midi': targetMidi},
+      instrumentId: inst,
+    );
+
+    if (hit) {
+      _score += 1;
+      _streak += 1;
+      _bestStreak = math.max(_bestStreak, _streak);
+      AudioEngine.instance.playNote(targetMidi, duration: 0.32, timbre: timbre, volume: 0.78);
+      AudioEngine.instance.playSfx('correct');
+      _triggerStageFlash('hit');
+      final combo = _streak >= 2 ? '  ·  x$_streak Streak!' : '';
+      _setFeedback(
+        'Nice! $fullName ($solfege)$extraTag$combo',
+        UITheme.sageTint,
+        UITheme.green,
+        UITheme.greenShadow,
+      );
+    } else {
+      _streak = 0;
+      _missedCounts[targetMidi] = (_missedCounts[targetMidi] ?? 0) + 1;
+      AudioEngine.instance.playSfx('wrong');
+      _triggerStageFlash('miss');
+      final mnem = SightReadingSprintScreen.noteMnemonic(targetMidi, clef);
+      _setFeedback(
+        'Not $givenLabel — that was $fullName ($solfege). $mnem',
+        _missTint,
+        UITheme.orange,
+        UITheme.orangeShadow,
+      );
+    }
+
+    _cardIdx += 1;
+    if (_mode == 'weak' && _cardIdx >= SightReadingSprintScreen.weakDrillCount) {
+      _finishSprint();
+      return;
+    }
+    if (mounted) setState(_displayCurrentCard);
+  }
+
+  void _finishSprint() {
+    _loopTimer?.cancel();
+    _loopTimer = null;
+    final inst = _inst;
+    final acc = _score / math.max(1, _attempts);
+    final mins = math.max(0.1, _elapsedSec / 60.0);
+    final npm = _score / mins;
+    final xpEarned = (12 + _score * 2 + (acc * 18.0).round()).clamp(15, 70);
+    final gemsEarned = acc >= 0.85 ? 12 : 8;
+
+    final prevBest = _bestScores[inst] ?? 0;
+    final isNewBest = _mode == 'sprint' && _score > prevBest && _score > 0;
+    if (_mode == 'sprint' && _score > prevBest) _bestScores[inst] = _score;
+
+    _isRunning = false;
+    if (_attempts > 0) {
+      AppState.instance.recordSessionComplete(
+        sessionId: 'sight_read_sprint_$inst',
+        isDailyPitch: false,
+        accuracy: acc,
+        xpEarned: xpEarned,
+        gemsEarned: gemsEarned,
+        instrumentUsed: inst,
+      );
+    }
+    if (_micEnabled) {
+      _micEnabled = false;
+      MicPitchEngine.instance.stopListening();
+    }
+
+    final pills = <_SummaryPill>[
+      _SummaryPill('Score: $_score / $_attempts', UITheme.sageTint, UITheme.greenShadow),
+      _SummaryPill('Accuracy: ${(acc * 100).round()}%', UITheme.skyTint, UITheme.blueShadow),
+      _SummaryPill('Speed: ${npm.round()} /min', _purpleTint, UITheme.purpleShadow),
+      if (_bestStreak >= 2) _SummaryPill('Best Streak: x$_bestStreak', _orangeSoft, UITheme.orangeShadow),
+      if (_attempts > 0) _SummaryPill('+$xpEarned XP', UITheme.yellow, UITheme.textDark),
+    ];
+
+    String weakText;
+    final weakList = <String>[];
+    if (_missedCounts.isNotEmpty) {
+      final pairs = _missedCounts.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
+      for (final e in pairs.take(5)) {
+        weakList.add(MusicTheory.midiToFullName(e.key));
+      }
+      weakText = "Weakest Notes Detected: ${weakList.join(' · ')} — tap 'Drill Weak Notes' to master them!";
+    } else {
+      for (final m in AppState.instance.getWeakNotes(inst, limit: 4)) {
+        weakList.add(MusicTheory.midiToFullName(m));
+      }
+      weakText = 'Clean run! Suggested next focus notes: ${weakList.join(' · ')}';
+    }
+
+    if (mounted) {
+      setState(() {
+        _clearFlash();
+        _summaryTitle = _mode == 'sprint' ? '60s Sprint Complete!' : 'Weak Notes Drill Complete!';
+        _summaryNewBest = isNewBest;
+        _summaryPills = pills;
+        _summaryWeakText = weakText;
+        _summaryVisible = true;
+      });
+    }
+
+    if (_attempts > 0 && (acc >= 0.70 || _score >= 5)) {
+      AudioEngine.instance.playSfx('fanfare');
+      widget.onCelebrationRequested?.call();
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // UI interaction handlers
+  // ---------------------------------------------------------------------------
+
+  void _selectSprintMode(String modeId) {
+    if (_mode == modeId && !_isRunning) return;
+    if (_isRunning) stopSprint();
+    setState(() {
+      _mode = modeId == 'weak' ? 'weak' : 'sprint';
+      _summaryVisible = false;
+    });
+    AudioEngine.instance.playSfx('tap');
+  }
+
+  void _onStartStopPressed() {
+    if (_isRunning) {
+      stopSprint();
+    } else {
+      startSprint(_mode);
+    }
+  }
+
+  void _playCurrentTargetNote() {
+    AudioEngine.instance.playNote(_currentTargetMidi, duration: 0.75, timbre: _module(_inst).timbre, volume: 0.85);
+  }
+
+  void _toggleMicListen() {
+    setState(() => _micEnabled = !_micEnabled);
+    if (_micEnabled) {
+      MicPitchEngine.instance.startListening(instrumentId: _inst);
+    } else {
+      MicPitchEngine.instance.stopListening();
+      _toneCtrl.reset();
+      _heardText.value = 'HEARD: --';
+    }
+  }
+
+  void _toggleInstrumentInput() {
+    setState(() => _useInstrumentInput = !_useInstrumentInput);
+    AudioEngine.instance.playSfx('tap');
+  }
+
+  void _setAccidentalMod(int val) {
+    setState(() => _accidentalMod = val.clamp(-1, 1));
+    AudioEngine.instance.playSfx('tap');
+  }
+
+  void _toggleDiziBreath() {
+    final wind = _windKey.currentState;
+    if (wind == null) return;
+    wind.setUserOverblow(!wind.userOverblow);
+    setState(() {});
+    AudioEngine.instance.playSfx('tap');
+  }
+
+  // ---------------------------------------------------------------------------
+  // Build
+  // ---------------------------------------------------------------------------
+
+  @override
+  Widget build(BuildContext context) {
+    _tickerEnabled = TickerMode.of(context);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final screenW = MediaQuery.sizeOf(context).width;
+        final maxW = constraints.maxWidth.isFinite ? constraints.maxWidth : screenW;
+        _lastWidth = math.min(maxW, screenW);
+        final small = _isSmallMobile;
+        return SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(0, 4, 0, 16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _buildHeaderCard(),
+              SizedBox(height: small ? 8 : 12),
+              _buildStageCard(),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  /// Scales a pill down (never clips/overflows) when it is wider than its row.
+  static Widget _fit(Widget pill) => FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: pill);
+
+  EdgeInsets get _cardPadding => _isSmallMobile
+      ? const EdgeInsets.all(10)
+      : const EdgeInsets.symmetric(horizontal: 18, vertical: 16);
+
+  Widget _buildHeaderCard() {
+    final small = _isSmallMobile;
+    final narrow = _lastWidth < SightReadingSprintScreen.narrowBreakpoint;
+    final inst = _inst;
+    final best = _bestScores[inst] ?? 0;
+    final weak = AppState.instance.getWeakNotes(inst, limit: 4);
+    final weakNames = weak.map(MusicTheory.midiToFullName).toList();
+    final midi = MidiInputEngine.instance;
+    final hdrPillFs = small ? 13.0 : 12.0;
+
+    final titleRow = Wrap(
+      spacing: 12,
+      runSpacing: 6,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        Text(
+          'Sight-Reading Sprint',
+          key: const Key('sprint_title'),
+          style: UITheme.displayStyle(size: 21),
+        ),
+        _buildModeTray(),
+      ],
+    );
+
+    final startBtn = StorybookButton(
+      key: const Key('sprint_start_btn'),
+      label: _isRunning ? 'STOP' : (_mode == 'sprint' ? 'START SPRINT' : 'START DRILL'),
+      onPressed: _onStartStopPressed,
+      fillColor: _isRunning ? UITheme.red : UITheme.green,
+      shadowColor: _isRunning ? UITheme.redShadow : UITheme.greenShadow,
+      fontSize: small ? 17 : 15,
+      height: small ? 54 : 46,
+      expand: narrow,
+    );
+
+    String midiLabel = 'MIDI Connected';
+    if (midi.isConnected && midi.deviceName.isNotEmpty) {
+      var dname = midi.deviceName;
+      if (dname.length > 18) dname = '${dname.substring(0, 17).trim()}…';
+      midiLabel = 'MIDI: $dname';
+    }
+
+    return StorybookCard(
+      radius: small ? 18 : 20,
+      padding: _cardPadding,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (narrow) ...[
+            titleRow,
+            const SizedBox(height: 10),
+            startBtn,
+          ] else
+            Row(
+              children: [
+                Expanded(child: titleRow),
+                const SizedBox(width: 12),
+                ConstrainedBox(constraints: const BoxConstraints(minWidth: 158), child: startBtn),
+              ],
+            ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              _fit(StorybookPill(
+                key: const Key('sprint_best_pill'),
+                text: 'Best: $best',
+                backgroundColor: UITheme.goldTint,
+                textColor: UITheme.yellowShadow,
+                fontSize: hdrPillFs,
+              )),
+              _fit(StorybookPill(
+                key: const Key('sprint_focus_pill'),
+                text: 'Focus: ${weakNames.isNotEmpty ? weakNames.join(' · ') : 'All Clear'}',
+                backgroundColor: _orangeSoft,
+                textColor: UITheme.orangeShadow,
+                fontSize: hdrPillFs,
+              )),
+              if (midi.isConnected)
+                _fit(StorybookPill(
+                  key: const Key('sprint_midi_pill'),
+                  text: midiLabel,
+                  backgroundColor: UITheme.skyTint,
+                  textColor: UITheme.blueShadow,
+                  fontSize: hdrPillFs,
+                )),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildModeTray() {
+    final small = _isSmallMobile;
+    Widget modeBtn(String id, String label, Color color) {
+      final btn = StorybookSegmentedButton(
+        key: Key('sprint_mode_$id'),
+        label: label,
+        active: _mode == id,
+        onPressed: () => _selectSprintMode(id),
+        accent: color,
+        fontSize: small ? 15 : 13,
+        height: small ? 46 : 34,
+        expand: small,
+      );
+      return small ? Expanded(child: btn) : btn;
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: _modeTrayBg,
+        borderRadius: BorderRadius.circular(13),
+        border: Border.all(color: UITheme.borderHairline, width: 1),
+      ),
+      child: Row(
+        mainAxisSize: small ? MainAxisSize.max : MainAxisSize.min,
+        children: [
+          modeBtn('sprint', '60s Sprint', UITheme.orange),
+          const SizedBox(width: 4),
+          modeBtn('weak', small ? 'Weak Notes' : 'Weak Notes Focus', UITheme.teal),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildStageCard() {
+    final small = _isSmallMobile;
+    final narrow = _lastWidth < SightReadingSprintScreen.narrowBreakpoint;
+    Color bg = UITheme.bgSurface;
+    Color border = UITheme.borderHairline;
+    if (_flashKind == 'hit') {
+      bg = UITheme.sageTint;
+      border = UITheme.green;
+    } else if (_flashKind == 'miss') {
+      bg = _missFlash;
+      border = UITheme.orange;
+    }
+
+    final metrics = _buildMetricsWrap();
+    final tools = _buildToolsWrap();
+
+    return StorybookCard(
+      key: const Key('sprint_stage_card'),
+      color: bg,
+      borderColor: border,
+      radius: small ? 18 : 20,
+      padding: _cardPadding,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (narrow) ...[
+            metrics,
+            const SizedBox(height: 8),
+            tools,
+          ] else
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Expanded(child: metrics),
+                const SizedBox(width: 8),
+                tools,
+              ],
+            ),
+          const SizedBox(height: 10),
+          _buildProgressBar(),
+          const SizedBox(height: 10),
+          _buildNotationSlot(),
+          const SizedBox(height: 10),
+          _buildFeedbackPanel(),
+          if (_summaryVisible) ...[
+            const SizedBox(height: 10),
+            _buildSummaryCard(),
+          ] else ...[
+            const SizedBox(height: 10),
+            _buildInputBox(),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMetricsWrap() {
+    final small = _isSmallMobile;
+    final statFs = small ? 15.0 : 13.0;
+    Color tBg = UITheme.bgSubtle;
+    Color tFg = UITheme.textDark;
+    String timerText;
+    String speedText;
+    if (_mode == 'sprint') {
+      final secs = _timeRemaining.ceil();
+      timerText = '${secs}s';
+      if (_isRunning && secs <= 6) {
+        tBg = UITheme.red;
+        tFg = Colors.white;
+      } else if (_isRunning && secs <= 15) {
+        tBg = UITheme.orange;
+        tFg = Colors.white;
+      } else if (_isRunning) {
+        tBg = UITheme.goldTint;
+        tFg = UITheme.orangeShadow;
+      }
+      final npm = _elapsedSec > 1.0 ? _score / math.max(0.15, _elapsedSec / 60.0) : 0.0;
+      speedText = '${npm.round()} /min';
+    } else {
+      const total = SightReadingSprintScreen.weakDrillCount;
+      final shown = _summaryVisible ? total : math.min(total, _cardIdx + (_isRunning ? 1 : 0));
+      timerText = 'Card ${math.max(1, shown)} / $total';
+      tBg = UITheme.skyTint;
+      tFg = UITheme.blueShadow;
+      final accPct = _attempts > 0 ? (_score / math.max(1, _attempts) * 100).round() : 100;
+      speedText = 'Acc: $accPct%';
+    }
+
+    return Wrap(
+      spacing: 8,
+      runSpacing: 6,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        _fit(StorybookPill(
+          key: const Key('sprint_timer_pill'),
+          text: timerText,
+          backgroundColor: tBg,
+          textColor: tFg,
+          fontSize: small ? 15 : 14,
+          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
+        )),
+        _fit(StorybookPill(
+          key: const Key('sprint_score_pill'),
+          text: 'Score: $_score',
+          backgroundColor: UITheme.sageTint,
+          textColor: UITheme.greenShadow,
+          fontSize: statFs,
+          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
+        )),
+        _fit(StorybookPill(
+          key: const Key('sprint_mastered_pill'),
+          text: masteredPillText,
+          backgroundColor: _purpleTint,
+          textColor: UITheme.purpleShadow,
+          fontSize: statFs,
+          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
+        )),
+        _fit(StorybookPill(
+          key: const Key('sprint_speed_pill'),
+          text: speedText,
+          backgroundColor: UITheme.skyTint,
+          textColor: UITheme.blueShadow,
+          fontSize: statFs,
+          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
+        )),
+        if (_streak >= 2)
+          _fit(StorybookPill(
+            key: const Key('sprint_streak_pill'),
+            text: 'x$_streak!',
+            backgroundColor: UITheme.orange,
+            textColor: Colors.white,
+            fontSize: statFs,
+            padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
+          )),
+      ],
+    );
+  }
+
+  Widget _buildToolsWrap() {
+    final small = _isSmallMobile;
+    final fs = small ? 15.0 : 13.0;
+    final h = small ? 46.0 : 36.0;
+    final pad = EdgeInsets.symmetric(horizontal: small ? 10 : 14, vertical: 6);
+    final inst = _inst;
+    final canUseInst = _supportsInstrumentUnderneath(inst);
+    final showInst = canUseInst && _useInstrumentInput;
+
+    return Wrap(
+      spacing: 6,
+      runSpacing: 6,
+      children: [
+        StorybookSoftButton(
+          key: const Key('sprint_hear_btn'),
+          label: 'Hear Note',
+          onPressed: _playCurrentTargetNote,
+          tintBg: UITheme.skyTint,
+          textColor: UITheme.blueShadow,
+          fontSize: fs,
+          radius: 12,
+          height: h,
+          padding: pad,
+        ),
+        if (_micEnabled)
+          StorybookButton(
+            key: const Key('sprint_mic_btn'),
+            label: 'Mic: ON',
+            onPressed: _toggleMicListen,
+            fillColor: UITheme.green,
+            shadowColor: UITheme.greenShadow,
+            fontSize: fs,
+            radius: 12,
+            height: h,
+            padding: pad,
+          )
+        else
+          StorybookSoftButton(
+            key: const Key('sprint_mic_btn'),
+            label: 'Mic: OFF',
+            onPressed: _toggleMicListen,
+            tintBg: UITheme.bgSubtle,
+            textColor: UITheme.textMuted,
+            fontSize: fs,
+            radius: 12,
+            height: h,
+            padding: pad,
+          ),
+        if (canUseInst)
+          showInst
+              ? StorybookSegmentedButton(
+                  key: const Key('sprint_instrument_toggle'),
+                  label: 'Note Pad',
+                  active: true,
+                  onPressed: _toggleInstrumentInput,
+                  accent: UITheme.purple,
+                  fontSize: fs,
+                  height: h,
+                )
+              : StorybookSoftButton(
+                  key: const Key('sprint_instrument_toggle'),
+                  label: SightReadingSprintScreen.instrumentToggleLabel(inst),
+                  onPressed: _toggleInstrumentInput,
+                  tintBg: _purpleTint,
+                  textColor: UITheme.purpleShadow,
+                  fontSize: fs,
+                  radius: 12,
+                  height: h,
+                  padding: pad,
+                ),
+      ],
+    );
+  }
+
+  Widget _buildProgressBar() {
+    double value;
+    Color color;
+    if (_mode == 'sprint') {
+      value = _timeRemaining / SightReadingSprintScreen.sprintDurationSec;
+      color = (_isRunning && _timeRemaining.ceil() <= 10) ? UITheme.red : UITheme.orange;
+    } else {
+      const total = SightReadingSprintScreen.weakDrillCount;
+      value = _summaryVisible ? 1.0 : (_isRunning ? math.min(_cardIdx, total) / total : 0.0);
+      color = UITheme.teal;
+    }
+    return StorybookProgressBar(
+      key: const Key('sprint_progress_bar'),
+      value: value.clamp(0.0, 1.0).toDouble(),
+      fillColor: color,
+      height: 8,
+    );
+  }
+
+  Widget _buildNotationSlot() {
+    final inst = _inst;
+    final mod = _module(inst);
+    final notationMode = mod.notationMode;
+    final small = _isSmallMobile;
+
+    if (notationMode == MusicTheory.notationPitchBarOnly) {
+      // Singing (Voice) ONLY: Target/Heard display + Vocal Pitch Lane + thin pitch bar. NO staff!
+      final midi = _currentTargetMidi;
+      return Column(
+        key: const Key('sprint_voice_notation'),
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            padding: EdgeInsets.symmetric(horizontal: small ? 10 : 14, vertical: 8),
+            decoration: BoxDecoration(
+              color: _roseSoft,
+              borderRadius: BorderRadius.circular(small ? 12 : 14),
+              border: Border.all(color: UITheme.rose, width: 1),
+            ),
+            child: Wrap(
+              spacing: 14,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(
+                  'NOTE: ${MusicTheory.midiToFullName(midi)} (${MusicTheory.midiToSolfege(midi)})',
+                  key: const Key('sprint_voice_target'),
+                  style: UITheme.displayStyle(size: 17, color: UITheme.roseShadow),
+                ),
+                ValueListenableBuilder<String>(
+                  valueListenable: _heardText,
+                  builder: (context, text, _) => Text(
+                    text,
+                    style: UITheme.bodyStyle(size: 15, color: UITheme.textMuted),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 8),
+          VocalPitchLaneWidget(controller: _laneCtrl, height: small ? 200 : 168),
+          const SizedBox(height: 8),
+          PitchMeterWidget(controller: _pitchCtrl, thinMode: true),
+        ],
+      );
+    }
+
+    final card = _currentCard();
+    final clef = (card['clef'] ?? mod.sprintClef).toString();
+    final keySig = (card['key_signature'] ?? 'C').toString();
+    final preferFlats = card['prefer_flats'] == true;
+    final isThin = notationMode == MusicTheory.notationStaffAndThinPitch;
+    final staffH = isThin ? 126.0 : (clef == 'grand' || mod.supportsGrandStaff ? 174.0 : 138.0);
+
+    return Column(
+      key: const Key('sprint_staff_notation'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          decoration: BoxDecoration(
+            color: UITheme.bgCard,
+            border: Border.all(color: UITheme.borderSoft, width: 1.2),
+            borderRadius: BorderRadius.circular(4),
+          ),
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+          child: StaffWidget(
+            key: const Key('sprint_staff'),
+            midis: [_currentTargetMidi],
+            durations: const [1.0],
+            clef: clef,
+            keySignature: keySig,
+            preferFlats: preferFlats,
+            colorNotes: false,
+            showNoteNames: false,
+            highlightIndex: 0,
+            completedCount: 0,
+            height: staffH,
+          ),
+        ),
+        if (isThin) ...[
+          // Violin & Cello: sleek thin pitch bar alongside black-ink staff!
+          const SizedBox(height: 8),
+          PitchMeterWidget(controller: _pitchCtrl, thinMode: true),
+        ] else if (_micEnabled) ...[
+          // Set-Pitch: NEVER a pitch bar — only a calm Tone Coach tip while the mic listens.
+          const SizedBox(height: 8),
+          ToneCoachPill(controller: _toneCtrl, autoHideWhenGood: true, compact: small),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildFeedbackPanel() {
+    return Container(
+      key: const Key('sprint_feedback'),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: _feedbackBg,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: _feedbackBorder, width: 1),
+      ),
+      child: Text(
+        _feedbackText,
+        textAlign: TextAlign.center,
+        style: UITheme.bodyStyle(size: _isSmallMobile ? 15 : 14, color: _feedbackFg),
+      ),
+    );
+  }
+
+  Widget _buildSummaryCard() {
+    final small = _isSmallMobile;
+    return StorybookCard(
+      key: const Key('sprint_summary_card'),
+      color: UITheme.goldTint,
+      borderColor: UITheme.yellow,
+      radius: 18,
+      elevated: false,
+      padding: EdgeInsets.all(small ? 12 : 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            spacing: 10,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(_summaryTitle, style: UITheme.displayStyle(size: 20)),
+              if (_summaryNewBest)
+                _fit(const StorybookPill(
+                  key: Key('sprint_new_best_pill'),
+                  text: 'NEW BEST!',
+                  backgroundColor: UITheme.orange,
+                  fontSize: 12,
+                )),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              for (final p in _summaryPills)
+                _fit(StorybookPill(text: p.text, backgroundColor: p.bg, textColor: p.fg, fontSize: 13)),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Text(_summaryWeakText, style: UITheme.bodyStyle(size: 14)),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 10,
+            runSpacing: 8,
+            children: [
+              ConstrainedBox(
+                constraints: const BoxConstraints(minWidth: 150),
+                child: StorybookButton(
+                  key: const Key('sprint_drill_weak_btn'),
+                  label: 'Drill Weak Notes',
+                  onPressed: () => startSprint('weak'),
+                  fillColor: UITheme.teal,
+                  shadowColor: UITheme.tealShadow,
+                  fontSize: small ? 15 : 14,
+                  height: small ? 48 : 44,
+                ),
+              ),
+              ConstrainedBox(
+                constraints: const BoxConstraints(minWidth: 138),
+                child: StorybookButton(
+                  key: const Key('sprint_play_again_btn'),
+                  label: 'Play Again',
+                  onPressed: () => startSprint('sprint'),
+                  fillColor: UITheme.green,
+                  shadowColor: UITheme.greenShadow,
+                  fontSize: small ? 15 : 14,
+                  height: small ? 48 : 44,
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildInputBox() {
+    final showInst = isUsingInstrumentInput;
+    return KeyedSubtree(
+      key: const Key('sprint_input_box'),
+      child: showInst ? _buildInstrumentInput() : _buildNotePad(),
+    );
+  }
+
+  Widget _buildNotePad() {
+    final small = _isSmallMobile;
+    final accFs = small ? 15.0 : 13.0;
+    final accH = small ? 46.0 : 36.0;
+    final suffix = _accidentalMod > 0 ? '♯' : (_accidentalMod < 0 ? '♭' : '');
+    final columns = _lastWidth >= 500.0 ? 7 : 4;
+    final gap = small ? 6.0 : 8.0;
+
+    Widget accBtn(int val, String label, Color accent) => ConstrainedBox(
+          constraints: const BoxConstraints(minWidth: 86),
+          child: StorybookSegmentedButton(
+            key: Key('sprint_acc_$val'),
+            label: label,
+            active: _accidentalMod == val,
+            onPressed: () => _setAccidentalMod(val),
+            accent: accent,
+            fontSize: accFs,
+            height: accH,
+          ),
+        );
+
+    Widget noteBtn(String letter) => StorybookOutlineButton(
+          key: Key('sprint_note_$letter'),
+          label: '$letter$suffix',
+          onPressed: () => _onLetterButtonPressed(letter),
+          borderColor: UITheme.borderSoft,
+          textColor: UITheme.textDark,
+          fontSize: small ? 18 : 19,
+          height: small ? 54 : 52,
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+          expand: true,
+        );
+
+    final letters = SightReadingSprintScreen.noteLetters;
+    final rows = <Widget>[];
+    for (var start = 0; start < letters.length; start += columns) {
+      final cells = <Widget>[];
+      for (var c = 0; c < columns; c++) {
+        if (c > 0) cells.add(SizedBox(width: gap));
+        final idx = start + c;
+        cells.add(Expanded(child: idx < letters.length ? noteBtn(letters[idx]) : const SizedBox.shrink()));
+      }
+      if (rows.isNotEmpty) rows.add(SizedBox(height: gap));
+      rows.add(Row(crossAxisAlignment: CrossAxisAlignment.start, children: cells));
+    }
+
+    return Column(
+      key: const Key('sprint_note_pad'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Wrap(
+          alignment: WrapAlignment.center,
+          spacing: 8,
+          runSpacing: 6,
+          children: [
+            accBtn(-1, '♭ Flat', UITheme.blue),
+            accBtn(0, 'Natural', UITheme.green),
+            accBtn(1, '♯ Sharp', UITheme.red),
+          ],
+        ),
+        const SizedBox(height: 8),
+        ...rows,
+      ],
+    );
+  }
+
+  Widget _buildInstrumentInput() {
+    final inst = _inst;
+    final small = _isSmallMobile;
+    final midi = _currentTargetMidi;
+    final ctrlFs = small ? 15.0 : 13.0;
+    final ctrlH = small ? 46.0 : 40.0;
+    final blowFs = small ? 15.0 : 14.0;
+    final blowH = small ? 48.0 : 42.0;
+
+    switch (inst) {
+      case MusicTheory.instrumentGuitar:
+        return GuitarFretboardWidget(
+          key: const Key('sprint_guitar'),
+          mode: FretboardMode.stringFind,
+          startFret: 1,
+          numFrets: midi >= 68 ? 7 : 5,
+          title: '',
+          onStringFretTapped: _onFretboardNoteTapped,
+          height: 214,
+        );
+      case MusicTheory.instrumentUkulele:
+        return UkuleleFretboardWidget(
+          key: const Key('sprint_ukulele'),
+          mode: FretboardMode.stringFind,
+          startFret: 1,
+          numFrets: midi >= 74 ? 7 : 5,
+          title: '',
+          onStringFretTapped: _onFretboardNoteTapped,
+          height: 214,
+        );
+      case MusicTheory.instrumentViolin:
+      case MusicTheory.instrumentCello:
+        return ValueListenableBuilder<Map<String, dynamic>>(
+          valueListenable: _bowedLive,
+          builder: (context, live, _) => BowedStringWidget(
+            key: const Key('sprint_bowed'),
+            instrumentId: inst,
+            targetMidi: midi,
+            liveMidiFloat: (live['midi_float'] as num?)?.toDouble() ?? -1.0,
+            liveDetected: live['detected'] == true,
+            sightReadMode: true,
+            showFingerTapes: true,
+            onNoteTapped: _onPianoKeyPressed,
+            height: 232,
+          ),
+        );
+      case MusicTheory.instrumentFlute:
+      case MusicTheory.instrumentDizi:
+        final isDizi = inst == MusicTheory.instrumentDizi;
+        final overblow = _windKey.currentState?.userOverblow ?? false;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            WindFingeringWidget(
+              key: _windKey,
+              instrumentId: inst,
+              targetMidi: midi,
+              interactiveMode: true,
+              showFingering: false,
+              onFingeringChanged: () {
+                if (mounted) setState(() {});
+              },
+              onFingeringSubmitted: _onWindFingeringSubmitted,
+              height: 158,
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              alignment: WrapAlignment.center,
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                if (isDizi)
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(minWidth: 168),
+                    child: overblow
+                        ? StorybookButton(
+                            key: const Key('sprint_dizi_breath'),
+                            label: 'Breath: Overblow (High)',
+                            onPressed: _toggleDiziBreath,
+                            fillColor: UITheme.orange,
+                            shadowColor: UITheme.orangeShadow,
+                            fontSize: ctrlFs,
+                            radius: 12,
+                            height: ctrlH,
+                          )
+                        : StorybookSoftButton(
+                            key: const Key('sprint_dizi_breath'),
+                            label: 'Breath: Gentle (Mid)',
+                            onPressed: _toggleDiziBreath,
+                            tintBg: UITheme.skyTint,
+                            textColor: UITheme.blueShadow,
+                            fontSize: ctrlFs,
+                            radius: 12,
+                            height: ctrlH,
+                          ),
+                  ),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(minWidth: 118),
+                  child: StorybookSoftButton(
+                    key: const Key('sprint_wind_clear'),
+                    label: isDizi ? 'Clear Holes' : 'Clear Keys',
+                    onPressed: () {
+                      _windKey.currentState?.clearUserFingering();
+                      setState(() {});
+                    },
+                    tintBg: UITheme.bgSubtle,
+                    textColor: UITheme.textDark,
+                    fontSize: ctrlFs,
+                    radius: 12,
+                    height: ctrlH,
+                  ),
+                ),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(minWidth: 168),
+                  child: StorybookButton(
+                    key: const Key('sprint_wind_blow'),
+                    label: 'BLOW & CHECK',
+                    onPressed: () {
+                      if (!_isRunning) startSprint(_mode);
+                      _windKey.currentState?.blowAndCheck();
+                    },
+                    fillColor: UITheme.green,
+                    shadowColor: UITheme.greenShadow,
+                    fontSize: blowFs,
+                    height: blowH,
+                  ),
+                ),
+              ],
+            ),
+          ],
+        );
+      case MusicTheory.instrumentTrumpet:
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TrumpetValveWidget(
+              key: _trumpetKey,
+              targetMidi: midi,
+              mode: TrumpetValveWidget.modeInteractive,
+              showGuide: false,
+              hideTargetName: true,
+              onNoteBlown: _onTrumpetBlown,
+              height: 168,
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              alignment: WrapAlignment.center,
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                ConstrainedBox(
+                  constraints: const BoxConstraints(minWidth: 130),
+                  child: StorybookSoftButton(
+                    key: const Key('sprint_trumpet_clear'),
+                    label: 'Release Valves',
+                    onPressed: () => _trumpetKey.currentState?.clearValves(),
+                    tintBg: UITheme.bgSubtle,
+                    textColor: UITheme.textDark,
+                    fontSize: ctrlFs,
+                    radius: 12,
+                    height: ctrlH,
+                  ),
+                ),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(minWidth: 204),
+                  child: StorybookButton(
+                    key: const Key('sprint_trumpet_blow'),
+                    label: 'BLOW TRUMPET & CHECK',
+                    onPressed: () {
+                      if (!_isRunning) startSprint(_mode);
+                      _trumpetKey.currentState?.blowCurrent();
+                    },
+                    fillColor: UITheme.green,
+                    shadowColor: UITheme.greenShadow,
+                    fontSize: blowFs,
+                    height: blowH,
+                  ),
+                ),
+              ],
+            ),
+          ],
+        );
+      default:
+        int lo = 48;
+        int hi = 79;
+        if (_lastWidth < SightReadingSprintScreen.narrowBreakpoint) {
+          if (midi < 60) {
+            lo = 48;
+            hi = 64;
+          } else {
+            lo = 60;
+            hi = 76;
+          }
+        }
+        return PianoWidget(
+          key: _pianoKey,
+          startMidi: lo,
+          endMidi: hi,
+          colorKeys: AppState.instance.shouldUseColorNotes,
+          showLabels: AppState.instance.cueStage == AppState.cueStageGuided,
+          keyboardInputEnabled: false,
+          timbre: _module(inst).timbre,
+          onNotePressed: _onPianoKeyPressed,
+          height: 136,
+        );
+    }
+  }
+}

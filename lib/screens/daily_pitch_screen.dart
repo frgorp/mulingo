@@ -1,0 +1,1312 @@
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:flutter/material.dart';
+
+import '../core/music_theory.dart';
+import '../core/ui_theme.dart';
+import '../dsp/vocal_coach_analyzer.dart';
+import '../services/audio_engine.dart';
+import '../services/mic_pitch_engine.dart';
+import '../state/app_state.dart';
+import '../widgets/mascot_widget.dart';
+import '../widgets/vocal_pitch_lane_widget.dart';
+import 'navigation_callbacks.dart';
+
+/// Daily Pitch Training Hub (1:1 port of Godot `DailyPitchScreen`):
+/// - Daily pitch status + today's Daily XP Goal pill.
+/// - 3 training modes (Daily Pitch Mix, Live Mic & Singing, Quiet Ear Training).
+/// - Vocal range buckets + 2-step Personal Range Calibration (LOW hum -> HIGH hum,
+///   or a smart 10-note estimate) saved via `AppState.setPersonalVocalRange`.
+/// - Live "Test My Microphone" pitch lane with Vocal Coach tips, 60s Siren Warm-Up,
+///   Play Reference Note and 1-tap Key Anchor (Do–Mi–Sol–Do).
+/// - 3-Step Guided Vocal Warm-Up (Siren Glide -> Do–Re–Mi–Re–Do -> Steady Sol Hold)
+///   with a Quiet Room "Simulate Step" fallback (+25 XP).
+/// - Interval Mnemonics & Chord Quality Ear Lab reference cards (tap to hear).
+class DailyPitchScreen extends StatefulWidget {
+  const DailyPitchScreen({
+    super.key,
+    this.router = const MulingoRouter(),
+    this.onLaunchDailyPitch,
+  });
+
+  final MulingoRouter router;
+
+  /// Optional mode-aware launcher (`mixed` | `mic` | `ear`). When null,
+  /// `router.startDailyPitch()` is used.
+  final ValueChanged<String>? onLaunchDailyPitch;
+
+  static const double sirenWarmupSeconds = 60.0;
+  static const int detectSampleCount = 6;
+  static const double calibHoldSec = 1.5;
+  static const double calibStepGapSec = 0.6;
+  static const double calibStep2TimeoutSec = 7.0;
+  static const double calibEarlyStopSilenceSec = 2.6;
+  static const int calibEstSpan = 10;
+  static const double narrowMobileBreakpoint = 560.0;
+  static const int warmupStageCount = 3;
+  static const int warmupXp = 25;
+  static const int warmupGems = 5;
+  static const double warmupHoldSec = 1.5;
+  static const double warmupStageGapSec = 0.9;
+  static const String warmupSessionId = 'vocal_warmup_3step';
+
+  static double median(List<double> values) {
+    if (values.isEmpty) return -1.0;
+    final sorted = List<double>.from(values)..sort();
+    return sorted[sorted.length ~/ 2];
+  }
+
+  /// Pure range math: returns `{low, high, estimated}`.
+  static Map<String, dynamic> computeCalibratedRange(double lowMidiF, double highMidiF) {
+    final haveLow = lowMidiF > 0.0;
+    final haveHigh = highMidiF > 0.0;
+    if (!haveLow && !haveHigh) return {'low': -1, 'high': -1, 'estimated': true};
+    int lo;
+    int hi;
+    var estimated = false;
+    if (haveLow && haveHigh) {
+      lo = math.min(lowMidiF, highMidiF).round();
+      hi = math.max(lowMidiF, highMidiF).round();
+      if (hi - lo < 5) {
+        final center = 0.5 * (lo + hi);
+        lo = (center - calibEstSpan * 0.5).round();
+        hi = lo + calibEstSpan;
+        estimated = true;
+      } else if (hi - lo > 24) {
+        final c2 = 0.5 * (lo + hi);
+        lo = (c2 - 12.0).round();
+        hi = lo + 24;
+      }
+    } else {
+      final m = (haveLow ? lowMidiF : highMidiF).round();
+      lo = haveLow ? m - 3 : m - 7;
+      hi = lo + calibEstSpan;
+      estimated = true;
+    }
+    lo = lo.clamp(36, 84);
+    hi = hi.clamp(lo + 5, 96);
+    return {'low': lo, 'high': hi, 'estimated': estimated};
+  }
+
+  /// Home "Do" keeping the whole warm-up (home .. home+7) inside [lo, hi].
+  static int computeWarmupHomeForRange(int lo, int hi) {
+    final maxHome = math.max(lo, hi - 7);
+    final ideal = (0.5 * (lo + hi) - 3.5).round().clamp(lo, maxHome);
+    var best = ideal;
+    var bestCDist = 99;
+    for (var m = lo; m <= maxHome; m++) {
+      final d = (m - ideal).abs();
+      if (m % 12 == 0 && d <= 3 && d < bestCDist) {
+        best = m;
+        bestCDist = d;
+      }
+    }
+    if (bestCDist == 99 && MusicTheory.isBlackKey(best)) {
+      if (best - 1 >= lo) {
+        best -= 1;
+      } else if (best + 1 <= maxHome) {
+        best += 1;
+      }
+    }
+    return best.clamp(36, 89);
+  }
+
+  static List<int> getWarmupStageTargets(int stage, int home) {
+    if (stage == 1) return [home, home + 5, home];
+    if (stage == 2) return [home, home + 2, home + 4, home + 2, home];
+    if (stage == 3) return [home + 7];
+    return const [];
+  }
+
+  @override
+  State<DailyPitchScreen> createState() => DailyPitchScreenState();
+}
+
+class DailyPitchScreenState extends State<DailyPitchScreen> {
+  static const Color _plumTint = Color(0xFFF1ECF7);
+  static const Duration _tick = Duration(milliseconds: 50);
+
+  final VocalPitchLaneController _lane = VocalPitchLaneController();
+  final VocalCoachAnalyzer _coach = VocalCoachAnalyzer();
+  StreamSubscription<Map<String, dynamic>>? _pitchSub;
+  Timer? _timer;
+  final Stopwatch _clock = Stopwatch()..start();
+  int _lastPitchMs = 0;
+
+  bool _testingMic = false;
+  String _micMode = ''; // '', tuner, detect_range, siren_warmup, guided_warmup
+  bool _laneVisible = false;
+  String _statusText = '';
+  Color _statusColor = UITheme.textMuted;
+
+  // Siren
+  double _sirenRemaining = 0.0;
+  int _sirenCyclesDone = 0;
+  double _sirenNextDelay = 0.0;
+
+  // 2-step calibration
+  int _calibStep = 0;
+  final List<double> _calibLow = [];
+  final List<double> _calibHigh = [];
+  double _calibVoicedSec = 0.0;
+  double _calibStepElapsed = 0.0;
+  double _calibSilenceSec = 0.0;
+  double _calibLowMidi = -1.0;
+
+  double _coachTick = 0.0;
+
+  // Guided warm-up
+  int _warmupStage = 0;
+  int _warmupHome = 60;
+  double _warmupNextDelay = 0.0;
+  int _warmupStagesSung = 0;
+  int _warmupLastXp = 0;
+
+  // Ear lab
+  int _labRoot = 60;
+  String _labLastPlayed = '';
+
+  // --- Public getters (tests / hub) ---
+  String get micMode => _micMode;
+  bool get isTunerVisible => _laneVisible;
+  String get statusText => _statusText;
+  int get calibrationStep => _calibStep;
+  int get warmupStage => _warmupStage;
+  int get warmupHome => _warmupHome;
+  int get lastWarmupXp => _warmupLastXp;
+  bool get isGuidedWarmupActive => _micMode == 'guided_warmup' && _warmupStage > 0;
+  String get labLastPlayed => _labLastPlayed;
+  VocalPitchLaneController get laneController => _lane;
+
+  @override
+  void initState() {
+    super.initState();
+    _lane.onAllCompleted = _onGlideCompleted;
+    _pitchSub = MicPitchEngine.instance.pitchStream.listen(_onPitchUpdated);
+    AppState.instance.addListener(_onAppStateChanged);
+    _configureIdleLane();
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    _timer = null;
+    _pitchSub?.cancel();
+    AppState.instance.removeListener(_onAppStateChanged);
+    if (_testingMic || _micMode.isNotEmpty) {
+      MicPitchEngine.instance.stopListening();
+    }
+    _lane.onAllCompleted = null;
+    _lane.dispose();
+    super.dispose();
+  }
+
+  void _onAppStateChanged() {
+    if (!mounted) return;
+    setState(() {});
+  }
+
+  /// Public refresh hook used by PracticeHubScreen.
+  void refresh() {
+    if (!mounted) return;
+    if (_micMode.isEmpty) _configureIdleLane();
+    setState(() {});
+  }
+
+  void _configureIdleLane() {
+    final vr = MusicTheory.getVocalRange(AppState.instance.vocalRangeId);
+    _lane.configureTargets([vr['min_midi'] as int, vr['max_midi'] as int], holdSec: 0.5, freeTuner: true);
+  }
+
+  void _setStatus(String text, Color color) {
+    _statusText = text;
+    _statusColor = color;
+  }
+
+  void _ensureTimer() {
+    _timer ??= Timer.periodic(_tick, (_) => _process(_tick.inMilliseconds / 1000.0));
+  }
+
+  void _launchMode(String modeId) {
+    stopMicTest();
+    final cb = widget.onLaunchDailyPitch;
+    if (cb != null) {
+      cb(modeId);
+    } else {
+      widget.router.startDailyPitch();
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Mic modes
+  // ---------------------------------------------------------------------------
+
+  void stopMicTest() {
+    final wasActive = _testingMic || _micMode.isNotEmpty;
+    _testingMic = false;
+    _micMode = '';
+    _calibStep = 0;
+    _calibLow.clear();
+    _calibHigh.clear();
+    _calibVoicedSec = 0.0;
+    _calibStepElapsed = 0.0;
+    _calibSilenceSec = 0.0;
+    _calibLowMidi = -1.0;
+    _lane.clearCoachHint();
+    _sirenRemaining = 0.0;
+    _sirenNextDelay = 0.0;
+    _warmupStage = 0;
+    _warmupNextDelay = 0.0;
+    _timer?.cancel();
+    _timer = null;
+    if (wasActive) MicPitchEngine.instance.stopListening();
+    _laneVisible = false;
+    if (mounted) setState(() {});
+  }
+
+  void _startListening() {
+    MicPitchEngine.instance.startListening(instrumentId: MusicTheory.instrumentVoice);
+  }
+
+  void toggleMicTest() {
+    if (_micMode == 'tuner') {
+      _coach.flush();
+      final finalSum = _coach.summarize();
+      stopMicTest();
+      setState(() {
+        if (finalSum['valid'] == true) {
+          _showCoachTip(finalSum, 'Vocal Coach');
+        } else {
+          _statusText = '';
+        }
+      });
+      return;
+    }
+    stopMicTest();
+    _micMode = 'tuner';
+    _testingMic = true;
+    _coach.reset();
+    _coachTick = 0.0;
+    _lastPitchMs = 0;
+    _configureIdleLane();
+    _laneVisible = true;
+    _setStatus('Live Mic Active — sing or hum any note to see your glowing pitch curve!', UITheme.textMuted);
+    _startListening();
+    setState(() {});
+  }
+
+  void toggleDetectRange() {
+    if (_micMode == 'detect_range') {
+      if (_calibStep == 2 || _calibLow.length >= DailyPitchScreen.detectSampleCount) {
+        finishRangeCalibration();
+      } else {
+        stopMicTest();
+        setState(() => _statusText = '');
+      }
+      return;
+    }
+    stopMicTest();
+    _micMode = 'detect_range';
+    _testingMic = true;
+    _lane.configureTargets(const [46, 72], holdSec: 0.5, freeTuner: true);
+    _laneVisible = true;
+    _lastPitchMs = 0;
+    _setCalibrationStep(1);
+    _startListening();
+    _ensureTimer();
+    setState(() {});
+  }
+
+  void _setCalibrationStep(int step) {
+    _calibStep = step;
+    _calibVoicedSec = 0.0;
+    _calibStepElapsed = 0.0;
+    _calibSilenceSec = 0.0;
+    if (step == 1) {
+      _setStatus("Step 1/2: Hum a comfortable LOW note ('Mmmm') for 1.5s...", UITheme.blueShadow);
+    } else {
+      _setStatus('Step 2/2: Now hum a comfortable HIGH note (1.5s)...', UITheme.purpleShadow);
+    }
+  }
+
+  /// Quiet-room / test hook: feed one voiced calibration frame.
+  void feedCalibrationSample(double midiF, [double dt = 0.05]) {
+    if (_micMode != 'detect_range') return;
+    _onCalibrationSample(midiF, dt);
+    if (mounted) setState(() {});
+  }
+
+  void finishRangeCalibration() {
+    final lowF = DailyPitchScreen.median(_calibLow);
+    final highF = DailyPitchScreen.median(_calibHigh);
+    final res = DailyPitchScreen.computeCalibratedRange(lowF, highF);
+    stopMicTest();
+    if ((res['low'] as int) < 0) {
+      setState(() => _setStatus(
+          "Didn't catch a hum — tap Auto-Detect My Range and hum 'Mmmm' a bit louder!", UITheme.orangeShadow));
+      return;
+    }
+    final lo = res['low'] as int;
+    final hi = res['high'] as int;
+    final app = AppState.instance;
+    app.setPersonalVocalRange(lo, hi);
+    AudioEngine.instance.playSfx('correct');
+    final vr = MusicTheory.getVocalRange(app.vocalRangeId);
+    AudioEngine.instance.playNote(vr['home_midi'] as int, duration: 0.65, timbre: 'voice');
+    _configureIdleLane();
+    setState(() {
+      _setStatus(
+        'My Range: ${MusicTheory.midiToFullName(lo)} – ${MusicTheory.midiToFullName(hi)} saved'
+        '${res['estimated'] == true ? ' (estimated 10-note span)' : ''}! '
+        'Songs & Karaoke now auto-fit your voice (${vr['name']}).',
+        UITheme.greenShadow,
+      );
+    });
+  }
+
+  void _onCalibrationSample(double midiF, double dt) {
+    if (midiF < 36.0 || midiF > 84.0) return;
+    if (_calibStep == 1) {
+      _calibLow.add(midiF);
+    } else if (_calibStep == 2) {
+      if (_calibStepElapsed < DailyPitchScreen.calibStepGapSec || midiF < _calibLowMidi + 1.5) return;
+      _calibHigh.add(midiF);
+    } else {
+      return;
+    }
+    _calibSilenceSec = 0.0;
+    _calibVoicedSec += dt;
+    final pct = (_calibVoicedSec / DailyPitchScreen.calibHoldSec * 100.0).round().clamp(0, 100);
+    final stepWord = _calibStep == 1 ? 'LOW' : 'HIGH';
+    _statusText = 'Step $_calibStep/2: Hearing your $stepWord ${MusicTheory.midiToFullName(midiF.round())} hum... ($pct%)';
+    if (_calibVoicedSec >= DailyPitchScreen.calibHoldSec) {
+      if (_calibStep == 1) {
+        _calibLowMidi = DailyPitchScreen.median(_calibLow);
+        AudioEngine.instance.playSfx('tap');
+        _setCalibrationStep(2);
+      } else {
+        finishRangeCalibration();
+      }
+    }
+  }
+
+  /// Quiet-room calibration: pick a comfortable LOW then HIGH note by tapping.
+  void setCalibrationNoteManually(int midi) {
+    if (_micMode != 'detect_range') return;
+    if (_calibStep == 1) {
+      _calibLow
+        ..clear()
+        ..addAll(List<double>.filled(DailyPitchScreen.detectSampleCount, midi.toDouble()));
+      _calibLowMidi = midi.toDouble();
+      AudioEngine.instance.playNote(midi, duration: 0.5, timbre: 'voice');
+      setState(() => _setCalibrationStep(2));
+    } else if (_calibStep == 2) {
+      _calibHigh
+        ..clear()
+        ..add(midi.toDouble());
+      AudioEngine.instance.playNote(midi, duration: 0.5, timbre: 'voice');
+      finishRangeCalibration();
+    }
+  }
+
+  void _showCoachTip(Map<String, dynamic> summary, String prefix) {
+    final issue = '${summary['issue'] ?? 'steady'}';
+    final col = issue == 'steady'
+        ? UITheme.greenShadow
+        : (issue == 'flat_drift' || issue == 'onset_scoop')
+            ? UITheme.blueShadow
+            : UITheme.orangeShadow;
+    _setStatus('$prefix · ${summary['badge'] ?? ''}: ${summary['tip'] ?? ''}', col);
+  }
+
+  int get keyAnchorRoot => MusicTheory.getVocalRange(AppState.instance.vocalRangeId)['home_midi'] as int;
+
+  void playKeyAnchor() {
+    final root = keyAnchorRoot;
+    VocalCoachAnalyzer.playTonalAnchor(root);
+    if (_micMode.isEmpty) {
+      setState(() => _setStatus(
+            'Key Anchor: ${MusicTheory.midiToFullName(root)} home key (Do–Mi–Sol–Do) — now hum your home Do!',
+            UITheme.yellowShadow,
+          ));
+    }
+  }
+
+  void _playReference() {
+    final vr = MusicTheory.getVocalRange(AppState.instance.vocalRangeId);
+    AudioEngine.instance.playNote(vr['home_midi'] as int, duration: 1.1, timbre: 'voice');
+  }
+
+  void _pickRange(String rid) {
+    final app = AppState.instance;
+    if (_micMode == 'detect_range') stopMicTest();
+    if (app.getPersonalVocalRange()['calibrated'] == true) app.clearPersonalVocalRange();
+    app.setVocalRangeId(rid);
+    final rinfo = MusicTheory.vocalRanges[rid]!;
+    AudioEngine.instance.playNote(rinfo['home_midi'] as int, duration: 0.6, timbre: 'voice');
+    if (_micMode == 'siren_warmup') {
+      _configureNextSirenGlide();
+    } else if (_micMode == 'guided_warmup') {
+      _warmupHome = computeWarmupHome();
+      _configureWarmupStage();
+    } else if (_micMode.isEmpty) {
+      _configureIdleLane();
+    }
+    setState(() {});
+  }
+
+  // --- 60s Siren Warm-Up ---
+
+  void toggleSirenWarmup() {
+    if (_micMode == 'siren_warmup') {
+      stopMicTest();
+      setState(() => _statusText = '');
+      return;
+    }
+    stopMicTest();
+    _micMode = 'siren_warmup';
+    _testingMic = true;
+    _sirenRemaining = DailyPitchScreen.sirenWarmupSeconds;
+    _sirenCyclesDone = 0;
+    _sirenNextDelay = 0.0;
+    _laneVisible = true;
+    _configureNextSirenGlide();
+    _startListening();
+    _ensureTimer();
+    setState(() {});
+  }
+
+  void _configureNextSirenGlide() {
+    final home = MusicTheory.getVocalRange(AppState.instance.vocalRangeId)['home_midi'] as int;
+    const intervals = [4, 7, 12];
+    final span = intervals[_sirenCyclesDone % intervals.length];
+    final spanLabel = span == 4 ? 'Gentle 3rd' : (span == 7 ? 'Smooth 5th' : 'Full Octave');
+    _lane.configureSiren(home, home + span, home);
+    AudioEngine.instance.playMelody([home, home + span, home], stepSec: 0.24, timbre: 'voice', noteDuration: 0.22);
+    _setStatus(
+      'Siren Warm-Up (${_sirenRemaining.ceil()}s left · $_sirenCyclesDone glides) — $spanLabel: '
+      '${MusicTheory.midiToFullName(home)} → ${MusicTheory.midiToFullName(home + span)} → ${MusicTheory.midiToFullName(home)}',
+      UITheme.roseShadow,
+    );
+  }
+
+  void _onGlideCompleted() {
+    if (!mounted) return;
+    if (_micMode == 'guided_warmup') {
+      _onWarmupStageCompleted();
+      return;
+    }
+    if (_micMode != 'siren_warmup') return;
+    setState(() {
+      _sirenCyclesDone += 1;
+      _sirenNextDelay = 0.85;
+      _setStatus('Nice smooth glide #$_sirenCyclesDone! Next siren starting...', UITheme.greenShadow);
+    });
+  }
+
+  // --- 3-Step Guided Vocal Warm-Up ---
+
+  int computeWarmupHome() {
+    final pr = AppState.instance.getPersonalVocalRange();
+    return DailyPitchScreen.computeWarmupHomeForRange(
+      (pr['low'] as num?)?.toInt() ?? 60,
+      (pr['high'] as num?)?.toInt() ?? 72,
+    );
+  }
+
+  void startGuidedWarmup() {
+    stopMicTest();
+    _micMode = 'guided_warmup';
+    _testingMic = true;
+    _warmupHome = computeWarmupHome();
+    _warmupNextDelay = 0.0;
+    _warmupStagesSung = 0;
+    _warmupLastXp = 0;
+    _lastPitchMs = 0;
+    _laneVisible = true;
+    _warmupStage = 1;
+    _configureWarmupStage();
+    _startListening();
+    _ensureTimer();
+    setState(() {});
+  }
+
+  void toggleGuidedWarmup() {
+    if (_micMode == 'guided_warmup') {
+      stopMicTest();
+      setState(() => _statusText = '');
+      return;
+    }
+    startGuidedWarmup();
+  }
+
+  /// Quiet Room fallback ("Simulate Step"): completes the current stage instantly.
+  void advanceWarmupStageForTest() {
+    if (!isGuidedWarmupActive) return;
+    if (_warmupNextDelay > 0.0) {
+      _warmupNextDelay = 0.0;
+      _beginNextWarmupStage();
+      setState(() {});
+      return;
+    }
+    AudioEngine.instance.playSfx('tap');
+    if (_warmupStage >= DailyPitchScreen.warmupStageCount) {
+      _finishGuidedWarmup();
+    } else {
+      _beginNextWarmupStage();
+    }
+    if (mounted) setState(() {});
+  }
+
+  void _beginNextWarmupStage() {
+    _warmupStage = math.min(DailyPitchScreen.warmupStageCount, _warmupStage + 1);
+    _configureWarmupStage();
+  }
+
+  void _configureWarmupStage() {
+    if (_warmupStage <= 0) return;
+    final h = _warmupHome;
+    final targets = DailyPitchScreen.getWarmupStageTargets(_warmupStage, h);
+    final engine = AudioEngine.instance;
+    if (_warmupStage == 1) {
+      _lane.configureSiren(h, h + 5, h);
+      engine.playMelody(targets, stepSec: 0.28, timbre: 'voice', noteDuration: 0.26);
+      _setStatus(
+        "1/3: Siren Glide — slide a smooth 'Woo' ${MusicTheory.midiToFullName(h)} → "
+        '${MusicTheory.midiToFullName(h + 5)} → ${MusicTheory.midiToFullName(h)}',
+        UITheme.roseShadow,
+      );
+    } else if (_warmupStage == 2) {
+      _lane.configureTargets(targets, holdSec: 0.45);
+      engine.playMelody(targets, stepSec: 0.36, timbre: 'voice', noteDuration: 0.32);
+      _setStatus(
+        '2/3: 5-Note Solfège Wake-Up — sing Do–Re–Mi–Re–Do (${MusicTheory.midiToFullName(h)} → '
+        '${MusicTheory.midiToFullName(h + 4)} → ${MusicTheory.midiToFullName(h)})',
+        UITheme.purpleShadow,
+      );
+    } else {
+      _lane.configureTargets(targets, holdSec: DailyPitchScreen.warmupHoldSec);
+      engine.playNote(h + 7, duration: 1.1, timbre: 'voice', volume: 0.7);
+      _setStatus(
+        '3/3: Steady Resonance Hold — hold Sol (${MusicTheory.midiToFullName(h + 7)}) in the green zone for 1.5s',
+        UITheme.greenShadow,
+      );
+    }
+  }
+
+  void _onWarmupStageCompleted() {
+    if (!isGuidedWarmupActive || _warmupNextDelay > 0.0) return;
+    _warmupStagesSung += 1;
+    if (_warmupStage >= DailyPitchScreen.warmupStageCount) {
+      _finishGuidedWarmup();
+      return;
+    }
+    _warmupNextDelay = DailyPitchScreen.warmupStageGapSec;
+    const nextNames = ['', 'Siren Glide', 'Do–Re–Mi–Re–Do', 'Steady Sol Hold'];
+    setState(() => _setStatus(
+        'Step $_warmupStage/3 done — lovely! Next: ${nextNames[_warmupStage + 1]}...', UITheme.greenShadow));
+  }
+
+  void _finishGuidedWarmup() {
+    final acc = (_warmupStagesSung / DailyPitchScreen.warmupStageCount).clamp(0.5, 1.0).toDouble();
+    stopMicTest();
+    AppState.instance.recordSessionComplete(
+      sessionId: DailyPitchScreen.warmupSessionId,
+      isDailyPitch: false,
+      accuracy: acc,
+      xpEarned: DailyPitchScreen.warmupXp,
+      gemsEarned: DailyPitchScreen.warmupGems,
+      instrumentUsed: MusicTheory.instrumentVoice,
+    );
+    _warmupLastXp = DailyPitchScreen.warmupXp;
+    AudioEngine.instance.playSfx('fanfare');
+    _configureIdleLane();
+    _setStatus(
+      '3-Step Vocal Warm-Up complete! +${DailyPitchScreen.warmupXp} XP — your voice is warmed up & ready to sing!',
+      UITheme.greenShadow,
+    );
+    if (mounted) setState(() {});
+  }
+
+  // ---------------------------------------------------------------------------
+  // Frame processing (only runs while a timed mic mode is active)
+  // ---------------------------------------------------------------------------
+
+  void _process(double delta) {
+    if (!mounted) return;
+    if (_micMode == 'detect_range') {
+      _calibStepElapsed += delta;
+      _calibSilenceSec += delta;
+      if (_calibStep == 1) {
+        if (_calibLow.length >= DailyPitchScreen.detectSampleCount &&
+            _calibSilenceSec >= DailyPitchScreen.calibEarlyStopSilenceSec) {
+          finishRangeCalibration();
+        }
+      } else if (_calibStep == 2) {
+        final quietDone = _calibStepElapsed > DailyPitchScreen.calibStepGapSec + 1.0 &&
+            _calibSilenceSec >= DailyPitchScreen.calibEarlyStopSilenceSec + 1.0;
+        if (_calibStepElapsed >= DailyPitchScreen.calibStep2TimeoutSec || quietDone) {
+          finishRangeCalibration();
+        }
+      }
+      return;
+    }
+    if (_micMode == 'guided_warmup') {
+      if (_warmupNextDelay > 0.0) {
+        _warmupNextDelay = math.max(0.0, _warmupNextDelay - delta);
+        if (_warmupNextDelay <= 0.0) {
+          setState(_beginNextWarmupStage);
+        }
+      }
+      return;
+    }
+    if (_micMode != 'siren_warmup') return;
+    final prevSecs = _sirenRemaining.ceil();
+    _sirenRemaining = math.max(0.0, _sirenRemaining - delta);
+    var dirty = _sirenRemaining.ceil() != prevSecs;
+    if (_sirenNextDelay > 0.0) {
+      _sirenNextDelay = math.max(0.0, _sirenNextDelay - delta);
+      if (_sirenNextDelay <= 0.0 && _sirenRemaining > 0.5) {
+        _configureNextSirenGlide();
+        dirty = true;
+      }
+    }
+    if (_sirenRemaining <= 0.0) {
+      final done = _sirenCyclesDone;
+      stopMicTest();
+      AudioEngine.instance.playSfx('fanfare');
+      setState(() => _setStatus(
+          '60s Vocal Siren Warm-Up complete! ($done smooth glides) Your voice is warmed up!', UITheme.greenShadow));
+      return;
+    }
+    if (dirty) setState(() {});
+  }
+
+  double _pitchFrameDt() {
+    final now = _clock.elapsedMilliseconds;
+    var dt = 0.05;
+    if (_lastPitchMs > 0) dt = ((now - _lastPitchMs) / 1000.0).clamp(0.01, 0.12).toDouble();
+    _lastPitchMs = now;
+    return dt;
+  }
+
+  void _onPitchUpdated(Map<String, dynamic> info) {
+    if (!mounted || !_testingMic || !_laneVisible) return;
+    _lane.feedPitch(info, 0.05);
+    final dt = _pitchFrameDt();
+    final detected = info['detected'] == true;
+    final midiF = (info['midi_float'] as num?)?.toDouble() ?? -1.0;
+
+    if (_micMode == 'detect_range') {
+      if (detected) setState(() => _onCalibrationSample(midiF, dt));
+      return;
+    }
+    if (_micMode == 'tuner') {
+      _coach.feedFreeSample(detected ? midiF : -1.0, (info['rms'] as num?)?.toDouble() ?? -1.0, dt);
+      _coachTick += dt;
+      if (_coachTick >= 0.5) {
+        _coachTick = 0.0;
+        final hint = _coach.getLiveHint();
+        final badge = '${hint['badge'] ?? ''}';
+        if (badge.isEmpty) {
+          _lane.clearCoachHint();
+        } else {
+          _lane.setCoachHint(badge, hint['color'] is Color ? hint['color'] as Color : Colors.white);
+        }
+        final summary = _coach.summarize();
+        if (summary['valid'] == true) setState(() => _showCoachTip(summary, 'Live Coach'));
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Ear Lab
+  // ---------------------------------------------------------------------------
+
+  void playInterval(int semis) {
+    final root = _labRoot;
+    AudioEngine.instance.playMelody([root, root + semis], stepSec: 0.55, timbre: 'piano', noteDuration: 0.6);
+    AudioEngine.instance.playChord([root, root + semis], duration: 1.0, timbre: 'piano');
+    setState(() => _labLastPlayed = 'interval:$semis');
+  }
+
+  void playChordQuality(String id) {
+    final entry = MusicTheory.chordQualityLab.firstWhere((c) => c['id'] == id, orElse: () => MusicTheory.chordQualityLab.first);
+    final semis = (entry['semis'] as List).map((e) => (e as num).toInt()).toList();
+    final midis = [for (final s in semis) _labRoot + s];
+    AudioEngine.instance.playArpeggio(midis, stepSec: 0.18, timbre: 'piano', noteDuration: 0.5);
+    AudioEngine.instance.playChord(midis, duration: 1.5, timbre: 'piano', strumStep: 0.0);
+    setState(() => _labLastPlayed = 'chord:$id');
+  }
+
+  // ---------------------------------------------------------------------------
+  // UI
+  // ---------------------------------------------------------------------------
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(builder: (context, constraints) {
+      final w = constraints.hasBoundedWidth ? constraints.maxWidth : MediaQuery.sizeOf(context).width;
+      final narrow = w < DailyPitchScreen.narrowMobileBreakpoint;
+      final gap = narrow ? 12.0 : 14.0;
+      return SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(0, 4, 0, 16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _buildHero(narrow),
+            SizedBox(height: gap),
+            _buildModes(w, narrow),
+            SizedBox(height: gap),
+            _buildMicCard(w, narrow),
+            SizedBox(height: gap),
+            _buildEarLab(w, narrow),
+          ],
+        ),
+      );
+    });
+  }
+
+  EdgeInsets _cardPad(bool narrow) =>
+      narrow ? const EdgeInsets.all(12) : const EdgeInsets.symmetric(horizontal: 18, vertical: 16);
+
+  Widget _buildHero(bool narrow) {
+    final app = AppState.instance;
+    final todayXp = app.todayXp;
+    final goal = app.dailyXpGoal;
+    final goalDone = app.isDailyGoalComplete;
+    final doneToday = app.isDailyPitchDoneToday;
+    final xpPill = StorybookPill(
+      key: const Key('daily_xp_pill'),
+      text: 'Today: $todayXp / $goal XP',
+      backgroundColor: goalDone ? UITheme.sageTint : UITheme.goldTint,
+      textColor: goalDone ? UITheme.greenShadow : UITheme.yellowShadow,
+      fontSize: narrow ? 14 : 13,
+    );
+    final statusPill = StorybookPill(
+      key: const Key('daily_status_pill'),
+      text: doneToday ? 'Done Today! ✓' : '2 Min Daily Boost',
+      backgroundColor: doneToday ? UITheme.sageTint : UITheme.roseTint,
+      textColor: doneToday ? UITheme.greenShadow : UITheme.roseShadow,
+      fontSize: narrow ? 14 : 13,
+    );
+    final title = Text(
+      'Daily Pitch Training',
+      style: UITheme.displayStyle(size: narrow ? 22 : 24),
+    );
+    final status = Text(
+      doneToday
+          ? 'Daily Pitch goal completed today! Great job — play a bonus round anytime!'
+          : "Today's Daily Pitch Challenge is ready! Sing, play, or train your ear to earn +50 XP!",
+      style: UITheme.bodyStyle(size: 15, color: UITheme.textMuted),
+    );
+    final mascot = MascotWidget(mood: doneToday ? 'excited' : 'singing', size: narrow ? 58 : 72);
+    final textCol = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (narrow) ...[
+          title,
+          const SizedBox(height: 6),
+          Wrap(spacing: 8, runSpacing: 6, children: [xpPill, statusPill]),
+        ] else
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(child: title),
+              const SizedBox(width: 10),
+              Wrap(spacing: 8, runSpacing: 6, alignment: WrapAlignment.end, children: [statusPill, xpPill]),
+            ],
+          ),
+        const SizedBox(height: 6),
+        status,
+      ],
+    );
+    return StorybookCard(
+      key: const Key('daily_hero_card'),
+      color: UITheme.skyTint,
+      radius: narrow ? 18 : 20,
+      padding: _cardPad(narrow),
+      child: narrow
+          ? Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Center(child: mascot),
+              const SizedBox(height: 10),
+              textCol,
+            ])
+          : Row(children: [mascot, const SizedBox(width: 14), Expanded(child: textCol)]),
+    );
+  }
+
+  static const List<Map<String, dynamic>> _modes = [
+    {
+      'id': 'mixed',
+      'tag': 'RECOMMENDED',
+      'tag_bg': UITheme.sageTint,
+      'tag_fg': UITheme.greenShadow,
+      'title': 'Daily Pitch Mix',
+      'desc': 'Ear training + instrument matching + live microphone pitch matching! (6 fun drills, +50 XP)',
+      'color': UITheme.green,
+      'shadow': UITheme.greenShadow,
+      'btn': 'START DAILY MIX',
+    },
+    {
+      'id': 'mic',
+      'tag': 'LIVE MIC',
+      'tag_bg': _plumTint,
+      'tag_fg': UITheme.purpleShadow,
+      'title': 'Live Mic & Singing Pitch',
+      'desc': 'Sing or play notes into your mic along the glowing pitch lane! (+55 XP)',
+      'color': UITheme.purple,
+      'shadow': UITheme.purpleShadow,
+      'btn': 'START MIC CHALLENGE',
+    },
+    {
+      'id': 'ear',
+      'tag': 'QUIET ROOM',
+      'tag_bg': UITheme.skyTint,
+      'tag_fg': UITheme.blueShadow,
+      'title': 'Quiet Ear Training',
+      'desc': 'High vs. low, intervals, chords & ear recognition — great anywhere! (+45 XP)',
+      'color': UITheme.blue,
+      'shadow': UITheme.blueShadow,
+      'btn': 'START EAR WORKOUT',
+    },
+  ];
+
+  Widget _buildModes(double w, bool narrow) {
+    final wide = w >= 780.0;
+    final cards = [for (final m in _modes) _modeCard(m, narrow, fillHeight: wide)];
+    if (wide) {
+      return IntrinsicHeight(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (var i = 0; i < cards.length; i++) ...[
+              if (i > 0) const SizedBox(width: 14),
+              Expanded(child: cards[i]),
+            ],
+          ],
+        ),
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (var i = 0; i < cards.length; i++) ...[
+          if (i > 0) SizedBox(height: narrow ? 12 : 14),
+          cards[i],
+        ],
+      ],
+    );
+  }
+
+  Widget _modeCard(Map<String, dynamic> m, bool narrow, {bool fillHeight = false}) {
+    final color = m['color'] as Color;
+    return StorybookCard(
+      key: Key('daily_mode_${m['id']}'),
+      radius: narrow ? 16 : 18,
+      padding: _cardPad(narrow),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(height: 4, decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(2))),
+          const SizedBox(height: 10),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: StorybookPill(
+              text: m['tag'] as String,
+              backgroundColor: m['tag_bg'] as Color,
+              textColor: m['tag_fg'] as Color,
+              fontSize: narrow ? 12 : 11,
+            ),
+          ),
+          const SizedBox(height: 10),
+          Text(m['title'] as String, style: UITheme.displayStyle(size: narrow ? 21 : 18)),
+          const SizedBox(height: 6),
+          Text(m['desc'] as String, style: UITheme.bodyStyle(size: narrow ? 15 : 14, color: UITheme.textMuted)),
+          const SizedBox(height: 10),
+          if (fillHeight) const Spacer(),
+          StorybookButton(
+            key: Key('daily_start_${m['id']}'),
+            label: m['btn'] as String,
+            fillColor: color,
+            shadowColor: m['shadow'] as Color,
+            fontSize: narrow ? 17 : 14,
+            height: narrow ? 54 : 48,
+            expand: true,
+            onPressed: () => _launchMode(m['id'] as String),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Lays [children] out in rows of [columns] equal-width cells.
+  Widget _grid(List<Widget> children, int columns, {double spacing = 8}) {
+    final rows = <Widget>[];
+    for (var i = 0; i < children.length; i += columns) {
+      final cells = <Widget>[];
+      for (var c = 0; c < columns; c++) {
+        if (c > 0) cells.add(SizedBox(width: spacing));
+        final idx = i + c;
+        cells.add(Expanded(child: idx < children.length ? children[idx] : const SizedBox.shrink()));
+      }
+      if (rows.isNotEmpty) rows.add(SizedBox(height: spacing));
+      rows.add(Row(crossAxisAlignment: CrossAxisAlignment.start, children: cells));
+    }
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: rows);
+  }
+
+  Widget _buildMicCard(double w, bool narrow) {
+    final app = AppState.instance;
+    final btnH = narrow ? 48.0 : 44.0;
+    final fs = narrow ? 15.0 : 14.0;
+    final activeRange = app.vocalRangeId;
+    final warmupActive = isGuidedWarmupActive;
+
+    final warmupBtns = <Widget>[
+      if (warmupActive)
+        StorybookSoftButton(
+          key: const Key('daily_warmup_simulate'),
+          label: 'Simulate Step',
+          tintBg: UITheme.bgSubtle,
+          textColor: UITheme.textMuted,
+          fontSize: fs,
+          height: btnH,
+          expand: narrow,
+          onPressed: advanceWarmupStageForTest,
+        ),
+      StorybookButton(
+        key: const Key('daily_guided_warmup'),
+        label: warmupActive ? 'Stop Warm-Up ($_warmupStage/3)' : '3-Step Vocal Warm-Up',
+        fillColor: warmupActive ? UITheme.red : UITheme.green,
+        shadowColor: warmupActive ? UITheme.redShadow : UITheme.greenShadow,
+        fontSize: fs,
+        height: btnH,
+        expand: narrow,
+        onPressed: toggleGuidedWarmup,
+      ),
+    ];
+
+    final heading = Text('Voice Range & Microphone Check', style: UITheme.displayStyle(size: narrow ? 21 : 19));
+    final head = narrow
+        ? Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            heading,
+            const SizedBox(height: 8),
+            for (var i = 0; i < warmupBtns.length; i++) ...[
+              if (i > 0) const SizedBox(height: 8),
+              warmupBtns[i],
+            ],
+          ])
+        : Row(children: [
+            Expanded(child: heading),
+            const SizedBox(width: 10),
+            for (var i = 0; i < warmupBtns.length; i++) ...[
+              if (i > 0) const SizedBox(width: 8),
+              warmupBtns[i],
+            ],
+          ]);
+
+    final pr = app.getPersonalVocalRange();
+    final calibrated = pr['calibrated'] == true;
+    final lo = (pr['low'] as num?)?.toInt() ?? 60;
+    final hi = (pr['high'] as num?)?.toInt() ?? 72;
+    final rangeLbl = Text(
+      calibrated
+          ? 'My Range: ${MusicTheory.midiToFullName(lo)} – ${MusicTheory.midiToFullName(hi)} (${hi - lo} semitones)'
+          : 'My Range: not calibrated yet — tap Auto-Detect My Range!',
+      key: const Key('daily_range_label'),
+      style: UITheme.displayStyle(
+        size: narrow ? 16 : 15,
+        color: calibrated ? UITheme.greenShadow : UITheme.textMuted,
+      ),
+    );
+
+    final detecting = _micMode == 'detect_range';
+    final rangeBtns = <Widget>[
+      for (final rid in const ['soprano', 'alto', 'low'])
+        StorybookSegmentedButton(
+          key: Key('daily_range_$rid'),
+          label: '${MusicTheory.vocalRanges[rid]!['name']} (${MusicTheory.vocalRanges[rid]!['label']})',
+          active: rid == activeRange,
+          accent: UITheme.purple,
+          fontSize: fs,
+          height: btnH,
+          expand: true,
+          onPressed: () => _pickRange(rid),
+        ),
+      if (detecting)
+        StorybookButton(
+          key: const Key('daily_detect_range'),
+          label: _calibStep == 2 ? 'Step 2/2: HIGH (Finish)' : 'Step 1/2: LOW (Cancel)',
+          fillColor: _calibStep == 2 ? UITheme.purple : UITheme.blue,
+          shadowColor: _calibStep == 2 ? UITheme.purpleShadow : UITheme.blueShadow,
+          fontSize: fs,
+          height: btnH,
+          expand: true,
+          onPressed: toggleDetectRange,
+        )
+      else
+        StorybookSoftButton(
+          key: const Key('daily_detect_range'),
+          label: 'Auto-Detect My Range',
+          tintBg: UITheme.skyTint,
+          textColor: UITheme.blueShadow,
+          fontSize: fs,
+          height: btnH,
+          expand: true,
+          onPressed: toggleDetectRange,
+        ),
+    ];
+    final rangeCols = narrow ? 1 : (w < 960.0 ? 2 : 4);
+
+    final sirenOn = _micMode == 'siren_warmup';
+    final tunerOn = _micMode == 'tuner';
+    final testBtns = <Widget>[
+      StorybookButton(
+        key: const Key('daily_siren_warmup'),
+        label: sirenOn ? 'Stop Siren (${_sirenRemaining.ceil()}s)' : '60s Siren Warm-Up',
+        fillColor: sirenOn ? UITheme.red : UITheme.rose,
+        shadowColor: sirenOn ? UITheme.redShadow : UITheme.roseShadow,
+        fontSize: fs,
+        height: btnH,
+        expand: true,
+        onPressed: toggleSirenWarmup,
+      ),
+      StorybookButton(
+        key: const Key('daily_mic_test'),
+        label: tunerOn ? 'Stop Mic Test' : 'Test My Microphone',
+        fillColor: tunerOn ? UITheme.red : UITheme.orange,
+        shadowColor: tunerOn ? UITheme.redShadow : UITheme.orangeShadow,
+        fontSize: fs,
+        height: btnH,
+        expand: true,
+        onPressed: toggleMicTest,
+      ),
+      StorybookSoftButton(
+        key: const Key('daily_reference_note'),
+        label: 'Play Reference Note',
+        tintBg: _plumTint,
+        textColor: UITheme.purpleShadow,
+        fontSize: fs,
+        height: btnH,
+        expand: true,
+        onPressed: _playReference,
+      ),
+      StorybookSoftButton(
+        key: const Key('daily_key_anchor'),
+        label: 'Key Anchor (Do–Mi–Sol–Do)',
+        tintBg: UITheme.goldTint,
+        textColor: UITheme.yellowShadow,
+        fontSize: fs,
+        height: btnH,
+        expand: true,
+        onPressed: playKeyAnchor,
+      ),
+    ];
+    final testCols = w < 720.0 ? 1 : (w < 960.0 ? 2 : 4);
+
+    return StorybookCard(
+      key: const Key('daily_mic_card'),
+      radius: narrow ? 16 : 18,
+      padding: _cardPad(narrow),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          head,
+          const SizedBox(height: 10),
+          rangeLbl,
+          const SizedBox(height: 10),
+          _grid(rangeBtns, rangeCols),
+          if (detecting) ...[
+            const SizedBox(height: 8),
+            _buildQuietCalibrationRow(narrow),
+          ],
+          const SizedBox(height: 10),
+          _grid(testBtns, testCols),
+          if (_statusText.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Text(
+              _statusText,
+              key: const Key('daily_mic_status'),
+              style: UITheme.bodyStyle(size: narrow ? 15 : 14, color: _statusColor),
+            ),
+          ],
+          if (_laneVisible) ...[
+            const SizedBox(height: 10),
+            VocalPitchLaneWidget(
+              key: const Key('daily_tuner_lane'),
+              controller: _lane,
+              height: narrow ? 215 : 195,
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  /// Quiet-room calibration fallback: tap a comfortable note instead of humming.
+  Widget _buildQuietCalibrationRow(bool narrow) {
+    final low = _calibStep != 2;
+    final notes = low ? const [43, 45, 48, 50, 52, 53, 55, 57, 60] : const [62, 64, 65, 67, 69, 71, 72, 74, 76, 77, 79];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          low ? 'Quiet room? Tap your comfortable LOW note:' : 'Now tap your comfortable HIGH note:',
+          style: UITheme.bodyBoldStyle(size: narrow ? 14 : 13, color: UITheme.textMuted),
+        ),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            for (final m in notes)
+              StorybookSoftButton(
+                key: Key('daily_calib_note_$m'),
+                label: MusicTheory.midiToFullName(m),
+                tintBg: low ? UITheme.skyTint : _plumTint,
+                textColor: low ? UITheme.blueShadow : UITheme.purpleShadow,
+                fontSize: 14,
+                height: 44,
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                onPressed: () => setCalibrationNoteManually(m),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildEarLab(double w, bool narrow) {
+    final intervalCols = w < 560 ? 1 : (w < 900 ? 2 : 4);
+    final chordCols = w < 560 ? 1 : (w < 900 ? 2 : 5);
+    final rootChoices = const [48, 55, 60, 67];
+    return StorybookCard(
+      key: const Key('daily_ear_lab'),
+      radius: narrow ? 16 : 18,
+      padding: _cardPad(narrow),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('Interval Mnemonics & Chord Quality Ear Lab', style: UITheme.displayStyle(size: narrow ? 20 : 19)),
+          const SizedBox(height: 4),
+          Text(
+            'Tap any card to hear it — link each sound to a song you already know!',
+            style: UITheme.bodyStyle(size: narrow ? 15 : 14, color: UITheme.textMuted),
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text('Root:', style: UITheme.bodyBoldStyle(size: 14, color: UITheme.textMuted)),
+              for (final r in rootChoices)
+                StorybookSegmentedButton(
+                  key: Key('daily_lab_root_$r'),
+                  label: MusicTheory.midiToFullName(r),
+                  active: _labRoot == r,
+                  accent: UITheme.teal,
+                  fontSize: 14,
+                  height: 40,
+                  onPressed: () => setState(() => _labRoot = r),
+                ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Text('Interval Mnemonics', style: UITheme.displayStyle(size: 16, color: UITheme.blueShadow)),
+          const SizedBox(height: 8),
+          _grid([
+            for (final iv in MusicTheory.intervalMnemonics)
+              _labCard(
+                key: Key('daily_interval_${iv['semis']}'),
+                title: '${iv['name']}',
+                badge: '+${iv['semis']}',
+                line1: '♪ ${iv['song']}',
+                line2: '${iv['feel']}',
+                accent: UITheme.blue,
+                tint: UITheme.skyTint,
+                active: _labLastPlayed == 'interval:${iv['semis']}',
+                onTap: () => playInterval((iv['semis'] as num).toInt()),
+              ),
+          ], intervalCols),
+          const SizedBox(height: 14),
+          Text('Chord Quality Lab', style: UITheme.displayStyle(size: 16, color: UITheme.purpleShadow)),
+          const SizedBox(height: 8),
+          _grid([
+            for (final ch in MusicTheory.chordQualityLab)
+              _labCard(
+                key: Key('daily_chord_${ch['id']}'),
+                title: '${ch['name']}',
+                badge: (ch['semis'] as List).join('-'),
+                line1: '${ch['feel']}',
+                line2: '',
+                accent: UITheme.purple,
+                tint: _plumTint,
+                active: _labLastPlayed == 'chord:${ch['id']}',
+                onTap: () => playChordQuality(ch['id'] as String),
+              ),
+          ], chordCols),
+        ],
+      ),
+    );
+  }
+
+  Widget _labCard({
+    required Key key,
+    required String title,
+    required String badge,
+    required String line1,
+    required String line2,
+    required Color accent,
+    required Color tint,
+    required bool active,
+    required VoidCallback onTap,
+  }) {
+    return StorybookCard(
+      key: key,
+      color: active ? tint : UITheme.bgCard,
+      borderColor: active ? accent : UITheme.borderHairline,
+      borderWidth: active ? 1.6 : 1.2,
+      radius: 14,
+      elevated: false,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      onTap: onTap,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 44),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(children: [
+              Icon(Icons.volume_up_rounded, size: 18, color: accent),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(title,
+                    maxLines: 2, overflow: TextOverflow.ellipsis, style: UITheme.displayStyle(size: 15)),
+              ),
+              const SizedBox(width: 6),
+              StorybookPill(
+                text: badge,
+                backgroundColor: tint,
+                textColor: accent,
+                fontSize: 12,
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              ),
+            ]),
+            if (line1.isNotEmpty) ...[
+              const SizedBox(height: 4),
+              Text(line1, style: UITheme.bodyBoldStyle(size: 14, color: UITheme.textDark)),
+            ],
+            if (line2.isNotEmpty) ...[
+              const SizedBox(height: 2),
+              Text(line2, style: UITheme.bodyStyle(size: 13, color: UITheme.textMuted)),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
