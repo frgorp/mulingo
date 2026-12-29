@@ -8,7 +8,14 @@ extends PanelContainer
 signal next_lesson_requested(next_lesson: Dictionary)
 signal back_to_path_requested
 
+const SKILLS_MAX_SHOWN := 4
+const SKILL_LABEL_MAX_CHARS := 22
+const SKILL_ROSE_TINT := Color("#F9EEF2")
+
 var _summary_card: PanelContainer
+var _skills_card: PanelContainer = null
+var _skills_shown: Array[Dictionary] = []
+var _skills_footer_text: String = ""
 
 
 func _ready() -> void:
@@ -24,6 +31,214 @@ func get_summary_card() -> PanelContainer:
 	return _summary_card
 
 
+func get_skills_card() -> PanelContainer:
+	return _skills_card
+
+
+func get_skills_shown() -> Array[Dictionary]:
+	return _skills_shown.duplicate(true)
+
+
+func get_skills_footer_text() -> String:
+	return _skills_footer_text
+
+
+# Strength tiers shared by chips: sage (>= 70%), honey (45-69%), rose (< 45% / needs review)
+static func skill_strength_tier(strength: float) -> String:
+	if strength >= 0.70:
+		return "strong"
+	if strength >= 0.45:
+		return "fading"
+	return "review"
+
+
+static func _normalize_strength(raw: Variant) -> float:
+	var s: float = float(raw) if raw != null else 0.5
+	if s > 1.0:
+		s = s / 100.0 # Tolerate 0-100 percentages
+	return clampf(s, 0.0, 1.0)
+
+
+static func _short_skill_label(label: String) -> String:
+	var t: String = label.strip_edges()
+	if t.length() > SKILL_LABEL_MAX_CHARS:
+		t = t.substr(0, SKILL_LABEL_MAX_CHARS - 1).strip_edges() + "…"
+	return t
+
+
+# Resolves which practiced skills to celebrate: explicit session_skills first, else the
+# most-recently-practiced skill_memory entries for this instrument (decayed strength).
+func _resolve_session_skills(params: Dictionary, instrument_id: String) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var seen: Dictionary = {}
+	var raw_skills: Variant = params.get("session_skills", [])
+	if typeof(raw_skills) == TYPE_ARRAY:
+		for raw_item in (raw_skills as Array):
+			if typeof(raw_item) != TYPE_DICTIONARY:
+				continue
+			var item: Dictionary = raw_item as Dictionary
+			var cid: String = str(item.get("concept_id", item.get("label", ""))).strip_edges()
+			var label: String = str(item.get("label", cid)).strip_edges()
+			if label.is_empty():
+				continue
+			var key: String = cid if not cid.is_empty() else label
+			if seen.has(key):
+				# Keep the latest strength for a repeated concept
+				var idx: int = int(seen[key])
+				out[idx]["strength"] = _normalize_strength(item.get("strength", out[idx]["strength"]))
+				out[idx]["correct"] = bool(item.get("correct", out[idx]["correct"]))
+				continue
+			seen[key] = out.size()
+			out.append({
+				"concept_id": cid,
+				"kind": str(item.get("kind", "")),
+				"label": label,
+				"correct": bool(item.get("correct", true)),
+				"strength": _normalize_strength(item.get("strength", 0.5)),
+			})
+	if not out.is_empty():
+		if out.size() > SKILLS_MAX_SHOWN:
+			out.resize(SKILLS_MAX_SHOWN)
+		return out
+
+	# Fallback: inspect persisted SRS skill_memory for the top recently-practiced entries
+	var inst_prog: Dictionary = AppState.get_instrument_progress(instrument_id)
+	var raw_sm: Variant = inst_prog.get("skill_memory", {})
+	if typeof(raw_sm) != TYPE_DICTIONARY:
+		return out
+	var sm: Dictionary = raw_sm as Dictionary
+	var now_ts: int = int(Time.get_unix_time_from_system())
+	var recent: Array[Dictionary] = []
+	for raw_cid in sm.keys():
+		var raw_e: Variant = sm[raw_cid]
+		if typeof(raw_e) != TYPE_DICTIONARY:
+			continue
+		var e: Dictionary = raw_e as Dictionary
+		var last_ts: int = int(e.get("last_ts", 0))
+		if last_ts <= 0:
+			continue
+		var cid_s: String = str(raw_cid)
+		recent.append({
+			"concept_id": cid_s,
+			"kind": str(e.get("kind", "")),
+			"label": str(e.get("label", cid_s)),
+			"correct": int(e.get("hits", 0)) >= int(e.get("misses", 0)),
+			"strength": AppState.compute_decayed_strength(e, now_ts),
+			"last_ts": last_ts,
+		})
+	recent.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		var la: int = int(a.get("last_ts", 0))
+		var lb: int = int(b.get("last_ts", 0))
+		if la != lb:
+			return la > lb
+		return str(a.get("concept_id", "")) < str(b.get("concept_id", ""))
+	)
+	for i in range(mini(SKILLS_MAX_SHOWN, recent.size())):
+		var r: Dictionary = recent[i]
+		r.erase("last_ts")
+		out.append(r)
+	return out
+
+
+func _make_skill_chip(skill: Dictionary, small_mob: bool) -> PanelContainer:
+	var strength: float = float(skill.get("strength", 0.5))
+	var tier: String = skill_strength_tier(strength)
+	var bg: Color = UITheme.SAGE_TINT
+	var fg: Color = UITheme.GREEN_SHADOW
+	var dot_col: Color = UITheme.GREEN
+	if tier == "fading":
+		bg = UITheme.GOLD_TINT
+		fg = UITheme.YELLOW_SHADOW
+		dot_col = UITheme.YELLOW
+	elif tier == "review":
+		bg = SKILL_ROSE_TINT
+		fg = UITheme.ROSE_SHADOW
+		dot_col = UITheme.ROSE
+
+	var chip := PanelContainer.new()
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = bg
+	sb.border_color = dot_col.lerp(UITheme.BORDER_HAIRLINE, 0.55)
+	sb.set_border_width_all(1)
+	sb.set_corner_radius_all(999)
+	sb.anti_aliasing = true
+	sb.content_margin_left = 10
+	sb.content_margin_right = 12
+	sb.content_margin_top = 5
+	sb.content_margin_bottom = 5
+	chip.add_theme_stylebox_override("panel", sb)
+
+	var hb := HBoxContainer.new()
+	hb.add_theme_constant_override("separation", 6)
+	chip.add_child(hb)
+
+	var dot := PanelContainer.new()
+	dot.custom_minimum_size = Vector2(8, 8)
+	dot.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var dsb := StyleBoxFlat.new()
+	dsb.bg_color = dot_col
+	dsb.set_corner_radius_all(999)
+	dsb.anti_aliasing = true
+	dot.add_theme_stylebox_override("panel", dsb)
+	hb.add_child(dot)
+
+	var lbl := Label.new()
+	lbl.text = "%s · %d%%" % [_short_skill_label(str(skill.get("label", "Skill"))), int(round(strength * 100.0))]
+	lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
+	lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	lbl.add_theme_font_override("font", UITheme.get_body_bold_font())
+	lbl.add_theme_font_size_override("font_size", 14 if small_mob else 13)
+	lbl.add_theme_color_override("font_color", fg)
+	hb.add_child(lbl)
+	return chip
+
+
+func _build_skills_card(skills: Array[Dictionary], instrument_id: String, small_mob: bool) -> PanelContainer:
+	var card := PanelContainer.new()
+	var ssb := UITheme.make_card_style(UITheme.BG_SUBTLE, UITheme.BORDER_HAIRLINE, 16, false)
+	ssb.content_margin_left = 12 if small_mob else 14
+	ssb.content_margin_right = 12 if small_mob else 14
+	ssb.content_margin_top = 10 if small_mob else 12
+	ssb.content_margin_bottom = 10 if small_mob else 12
+	card.add_theme_stylebox_override("panel", ssb)
+
+	var sv := VBoxContainer.new()
+	sv.add_theme_constant_override("separation", 8)
+	card.add_child(sv)
+
+	var hdr := HBoxContainer.new()
+	hdr.add_theme_constant_override("separation", 6)
+	sv.add_child(hdr)
+	var ic := NavIconWidget.new()
+	ic.set_icon("learn", UITheme.GREEN_SHADOW, 18.0)
+	ic.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	hdr.add_child(ic)
+	var title := UITheme.make_label("Skills Strengthened", 16, UITheme.TEXT_DARK)
+	title.add_theme_font_override("font", UITheme.get_body_bold_font())
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	hdr.add_child(title)
+
+	var flow := HFlowContainer.new()
+	flow.alignment = FlowContainer.ALIGNMENT_BEGIN
+	flow.add_theme_constant_override("h_separation", 6)
+	flow.add_theme_constant_override("v_separation", 6)
+	sv.add_child(flow)
+	for sk in skills:
+		flow.add_child(_make_skill_chip(sk, small_mob))
+
+	var due_count: int = AppState.get_due_review_count(instrument_id)
+	if due_count > 0:
+		_skills_footer_text = "%d %s ready for Smart Review!" % [due_count, "skill" if due_count == 1 else "skills"]
+	else:
+		_skills_footer_text = "Smart Review will remind you before these fade."
+	var foot := UITheme.make_label(_skills_footer_text, 13, UITheme.ROSE_SHADOW if due_count > 0 else UITheme.TEXT_MUTED)
+	if due_count > 0:
+		foot.add_theme_font_override("font", UITheme.get_body_bold_font())
+	sv.add_child(foot)
+	return card
+
+
 func update_responsive_width(vp_w: float) -> void:
 	if _summary_card != null and is_instance_valid(_summary_card):
 		var pad: float = 36.0 if vp_w < 560.0 else 40.0
@@ -34,6 +249,9 @@ func show_summary(params: Dictionary) -> void:
 	for c in get_children():
 		c.queue_free()
 	_summary_card = null
+	_skills_card = null
+	_skills_shown.clear()
+	_skills_footer_text = ""
 
 	var outcome: Dictionary = params.get("outcome", {}) as Dictionary
 	var accuracy: float = float(params.get("accuracy", 1.0))
@@ -191,6 +409,12 @@ func show_summary(params: Dictionary) -> void:
 	goal_bar.custom_minimum_size = Vector2(0, 14)
 	UITheme.style_progress_bar(goal_bar, UITheme.GREEN if goal_reached else UITheme.ORANGE)
 	pv.add_child(goal_bar)
+
+	# Skills Strengthened Today (Spaced Repetition memory chips)
+	_skills_shown = _resolve_session_skills(params, instrument_id)
+	if not _skills_shown.is_empty():
+		_skills_card = _build_skills_card(_skills_shown, instrument_id, small_mob)
+		v.add_child(_skills_card)
 
 	# Newly Unlocked Badges (supports dynamic modular InstrumentModule badges too!)
 	var new_badges: Array = outcome.get("new_badges", []) as Array
