@@ -1,0 +1,702 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io' show Platform;
+import 'dart:math' as math;
+
+import 'package:audioplayers/audioplayers.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show MissingPluginException, rootBundle;
+
+import '../core/music_theory.dart';
+
+/// One multisampled OGG root note from `assets/audio/samples/manifest.json`.
+class SampleEntry {
+  const SampleEntry(this.midi, this.assetPath);
+
+  /// Root MIDI pitch of the recording.
+  final int midi;
+
+  /// Flutter asset key, e.g. `assets/audio/samples/piano/piano_60.ogg`.
+  final String assetPath;
+
+  /// Path relative to the audioplayers `assets/` cache prefix (for [AssetSource]).
+  String get audioCachePath => assetPath.startsWith('assets/') ? assetPath.substring(7) : assetPath;
+}
+
+/// Hybrid multisampled + procedural audio engine (port of `scripts/autoload/audio_engine.gd`).
+///
+///  1. Pitched OGG multisamples (9 instruments) played through a pooled set of
+///     `audioplayers` [AudioPlayer]s with `setPlaybackRate(2^(semis/12))` repitching.
+///  2. A pure-Dart procedural PCM WAV generator ([generateWavBytes] + [synthesizeTimbre])
+///     for drums (`kick`, `snare`, `hihat`, `clap`), metronome clicks, marimba SFX, pop bass,
+///     the warm Tonic Intonation Drone, and any timbre without bundled samples.
+///
+/// 100% safe headless no-op when [testMode] is true or the audio plugin is unavailable:
+/// every call still updates state + [eventLog] (so logic is testable) but never throws.
+class AudioEngine extends ChangeNotifier {
+  AudioEngine._();
+
+  static final AudioEngine instance = AudioEngine._();
+
+  /// When true (auto-detected under `flutter test`), no platform audio is touched.
+  static bool testMode = _detectTestMode();
+
+  static bool _detectTestMode() {
+    if (kIsWeb) return false;
+    try {
+      return Platform.environment.containsKey('FLUTTER_TEST');
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static const String manifestAsset = 'assets/audio/samples/manifest.json';
+  static const int poolSize = 12;
+  static const int synthSampleRate = 22050;
+  static const int maxEventLog = 256;
+  static const int maxSynthCache = 96;
+  static const double droneFadeInSec = 0.45;
+  static const double droneFadeOutSec = 0.32;
+
+  static const Set<String> drumKinds = {'kick', 'snare', 'hihat', 'clap'};
+
+  // --- Mix state ---
+  bool _muted = false;
+  double _musicVolume = 0.85; // backing band: drums, bass
+  double _guideVolume = 1.0; // melody / guide tones / drone
+  double _sfxVolume = 0.85; // UI SFX + metronome
+
+  bool get muted => _muted;
+  set muted(bool v) => setMuted(v);
+  double get musicVolume => _musicVolume;
+  set musicVolume(double v) {
+    _musicVolume = v.clamp(0.0, 1.0).toDouble();
+    notifyListeners();
+  }
+
+  double get guideVolume => _guideVolume;
+  set guideVolume(double v) {
+    _guideVolume = v.clamp(0.0, 1.0).toDouble();
+    if (_droneActive) _applyDroneVolume(_droneVolume * _guideVolume);
+    notifyListeners();
+  }
+
+  double get sfxVolume => _sfxVolume;
+  set sfxVolume(double v) {
+    _sfxVolume = v.clamp(0.0, 1.0).toDouble();
+    notifyListeners();
+  }
+
+  // --- Sample bank ---
+  final Map<String, List<SampleEntry>> _sampleBank = {};
+  bool _manifestLoaded = false;
+  Future<void>? _initFuture;
+
+  Map<String, List<SampleEntry>> get sampleBank => Map.unmodifiable(_sampleBank);
+  int get loadedSampleCount => _sampleBank.values.fold(0, (a, b) => a + b.length);
+  bool get isManifestLoaded => _manifestLoaded;
+
+  // --- Platform voices ---
+  bool _pluginAvailable = true;
+  final List<_PoolVoice> _pool = [];
+  int _poolCursor = 0;
+  final Set<Timer> _timers = {};
+  final Map<String, Uint8List> _synthCache = {};
+
+  bool get isAvailable => !testMode && _pluginAvailable;
+
+  // --- Drone ---
+  bool _droneActive = false;
+  int _droneMidi = -1;
+  double _droneVolume = 0.24;
+  AudioPlayer? _dronePlayer;
+  Timer? _droneFadeTimer;
+
+  bool get isDroneActive => _droneActive;
+  int get droneMidi => _droneActive ? _droneMidi : -1;
+
+  // --- Debug / test event log ---
+  final List<Map<String, dynamic>> _eventLog = [];
+  int _totalEvents = 0;
+
+  /// Most recent audio events (`{type, midi, timbre, delay, duration, volume, ...}`).
+  List<Map<String, dynamic>> get eventLog => List.unmodifiable(_eventLog);
+  int get totalEvents => _totalEvents;
+  void clearEventLog() => _eventLog.clear();
+
+  void _log(Map<String, dynamic> ev) {
+    _totalEvents++;
+    _eventLog.add(ev);
+    if (_eventLog.length > maxEventLog) _eventLog.removeAt(0);
+  }
+
+  // ===========================================================================
+  // Init & manifest
+  // ===========================================================================
+
+  /// Loads the sample manifest (no-op in [testMode]). Safe to call repeatedly.
+  Future<void> init() => _initFuture ??= _init();
+
+  Future<void> _init() async {
+    if (testMode) return;
+    try {
+      final raw = await rootBundle.loadString(manifestAsset);
+      loadManifestJson(raw);
+    } catch (e) {
+      debugPrint('AudioEngine: sample manifest unavailable ($e) — using procedural synth.');
+    }
+  }
+
+  /// Parses a Godot-style manifest (`{timbre: [{midi, path: "res://..."}]}`) into the bank.
+  void loadManifestJson(String jsonText) {
+    _sampleBank.clear();
+    dynamic parsed;
+    try {
+      parsed = jsonDecode(jsonText);
+    } catch (_) {
+      parsed = null;
+    }
+    if (parsed is Map) {
+      parsed.forEach((rawTimbre, rawEntries) {
+        final timbre = rawTimbre.toString().trim();
+        if (timbre.isEmpty || rawEntries is! List) return;
+        final entries = <SampleEntry>[];
+        for (final item in rawEntries) {
+          if (item is! Map) continue;
+          final midi = (item['midi'] as num?)?.toInt() ?? -1;
+          var path = (item['path'] ?? '').toString().trim();
+          if (midi < 0 || path.isEmpty) continue;
+          if (path.startsWith('res://')) path = path.substring(6);
+          entries.add(SampleEntry(midi, path));
+        }
+        if (entries.isNotEmpty) {
+          entries.sort((a, b) => a.midi.compareTo(b.midi));
+          _sampleBank[timbre] = entries;
+        }
+      });
+    }
+    _manifestLoaded = _sampleBank.isNotEmpty;
+    notifyListeners();
+  }
+
+  bool usesSampledAudio(String timbre) => _sampleBank[timbre]?.isNotEmpty ?? false;
+
+  /// Nearest multisample root for [midi] (null when the timbre has no samples).
+  SampleEntry? findNearestSample(String timbre, int midi) {
+    final entries = _sampleBank[timbre];
+    if (entries == null || entries.isEmpty) return null;
+    var best = entries.first;
+    var bestDist = (midi - best.midi).abs();
+    for (final e in entries.skip(1)) {
+      final d = (midi - e.midi).abs();
+      if (d < bestDist) {
+        best = e;
+        bestDist = d;
+      }
+    }
+    return best;
+  }
+
+  /// Repitch rate for playing [midi] from a sample recorded at [rootMidi] (clamped 0.25..4).
+  static double playbackRateFor(int midi, int rootMidi) =>
+      math.pow(2.0, (midi - rootMidi) / 12.0).toDouble().clamp(0.25, 4.0);
+
+  // ===========================================================================
+  // Mix controls
+  // ===========================================================================
+
+  void setMuted(bool value) {
+    if (_muted == value) return;
+    _muted = value;
+    if (_muted) stopAll(notify: false);
+    notifyListeners();
+  }
+
+  bool toggleMute() {
+    setMuted(!_muted);
+    return _muted;
+  }
+
+  Map<String, double> get mixLevels => {
+        'music': _musicVolume,
+        'guide': _guideVolume,
+        'sfx': _sfxVolume,
+      };
+
+  static String channelForTimbre(String timbre) {
+    if (timbre == 'bass' || drumKinds.contains(timbre)) return 'music';
+    if (timbre == 'click' || timbre == 'sfx' || timbre == 'marimba') return 'sfx';
+    return 'guide';
+  }
+
+  double volumeForChannel(String channel) {
+    switch (channel) {
+      case 'music':
+        return _musicVolume;
+      case 'sfx':
+        return _sfxVolume;
+      default:
+        return _guideVolume;
+    }
+  }
+
+  // ===========================================================================
+  // Public playback API
+  // ===========================================================================
+
+  /// Plays one pitched note ([midi] 21..108) for [duration] seconds.
+  void playNote(int midi,
+      {double duration = 0.8, String timbre = 'piano', double volume = 0.85, double delay = 0.0}) {
+    if (_muted || midi < 21 || midi > 108) return;
+    final gain = volume * volumeForChannel(channelForTimbre(timbre));
+    if (gain <= 0.001) return;
+    final sample = findNearestSample(timbre, midi);
+    final rate = sample != null ? playbackRateFor(midi, sample.midi) : 1.0;
+    _log({
+      'type': 'note',
+      'midi': midi,
+      'timbre': timbre,
+      'duration': duration,
+      'volume': gain,
+      'delay': delay,
+      'sampled': sample != null,
+      'rate': rate,
+    });
+    if (!isAvailable) return;
+    _later(delay, () {
+      if (_muted) return;
+      if (sample != null) {
+        _playPooled(AssetSource(sample.audioCachePath), gain, rate, duration, _releaseFor(timbre, duration));
+      } else {
+        final bytes = _cachedSynth(timbre, MusicTheory.midiToFreq(midi), duration);
+        _playPooled(BytesSource(bytes, mimeType: 'audio/wav'), gain, 1.0, duration + 0.08, 0.05);
+      }
+    });
+  }
+
+  /// Plays [midis] together (or strummed by [strumStep] seconds).
+  void playChord(List<int> midis,
+      {double duration = 1.4, String timbre = 'piano', double strumStep = 0.0, double volume = 0.72}) {
+    if (_muted || midis.isEmpty) return;
+    final vel = volume / math.max(1.0, math.sqrt(midis.length) * 0.65);
+    for (var i = 0; i < midis.length; i++) {
+      playNote(midis[i], duration: duration, timbre: timbre, volume: vel, delay: i * strumStep);
+    }
+  }
+
+  /// Plays [midis] one after another every [stepSec] seconds.
+  void playArpeggio(List<int> midis,
+      {double stepSec = 0.22, String timbre = 'piano', double noteDuration = 0.42, double volume = 0.85}) {
+    if (_muted) return;
+    for (var i = 0; i < midis.length; i++) {
+      if (midis[i] > 0) {
+        playNote(midis[i], duration: noteDuration, timbre: timbre, volume: volume, delay: i * stepSec);
+      }
+    }
+  }
+
+  /// Godot-parity melody helper (`play_melody`).
+  void playMelody(List<int> midis, {double stepSec = 0.48, String timbre = 'piano', double noteDuration = 0.44}) =>
+      playArpeggio(midis, stepSec: stepSec, timbre: timbre, noteDuration: noteDuration);
+
+  /// ~1-second Do–Mi–Sol–high Do home-key anchor so the ear locks onto the tonal center.
+  void playKeyAnchor(int rootMidi, {String timbre = 'piano'}) {
+    final r = rootMidi.clamp(36, 84);
+    playArpeggio([r, r + 4, r + 7, r + 12], stepSec: 0.22, timbre: timbre, noteDuration: 0.42);
+  }
+
+  void playGuitarChord(String chordSymbol, {double duration = 1.8}) {
+    final midis = MusicTheory.guitarChordMidis(chordSymbol);
+    if (midis.isNotEmpty) playChord(midis, duration: duration, timbre: 'guitar', strumStep: 0.026);
+  }
+
+  void playUkuleleChord(String chordSymbol, {double duration = 1.45}) {
+    final midis = MusicTheory.ukuleleChordMidis(chordSymbol);
+    if (midis.isNotEmpty) playChord(midis, duration: duration, timbre: 'ukulele', strumStep: 0.022);
+  }
+
+  /// Studio metronome click (higher + louder when [accent]).
+  void playClick({bool accent = false, double delay = 0.0}) {
+    if (_muted || _sfxVolume <= 0.001) return;
+    final freq = accent ? 1350.0 : 880.0;
+    final gain = (accent ? 0.75 : 0.5) * _sfxVolume;
+    _playProcedural('click', freq, 0.055, gain, delay, extra: {'accent': accent});
+  }
+
+  /// Procedural backing drums: `kick`, `snare`, `hihat`, `clap`.
+  void playDrum(String kind, {double velocity = 0.8, double delay = 0.0}) {
+    if (_muted) return;
+    if (!drumKinds.contains(kind)) {
+      playClick(delay: delay);
+      return;
+    }
+    final gain = velocity * _musicVolume * (kind == 'hihat' ? 0.55 : 1.0);
+    if (gain <= 0.001) return;
+    const freqs = {'kick': 120.0, 'snare': 210.0, 'hihat': 7000.0, 'clap': 1200.0};
+    const durs = {'kick': 0.16, 'snare': 0.14, 'hihat': 0.05, 'clap': 0.16};
+    _playProcedural(kind, freqs[kind]!, durs[kind]!, gain, delay);
+  }
+
+  /// UI sound effects: `tap`, `correct`, `wrong`, `fanfare` (alias `levelup`/`badge`), `click`.
+  void playSfx(String id) {
+    if (_muted) return;
+    switch (id) {
+      case 'correct':
+        playNote(72, duration: 0.16, timbre: 'marimba', volume: 0.75);
+        playNote(76, duration: 0.18, timbre: 'marimba', volume: 0.75, delay: 0.09);
+        playNote(79, duration: 0.32, timbre: 'marimba', volume: 0.8, delay: 0.18);
+      case 'wrong':
+        playNote(58, duration: 0.16, timbre: 'piano', volume: 0.6 * _sfxVolume);
+        playNote(55, duration: 0.28, timbre: 'piano', volume: 0.6 * _sfxVolume, delay: 0.12);
+      case 'fanfare':
+      case 'levelup':
+      case 'badge':
+        const notes = [60, 64, 67, 72, 76, 79];
+        for (var i = 0; i < notes.length; i++) {
+          playNote(notes[i], duration: 0.45, timbre: 'marimba', volume: 0.75, delay: i * 0.085);
+        }
+        for (final m in const [72, 76, 79]) {
+          playNote(m, duration: 0.9, timbre: 'piano', volume: 0.62 * _sfxVolume, delay: 0.54);
+        }
+      case 'click':
+        playClick();
+      default:
+        _playProcedural('marimba', 660.0, 0.06, 0.35 * _sfxVolume, 0.0, extra: {'sfx': id});
+    }
+  }
+
+  // ===========================================================================
+  // Warm Tonic Intonation Drone
+  // ===========================================================================
+
+  /// Starts (or retunes to) a sustained warm cello/organ-like tonic pad: root + soft fifth.
+  void startDrone(int midi, {double volume = 0.24}) {
+    if (_muted || midi < 21 || midi > 108) return;
+    _droneVolume = volume.clamp(0.0, 1.0).toDouble();
+    final changed = !_droneActive || _droneMidi != midi;
+    _droneActive = true;
+    _droneMidi = midi;
+    if (!changed) return;
+    _log({'type': 'drone_start', 'midi': midi, 'volume': _droneVolume});
+    notifyListeners();
+    if (!isAvailable) return;
+    unawaited(_safe(() async {
+      final player = _dronePlayer ??= AudioPlayer();
+      await player.stop();
+      await player.setReleaseMode(ReleaseMode.loop);
+      await player.setVolume(0.0);
+      await player.setSource(BytesSource(generateWavBytes(synthesizeDroneLoop(midi)), mimeType: 'audio/wav'));
+      await player.resume();
+      _fadeDrone(from: 0.0, to: _droneVolume * _guideVolume, seconds: droneFadeInSec);
+    }));
+  }
+
+  /// Fades the drone out smoothly (click-free).
+  void stopDrone() {
+    if (!_droneActive) return;
+    _droneActive = false;
+    _droneMidi = -1;
+    _log({'type': 'drone_stop'});
+    notifyListeners();
+    if (!isAvailable || _dronePlayer == null) return;
+    _fadeDrone(from: _droneVolume * _guideVolume, to: 0.0, seconds: droneFadeOutSec, stopAtEnd: true);
+  }
+
+  void _fadeDrone({required double from, required double to, required double seconds, bool stopAtEnd = false}) {
+    _droneFadeTimer?.cancel();
+    const tickMs = 40;
+    final steps = math.max(1, (seconds * 1000 / tickMs).round());
+    var i = 0;
+    _droneFadeTimer = Timer.periodic(const Duration(milliseconds: tickMs), (t) {
+      i++;
+      final x = (i / steps).clamp(0.0, 1.0);
+      final eased = x * x * (3.0 - 2.0 * x);
+      _applyDroneVolume(from + (to - from) * eased);
+      if (i >= steps) {
+        t.cancel();
+        if (stopAtEnd && !_droneActive) unawaited(_safe(() async => _dronePlayer?.stop()));
+      }
+    });
+  }
+
+  void _applyDroneVolume(double v) {
+    if (!isAvailable) return;
+    final p = _dronePlayer;
+    if (p != null) unawaited(_safe(() => p.setVolume(v.clamp(0.0, 1.0).toDouble())));
+  }
+
+  /// Stops every voice, pending scheduled note, and the drone immediately.
+  void stopAll({bool notify = true}) {
+    for (final t in _timers) {
+      t.cancel();
+    }
+    _timers.clear();
+    final hadDrone = _droneActive;
+    _droneActive = false;
+    _droneMidi = -1;
+    _droneFadeTimer?.cancel();
+    if (isAvailable) {
+      for (final v in _pool) {
+        v.token++;
+        unawaited(_safe(() => v.player.stop()));
+      }
+      final dp = _dronePlayer;
+      if (dp != null) unawaited(_safe(() => dp.stop()));
+    }
+    if (hadDrone) _log({'type': 'drone_stop'});
+    if (notify && hadDrone) notifyListeners();
+  }
+
+  // ===========================================================================
+  // Platform plumbing
+  // ===========================================================================
+
+  void _playProcedural(String timbre, double freq, double duration, double gain, double delay,
+      {Map<String, dynamic>? extra}) {
+    _log({
+      'type': drumKinds.contains(timbre) ? 'drum' : (timbre == 'click' ? 'click' : 'sfx'),
+      'timbre': timbre,
+      'freq': freq,
+      'duration': duration,
+      'volume': gain,
+      'delay': delay,
+      ...?extra,
+    });
+    if (!isAvailable) return;
+    _later(delay, () {
+      if (_muted) return;
+      final bytes = _cachedSynth(timbre, freq, duration);
+      _playPooled(BytesSource(bytes, mimeType: 'audio/wav'), gain, 1.0, duration + 0.08, 0.03);
+    });
+  }
+
+  void _later(double delaySec, void Function() fn) {
+    if (delaySec <= 0.001) {
+      fn();
+      return;
+    }
+    late final Timer timer;
+    timer = Timer(Duration(microseconds: (delaySec * 1e6).round()), () {
+      _timers.remove(timer);
+      fn();
+    });
+    _timers.add(timer);
+  }
+
+  double _releaseFor(String timbre, double dur) {
+    final base = (timbre == 'piano' || timbre == 'guitar' || timbre == 'ukulele') ? 0.13 : 0.095;
+    return math.min(base, math.max(0.035, dur * 0.40));
+  }
+
+  _PoolVoice? _acquireVoice() {
+    if (!_pluginAvailable) return null;
+    try {
+      if (_pool.length < poolSize) {
+        final v = _PoolVoice(AudioPlayer());
+        _pool.add(v);
+        return v;
+      }
+    } catch (e) {
+      _disablePlugin(e);
+      return null;
+    }
+    for (final v in _pool) {
+      if (!v.busy) return v;
+    }
+    // Steal the oldest voice round-robin.
+    final v = _pool[_poolCursor % _pool.length];
+    _poolCursor++;
+    return v;
+  }
+
+  void _playPooled(Source src, double gain, double rate, double holdSec, double releaseSec) {
+    final voice = _acquireVoice();
+    if (voice == null) return;
+    final token = ++voice.token;
+    voice.busy = true;
+    final vol = gain.clamp(0.0, 1.0).toDouble();
+    unawaited(_safe(() async {
+      final p = voice.player;
+      await p.stop();
+      await p.setReleaseMode(ReleaseMode.stop);
+      await p.setVolume(vol);
+      await p.setSource(src);
+      if ((rate - 1.0).abs() > 0.0005) await p.setPlaybackRate(rate);
+      await p.resume();
+    }));
+    // Note-off: gentle 2-step release fade, then stop and free the voice.
+    _later(math.max(0.04, holdSec), () {
+      if (voice.token != token) return;
+      unawaited(_safe(() => voice.player.setVolume(vol * 0.35)));
+      _later(releaseSec, () {
+        if (voice.token != token) return;
+        voice.busy = false;
+        unawaited(_safe(() => voice.player.stop()));
+      });
+    });
+  }
+
+  Uint8List _cachedSynth(String timbre, double freq, double duration) {
+    final key = '$timbre:${freq.toStringAsFixed(2)}:${duration.toStringAsFixed(3)}';
+    final hit = _synthCache[key];
+    if (hit != null) return hit;
+    final bytes = generateWavBytes(synthesizeTimbre(timbre, freq, duration));
+    if (_synthCache.length >= maxSynthCache) _synthCache.remove(_synthCache.keys.first);
+    _synthCache[key] = bytes;
+    return bytes;
+  }
+
+  Future<void> _safe(Future<void> Function() fn) async {
+    if (!isAvailable) return;
+    try {
+      await fn();
+    } catch (e) {
+      if (e is MissingPluginException || e is UnimplementedError) _disablePlugin(e);
+    }
+  }
+
+  void _disablePlugin(Object e) {
+    if (!_pluginAvailable) return;
+    _pluginAvailable = false;
+    debugPrint('AudioEngine: audio plugin unavailable ($e) — continuing silently.');
+  }
+
+  // ===========================================================================
+  // Pure-Dart procedural PCM synthesis
+  // ===========================================================================
+
+  /// Wraps mono float samples (-1..1) into a 16-bit PCM RIFF/WAVE file.
+  static Uint8List generateWavBytes(List<double> samples, {int sampleRate = synthSampleRate}) {
+    final dataLen = samples.length * 2;
+    final bytes = Uint8List(44 + dataLen);
+    final bd = ByteData.sublistView(bytes);
+    void ascii(int offset, String s) {
+      for (var i = 0; i < s.length; i++) {
+        bytes[offset + i] = s.codeUnitAt(i);
+      }
+    }
+
+    ascii(0, 'RIFF');
+    bd.setUint32(4, 36 + dataLen, Endian.little);
+    ascii(8, 'WAVE');
+    ascii(12, 'fmt ');
+    bd.setUint32(16, 16, Endian.little); // PCM fmt chunk size
+    bd.setUint16(20, 1, Endian.little); // PCM format
+    bd.setUint16(22, 1, Endian.little); // mono
+    bd.setUint32(24, sampleRate, Endian.little);
+    bd.setUint32(28, sampleRate * 2, Endian.little); // byte rate
+    bd.setUint16(32, 2, Endian.little); // block align
+    bd.setUint16(34, 16, Endian.little); // bits per sample
+    ascii(36, 'data');
+    bd.setUint32(40, dataLen, Endian.little);
+    for (var i = 0; i < samples.length; i++) {
+      final s = samples[i].clamp(-1.0, 1.0);
+      bd.setInt16(44 + i * 2, (s * 32767.0).round(), Endian.little);
+    }
+    return bytes;
+  }
+
+  static double _tanh(double x) {
+    if (x > 9.0) return 1.0;
+    if (x < -9.0) return -1.0;
+    final e = math.exp(2.0 * x);
+    return (e - 1.0) / (e + 1.0);
+  }
+
+  /// Renders one procedural voice (Godot `_sample_voice` formulas) to mono floats.
+  /// Timbres: `marimba`, `bass`, `kick`, `snare`, `hihat`, `clap`, `click`, else a warm
+  /// additive keyboard tone (fallback for instruments without samples).
+  static Float64List synthesizeTimbre(String timbre, double freq, double duration,
+      {int sampleRate = synthSampleRate, int seed = 7}) {
+    final dur = math.max(0.03, duration);
+    final n = math.max(1, (dur * sampleRate).round());
+    final out = Float64List(n);
+    final rng = math.Random(seed);
+    final dt = 1.0 / sampleRate;
+    const twoPi = 2.0 * math.pi;
+    var phase = 0.0;
+    for (var i = 0; i < n; i++) {
+      final age = i * dt;
+      double s;
+      switch (timbre) {
+        case 'marimba':
+          final env = math.min(1.0, age / 0.004) * math.exp(-age * 8.5);
+          s = (math.sin(phase) * 0.8 + math.sin(phase * 4.0) * 0.22 * math.exp(-age * 18.0)) * env;
+          phase += twoPi * freq * dt;
+        case 'bass':
+          final rel = age > dur - 0.06 ? math.max(0.0, (dur - age) / 0.06) : 1.0;
+          final env = math.min(1.0, age / 0.012) * (0.35 + 0.65 * math.exp(-age * 2.2)) * rel;
+          s = (math.sin(phase) * 0.78 + math.sin(phase * 2.0) * 0.22 * math.exp(-age * 3.0)) * env * 0.95;
+          phase += twoPi * freq * dt;
+        case 'kick':
+          final drop = 48.0 + 95.0 * math.exp(-age * 28.0);
+          s = math.sin(phase) * math.exp(-age * 18.0) * 1.15;
+          phase += twoPi * drop * dt;
+        case 'snare':
+          final noise = rng.nextDouble() * 2.0 - 1.0;
+          s = math.sin(phase) * 0.45 * math.exp(-age * 26.0) + noise * 0.65 * math.exp(-age * 20.0);
+          phase += twoPi * freq * dt;
+        case 'hihat':
+          final noise = rng.nextDouble() * 2.0 - 1.0;
+          s = (noise * 0.72 + math.sin(phase) * 0.28) * math.exp(-age * 68.0) * 0.65;
+          phase += twoPi * 6200.0 * dt;
+        case 'clap':
+          // Three quick noise bursts (hand-clap flam) + a short room tail.
+          final noise = rng.nextDouble() * 2.0 - 1.0;
+          var env = 0.0;
+          for (final onset in const [0.0, 0.011, 0.023]) {
+            if (age >= onset) env = math.max(env, math.exp(-(age - onset) * 140.0));
+          }
+          env = math.max(env, 0.35 * math.exp(-age * 22.0));
+          s = noise * env * 0.85;
+        case 'click':
+          s = (math.sin(phase) * 0.75 + math.sin(phase * 2.7) * 0.25) * math.exp(-age * 55.0);
+          phase += twoPi * freq * dt;
+        default:
+          final rel = age > dur - 0.06 ? math.max(0.0, (dur - age) / 0.06) : 1.0;
+          final env = math.min(1.0, age / 0.005) * (0.25 + 0.75 * math.exp(-age * 3.2)) * rel;
+          s = (math.sin(phase) * 0.7 +
+                  math.sin(phase * 2.0) * 0.2 * math.exp(-age * 4.0) +
+                  math.sin(phase * 3.0) * 0.08 * math.exp(-age * 6.0)) *
+              env;
+          phase += twoPi * freq * dt;
+      }
+      if (phase > twoPi * 64.0) phase -= twoPi * 64.0;
+      out[i] = _tanh(s * 1.1) * 0.9;
+    }
+    // 2 ms anti-click fade at the very end.
+    final fade = math.min(n, (0.002 * sampleRate).round());
+    for (var i = 0; i < fade; i++) {
+      out[n - 1 - i] *= i / fade;
+    }
+    return out;
+  }
+
+  /// Seamlessly loopable (~3.3 s) warm drone buffer: mellow root + soft perfect fifth with a
+  /// slow breathing shimmer, using whole-cycle lengths so the loop point is click-free.
+  static Float64List synthesizeDroneLoop(int midi, {int sampleRate = synthSampleRate}) {
+    final freq = MusicTheory.midiToFreq(midi);
+    var rootCycles = (freq * 10.0 / 3.0).round();
+    if (rootCycles.isOdd) rootCycles++;
+    rootCycles = math.max(2, rootCycles);
+    final n = (rootCycles / freq * sampleRate).round();
+    final fAdj = rootCycles * sampleRate / n; // exact whole cycles within n samples
+    final out = Float64List(n);
+    const twoPi = 2.0 * math.pi;
+    for (var i = 0; i < n; i++) {
+      final p = twoPi * fAdj * i / sampleRate;
+      final shimmer = 1.0 + 0.06 * math.sin(twoPi * i / n);
+      final root = math.sin(p) * 0.62 + math.sin(p * 2.0) * 0.17 + math.sin(p * 3.0) * 0.06;
+      final fifth = math.sin(p * 1.5) * 0.20 + math.sin(p * 3.0) * 0.04;
+      out[i] = (root + fifth) * shimmer * 0.82;
+    }
+    return out;
+  }
+}
+
+class _PoolVoice {
+  _PoolVoice(this.player);
+  final AudioPlayer player;
+  bool busy = false;
+  int token = 0;
+}
