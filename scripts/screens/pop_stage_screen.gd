@@ -58,6 +58,7 @@ var _strum_rows: Array[BoxContainer] = []
 var _piano: PianoWidget
 var _guitar: GuitarFretboardWidget
 var _ukulele: UkuleleFretboardWidget
+var _swipe_hint_lbl: Label
 var _bowed: BowedStringWidget
 var _wind: WindFingeringWidget
 var _trumpet: TrumpetValveWidget
@@ -437,6 +438,7 @@ func _rebuild_instrument_stage() -> void:
 	_vocal_lane = null
 	_strum_down_btn = null
 	_strum_up_btn = null
+	_swipe_hint_lbl = null
 	_chord_pad_flow = null
 	_chord_pad_btns.clear()
 	_pad_active_sym = ""
@@ -546,8 +548,22 @@ func _rebuild_instrument_stage() -> void:
 	if srow is BoxContainer:
 		_strum_rows.append(srow as BoxContainer)
 
+	# Natural Swipe-to-Strum: swiping across the fretboard strings counts as a real ↓ / ↑ groove strum!
+	if _guitar != null:
+		_guitar.strummed.connect(_on_fretboard_strummed)
+	if _ukulele != null:
+		_ukulele.strummed.connect(_on_fretboard_strummed)
+
+	var pads_built: bool = false
 	if inst_id in [MusicTheory.INSTRUMENT_PIANO, MusicTheory.INSTRUMENT_GUITAR, MusicTheory.INSTRUMENT_UKULELE] and _chord_pads_allowed():
 		_build_chord_pads()
+		pads_built = true
+
+	if (_guitar != null or _ukulele != null) and AppState.get_practice_input_mode() == AppState.PRACTICE_MODE_TOUCH:
+		var hint_txt: String = "Swipe across strings or tap pads!" if pads_built else "Swipe across strings to strum!"
+		_swipe_hint_lbl = UITheme.make_label("↔ " + hint_txt, 13, UITheme.TEXT_MUTED, HORIZONTAL_ALIGNMENT_CENTER)
+		_swipe_hint_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_inst_stage.add_child(_swipe_hint_lbl)
 
 	_update_responsive_layout()
 	_sync_stage_to_current_bar()
@@ -603,15 +619,20 @@ func _sync_stage_to_current_bar() -> void:
 	if _guitar != null:
 		# Show the easiest Capo shape if transposed!
 		var cap: Dictionary = MusicTheory.capo_suggestion(_transpose_semis, MusicTheory.INSTRUMENT_GUITAR)
-		var shape_sym: String = MusicTheory.transpose_chord_symbol(base_chord, int(cap["shape_offset"]))
+		var shape_shift: int = int(cap["shape_offset"])
+		var shape_sym: String = MusicTheory.transpose_chord_symbol(base_chord, shape_shift)
 		if not MusicTheory.GUITAR_CHORDS.has(shape_sym):
 			shape_sym = base_chord
+			shape_shift = 0
+		# Swiped strings sound at the real (Capo-transposed) pitch: shape -> chord semitone offset
+		_guitar.sounding_offset = posmod(_transpose_semis - shape_shift, 12)
 		if MusicTheory.GUITAR_CHORDS.has(shape_sym):
 			_guitar.load_chord_diagram(shape_sym, false)
 			_guitar.chord_title = "%s (Shape: %s)" % [chord_sym, shape_sym] if shape_sym != chord_sym else "%s (%s)" % [MusicTheory.GUITAR_CHORDS[shape_sym]["name"], shape_sym]
 
 	if _ukulele != null:
 		var shape_u: String = base_chord if MusicTheory.UKULELE_CHORDS.has(base_chord) else "C"
+		_ukulele.sounding_offset = posmod(_transpose_semis, 12) if shape_u == base_chord else 0
 		_ukulele.load_chord_diagram(shape_u, false)
 		_ukulele.chord_title = "%s (Capo %d → %s)" % [chord_sym, _transpose_semis, shape_u] if _transpose_semis > 0 else "%s (%s)" % [MusicTheory.UKULELE_CHORDS[shape_u]["name"], shape_u]
 
@@ -879,7 +900,13 @@ func _on_chord_pad(sym: String) -> void:
 		AudioEngine.play_chord(midis, 0.85, mod.get_timbre(), 0.015)
 
 
-func _trigger_player_groove_hit(kind: String) -> void:
+# Fretboard swipe-strum: the widget already rang every crossed string live (with Capo-aware
+# sounding pitch), so register the groove hit without re-sounding a duplicate chord.
+func _on_fretboard_strummed(direction: String) -> void:
+	_trigger_player_groove_hit("U" if direction == "U" else "D", true)
+
+
+func _trigger_player_groove_hit(kind: String, from_swipe: bool = false) -> void:
 	if _bars.is_empty():
 		return
 	var b: Dictionary = _bars[clampi(_bar_idx, 0, _bars.size() - 1)]
@@ -889,20 +916,22 @@ func _trigger_player_groove_hit(kind: String) -> void:
 	var midis: Array[int] = MusicTheory.chord_symbol_to_midis(chord_sym, 4)
 
 	if inst_id == MusicTheory.INSTRUMENT_GUITAR:
-		var strum_dir: float = 0.022 if kind == "D" else 0.016
-		var g_midis: Array[int] = midis.duplicate()
-		if kind == "U":
-			g_midis.reverse()
-		AudioEngine.play_chord(g_midis, 0.85, mod.get_timbre(), strum_dir)
+		if not from_swipe:
+			var strum_dir: float = 0.022 if kind == "D" else 0.016
+			var g_midis: Array[int] = midis.duplicate()
+			if kind == "U":
+				g_midis.reverse()
+			AudioEngine.play_chord(g_midis, 0.85, mod.get_timbre(), strum_dir)
 		if _guitar != null:
-			_guitar._strum_anim = 0.0
+			_guitar.play_strum_animation(kind)
 	elif inst_id == MusicTheory.INSTRUMENT_UKULELE:
-		var u_midis: Array[int] = midis.duplicate()
-		if kind == "U":
-			u_midis.reverse()
-		AudioEngine.play_chord(u_midis, 0.75, mod.get_timbre(), 0.018)
+		if not from_swipe:
+			var u_midis: Array[int] = midis.duplicate()
+			if kind == "U":
+				u_midis.reverse()
+			AudioEngine.play_chord(u_midis, 0.75, mod.get_timbre(), 0.018)
 		if _ukulele != null:
-			_ukulele._strum_anim = 0.0
+			_ukulele.play_strum_animation(kind)
 	elif mod.supports_two_hand():
 		if kind == "B":
 			AudioEngine.play_note(midis[0] - 12, 0.9, mod.get_timbre(), 0.8)

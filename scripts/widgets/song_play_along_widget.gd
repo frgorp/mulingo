@@ -35,6 +35,12 @@ var combo: int = 0
 var count_in_num: int = 0
 var hit_flash: float = 0.0
 
+# Combined Pitch + Rhythm Timing feedback pill (ON BEAT! / EARLY / LATE) shown in Tempo mode
+const TIMING_PILL_SEC := 1.1
+var _timing_label: String = ""
+var _timing_color: Color = UITheme.GREEN
+var _timing_timer: float = 0.0
+
 var _live_pitch_info: Dictionary = {}
 var _pitch_trail: Array[Dictionary] = []
 var _smooth_voice_midi: float = -1.0
@@ -227,6 +233,10 @@ func _process(delta: float) -> void:
 	if hit_flash > 0.0:
 		hit_flash = maxf(0.0, hit_flash - delta * 3.5)
 		dirty = true
+	if _timing_timer > 0.0:
+		_timing_timer = maxf(0.0, _timing_timer - delta)
+		if is_visible_in_tree():
+			dirty = true
 	if InstrumentRegistry.get_module(instrument_id).get_notation_mode() == MusicTheory.NOTATION_PITCH_BAR_ONLY:
 		if bool(_live_pitch_info.get("detected", false)) and _target_voice_midi >= 0.0:
 			_smooth_voice_midi = lerpf(_smooth_voice_midi, _target_voice_midi, clampf(delta * 20.0, 0.0, 1.0))
@@ -242,6 +252,40 @@ func _process(delta: float) -> void:
 func trigger_hit() -> void:
 	hit_flash = 1.0
 	queue_redraw()
+
+
+# Shows a brief floating timing pill (e.g. "ON BEAT!", "EARLY", "LATE") that fades out smoothly.
+func trigger_timing_feedback(label: String, col: Color) -> void:
+	_timing_label = label
+	_timing_color = col
+	_timing_timer = TIMING_PILL_SEC if not label.is_empty() else 0.0
+	queue_redraw()
+
+
+func get_timing_feedback_label() -> String:
+	return _timing_label if _timing_timer > 0.0 else ""
+
+
+# Draws the timing pill right-aligned so its right edge sits at right_x, vertically centred on
+# center_y. Lives in the info strips (never over noteheads or chord symbols).
+func _draw_timing_pill(font: Font, right_x: float, center_y: float, fs: int, max_w: float) -> void:
+	if _timing_timer <= 0.0 or _timing_label.is_empty() or font == null:
+		return
+	var fade: float = clampf(_timing_timer / 0.3, 0.0, 1.0)
+	var pop: float = clampf((TIMING_PILL_SEC - _timing_timer) / 0.12, 0.0, 1.0)
+	var txt_w: float = font.get_string_size(_timing_label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+	var pill_w: float = minf(max_w, txt_w + 18.0)
+	var pill_h: float = float(fs) + 10.0 + 2.0 * pop
+	var r := Rect2(right_x - pill_w, center_y - pill_h * 0.5, pill_w, pill_h)
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(_timing_color.r, _timing_color.g, _timing_color.b, 0.94 * fade)
+	sb.border_color = Color(1.0, 1.0, 1.0, 0.85 * fade)
+	sb.set_border_width_all(2)
+	sb.set_corner_radius_all(int(pill_h * 0.5))
+	sb.anti_aliasing = true
+	draw_style_box(sb, r)
+	var base_y: float = r.position.y + r.size.y * 0.5 + float(fs) * 0.36
+	draw_string(font, Vector2(r.position.x, base_y), _timing_label, HORIZONTAL_ALIGNMENT_CENTER, r.size.x, fs, Color(1.0, 1.0, 1.0, fade))
 
 
 func get_active_clef() -> String:
@@ -310,7 +354,11 @@ func _draw_scrolling_sheet_music(font: Font) -> void:
 			if combo >= 2:
 				left_meta += " · x%d!" % combo
 			draw_string(font, Vector2(14.0, meta_y), left_meta, HORIZONTAL_ALIGNMENT_LEFT, size.x - 92.0, meta_fs, UITheme.TEXT_DARK)
-			draw_string(font, Vector2(size.x - 84.0, meta_y), clef_short, HORIZONTAL_ALIGNMENT_RIGHT, 74.0, meta_fs, UITheme.BLUE_SHADOW)
+			if _timing_timer > 0.0 and not _timing_label.is_empty():
+				# Timing pill temporarily takes the clef tag's slot in the compact top strip
+				_draw_timing_pill(font, size.x - 8.0, 3.0 + top_strip_h * 0.5, 12 if is_mob else 11, 80.0)
+			else:
+				draw_string(font, Vector2(size.x - 84.0, meta_y), clef_short, HORIZONTAL_ALIGNMENT_RIGHT, 74.0, meta_fs, UITheme.BLUE_SHADOW)
 	else:
 		# Left Storybook Info Strip
 		draw_rect(Rect2(4.0, 4.0, left_w - 8.0, size.y - 8.0), Color("#F4ECDC"), true)
@@ -331,6 +379,10 @@ func _draw_scrolling_sheet_music(font: Font) -> void:
 				draw_string(font, Vector2(18.0, 96.0), "Wait Mode" if wait_mode else "Band Mode", HORIZONTAL_ALIGNMENT_LEFT, left_w - 24.0, 12, UITheme.TEXT_MUTED)
 			var clef_tag := "GRAND STAFF" if clef == "grand" else ("BASS CLEF" if clef == "bass" else "TREBLE CLEF")
 			draw_string(font, Vector2(18.0, size.y - 16.0), clef_tag, HORIZONTAL_ALIGNMENT_LEFT, left_w - 24.0, 11, UITheme.BLUE_SHADOW)
+			# Timing pill sits in the left info strip between the mode line and the clef tag
+			var pill_cy: float = minf(122.0, size.y - 46.0)
+			if pill_cy >= 110.0:
+				_draw_timing_pill(font, left_w - 10.0, pill_cy, 13, left_w - 26.0)
 
 	# Sheet Music Canvas Geometry
 	var canvas_top := (3.0 + top_strip_h) if is_narrow else 0.0
@@ -1097,7 +1149,10 @@ func _draw_vocal_pitch_bar(font: Font) -> void:
 			var note_txt := "NOTE: %s (%s)" % [cur_note_str, cur_solf_str]
 			draw_string(font, Vector2(13.0, hdr_y), note_txt, HORIZONTAL_ALIGNMENT_LEFT, size.x * 0.48, hdr_fs, Color("#FFE28A"))
 			draw_string(font, Vector2(size.x * 0.48, hdr_y), "HEARD: %s" % heard_str, HORIZONTAL_ALIGNMENT_CENTER, size.x * 0.34, hdr_fs, Color("#B9E3C6"))
-			draw_string(font, Vector2(size.x - 58.0, hdr_y), "%d/%d" % [hits, events.size()], HORIZONTAL_ALIGNMENT_RIGHT, 48.0, 13 if is_mob else 12, Color("#EFE6D5"))
+			if _timing_timer > 0.0 and not _timing_label.is_empty():
+				_draw_timing_pill(font, size.x - 8.0, 4.0 + top_strip_h * 0.5, 12 if is_mob else 11, minf(80.0, size.x * 0.2))
+			else:
+				draw_string(font, Vector2(size.x - 58.0, hdr_y), "%d/%d" % [hits, events.size()], HORIZONTAL_ALIGNMENT_RIGHT, 48.0, 13 if is_mob else 12, Color("#EFE6D5"))
 		lane = Rect2(track_x, 4.0 + top_strip_h + 4.0, track_w, maxf(84.0, size.y - top_strip_h - 14.0))
 	else:
 		# Left Info Strip (Always displays the active singing Note + Solfege!)
@@ -1118,6 +1173,9 @@ func _draw_vocal_pitch_bar(font: Font) -> void:
 				draw_string(font, Vector2(18.0, 122.0), "Combo x%d!" % combo, HORIZONTAL_ALIGNMENT_LEFT, left_w - 26.0, 13, UITheme.YELLOW)
 			else:
 				draw_string(font, Vector2(18.0, 122.0), "Wait Mode" if wait_mode else "Band Mode", HORIZONTAL_ALIGNMENT_LEFT, left_w - 26.0, 12, Color("#B5ACC9"))
+			var v_pill_cy: float = minf(146.0, size.y - 22.0)
+			if v_pill_cy >= 142.0:
+				_draw_timing_pill(font, left_w - 12.0, v_pill_cy, 13, left_w - 28.0)
 
 	draw_rect(lane, Color("#1D1A28"), true)
 
