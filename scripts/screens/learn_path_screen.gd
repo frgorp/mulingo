@@ -44,6 +44,7 @@ var _recommended_lesson: Dictionary = {}
 
 # Path header strip controls
 var _path_hdr_box: BoxContainer
+var _path_title_lbl: Label
 var _path_actions_box: HFlowContainer
 var _path_stars_pill: PanelContainer
 var _path_stars_lbl: Label
@@ -54,11 +55,19 @@ var _free_explore_btn: Button
 # Dynamic units container + responsive tracking
 var _units_container: VBoxContainer
 var _winding_spacers: Array[Control] = []
+var _lesson_roots: Array[BoxContainer] = []
+var _lesson_top_rows: Array[HBoxContainer] = []
 var _lesson_cta_btns: Array[Button] = []
-var _lesson_hbs: Array[HBoxContainer] = []
 var _lesson_badges: Array[PanelContainer] = []
+var _lesson_title_lbls: Array[Label] = []
+var _lesson_sub_lbls: Array[Label] = []
 var _unit_hdr_boxes: Array[BoxContainer] = []
+var _unit_title_lbls: Array[Label] = []
+var _unit_sub_lbls: Array[Label] = []
 var _milestone_boxes: Array[BoxContainer] = []
+var _milestone_badges: Array[PanelContainer] = []
+var _milestone_title_lbls: Array[Label] = []
+var _milestone_sub_lbls: Array[Label] = []
 var _milestone_cta_btns: Array[Button] = []
 var _last_narrow_state: int = -1 # -1 uninitialized, 0 wide, 1 narrow
 
@@ -124,18 +133,18 @@ func _build_hero_card() -> void:
 	pills_row.add_theme_constant_override("v_separation", 6)
 	info_v.add_child(pills_row)
 
-	_hero_rank_pill = UITheme.make_pill("Piano · Starter · 0%", UITheme.SKY_TINT, UITheme.BLUE_SHADOW, 12)
+	_hero_rank_pill = UITheme.make_pill("Piano · Starter · 0%", UITheme.SKY_TINT, UITheme.BLUE_SHADOW, 13)
 	_hero_rank_lbl = _hero_rank_pill.get_child(0) as Label
 	pills_row.add_child(_hero_rank_pill)
 
-	_hero_goal_badge = UITheme.make_pill("Daily Goal Met", UITheme.SAGE_TINT, UITheme.GREEN_SHADOW, 12)
+	_hero_goal_badge = UITheme.make_pill("Daily Goal Met", UITheme.SAGE_TINT, UITheme.GREEN_SHADOW, 13)
 	_hero_goal_badge.visible = false
 	pills_row.add_child(_hero_goal_badge)
 
-	_hero_title_lbl = UITheme.make_heading("Up Next: High vs. Low", 21, UITheme.TEXT_DARK)
+	_hero_title_lbl = UITheme.make_heading("Up Next: High vs. Low", 22, UITheme.TEXT_DARK)
 	info_v.add_child(_hero_title_lbl)
 
-	_hero_unit_lbl = UITheme.make_label("Unit 1: Sound & Pitch Explorer", 13, UITheme.TEXT_MUTED)
+	_hero_unit_lbl = UITheme.make_label("Unit 1: Sound & Pitch Explorer", 15, UITheme.TEXT_MUTED)
 	info_v.add_child(_hero_unit_lbl)
 
 	# Daily Goal + 7-Day Rhythm Strip
@@ -154,11 +163,11 @@ func _build_hero_card() -> void:
 	_daily_goal_box.add_child(goal_lbl_hb)
 
 	_daily_goal_icon = NavIconWidget.new()
-	_daily_goal_icon.set_icon("xp", UITheme.YELLOW_SHADOW, 16.0)
+	_daily_goal_icon.set_icon("xp", UITheme.YELLOW_SHADOW, 18.0)
 	_daily_goal_icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	goal_lbl_hb.add_child(_daily_goal_icon)
 
-	_daily_goal_lbl = UITheme.make_label("Today: 0 / 50 XP", 13, UITheme.TEXT_DARK)
+	_daily_goal_lbl = UITheme.make_label("Today: 0 / 50 XP", 15, UITheme.TEXT_DARK)
 	_daily_goal_lbl.add_theme_font_override("font", UITheme.get_body_bold_font())
 	_daily_goal_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	goal_lbl_hb.add_child(_daily_goal_lbl)
@@ -172,22 +181,22 @@ func _build_hero_card() -> void:
 	_daily_goal_bar.max_value = 50.0
 	_daily_goal_bar.value = 0.0
 	_daily_goal_bar.show_percentage = false
-	_daily_goal_bar.custom_minimum_size = Vector2(0, 12)
+	_daily_goal_bar.custom_minimum_size = Vector2(0, 14)
 	UITheme.style_progress_bar(_daily_goal_bar, UITheme.YELLOW)
 	goal_wrap.add_child(_daily_goal_bar)
 
 	# Right column: primary Continue CTA + calm Daily Pitch CTA
 	_hero_cta_col = VBoxContainer.new()
 	_hero_cta_col.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	_hero_cta_col.custom_minimum_size = Vector2(226, 0)
+	_hero_cta_col.custom_minimum_size = Vector2(246, 0)
 	_hero_cta_col.add_theme_constant_override("separation", 10)
 	_hero_box.add_child(_hero_cta_col)
 
 	_continue_btn = Button.new()
-	_continue_btn.text = "CONTINUE →"
-	_continue_btn.custom_minimum_size = Vector2(0, 50)
+	_continue_btn.text = "CONTINUE LESSON →"
+	_continue_btn.custom_minimum_size = Vector2(0, 56)
 	_continue_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	UITheme.style_button(_continue_btn, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, 16, 16)
+	UITheme.style_button(_continue_btn, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, 17, 16)
 	_continue_btn.pressed.connect(func():
 		if not _recommended_lesson.is_empty():
 			start_lesson.emit(_recommended_lesson.duplicate(true))
@@ -195,9 +204,9 @@ func _build_hero_card() -> void:
 	_hero_cta_col.add_child(_continue_btn)
 
 	_daily_btn = Button.new()
-	_daily_btn.custom_minimum_size = Vector2(0, 44)
+	_daily_btn.custom_minimum_size = Vector2(0, 48)
 	_daily_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	UITheme.style_soft_button(_daily_btn, UITheme.SKY_TINT, UITheme.BLUE_SHADOW, 14, 14)
+	UITheme.style_soft_button(_daily_btn, UITheme.SKY_TINT, UITheme.BLUE_SHADOW, 15, 14)
 	_daily_btn.pressed.connect(func(): start_daily_pitch.emit())
 	_hero_cta_col.add_child(_daily_btn)
 
@@ -209,11 +218,11 @@ func _build_hero_card() -> void:
 	_daily_btn.add_child(db_hb)
 
 	_daily_btn_icon = NavIconWidget.new()
-	_daily_btn_icon.set_icon("practice", UITheme.BLUE_SHADOW, 16.0)
+	_daily_btn_icon.set_icon("practice", UITheme.BLUE_SHADOW, 18.0)
 	_daily_btn_icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	db_hb.add_child(_daily_btn_icon)
 
-	_daily_btn_lbl = UITheme.make_label("Daily Pitch · 2m", 14, UITheme.BLUE_SHADOW)
+	_daily_btn_lbl = UITheme.make_label("Daily Pitch · 2m", 15, UITheme.BLUE_SHADOW)
 	_daily_btn_lbl.add_theme_font_override("font", UITheme.get_display_font())
 	_daily_btn_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
 	_daily_btn_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -232,12 +241,12 @@ func _build_path_header() -> void:
 	left_hb.add_theme_constant_override("separation", 10)
 	_path_hdr_box.add_child(left_hb)
 
-	var path_title := UITheme.make_heading("Guided Path", 19, UITheme.TEXT_DARK)
-	path_title.autowrap_mode = TextServer.AUTOWRAP_OFF
-	path_title.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	left_hb.add_child(path_title)
+	_path_title_lbl = UITheme.make_heading("Guided Path", 21, UITheme.TEXT_DARK)
+	_path_title_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_path_title_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	left_hb.add_child(_path_title_lbl)
 
-	_path_stars_pill = UITheme.make_pill("★ 0 / 0", UITheme.GOLD_TINT, UITheme.YELLOW_SHADOW, 13)
+	_path_stars_pill = UITheme.make_pill("★ 0 / 0", UITheme.GOLD_TINT, UITheme.YELLOW_SHADOW, 14)
 	_path_stars_pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_path_stars_lbl = _path_stars_pill.get_child(0) as Label
 	left_hb.add_child(_path_stars_pill)
@@ -245,13 +254,13 @@ func _build_path_header() -> void:
 	_path_actions_box = HFlowContainer.new()
 	_path_actions_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_path_actions_box.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	_path_actions_box.add_theme_constant_override("h_separation", 6)
-	_path_actions_box.add_theme_constant_override("v_separation", 6)
+	_path_actions_box.add_theme_constant_override("h_separation", 8)
+	_path_actions_box.add_theme_constant_override("v_separation", 8)
 	_path_hdr_box.add_child(_path_actions_box)
 
 	_vocal_range_btn = Button.new()
-	_vocal_range_btn.text = "Range: Soprano (C4–C5) ▾"
-	_vocal_range_btn.custom_minimum_size = Vector2(0, 36)
+	_vocal_range_btn.text = "Voice Range: Soprano ▾"
+	_vocal_range_btn.custom_minimum_size = Vector2(0, 46)
 	_vocal_range_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_vocal_range_btn.tooltip_text = "Tap to cycle Singing Voice Range (High / Soprano -> Mid / Alto -> Low / Tenor-Bass)"
 	_vocal_range_btn.visible = false
@@ -260,7 +269,7 @@ func _build_path_header() -> void:
 
 	_reading_mode_btn = Button.new()
 	_reading_mode_btn.text = "Reading: Guided"
-	_reading_mode_btn.custom_minimum_size = Vector2(0, 36)
+	_reading_mode_btn.custom_minimum_size = Vector2(0, 44)
 	_reading_mode_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_reading_mode_btn.tooltip_text = "Cycle Reading Mode: Guided (Colors) -> Bridge (Black Ink) -> Sight-Read (Staff Only)"
 	_reading_mode_btn.pressed.connect(func():
@@ -272,7 +281,7 @@ func _build_path_header() -> void:
 
 	_free_explore_btn = Button.new()
 	_free_explore_btn.text = "Free Explore: OFF"
-	_free_explore_btn.custom_minimum_size = Vector2(0, 36)
+	_free_explore_btn.custom_minimum_size = Vector2(0, 44)
 	_free_explore_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_free_explore_btn.pressed.connect(func():
 		AppState.set_free_explore_mode(not AppState.get_free_explore_mode())
@@ -305,10 +314,24 @@ func _refresh_vocal_range_btn() -> void:
 	var r_lbl: String = str(vr.get("label", "C4 – C5")).replace(" – ", "–")
 	if small_mob:
 		var short_name: String = "Soprano" if rid == "soprano" else ("Alto" if rid == "alto" else "Low")
-		_vocal_range_btn.text = "Range: %s (%s) ▾" % [short_name, r_lbl]
+		_vocal_range_btn.text = "Voice Range: %s ▾" % short_name
 	else:
-		_vocal_range_btn.text = "Range: %s (%s) ▾" % [r_name, r_lbl]
-	UITheme.style_soft_button(_vocal_range_btn, Color("#F9EEF2"), UITheme.ROSE_SHADOW, 12 if small_mob else 13, 999)
+		_vocal_range_btn.text = "Voice Range: %s (%s) ▾" % [r_name, r_lbl]
+	_vocal_range_btn.custom_minimum_size = Vector2(0, 46 if small_mob else 40)
+	UITheme.style_soft_button(_vocal_range_btn, Color("#F9EEF2"), UITheme.ROSE_SHADOW, 15 if small_mob else 14, 999)
+
+
+func _refresh_free_explore_btn() -> void:
+	if _free_explore_btn == null:
+		return
+	var small_mob: bool = (_effective_width() < SMALL_MOBILE_BREAKPOINT)
+	var free_explore := AppState.get_free_explore_mode()
+	_free_explore_btn.text = "Free Explore: ON" if free_explore else "Free Explore: OFF"
+	_free_explore_btn.custom_minimum_size = Vector2(0, 44 if small_mob else 38)
+	if free_explore:
+		UITheme.style_soft_button(_free_explore_btn, UITheme.SAGE_TINT, UITheme.GREEN_SHADOW, 14 if small_mob else 13, 999)
+	else:
+		UITheme.style_soft_button(_free_explore_btn, UITheme.BG_SUBTLE, UITheme.TEXT_MUTED, 14 if small_mob else 13, 999)
 
 
 func _sync_flow_min_width(flow: HFlowContainer, single_row: bool) -> void:
@@ -348,33 +371,42 @@ func _apply_responsive_layout() -> void:
 	if _hero_card != null:
 		var hsb := UITheme.make_card_style(UITheme.BG_SURFACE, UITheme.BORDER_HAIRLINE, 18 if small_mob else 22, true)
 		if small_mob:
-			hsb.content_margin_left = 12
-			hsb.content_margin_right = 12
-			hsb.content_margin_top = 10
-			hsb.content_margin_bottom = 10
+			hsb.content_margin_left = 14
+			hsb.content_margin_right = 14
+			hsb.content_margin_top = 14
+			hsb.content_margin_bottom = 14
 		_hero_card.add_theme_stylebox_override("panel", hsb)
 	if _hero_box != null:
 		_hero_box.vertical = narrow
-		_hero_box.add_theme_constant_override("separation", 10 if small_mob else 18)
+		_hero_box.add_theme_constant_override("separation", 12 if small_mob else 18)
 	if _hero_left_v != null:
-		_hero_left_v.add_theme_constant_override("separation", 8 if small_mob else 12)
+		_hero_left_v.add_theme_constant_override("separation", 10 if small_mob else 12)
 	if _hero_id_row != null:
-		_hero_id_row.add_theme_constant_override("separation", 10 if small_mob else 14)
+		_hero_id_row.add_theme_constant_override("separation", 12 if small_mob else 14)
 	if _hero_mascot != null:
-		_hero_mascot.custom_minimum_size = Vector2(52, 52) if small_mob else (Vector2(54, 54) if narrow else Vector2(76, 76))
+		_hero_mascot.custom_minimum_size = Vector2(56, 56) if small_mob else (Vector2(60, 60) if narrow else Vector2(76, 76))
 	if _hero_title_lbl != null:
-		_hero_title_lbl.add_theme_font_size_override("font_size", 17 if small_mob else (18 if narrow else 21))
+		_hero_title_lbl.add_theme_font_size_override("font_size", 22)
+	if _hero_unit_lbl != null:
+		_hero_unit_lbl.add_theme_font_size_override("font_size", 15 if small_mob else 14)
+	if _daily_goal_lbl != null:
+		_daily_goal_lbl.add_theme_font_size_override("font_size", 15 if small_mob else 14)
+	if _daily_goal_bar != null:
+		_daily_goal_bar.custom_minimum_size = Vector2(0, 14)
 	if _hero_cta_col != null:
-		_hero_cta_col.custom_minimum_size = Vector2(0, 0) if narrow else Vector2(226, 0)
+		_hero_cta_col.custom_minimum_size = Vector2(0, 0) if narrow else Vector2(246, 0)
 		_hero_cta_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL if narrow else Control.SIZE_SHRINK_END
-		_hero_cta_col.add_theme_constant_override("separation", 8 if small_mob else 10)
+		_hero_cta_col.add_theme_constant_override("separation", 10)
 	if _continue_btn != null:
-		_continue_btn.custom_minimum_size = Vector2(0, 46 if small_mob else 50)
+		_continue_btn.custom_minimum_size = Vector2(0, 56 if small_mob else 52)
+		_continue_btn.add_theme_font_size_override("font_size", 17)
 	if _daily_btn != null:
-		_daily_btn.custom_minimum_size = Vector2(0, 40 if small_mob else 44)
+		_daily_btn.custom_minimum_size = Vector2(0, 48 if small_mob else 46)
+	if _daily_btn_lbl != null:
+		_daily_btn_lbl.add_theme_font_size_override("font_size", 15)
 	if _daily_goal_box != null:
 		_daily_goal_box.vertical = (w < 540.0)
-		_daily_goal_box.add_theme_constant_override("separation", 6 if small_mob else 10)
+		_daily_goal_box.add_theme_constant_override("separation", 8 if small_mob else 10)
 	if _seven_day_row != null:
 		_seven_day_row.add_theme_constant_override("separation", 5 if hide_day_letters else 6)
 	for dlbl in _seven_day_letters:
@@ -384,11 +416,15 @@ func _apply_responsive_layout() -> void:
 		if is_instance_valid(dcol):
 			dcol.custom_minimum_size = Vector2(14, 0) if hide_day_letters else Vector2(18, 0)
 
-	var stack_path_hdr: bool = (w < 780.0) if (AppState.get_active_instrument() == MusicTheory.INSTRUMENT_VOICE) else (w < 680.0)
+	var stack_path_hdr: bool = (w < 840.0) if (AppState.get_active_instrument() == MusicTheory.INSTRUMENT_VOICE) else (w < 720.0)
 	if _path_hdr_box != null:
 		_path_hdr_box.vertical = stack_path_hdr
-		_path_hdr_box.add_theme_constant_override("separation", 6 if small_mob else 10)
+		_path_hdr_box.add_theme_constant_override("separation", 8 if small_mob else 10)
+	if _path_title_lbl != null:
+		_path_title_lbl.add_theme_font_size_override("font_size", 21 if small_mob else 20)
 	_refresh_vocal_range_btn()
+	_refresh_reading_mode_btn()
+	_refresh_free_explore_btn()
 	_sync_flow_min_width(_path_actions_box, not stack_path_hdr)
 
 	for sp in _winding_spacers:
@@ -398,28 +434,59 @@ func _apply_responsive_layout() -> void:
 	for ubox in _unit_hdr_boxes:
 		if is_instance_valid(ubox):
 			ubox.vertical = narrow
+	for ut in _unit_title_lbls:
+		if is_instance_valid(ut):
+			ut.add_theme_font_size_override("font_size", 20 if small_mob else 19)
+	for us in _unit_sub_lbls:
+		if is_instance_valid(us):
+			us.add_theme_font_size_override("font_size", 15 if small_mob else 14)
 
-	for lhb in _lesson_hbs:
-		if is_instance_valid(lhb):
-			lhb.add_theme_constant_override("separation", 8 if small_mob else 12)
+	for lroot in _lesson_roots:
+		if is_instance_valid(lroot):
+			lroot.vertical = small_mob
+			lroot.add_theme_constant_override("separation", 10 if small_mob else 14)
+
+	for ltr in _lesson_top_rows:
+		if is_instance_valid(ltr):
+			ltr.add_theme_constant_override("separation", 10 if small_mob else 12)
 
 	for lbadge in _lesson_badges:
 		if is_instance_valid(lbadge):
-			lbadge.custom_minimum_size = Vector2(36, 36) if small_mob else Vector2(42, 42)
+			lbadge.custom_minimum_size = Vector2(48, 48) if small_mob else Vector2(44, 44)
+
+	for lt in _lesson_title_lbls:
+		if is_instance_valid(lt):
+			lt.add_theme_font_size_override("font_size", 18 if small_mob else 17)
+
+	for ls in _lesson_sub_lbls:
+		if is_instance_valid(ls):
+			ls.add_theme_font_size_override("font_size", 15 if small_mob else 13)
 
 	for btn in _lesson_cta_btns:
 		if is_instance_valid(btn):
-			btn.custom_minimum_size = Vector2(72, 40) if small_mob else (Vector2(76, 42) if narrow else Vector2(96, 44))
+			btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL if small_mob else Control.SIZE_SHRINK_END
+			btn.custom_minimum_size = Vector2(0, 50) if small_mob else Vector2(108, 46)
+			btn.add_theme_font_size_override("font_size", 16 if small_mob else 15)
 
 	var stack_ms: bool = (w < 580.0)
 	for mbox in _milestone_boxes:
 		if is_instance_valid(mbox):
 			mbox.vertical = stack_ms
+	for mbadge in _milestone_badges:
+		if is_instance_valid(mbadge):
+			mbadge.custom_minimum_size = Vector2(48, 48) if small_mob else Vector2(44, 44)
+	for mt in _milestone_title_lbls:
+		if is_instance_valid(mt):
+			mt.add_theme_font_size_override("font_size", 18 if small_mob else 17)
+	for ms in _milestone_sub_lbls:
+		if is_instance_valid(ms):
+			ms.add_theme_font_size_override("font_size", 15 if small_mob else 13)
 
 	for mbtn in _milestone_cta_btns:
 		if is_instance_valid(mbtn):
 			mbtn.size_flags_horizontal = Control.SIZE_EXPAND_FILL if stack_ms else Control.SIZE_SHRINK_END
-			mbtn.custom_minimum_size = Vector2(0, 42 if small_mob else 44) if stack_ms else Vector2(142, 44)
+			mbtn.custom_minimum_size = Vector2(0, 50) if stack_ms else Vector2(152, 46)
+			mbtn.add_theme_font_size_override("font_size", 16 if stack_ms else 15)
 
 	_last_narrow_state = 1 if narrow else 0
 
@@ -479,16 +546,16 @@ func refresh() -> void:
 
 	# Primary & Secondary Hero CTAs
 	var completed_count := int(mastery.get("completed", 0))
-	_continue_btn.text = "START FIRST LESSON →" if completed_count == 0 else "CONTINUE →"
+	_continue_btn.text = "START LESSON →" if completed_count == 0 else "CONTINUE LESSON →"
 
 	if daily_pitch_done:
-		UITheme.style_soft_button(_daily_btn, UITheme.SAGE_TINT, UITheme.GREEN_SHADOW, 14, 14)
-		_daily_btn_icon.set_icon("check", UITheme.GREEN, 16.0)
+		UITheme.style_soft_button(_daily_btn, UITheme.SAGE_TINT, UITheme.GREEN_SHADOW, 15, 14)
+		_daily_btn_icon.set_icon("check", UITheme.GREEN, 18.0)
 		_daily_btn_lbl.text = "Daily Pitch · Done"
 		_daily_btn_lbl.add_theme_color_override("font_color", UITheme.GREEN_SHADOW)
 	else:
-		UITheme.style_soft_button(_daily_btn, UITheme.SKY_TINT, UITheme.BLUE_SHADOW, 14, 14)
-		_daily_btn_icon.set_icon("practice", UITheme.BLUE_SHADOW, 16.0)
+		UITheme.style_soft_button(_daily_btn, UITheme.SKY_TINT, UITheme.BLUE_SHADOW, 15, 14)
+		_daily_btn_icon.set_icon("practice", UITheme.BLUE_SHADOW, 18.0)
 		_daily_btn_lbl.text = "Daily Pitch · 2m"
 		_daily_btn_lbl.add_theme_color_override("font_color", UITheme.BLUE_SHADOW)
 
@@ -496,12 +563,7 @@ func refresh() -> void:
 	_path_stars_lbl.text = "★ %d / %d" % [int(mastery.get("stars", 0)), int(mastery.get("max_stars", 0))]
 	_refresh_vocal_range_btn()
 	_refresh_reading_mode_btn()
-	var free_explore := AppState.get_free_explore_mode()
-	_free_explore_btn.text = "Free Explore: ON" if free_explore else "Free Explore: OFF"
-	if free_explore:
-		UITheme.style_soft_button(_free_explore_btn, UITheme.SAGE_TINT, UITheme.GREEN_SHADOW, 13, 999)
-	else:
-		UITheme.style_soft_button(_free_explore_btn, UITheme.BG_SUBTLE, UITheme.TEXT_MUTED, 13, 999)
+	_refresh_free_explore_btn()
 
 	# Rebuild Guided Curriculum Units
 	_rebuild_units(active_inst)
@@ -511,14 +573,17 @@ func refresh() -> void:
 func _refresh_reading_mode_btn() -> void:
 	if _reading_mode_btn == null:
 		return
+	var small_mob: bool = (_effective_width() < SMALL_MOBILE_BREAKPOINT)
 	var stage: int = AppState.get_cue_stage()
 	_reading_mode_btn.text = "Reading: %s" % AppState.get_cue_stage_label(stage)
+	_reading_mode_btn.custom_minimum_size = Vector2(0, 44 if small_mob else 38)
+	var fs: int = 14 if small_mob else 13
 	if stage == AppState.CUE_STAGE_SIGHT_READ:
-		UITheme.style_soft_button(_reading_mode_btn, UITheme.PURPLE.lerp(UITheme.BG_SURFACE, 0.84), UITheme.PURPLE_SHADOW, 13, 999)
+		UITheme.style_soft_button(_reading_mode_btn, UITheme.PURPLE.lerp(UITheme.BG_SURFACE, 0.84), UITheme.PURPLE_SHADOW, fs, 999)
 	elif stage == AppState.CUE_STAGE_BRIDGE:
-		UITheme.style_soft_button(_reading_mode_btn, UITheme.GOLD_TINT, UITheme.ORANGE_SHADOW, 13, 999)
+		UITheme.style_soft_button(_reading_mode_btn, UITheme.GOLD_TINT, UITheme.ORANGE_SHADOW, fs, 999)
 	else:
-		UITheme.style_soft_button(_reading_mode_btn, UITheme.SKY_TINT, UITheme.BLUE_SHADOW, 13, 999)
+		UITheme.style_soft_button(_reading_mode_btn, UITheme.SKY_TINT, UITheme.BLUE_SHADOW, fs, 999)
 
 
 func _rebuild_seven_day_dots() -> void:
@@ -577,11 +642,19 @@ func _rebuild_units(active_inst: String) -> void:
 	for c in _units_container.get_children():
 		c.queue_free()
 	_winding_spacers.clear()
+	_lesson_roots.clear()
+	_lesson_top_rows.clear()
 	_lesson_cta_btns.clear()
-	_lesson_hbs.clear()
 	_lesson_badges.clear()
+	_lesson_title_lbls.clear()
+	_lesson_sub_lbls.clear()
 	_unit_hdr_boxes.clear()
+	_unit_title_lbls.clear()
+	_unit_sub_lbls.clear()
 	_milestone_boxes.clear()
+	_milestone_badges.clear()
+	_milestone_title_lbls.clear()
+	_milestone_sub_lbls.clear()
 	_milestone_cta_btns.clear()
 
 	var units := Curriculum.get_units_for_instrument(active_inst)
@@ -600,8 +673,8 @@ func _rebuild_units(active_inst: String) -> void:
 		var u_style := UITheme.make_card_style(u_bg, u_border, 18, false)
 		u_style.content_margin_left = 14
 		u_style.content_margin_right = 16
-		u_style.content_margin_top = 12
-		u_style.content_margin_bottom = 12
+		u_style.content_margin_top = 14
+		u_style.content_margin_bottom = 14
 		unit_card.add_theme_stylebox_override("panel", u_style)
 		_units_container.add_child(unit_card)
 
@@ -631,14 +704,19 @@ func _rebuild_units(active_inst: String) -> void:
 
 		var utitle_v := VBoxContainer.new()
 		utitle_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		utitle_v.add_theme_constant_override("separation", 2)
+		utitle_v.add_theme_constant_override("separation", 3)
 		uhdr.add_child(utitle_v)
 
-		utitle_v.add_child(UITheme.make_heading(str(unit.get("title", "")), 18, UITheme.TEXT_DARK))
-		utitle_v.add_child(UITheme.make_label(str(unit.get("subtitle", "")), 13, UITheme.TEXT_MUTED))
+		var u_title_lbl := UITheme.make_heading(str(unit.get("title", "")), 20, UITheme.TEXT_DARK)
+		utitle_v.add_child(u_title_lbl)
+		_unit_title_lbls.append(u_title_lbl)
+
+		var u_sub_lbl := UITheme.make_label(str(unit.get("subtitle", "")), 15, UITheme.TEXT_MUTED)
+		utitle_v.add_child(u_sub_lbl)
+		_unit_sub_lbls.append(u_sub_lbl)
 
 		if u_mastered:
-			var m_pill := UITheme.make_pill("UNIT MASTERED ★", UITheme.GOLD_TINT, UITheme.YELLOW_SHADOW, 12)
+			var m_pill := UITheme.make_pill("UNIT MASTERED ★", UITheme.GOLD_TINT, UITheme.YELLOW_SHADOW, 13)
 			m_pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 			m_pill.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 			uhdr.add_child(m_pill)
@@ -649,7 +727,7 @@ func _rebuild_units(active_inst: String) -> void:
 				int(uprog.get("stars", 0)),
 				int(uprog.get("max_stars", 0)),
 			]
-			var p_pill := UITheme.make_pill(p_txt, UITheme.BG_SURFACE, ucol.darkened(0.22), 12)
+			var p_pill := UITheme.make_pill(p_txt, UITheme.BG_SURFACE, ucol.darkened(0.22), 13)
 			p_pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 			p_pill.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 			uhdr.add_child(p_pill)
@@ -658,7 +736,7 @@ func _rebuild_units(active_inst: String) -> void:
 		ubar.max_value = 100.0
 		ubar.value = float(uprog.get("percent", 0.0))
 		ubar.show_percentage = false
-		ubar.custom_minimum_size = Vector2(0, 8)
+		ubar.custom_minimum_size = Vector2(0, 10)
 		UITheme.style_progress_bar(ubar, UITheme.YELLOW if u_mastered else ucol, Color("#E7DEC8"), 6)
 		uv.add_child(ubar)
 
@@ -693,77 +771,92 @@ func _rebuild_units(active_inst: String) -> void:
 			row.add_child(right_sp)
 			_winding_spacers.append(right_sp)
 
-			var lhb := HBoxContainer.new()
-			lhb.add_theme_constant_override("separation", 12)
-			lcard.add_child(lhb)
-			_lesson_hbs.append(lhb)
+			# Responsive card root: stacks cleanly vertically on < 560px, side-by-side on tablet/desktop!
+			var l_root := BoxContainer.new()
+			l_root.vertical = false
+			l_root.add_theme_constant_override("separation", 14)
+			lcard.add_child(l_root)
+			_lesson_roots.append(l_root)
 
-			# Clean step badge (check / play / step number / lock)
+			var l_content_v := VBoxContainer.new()
+			l_content_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			l_content_v.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			l_content_v.add_theme_constant_override("separation", 8)
+			l_root.add_child(l_content_v)
+
+			# Top row: 48px circular badge + 18px bold lesson title + +35 XP pill
+			var l_top_row := HBoxContainer.new()
+			l_top_row.add_theme_constant_override("separation", 12)
+			l_content_v.add_child(l_top_row)
+			_lesson_top_rows.append(l_top_row)
+
 			var step_badge: PanelContainer = _make_step_badge(pstate, l_idx + 1, ucol)
-			lhb.add_child(step_badge)
+			l_top_row.add_child(step_badge)
 			_lesson_badges.append(step_badge)
 
-			# Lesson title, status pill / stars, subtitle
-			var lv := VBoxContainer.new()
-			lv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			lv.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-			lv.add_theme_constant_override("separation", 3)
-			lhb.add_child(lv)
+			var l_title_v := VBoxContainer.new()
+			l_title_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			l_title_v.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			l_title_v.add_theme_constant_override("separation", 4)
+			l_top_row.add_child(l_title_v)
 
 			var title_col := UITheme.TEXT_DARK if pstate != "locked" else UITheme.TEXT_MUTED.darkened(0.15)
-			var ltitle := UITheme.make_heading(str(lesson.get("title", "")), 16, title_col)
+			var ltitle := UITheme.make_heading(str(lesson.get("title", "")), 18, title_col)
 			ltitle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			lv.add_child(ltitle)
+			l_title_v.add_child(ltitle)
+			_lesson_title_lbls.append(ltitle)
 
-			# Meta strip: UP NEXT badge / stars / XP
-			var meta_flow := HFlowContainer.new()
-			meta_flow.add_theme_constant_override("h_separation", 8)
-			meta_flow.add_theme_constant_override("v_separation", 4)
-			lv.add_child(meta_flow)
+			if pstate == "current" or pstate == "completed" or pstate == "locked":
+				var meta_flow := HFlowContainer.new()
+				meta_flow.add_theme_constant_override("h_separation", 8)
+				meta_flow.add_theme_constant_override("v_separation", 4)
+				l_title_v.add_child(meta_flow)
+				if pstate == "current":
+					meta_flow.add_child(UITheme.make_pill("UP NEXT", ucol, Color.WHITE, 12))
+				elif pstate == "completed":
+					var star_str := ""
+					for s in range(3):
+						star_str += "★" if s < stars else "☆"
+					var slbl := UITheme.make_label(star_str, 15, UITheme.YELLOW_SHADOW)
+					slbl.autowrap_mode = TextServer.AUTOWRAP_OFF
+					meta_flow.add_child(slbl)
+				elif pstate == "locked":
+					var lock_lbl := UITheme.make_label("Coming up", 13, UITheme.TEXT_MUTED)
+					lock_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
+					meta_flow.add_child(lock_lbl)
 
-			if pstate == "current":
-				var up_pill := UITheme.make_pill("UP NEXT", ucol, Color.WHITE, 11)
-				meta_flow.add_child(up_pill)
-			elif pstate == "completed":
-				var star_str := ""
-				for s in range(3):
-					star_str += "★" if s < stars else "☆"
-				var slbl := UITheme.make_label(star_str, 14, UITheme.YELLOW_SHADOW)
-				slbl.autowrap_mode = TextServer.AUTOWRAP_OFF
-				meta_flow.add_child(slbl)
-			elif pstate == "locked":
-				var lock_lbl := UITheme.make_label("Coming up", 12, UITheme.TEXT_MUTED)
-				lock_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
-				meta_flow.add_child(lock_lbl)
+			var xp_pill := UITheme.make_pill("+%d XP" % int(lesson.get("xp", 35)), UITheme.GOLD_TINT, UITheme.ORANGE_SHADOW, 13)
+			xp_pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			xp_pill.size_flags_horizontal = Control.SIZE_SHRINK_END
+			l_top_row.add_child(xp_pill)
 
-			var xp_lbl := UITheme.make_label("+%d XP" % int(lesson.get("xp", 35)), 12, UITheme.TEXT_MUTED)
-			xp_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
-			meta_flow.add_child(xp_lbl)
+			# Middle: Full-width readable 15px subtitle
+			var sub_lbl := UITheme.make_label(str(lesson.get("subtitle", "")), 15, UITheme.TEXT_MUTED)
+			sub_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			l_content_v.add_child(sub_lbl)
+			_lesson_sub_lbls.append(sub_lbl)
 
-			var sub_lbl := UITheme.make_label(str(lesson.get("subtitle", "")), 12, UITheme.TEXT_MUTED)
-			lv.add_child(sub_lbl)
-
-			# Action CTA button
+			# Bottom (mobile) / Right (wide): Big thumb-friendly CTA button
 			var play_btn := Button.new()
-			play_btn.custom_minimum_size = Vector2(96, 44)
+			play_btn.custom_minimum_size = Vector2(108, 50)
 			play_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 			match pstate:
 				"current":
 					play_btn.text = "PLAY"
-					UITheme.style_button(play_btn, ucol, ucol.darkened(0.22), Color.WHITE, 15, 14)
+					UITheme.style_button(play_btn, ucol, ucol.darkened(0.22), Color.WHITE, 16, 14)
 				"completed":
-					play_btn.text = "Practice"
-					UITheme.style_soft_button(play_btn, UITheme.BG_SURFACE, ucol.darkened(0.20), 14, 14)
+					play_btn.text = "Review"
+					UITheme.style_soft_button(play_btn, UITheme.BG_SURFACE, ucol.darkened(0.20), 16, 14)
 				"unlocked":
 					play_btn.text = "Start"
-					UITheme.style_outline_button(play_btn, ucol.lerp(UITheme.BORDER_SOFT, 0.35), ucol.darkened(0.20), 14)
+					UITheme.style_outline_button(play_btn, ucol.lerp(UITheme.BORDER_SOFT, 0.35), ucol.darkened(0.20), 16)
 				_:
-					play_btn.text = "Jump"
-					UITheme.style_soft_button(play_btn, UITheme.BG_SURFACE, UITheme.TEXT_MUTED, 13, 14)
+					play_btn.text = "Start"
+					UITheme.style_soft_button(play_btn, UITheme.BG_SURFACE, UITheme.TEXT_MUTED, 15, 14)
 
 			var lesson_copy := lesson.duplicate(true)
 			play_btn.pressed.connect(func(): start_lesson.emit(lesson_copy))
-			lhb.add_child(play_btn)
+			l_root.add_child(play_btn)
 			_lesson_cta_btns.append(play_btn)
 
 		# Optional Embedded Real Song Milestone Card at the end of the Unit!
@@ -818,7 +911,7 @@ func _add_song_milestone_card(mode: String, song_id: String, title: String) -> v
 	mbox.add_child(info_hb)
 
 	var icon_badge := PanelContainer.new()
-	icon_badge.custom_minimum_size = Vector2(44, 44)
+	icon_badge.custom_minimum_size = Vector2(48, 48)
 	icon_badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	var isb := StyleBoxFlat.new()
 	isb.bg_color = UITheme.ROSE if mode == "karaoke" else (UITheme.RED if mode == "pop" else UITheme.ORANGE)
@@ -827,6 +920,7 @@ func _add_song_milestone_card(mode: String, song_id: String, title: String) -> v
 	isb.set_content_margin_all(0)
 	icon_badge.add_theme_stylebox_override("panel", isb)
 	info_hb.add_child(icon_badge)
+	_milestone_badges.append(icon_badge)
 
 	var ic_center := CenterContainer.new()
 	ic_center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -834,13 +928,13 @@ func _add_song_milestone_card(mode: String, song_id: String, title: String) -> v
 	icon_badge.add_child(ic_center)
 
 	var ic := NavIconWidget.new()
-	ic.set_icon("songs", Color.WHITE, 21.0)
+	ic.set_icon("songs", Color.WHITE, 23.0)
 	ic_center.add_child(ic)
 
 	var tv := VBoxContainer.new()
 	tv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	tv.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	tv.add_theme_constant_override("separation", 4)
+	tv.add_theme_constant_override("separation", 5)
 	info_hb.add_child(tv)
 
 	var pills := HFlowContainer.new()
@@ -849,21 +943,24 @@ func _add_song_milestone_card(mode: String, song_id: String, title: String) -> v
 	tv.add_child(pills)
 	var badge_pill_txt: String = "KARAOKE MILESTONE" if mode == "karaoke" else "REAL SONG MILESTONE"
 	var mode_pill_txt: String = "Singing Karaoke" if mode == "karaoke" else ("Pop Band Stage" if mode == "pop" else "Global Songbook")
-	pills.add_child(UITheme.make_pill(badge_pill_txt, (UITheme.ROSE if mode == "karaoke" else UITheme.RED).lerp(UITheme.BG_SURFACE, 0.85), UITheme.ROSE_SHADOW if mode == "karaoke" else UITheme.RED_SHADOW, 11))
-	pills.add_child(UITheme.make_pill(mode_pill_txt, UITheme.BG_SURFACE, UITheme.TEXT_MUTED, 11))
+	pills.add_child(UITheme.make_pill(badge_pill_txt, (UITheme.ROSE if mode == "karaoke" else UITheme.RED).lerp(UITheme.BG_SURFACE, 0.85), UITheme.ROSE_SHADOW if mode == "karaoke" else UITheme.RED_SHADOW, 12))
+	pills.add_child(UITheme.make_pill(mode_pill_txt, UITheme.BG_SURFACE, UITheme.TEXT_MUTED, 12))
 
-	var t_lbl := UITheme.make_heading(title, 16, UITheme.TEXT_DARK)
+	var t_lbl := UITheme.make_heading(title, 18, UITheme.TEXT_DARK)
 	t_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	tv.add_child(t_lbl)
+	_milestone_title_lbls.append(t_lbl)
 
 	var sub_txt: String = "Sing along with live pitch contour, lyrics & trouble-note coaching!" if mode == "karaoke" else ("Jam with live backing drums, chords & key transposer!" if mode == "pop" else "Put your skills to work playing a real song from the sheet!")
-	tv.add_child(UITheme.make_label(sub_txt, 12, UITheme.TEXT_MUTED))
+	var ms_sub_lbl := UITheme.make_label(sub_txt, 15, UITheme.TEXT_MUTED)
+	tv.add_child(ms_sub_lbl)
+	_milestone_sub_lbls.append(ms_sub_lbl)
 
 	var play_song_btn := Button.new()
 	play_song_btn.text = "SING NOW →" if mode == "karaoke" else "PLAY SONG →"
-	play_song_btn.custom_minimum_size = Vector2(142, 44)
+	play_song_btn.custom_minimum_size = Vector2(152, 50)
 	play_song_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	UITheme.style_button(play_song_btn, UITheme.ROSE if mode == "karaoke" else UITheme.RED, UITheme.ROSE_SHADOW if mode == "karaoke" else UITheme.RED_SHADOW, Color.WHITE, 14, 14)
+	UITheme.style_button(play_song_btn, UITheme.ROSE if mode == "karaoke" else UITheme.RED, UITheme.ROSE_SHADOW if mode == "karaoke" else UITheme.RED_SHADOW, Color.WHITE, 16, 14)
 	var m_copy := mode
 	var s_copy := song_id
 	play_song_btn.pressed.connect(func(): open_song_milestone.emit(m_copy, s_copy))
@@ -893,7 +990,7 @@ func _make_lesson_card_style(pstate: String, ucol: Color) -> StyleBoxFlat:
 
 func _make_step_badge(pstate: String, step_num: int, ucol: Color) -> PanelContainer:
 	var badge := PanelContainer.new()
-	badge.custom_minimum_size = Vector2(42, 42)
+	badge.custom_minimum_size = Vector2(48, 48)
 	badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 
 	var sb := StyleBoxFlat.new()
@@ -915,12 +1012,12 @@ func _make_step_badge(pstate: String, step_num: int, ucol: Color) -> PanelContai
 			sb.border_color = UITheme.GREEN.lerp(UITheme.BORDER_HAIRLINE, 0.4)
 			sb.set_border_width_all(1)
 			var ic := NavIconWidget.new()
-			ic.set_icon("check", UITheme.GREEN, 22.0)
+			ic.set_icon("check", UITheme.GREEN, 24.0)
 			center.add_child(ic)
 		"current":
 			sb.bg_color = ucol
 			var ic := NavIconWidget.new()
-			ic.set_icon("play", Color.WHITE, 19.0)
+			ic.set_icon("play", Color.WHITE, 21.0)
 			center.add_child(ic)
 		"unlocked":
 			sb.bg_color = ucol.lerp(UITheme.BG_SURFACE, 0.84)
@@ -932,7 +1029,7 @@ func _make_step_badge(pstate: String, step_num: int, ucol: Color) -> PanelContai
 			num_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 			num_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
 			num_lbl.add_theme_font_override("font", UITheme.get_display_font())
-			num_lbl.add_theme_font_size_override("font_size", 16)
+			num_lbl.add_theme_font_size_override("font_size", 18)
 			num_lbl.add_theme_color_override("font_color", ucol.darkened(0.22))
 			center.add_child(num_lbl)
 		_:
@@ -940,7 +1037,7 @@ func _make_step_badge(pstate: String, step_num: int, ucol: Color) -> PanelContai
 			sb.border_color = UITheme.BORDER_HAIRLINE
 			sb.set_border_width_all(1)
 			var ic := NavIconWidget.new()
-			ic.set_icon("lock", UITheme.TEXT_MUTED, 18.0)
+			ic.set_icon("lock", UITheme.TEXT_MUTED, 20.0)
 			center.add_child(ic)
 
 	badge.add_theme_stylebox_override("panel", sb)

@@ -59,18 +59,18 @@ func configure(
 	pills.add_theme_constant_override("v_separation", 6)
 	add_child(pills)
 
-	pills.add_child(UITheme.make_pill("LEARN FIRST", UITheme.SKY_TINT, UITheme.BLUE_SHADOW, 12))
+	pills.add_child(UITheme.make_pill("LEARN FIRST", UITheme.SKY_TINT, UITheme.BLUE_SHADOW, 13))
 	if tc_key != "C" and MusicTheory.KEY_SIGNATURES.has(tc_key):
 		var k_label: String = str((MusicTheory.KEY_SIGNATURES[tc_key] as Dictionary).get("label", tc_key))
-		pills.add_child(UITheme.make_pill("Key: %s" % k_label, UITheme.GOLD_TINT, UITheme.ORANGE_SHADOW, 12))
+		pills.add_child(UITheme.make_pill("Key: %s" % k_label, UITheme.GOLD_TINT, UITheme.ORANGE_SHADOW, 13))
 	if not tc_time.is_empty():
-		pills.add_child(UITheme.make_pill("%s Time" % tc_time, UITheme.BG_SUBTLE, UITheme.TEXT_MUTED, 12))
+		pills.add_child(UITheme.make_pill("%s Time" % tc_time, UITheme.BG_SUBTLE, UITheme.TEXT_MUTED, 13))
 
-	_title_lbl = UITheme.make_heading(tc_title, 18 if small_mob else (19 if is_mobile else 22), UITheme.TEXT_DARK)
+	_title_lbl = UITheme.make_heading(tc_title, 21 if (small_mob or is_mobile) else 23, UITheme.TEXT_DARK)
 	add_child(_title_lbl)
 
 	if not tc_body.is_empty():
-		_body_lbl = UITheme.make_label(tc_body, 14 if is_mobile else 15, UITheme.TEXT_MUTED)
+		_body_lbl = UITheme.make_label(tc_body, 16, UITheme.TEXT_MUTED)
 		add_child(_body_lbl)
 
 	# Respect 3-tier notation policy: Singing (Voice) NEVER shows a sheet music staff —
@@ -105,15 +105,16 @@ func configure(
 			for i in range(_tc_midis.size()):
 				var mv: int = int(_tc_midis[i])
 				var pill_txt: String = "%s (%s)" % [MusicTheory.midi_to_full_name(mv), MusicTheory.midi_to_solfege(mv)]
-				note_flow.add_child(UITheme.make_pill(pill_txt, UITheme.BG_SURFACE, UITheme.ROSE_SHADOW, 12))
+				note_flow.add_child(UITheme.make_pill(pill_txt, UITheme.BG_SURFACE, UITheme.ROSE_SHADOW, 14))
 				if i < _tc_midis.size() - 1:
-					var arr := UITheme.make_label("→", 13, UITheme.ROSE_SHADOW)
+					var arr := UITheme.make_label("→", 15, UITheme.ROSE_SHADOW)
+					arr.add_theme_font_override("font", UITheme.get_body_bold_font())
 					arr.autowrap_mode = TextServer.AUTOWRAP_OFF
 					note_flow.add_child(arr)
 		else:
 			vv.add_child(UITheme.make_label(
 				"Relax your shoulders, take a low gentle belly breath, and let your voice glide smoothly!",
-				13,
+				15,
 				UITheme.ROSE_SHADOW,
 				HORIZONTAL_ALIGNMENT_CENTER
 			))
@@ -137,18 +138,18 @@ func configure(
 
 	_hear_btn = Button.new()
 	_hear_btn.text = "Hear Example"
-	_hear_btn.custom_minimum_size = Vector2(0 if small_mob else 158, 44 if small_mob else 48)
+	_hear_btn.custom_minimum_size = Vector2(0 if small_mob else 176, 50)
 	_hear_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL if small_mob else Control.SIZE_SHRINK_CENTER
-	UITheme.style_soft_button(_hear_btn, UITheme.SKY_TINT, UITheme.BLUE_SHADOW, 14 if small_mob else 15, 14)
+	UITheme.style_soft_button(_hear_btn, UITheme.SKY_TINT, UITheme.BLUE_SHADOW, 16, 14)
 	_hear_btn.pressed.connect(play_example)
 	_action_box.add_child(_hear_btn)
 
 	_go_btn = Button.new()
 	_go_btn.text = "Got It — Let's Practice →"
 	_go_btn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_go_btn.custom_minimum_size = Vector2(0 if small_mob else 240, 46 if small_mob else 50)
+	_go_btn.custom_minimum_size = Vector2(0 if small_mob else 264, 56 if small_mob else 54)
 	_go_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL if small_mob else Control.SIZE_SHRINK_CENTER
-	UITheme.style_button(_go_btn, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, 15 if small_mob else 16, 16)
+	UITheme.style_button(_go_btn, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, 17, 16)
 	_go_btn.pressed.connect(func(): dismissed.emit())
 	_action_box.add_child(_go_btn)
 
@@ -166,15 +167,17 @@ func set_responsive_width(eff_width: float) -> void:
 	var is_mob: bool = (eff_width < UITheme.BREAKPOINT_MOBILE)
 	add_theme_constant_override("separation", 10 if small_mob else 12)
 	if _title_lbl != null:
-		_title_lbl.add_theme_font_size_override("font_size", 18 if small_mob else (19 if is_mob else 22))
+		_title_lbl.add_theme_font_size_override("font_size", 21 if (small_mob or is_mob) else 23)
+	if _body_lbl != null:
+		_body_lbl.add_theme_font_size_override("font_size", 16)
 	if _staff != null:
-		_staff.custom_minimum_size = Vector2(220, 178 if _tc_clef == "grand" else (136 if small_mob else (146 if is_mob else 166)))
+		_staff.custom_minimum_size = Vector2(220, 178 if _tc_clef == "grand" else (142 if small_mob else (150 if is_mob else 166)))
 	if _action_box != null:
 		_action_box.vertical = small_mob
 		_action_box.add_theme_constant_override("separation", 10 if small_mob else 12)
 	if _hear_btn != null:
-		_hear_btn.custom_minimum_size = Vector2(0 if small_mob else 158, 44 if small_mob else 48)
+		_hear_btn.custom_minimum_size = Vector2(0 if small_mob else 176, 50)
 		_hear_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL if small_mob else Control.SIZE_SHRINK_CENTER
 	if _go_btn != null:
-		_go_btn.custom_minimum_size = Vector2(0 if small_mob else 240, 46 if small_mob else 50)
+		_go_btn.custom_minimum_size = Vector2(0 if small_mob else 264, 56 if small_mob else 54)
 		_go_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL if small_mob else Control.SIZE_SHRINK_CENTER

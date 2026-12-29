@@ -31,12 +31,12 @@ var _good_streak: int = 0
 
 
 func _ready() -> void:
-	custom_minimum_size = Vector2(260, 44) if thin_mode else Vector2(300, 126)
+	custom_minimum_size = Vector2(260, 54) if thin_mode else Vector2(300, 130)
 
 
 func set_thin_mode(enabled: bool) -> void:
 	thin_mode = enabled
-	custom_minimum_size = Vector2(260, 44) if thin_mode else Vector2(300, 126)
+	custom_minimum_size = Vector2(260, 54) if thin_mode else Vector2(300, 130)
 	queue_redraw()
 
 
@@ -143,11 +143,13 @@ func _process(delta: float) -> void:
 
 
 func _draw() -> void:
-	var font := ThemeDB.fallback_font
+	var font: Font = UITheme.get_body_bold_font()
+	if font == null:
+		font = ThemeDB.fallback_font
 	var rect := Rect2(Vector2.ZERO, size)
 	var border_col: Color = _status_color if _detected else (_tone_color if _tone_active else Color("#47516B"))
 	draw_rect(rect, Color("#262D40"), true)
-	draw_rect(rect, border_col, false, 2.0 if thin_mode else 2.5)
+	draw_rect(rect, border_col, false, 2.2 if thin_mode else 2.5)
 
 	if thin_mode:
 		_draw_thin_bar(font)
@@ -156,7 +158,7 @@ func _draw() -> void:
 	var pad_x := 22.0
 	var meter_w := maxf(120.0, size.x - pad_x * 2.0)
 	var meter_y := 58.0
-	var meter_h := 18.0
+	var meter_h := 20.0
 	var meter_rect := Rect2(pad_x, meter_y, meter_w, meter_h)
 
 	# Meter track background
@@ -168,9 +170,9 @@ func _draw() -> void:
 	var amber_half := half_w * clampf((tolerance_cents * 1.85) / 50.0, 0.2, 0.9)
 	var green_half := half_w * clampf(tolerance_cents / 50.0, 0.12, 0.6)
 
-	draw_rect(Rect2(pad_x, meter_y, meter_w, meter_h), Color("#FF4B4B", 0.35), true)
-	draw_rect(Rect2(cx - amber_half, meter_y, amber_half * 2.0, meter_h), Color("#FFC800", 0.45), true)
-	draw_rect(Rect2(cx - green_half, meter_y, green_half * 2.0, meter_h), Color("#58CC02", 0.65), true)
+	draw_rect(Rect2(pad_x, meter_y, meter_w, meter_h), Color("#FF4B4B", 0.36), true)
+	draw_rect(Rect2(cx - amber_half, meter_y, amber_half * 2.0, meter_h), Color("#FFC800", 0.48), true)
+	draw_rect(Rect2(cx - green_half, meter_y, green_half * 2.0, meter_h), Color("#58CC02", 0.78), true)
 
 	# Scale tick marks (-50, -25, 0, +25, +50)
 	for tick_c in [-50, -25, 0, 25, 50]:
@@ -181,116 +183,180 @@ func _draw() -> void:
 
 	# Live needle indicator
 	var needle_x := cx + (_display_cents / 50.0) * half_w
-	var needle_col := _status_color if _detected else Color("#7B8AA8")
+	var needle_col := _status_color if _detected else Color("#8D9BBD")
 	var tri := PackedVector2Array([
 		Vector2(needle_x, meter_y - 2.0),
-		Vector2(needle_x - 8.0, meter_y - 14.0),
-		Vector2(needle_x + 8.0, meter_y - 14.0),
+		Vector2(needle_x - 9.0, meter_y - 15.0),
+		Vector2(needle_x + 9.0, meter_y - 15.0),
 	])
 	draw_colored_polygon(tri, needle_col)
-	draw_line(Vector2(needle_x, meter_y), Vector2(needle_x, meter_y + meter_h), Color.WHITE, 3.0)
-	draw_circle(Vector2(needle_x, meter_y + meter_h * 0.5), 6.0, needle_col)
+	draw_line(Vector2(needle_x, meter_y), Vector2(needle_x, meter_y + meter_h), Color.WHITE, 3.2)
+	draw_circle(Vector2(needle_x, meter_y + meter_h * 0.5), 7.0, needle_col)
 
 	if font != null:
 		var compact := size.x < 430.0
 		var target_str := "NOTE: %s (%s)" % [MusicTheory.midi_to_full_name(target_midi), MusicTheory.midi_to_solfege(target_midi)] if target_midi >= 0 else "CHROMATIC TUNER"
 		if compact:
-			draw_string(font, Vector2(pad_x, 23.0), _headline, HORIZONTAL_ALIGNMENT_LEFT, meter_w - 86.0, 13, _status_color if _detected else Color.WHITE)
-			draw_string(font, Vector2(size.x - pad_x - 84.0, 23.0), "HEARD: %s" % _heard_name, HORIZONTAL_ALIGNMENT_RIGHT, 84.0, 12, Color("#B9C7E4"))
+			var fitted_hd := _fit_text(font, _headline, 16, maxf(80.0, meter_w - 98.0))
+			draw_string(font, Vector2(pad_x, 25.0), fitted_hd, HORIZONTAL_ALIGNMENT_LEFT, maxf(80.0, meter_w - 98.0), 16, _status_color if _detected else Color.WHITE)
+			draw_string(font, Vector2(size.x - pad_x - 94.0, 25.0), "HEARD: %s" % _heard_name, HORIZONTAL_ALIGNMENT_RIGHT, 94.0, 14, Color("#C4D2EE"))
 		else:
-			draw_string(font, Vector2(pad_x, 22.0), target_str, HORIZONTAL_ALIGNMENT_LEFT, 190.0, 14, Color("#F3D78B"))
-			draw_string(font, Vector2(pad_x, 24.0), _headline, HORIZONTAL_ALIGNMENT_CENTER, meter_w, 16, _status_color if _detected else Color.WHITE)
-			draw_string(font, Vector2(size.x - pad_x - 120.0, 22.0), "HEARD: %s" % _heard_name, HORIZONTAL_ALIGNMENT_RIGHT, 120.0, 14, Color("#B9C7E4"))
+			draw_string(font, Vector2(pad_x, 25.0), target_str, HORIZONTAL_ALIGNMENT_LEFT, 210.0, 15, Color("#F6DC93"))
+			draw_string(font, Vector2(pad_x, 26.0), _headline, HORIZONTAL_ALIGNMENT_CENTER, meter_w, 17, _status_color if _detected else Color.WHITE)
+			draw_string(font, Vector2(size.x - pad_x - 134.0, 25.0), "HEARD: %s" % _heard_name, HORIZONTAL_ALIGNMENT_RIGHT, 134.0, 15, Color("#C4D2EE"))
 
 		# Flat / In Tune / Sharp labels under track
-		draw_string(font, Vector2(pad_x, meter_y + meter_h + 16.0), "◀ FLAT" if compact else "◀ FLAT (-50c)", HORIZONTAL_ALIGNMENT_LEFT, 100.0, 11 if compact else 12, Color("#8CC8FF"))
-		draw_string(font, Vector2(pad_x, meter_y + meter_h + 16.0), "IN TUNE" if compact else "IN TUNE (0c)", HORIZONTAL_ALIGNMENT_CENTER, meter_w, 11 if compact else 12, Color("#A6F572"))
-		draw_string(font, Vector2(size.x - pad_x - 100.0, meter_y + meter_h + 16.0), "SHARP ▶" if compact else "SHARP (+50c) ▶", HORIZONTAL_ALIGNMENT_RIGHT, 100.0, 11 if compact else 12, Color("#FFB36B"))
+		draw_string(font, Vector2(pad_x, meter_y + meter_h + 17.0), "◀ FLAT" if compact else "◀ FLAT (-50c)", HORIZONTAL_ALIGNMENT_LEFT, 110.0, 12 if compact else 13, Color("#8CC8FF"))
+		draw_string(font, Vector2(pad_x, meter_y + meter_h + 17.0), "IN TUNE" if compact else "IN TUNE (0c)", HORIZONTAL_ALIGNMENT_CENTER, meter_w, 12 if compact else 13, Color("#A6F572"))
+		draw_string(font, Vector2(size.x - pad_x - 110.0, meter_y + meter_h + 17.0), "SHARP ▶" if compact else "SHARP (+50c) ▶", HORIZONTAL_ALIGNMENT_RIGHT, 110.0, 12 if compact else 13, Color("#FFB36B"))
 
 		# Bottom coach line: show live acoustic pill + gentle tip when active, else intonation tip
 		if _tone_active and not _tone_badge.is_empty():
-			var pill_font_size: int = 10 if compact else 11
-			var tip_font_size: int = 11 if compact else 12
+			var pill_font_size: int = 11 if compact else 12
+			var tip_font_size: int = 12 if compact else 13
 			var badge_sz: Vector2 = font.get_string_size(_tone_badge, HORIZONTAL_ALIGNMENT_LEFT, -1, pill_font_size)
-			var pill_w: float = clampf(badge_sz.x + 16.0, 68.0, 134.0)
-			var pill_h: float = 19.0
+			var pill_w: float = clampf(badge_sz.x + 16.0, 74.0, 140.0)
+			var pill_h: float = 21.0
 			var pill_y: float = size.y - pill_h - 5.0
 			var pill_rect := Rect2(pad_x, pill_y, pill_w, pill_h)
 			_draw_rounded_pill(pill_rect, pill_h * 0.5, _tone_color)
-			draw_string(font, Vector2(pad_x, pill_y + 13.5), _tone_badge, HORIZONTAL_ALIGNMENT_CENTER, pill_w, pill_font_size, Color.WHITE)
+			draw_string(font, Vector2(pad_x, pill_y + 15.0), _tone_badge, HORIZONTAL_ALIGNMENT_CENTER, pill_w, pill_font_size, Color.WHITE)
 
 			var tip_x: float = pad_x + pill_w + 8.0
 			var tip_w: float = maxf(60.0, size.x - pad_x - tip_x)
 			var fitted_tip: String = _fit_text(font, _tone_tip, tip_font_size, tip_w)
-			draw_string(font, Vector2(tip_x, pill_y + 14.0), fitted_tip, HORIZONTAL_ALIGNMENT_LEFT, tip_w, tip_font_size, Color("#FFF1D6"))
+			draw_string(font, Vector2(tip_x, pill_y + 15.5), fitted_tip, HORIZONTAL_ALIGNMENT_LEFT, tip_w, tip_font_size, Color("#FFF1D6"))
 		else:
-			var tip_fs: int = 11 if compact else 13
+			var tip_fs: int = 12 if compact else 14
 			var fitted_base: String = _fit_text(font, _tip, tip_fs, meter_w)
 			draw_string(font, Vector2(pad_x, size.y - 10.0), fitted_base, HORIZONTAL_ALIGNMENT_CENTER, meter_w, tip_fs, Color("#DDE6F7"))
 
 
 func _draw_thin_bar(font: Font) -> void:
-	# Sleek, single-row inline intonation bar (44px tall) for Violin & Cello alongside sheet music!
-	var pad_x := 12.0
-	var left_w := 92.0 if size.x >= 360.0 else 66.0
+	# Sleek, highly legible single-row 54px pitch bar for mobile Singing AND Violin / Cello!
+	var is_compact := size.x < 400.0
+	var pad_x := 10.0 if is_compact else 14.0
+	var left_fs := 15
+	var right_fs := 14 if is_compact else 15
 	var show_badge: bool = _tone_active and not _tone_badge.is_empty()
+
+	# Left target pill text (compact note on < 400px so left + gauge + right never overlap!)
+	var t_lbl := ""
+	if target_midi >= 0:
+		var nm := MusicTheory.midi_to_full_name(target_midi)
+		t_lbl = nm if is_compact else ("NOTE: %s" % nm)
+	else:
+		t_lbl = "MIC" if is_compact else "TUNER"
+
+	var left_pill_w := 56.0 if is_compact else 98.0
+	if font != null:
+		var tw := font.get_string_size(t_lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, left_fs).x
+		left_pill_w = clampf(tw + (18.0 if is_compact else 22.0), 46.0 if is_compact else 88.0, 68.0 if is_compact else 124.0)
+
+	# Right live feedback string & color
+	var status_str := "READY"
+	var status_col := Color("#C4D0EA")
+	if _detected:
+		var in_tune := absf(_raw_cents) <= tolerance_cents
+		if instrument_id == MusicTheory.INSTRUMENT_VOICE:
+			if in_tune:
+				status_str = "IN TUNE"
+				status_col = Color("#6EEB83")
+			elif _raw_cents < 0.0:
+				status_str = "▲ SING UP"
+				status_col = Color("#7CE8FF")
+			else:
+				status_str = "▼ SING DOWN"
+				status_col = Color("#FFB86C")
+		else:
+			if in_tune:
+				status_str = ("%s · IN TUNE" % _heard_name) if size.x >= 500.0 else "IN TUNE"
+				status_col = Color("#6EEB83")
+			elif _raw_cents < 0.0:
+				status_str = ("%s · FLAT" % _heard_name) if size.x >= 500.0 else "▲ FLAT"
+				status_col = Color("#7CE8FF")
+			else:
+				status_str = ("%s · SHARP" % _heard_name) if size.x >= 500.0 else "▼ SHARP"
+				status_col = Color("#FFB86C")
+
+	var badge_fs := 12 if is_compact else 13
 	var badge_w: float = 0.0
 	if show_badge and font != null:
-		badge_w = clampf(font.get_string_size(_tone_badge, HORIZONTAL_ALIGNMENT_LEFT, -1, 10).x + 14.0, 74.0, 114.0)
+		badge_w = clampf(font.get_string_size(_tone_badge, HORIZONTAL_ALIGNMENT_LEFT, -1, badge_fs).x + 16.0, 76.0, 122.0)
 
-	var wide_with_badge: bool = show_badge and size.x >= 520.0
-	var status_w := 124.0 if size.x >= 360.0 else 86.0
-	var right_w: float = (status_w + badge_w + 8.0) if wide_with_badge else (maxf(status_w, badge_w + 4.0) if show_badge else status_w)
+	var wide_with_badge: bool = show_badge and size.x >= 540.0
+	var status_w := 98.0 if is_compact else 118.0
+	if font != null:
+		var sw := font.get_string_size(status_str, HORIZONTAL_ALIGNMENT_LEFT, -1, right_fs).x + 6.0
+		var max_sw := 106.0 if is_compact else 148.0
+		status_w = clampf(sw, 62.0 if is_compact else 76.0, max_sw)
 
-	var bar_x := pad_x + left_w + 10.0
-	var right_gap: float = 20.0 if show_badge else 14.0
-	var bar_w := maxf(64.0, size.x - bar_x - right_w - pad_x - right_gap)
-	var bar_h := 11.0
+	var right_w: float = (status_w + badge_w + 10.0) if wide_with_badge else (maxf(status_w, badge_w + 4.0) if show_badge else status_w)
+
+	var gap_left := 10.0 if is_compact else (20.0 if size.x >= 440.0 else 12.0)
+	var gap_right := 10.0 if is_compact else (20.0 if size.x >= 440.0 else 12.0)
+	var bar_x := pad_x + left_pill_w + gap_left
+	var bar_w := maxf(68.0, size.x - bar_x - right_w - pad_x - gap_right)
+	var bar_h := 16.0
 	var bar_y := (size.y - bar_h) * 0.5
 
 	var cx := bar_x + bar_w * 0.5
 	var half_w := bar_w * 0.5
 	var amber_half := half_w * clampf((tolerance_cents * 1.85) / 50.0, 0.2, 0.9)
-	var green_half := half_w * clampf(tolerance_cents / 50.0, 0.12, 0.6)
+	var green_half := half_w * clampf(tolerance_cents / 50.0, 0.14, 0.6)
 
-	draw_rect(Rect2(bar_x, bar_y, bar_w, bar_h), Color("#FF4B4B", 0.35), true)
-	draw_rect(Rect2(cx - amber_half, bar_y, amber_half * 2.0, bar_h), Color("#FFC800", 0.45), true)
-	draw_rect(Rect2(cx - green_half, bar_y, green_half * 2.0, bar_h), Color("#58CC02", 0.7), true)
-	draw_line(Vector2(cx, bar_y - 4.0), Vector2(cx, bar_y + bar_h + 4.0), Color.WHITE, 2.0)
+	# Thicker 16px horizontal gauge bar with crisp bright green IN-TUNE zone
+	draw_rect(Rect2(bar_x, bar_y, bar_w, bar_h), Color("#1A2133"), true)
+	draw_rect(Rect2(bar_x, bar_y, bar_w, bar_h), Color("#FF4B4B", 0.36), true)
+	draw_rect(Rect2(cx - amber_half, bar_y, amber_half * 2.0, bar_h), Color("#FFC800", 0.48), true)
+	draw_rect(Rect2(cx - green_half, bar_y, green_half * 2.0, bar_h), Color("#58CC02", 0.85), true)
+	draw_rect(Rect2(bar_x, bar_y, bar_w, bar_h), Color("#556180", 0.7), false, 1.2)
+	draw_line(Vector2(cx, bar_y - 4.0), Vector2(cx, bar_y + bar_h + 4.0), Color(1.0, 1.0, 1.0, 0.85), 2.4)
 
-	var needle_x := cx + (_display_cents / 50.0) * half_w
-	var needle_col := _status_color if _detected else Color("#8D9BBD")
-	draw_line(Vector2(needle_x, bar_y - 5.0), Vector2(needle_x, bar_y + bar_h + 5.0), Color.WHITE, 2.5)
-	draw_circle(Vector2(needle_x, bar_y + bar_h * 0.5), 5.0, needle_col)
+	# Big 24px-tall needle + luminous center dot
+	var needle_x := clampf(cx + (_display_cents / 50.0) * half_w, bar_x + 4.0, bar_x + bar_w - 4.0)
+	var needle_col := status_col if _detected else Color("#8D9BBD")
+	var needle_cy := bar_y + bar_h * 0.5
+	draw_circle(Vector2(needle_x, needle_cy), 12.0, Color(needle_col.r, needle_col.g, needle_col.b, 0.26))
+	draw_line(Vector2(needle_x, needle_cy - 12.0), Vector2(needle_x, needle_cy + 12.0), Color.WHITE, 3.4)
+	draw_circle(Vector2(needle_x, needle_cy), 8.2, Color.WHITE)
+	draw_circle(Vector2(needle_x, needle_cy), 6.2, needle_col)
 
 	if font != null:
+		# Left Target Pill (15px bold)
+		var lpill_h := 32.0
+		var lpill_y := (size.y - lpill_h) * 0.5
+		var lpill_rect := Rect2(pad_x, lpill_y, left_pill_w, lpill_h)
+		_draw_rounded_pill(lpill_rect, lpill_h * 0.5, Color("#343D56"), Color("#E3A845", 0.65), 1.6)
+		draw_string(font, Vector2(pad_x, lpill_y + 21.0), t_lbl, HORIZONTAL_ALIGNMENT_CENTER, left_pill_w, left_fs, Color("#F8DF95"))
+
+		# Subtle Flat / Sharp markers only when there is generous room around the bar
 		var mid_text_y := size.y * 0.5 + 5.0
-		var t_lbl := "PITCH: %s" % MusicTheory.midi_to_full_name(target_midi) if target_midi >= 0 else "TUNER"
-		draw_string(font, Vector2(pad_x, mid_text_y), t_lbl, HORIZONTAL_ALIGNMENT_LEFT, left_w, 12, Color("#F3D78B"))
+		if size.x >= 440.0:
+			draw_string(font, Vector2(bar_x - 14.0, mid_text_y - 1.0), "♭", HORIZONTAL_ALIGNMENT_LEFT, 14.0, 14, Color("#8CC8FF"))
+			draw_string(font, Vector2(bar_x + bar_w + 4.0, mid_text_y - 1.0), "♯", HORIZONTAL_ALIGNMENT_LEFT, 14.0, 14, Color("#FFB36B"))
 
-		# Tiny Flat / Sharp glyphs flanking the thin bar
-		draw_string(font, Vector2(bar_x - 10.0, mid_text_y - 1.0), "♭", HORIZONTAL_ALIGNMENT_LEFT, 12.0, 12, Color("#8CC8FF"))
-		draw_string(font, Vector2(bar_x + bar_w + 3.0, mid_text_y - 1.0), "♯", HORIZONTAL_ALIGNMENT_LEFT, 12.0, 12, Color("#FFB36B"))
-
-		var status_str := "%s · %s" % [_heard_name, "IN TUNE" if absf(_raw_cents) <= tolerance_cents else ("FLAT" if _raw_cents < 0.0 else "SHARP")] if _detected else "Pitch Ready"
+		# Right Live Feedback (14-15px bold) or Acoustic Coach Pill
 		if show_badge and wide_with_badge:
-			var pill_h := 20.0
+			var pill_h := 26.0
 			var pill_y := (size.y - pill_h) * 0.5
-			var pill_x := size.x - pad_x - status_w - badge_w - 8.0
+			var pill_x := size.x - pad_x - status_w - badge_w - 10.0
 			_draw_rounded_pill(Rect2(pill_x, pill_y, badge_w, pill_h), pill_h * 0.5, _tone_color)
-			draw_string(font, Vector2(pill_x, pill_y + 13.5), _tone_badge, HORIZONTAL_ALIGNMENT_CENTER, badge_w, 10, Color.WHITE)
-			draw_string(font, Vector2(size.x - pad_x - status_w, mid_text_y), status_str, HORIZONTAL_ALIGNMENT_RIGHT, status_w, 12, _status_color if _detected else Color("#B9C7E4"))
+			draw_string(font, Vector2(pill_x, pill_y + 17.5), _tone_badge, HORIZONTAL_ALIGNMENT_CENTER, badge_w, badge_fs, Color.WHITE)
+			var fitted_s := _fit_text(font, status_str, right_fs, status_w)
+			draw_string(font, Vector2(size.x - pad_x - status_w, mid_text_y), fitted_s, HORIZONTAL_ALIGNMENT_RIGHT, status_w, right_fs, status_col)
 		elif show_badge:
-			var pill_h := 20.0
+			var pill_h := 28.0
 			var pill_y := (size.y - pill_h) * 0.5
 			var pill_x := size.x - pad_x - badge_w
 			_draw_rounded_pill(Rect2(pill_x, pill_y, badge_w, pill_h), pill_h * 0.5, _tone_color)
-			draw_string(font, Vector2(pill_x, pill_y + 13.5), _tone_badge, HORIZONTAL_ALIGNMENT_CENTER, badge_w, 10, Color.WHITE)
+			draw_string(font, Vector2(pill_x, pill_y + 18.5), _tone_badge, HORIZONTAL_ALIGNMENT_CENTER, badge_w, badge_fs, Color.WHITE)
 		else:
-			draw_string(font, Vector2(size.x - pad_x - right_w, mid_text_y), status_str, HORIZONTAL_ALIGNMENT_RIGHT, right_w, 12, _status_color if _detected else Color("#B9C7E4"))
+			var fitted_r := _fit_text(font, status_str, right_fs, right_w)
+			draw_string(font, Vector2(size.x - pad_x - right_w, mid_text_y), fitted_r, HORIZONTAL_ALIGNMENT_RIGHT, right_w, right_fs, status_col)
 
 
-func _draw_rounded_pill(rect: Rect2, radius: float, color: Color) -> void:
+func _draw_rounded_pill(rect: Rect2, radius: float, color: Color, border_col: Color = Color(0, 0, 0, 0), border_w: float = 0.0) -> void:
 	var cr: float = minf(radius, minf(rect.size.x * 0.5, rect.size.y * 0.5))
 	var pts := PackedVector2Array()
 	var corners: Array[Vector2] = [
@@ -308,6 +374,10 @@ func _draw_rounded_pill(rect: Rect2, radius: float, color: Color) -> void:
 			pts.append(cc + Vector2(cos(a) * cr, sin(a) * cr))
 	if pts.size() >= 3:
 		draw_colored_polygon(pts, color)
+		if border_w > 0.0 and border_col.a > 0.01:
+			var loop_pts := PackedVector2Array(pts)
+			loop_pts.append(pts[0])
+			draw_polyline(loop_pts, border_col, border_w, true)
 
 
 func _fit_text(font: Font, text: String, font_size: int, max_width: float) -> String:
