@@ -1,7 +1,7 @@
 import 'package:flutter/foundation.dart';
 
 /// Shared navigation contract passed from `MainShell` into every hub & screen
-/// so Wave F3 screens stay cleanly decoupled while integrating seamlessly.
+/// so individual screens stay cleanly decoupled while integrating seamlessly.
 class MulingoRouter {
   const MulingoRouter({
     this.onStartLesson,

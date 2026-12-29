@@ -1,4 +1,4 @@
-// Singing Karaoke & Vocal Coach — 1:1 port of `scripts/screens/karaoke_screen.gd`.
+// Singing Karaoke & Vocal Coach screen.
 //
 // - Live scrolling Pitch Lane + synchronized lyrics (Pitch Bar Only — 3-tier
 //   notation policy, AGENTS.md §4A): rising/falling live voice curve, glowing
@@ -32,6 +32,7 @@ import '../widgets/mascot_widget.dart';
 import '../widgets/pitch_meter_widget.dart';
 import '../widgets/vocal_pitch_lane_widget.dart';
 import 'navigation_callbacks.dart';
+import 'screen_helpers.dart';
 
 class KaraokeScreen extends StatefulWidget {
   const KaraokeScreen({
@@ -314,19 +315,11 @@ class KaraokeScreenState extends State<KaraokeScreen> with SingleTickerProviderS
   }
 
   void _safeSetState([VoidCallback? fn]) {
-    if (!mounted || _disposed) {
+    if (_disposed) {
       fn?.call();
       return;
     }
-    final phase = SchedulerBinding.instance.schedulerPhase;
-    if (phase == SchedulerPhase.persistentCallbacks) {
-      fn?.call();
-      SchedulerBinding.instance.addPostFrameCallback((_) {
-        if (mounted && !_disposed) setState(() {});
-      });
-    } else {
-      setState(fn ?? () {});
-    }
+    safeSetState(this, fn);
   }
 
   void _attachPending(ValueNotifier<String?>? n) {
@@ -555,11 +548,9 @@ class KaraokeScreenState extends State<KaraokeScreen> with SingleTickerProviderS
   // Transport
   // ===========================================================================
   void _stopMicAndAudio() {
-    if (_micStartedByUs) {
-      _micStartedByUs = false;
-      unawaited(MicPitchEngine.instance.stopListening());
-    }
-    AudioEngine.instance.stopAll();
+    final stopMic = _micStartedByUs;
+    _micStartedByUs = false;
+    teardownLiveAudio(stopMic: stopMic, stopAudio: true);
   }
 
   /// Stops singing (safe to call anytime, idempotent).
@@ -1084,6 +1075,16 @@ class KaraokeScreenState extends State<KaraokeScreen> with SingleTickerProviderS
     _dialogCtx = null;
   }
 
+  void _applyImportResult(Map<String, dynamic> res) {
+    _importStatus = (res['message'] ?? '').toString();
+    if (res['ok'] == true && res['chart'] is Map) {
+      _selectLastEntryAndLoad(Map<String, dynamic>.from(res['chart'] as Map));
+    } else {
+      setState(() {});
+      _refreshImportDialog();
+    }
+  }
+
   Future<void> _onImportYoutube() async {
     if (_importBusy) return;
     final url = _ytUrlCtrl.text.trim();
@@ -1102,26 +1103,13 @@ class KaraokeScreenState extends State<KaraokeScreen> with SingleTickerProviderS
     }
     if (!mounted || _disposed) return;
     _importBusy = false;
-    _importStatus = (res['message'] ?? '').toString();
-    if (res['ok'] == true && res['chart'] is Map) {
-      _selectLastEntryAndLoad(Map<String, dynamic>.from(res['chart'] as Map));
-    } else {
-      setState(() {});
-      _refreshImportDialog();
-    }
+    _applyImportResult(res);
   }
 
   void _onCreateFromPaste() {
     final vr = MusicTheory.getVocalRange(AppState.instance.vocalRangeId);
-    final res = YouTubeImporter.createChartFromPastedText(
-        _pasteTitleCtrl.text, _pasteTextCtrl.text, vr['home_midi'] as int);
-    _importStatus = (res['message'] ?? '').toString();
-    if (res['ok'] == true && res['chart'] is Map) {
-      _selectLastEntryAndLoad(Map<String, dynamic>.from(res['chart'] as Map));
-    } else {
-      setState(() {});
-      _refreshImportDialog();
-    }
+    _applyImportResult(YouTubeImporter.createChartFromPastedText(
+        _pasteTitleCtrl.text, _pasteTextCtrl.text, vr['home_midi'] as int));
   }
 
   // ===========================================================================
@@ -1522,6 +1510,21 @@ class KaraokeScreenState extends State<KaraokeScreen> with SingleTickerProviderS
   Widget _buildControls(double w, bool smallMob) {
     final fs = smallMob ? 15.0 : 14.0;
     final pillPad = EdgeInsets.symmetric(horizontal: smallMob ? 8 : 14, vertical: 8);
+    Widget softPill(String keyName, String label, VoidCallback onTap, Color tint, Color fg, {String? tip}) {
+      final btn = StorybookSoftButton(
+        key: Key(keyName),
+        label: label,
+        onPressed: onTap,
+        tintBg: tint,
+        textColor: fg,
+        fontSize: fs,
+        height: 46,
+        padding: pillPad,
+        expand: smallMob,
+      );
+      return tip != null ? Tooltip(message: tip, child: btn) : btn;
+    }
+
     final playBtn = StorybookButton(
       key: const Key('karaoke_play_btn'),
       label: _playing
@@ -1534,72 +1537,38 @@ class KaraokeScreenState extends State<KaraokeScreen> with SingleTickerProviderS
       height: smallMob ? 54 : 48,
       expand: smallMob,
     );
-    final speedBtn = StorybookSoftButton(
-      key: const Key('karaoke_speed_btn'),
-      label: _speedLabel(smallMob),
-      onPressed: toggleSpeed,
-      tintBg: UITheme.skyTint,
-      textColor: UITheme.blueShadow,
-      fontSize: fs,
-      height: 46,
-      padding: pillPad,
-      expand: smallMob,
+    final speedBtn = softPill('karaoke_speed_btn', _speedLabel(smallMob), toggleSpeed, UITheme.skyTint, UITheme.blueShadow);
+    final guideBtn = softPill(
+      'karaoke_guide_btn',
+      smallMob ? (_guideVoice ? 'Guide ON' : 'Guide OFF') : (_guideVoice ? 'Guide Voice: ON' : 'Guide Voice: OFF'),
+      toggleGuideVoice,
+      _guideVoice ? UITheme.purpleTint : UITheme.bgSubtle,
+      _guideVoice ? UITheme.purpleShadow : UITheme.textMuted,
     );
-    final guideBtn = StorybookSoftButton(
-      key: const Key('karaoke_guide_btn'),
-      label: smallMob
-          ? (_guideVoice ? 'Guide ON' : 'Guide OFF')
-          : (_guideVoice ? 'Guide Voice: ON' : 'Guide Voice: OFF'),
-      onPressed: toggleGuideVoice,
-      tintBg: _guideVoice ? const Color(0xFFF1ECF7) : UITheme.bgSubtle,
-      textColor: _guideVoice ? UITheme.purpleShadow : UITheme.textMuted,
-      fontSize: fs,
-      height: 46,
-      padding: pillPad,
-      expand: smallMob,
+    final keyBtn = softPill(
+      'karaoke_key_btn',
+      _keyLabel(smallMob),
+      toggleKeyMode,
+      _keyMode == 'auto' ? UITheme.roseTint : UITheme.bgSubtle,
+      _keyMode == 'auto' ? UITheme.roseShadow : UITheme.textMuted,
+      tip: 'Auto-fit the song into your personal vocal range (tap for original key)',
     );
-    final keyBtn = Tooltip(
-      message: 'Auto-fit the song into your personal vocal range (tap for original key)',
-      child: StorybookSoftButton(
-        key: const Key('karaoke_key_btn'),
-        label: _keyLabel(smallMob),
-        onPressed: toggleKeyMode,
-        tintBg: _keyMode == 'auto' ? const Color(0xFFF9EEF2) : UITheme.bgSubtle,
-        textColor: _keyMode == 'auto' ? UITheme.roseShadow : UITheme.textMuted,
-        fontSize: fs,
-        height: 46,
-        padding: pillPad,
-        expand: smallMob,
-      ),
-    );
-    final anchorBtn = Tooltip(
-      message: "Hear Do–Mi–Sol–Do in the song's home key before you sing",
-      child: StorybookSoftButton(
-        key: const Key('karaoke_anchor_btn'),
-        label: w >= 1100.0 ? 'Key Anchor (Do–Mi–Sol–Do)' : 'Key Anchor',
-        onPressed: playKeyAnchor,
-        tintBg: UITheme.goldTint,
-        textColor: UITheme.yellowShadow,
-        fontSize: fs,
-        height: 46,
-        padding: pillPad,
-        expand: smallMob,
-      ),
+    final anchorBtn = softPill(
+      'karaoke_anchor_btn',
+      w >= 1100.0 ? 'Key Anchor (Do–Mi–Sol–Do)' : 'Key Anchor',
+      playKeyAnchor,
+      UITheme.goldTint,
+      UITheme.yellowShadow,
+      tip: "Hear Do–Mi–Sol–Do in the song's home key before you sing",
     );
     final loopOn = isPhraseLoopActive;
-    final loopBtn = Tooltip(
-      message: 'Repeat one lyric phrase over and over until you nail it',
-      child: StorybookSoftButton(
-        key: const Key('karaoke_loop_btn'),
-        label: getPhraseLoopLabel(smallMob: smallMob),
-        onPressed: togglePhraseLoop,
-        tintBg: loopOn ? UITheme.goldTint : UITheme.bgSubtle,
-        textColor: loopOn ? UITheme.yellowShadow : UITheme.textMuted,
-        fontSize: fs,
-        height: 46,
-        padding: pillPad,
-        expand: smallMob,
-      ),
+    final loopBtn = softPill(
+      'karaoke_loop_btn',
+      getPhraseLoopLabel(smallMob: smallMob),
+      togglePhraseLoop,
+      loopOn ? UITheme.goldTint : UITheme.bgSubtle,
+      loopOn ? UITheme.yellowShadow : UITheme.textMuted,
+      tip: 'Repeat one lyric phrase over and over until you nail it',
     );
     Widget stepBtn(String label, int dir, String key, String tip) => Tooltip(
           message: tip,
@@ -1620,17 +1589,8 @@ class KaraokeScreenState extends State<KaraokeScreen> with SingleTickerProviderS
         );
     final prevBtn = stepBtn('◀', -1, 'karaoke_loop_prev', 'Previous phrase');
     final nextBtn = stepBtn('▶', 1, 'karaoke_loop_next', 'Next phrase');
-    final quietBtn = StorybookSoftButton(
-      key: const Key('karaoke_quiet_room_btn'),
-      label: 'Quiet Room: Sing Next',
-      onPressed: quietRoomSingNext,
-      tintBg: UITheme.sageTint,
-      textColor: UITheme.greenShadow,
-      fontSize: fs,
-      height: 46,
-      padding: pillPad,
-      expand: smallMob,
-    );
+    final quietBtn = softPill(
+        'karaoke_quiet_room_btn', 'Quiet Room: Sing Next', quietRoomSingNext, UITheme.sageTint, UITheme.greenShadow);
     final hasPhrases = _phrases.isNotEmpty;
 
     if (smallMob) {

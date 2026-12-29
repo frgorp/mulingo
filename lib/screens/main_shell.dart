@@ -6,7 +6,6 @@ import '../core/ui_theme.dart';
 import '../data/exercise_generator.dart';
 import '../instruments/instrument_registry.dart';
 import '../services/audio_engine.dart';
-import '../services/mic_pitch_engine.dart';
 import '../services/midi_input_engine.dart';
 import '../state/app_state.dart';
 import '../widgets/avatar_badge_widget.dart';
@@ -20,6 +19,7 @@ import 'lesson_session_screen.dart';
 import 'navigation_callbacks.dart';
 import 'practice_hub_screen.dart';
 import 'profile_screen.dart';
+import 'screen_helpers.dart';
 import 'songs_hub_screen.dart';
 import 'theory_screen.dart';
 
@@ -37,9 +37,9 @@ class _NavDestination {
   final Color accent;
 }
 
-/// Responsive 5-destination Koriko storybook application shell
-/// (1:1 port of `scripts/screens/main.gd` with native Flutter edge-to-edge
-/// SafeArea, instant IndexedStack tab switching, and zero idle hidden tickers).
+/// Responsive 5-destination Koriko storybook application shell with native
+/// edge-to-edge SafeArea, instant IndexedStack tab switching, and zero idle
+/// hidden tickers.
 class MainShell extends StatefulWidget {
   const MainShell({
     super.key,
@@ -151,8 +151,7 @@ class MainShellState extends State<MainShell> {
   void _stopBackgroundHubs() {
     songsHubKey.currentState?.stopAll();
     practiceHubKey.currentState?.stopAll();
-    MicPitchEngine.instance.stopListening();
-    AudioEngine.instance.stopDrone();
+    teardownLiveAudio(stopMic: true, stopDrone: true);
   }
 
   void selectTab(int index) {
@@ -303,8 +302,7 @@ class MainShellState extends State<MainShell> {
   }
 
   void closeLesson() {
-    MicPitchEngine.instance.stopListening();
-    AudioEngine.instance.stopDrone();
+    teardownLiveAudio(stopMic: true, stopDrone: true);
     setState(() {
       _activeLesson = null;
       _activeLessonExercises = null;
@@ -486,25 +484,16 @@ class MainShellState extends State<MainShell> {
         return KeyEventResult.ignored;
       }
     }
-    final key = event.logicalKey;
-    if (key == LogicalKeyboardKey.digit1) {
-      selectTab(0);
-      return KeyEventResult.handled;
-    }
-    if (key == LogicalKeyboardKey.digit2) {
-      selectTab(1);
-      return KeyEventResult.handled;
-    }
-    if (key == LogicalKeyboardKey.digit3) {
-      selectTab(2);
-      return KeyEventResult.handled;
-    }
-    if (key == LogicalKeyboardKey.digit4) {
-      selectTab(3);
-      return KeyEventResult.handled;
-    }
-    if (key == LogicalKeyboardKey.digit5) {
-      selectTab(4);
+    const tabKeys = [
+      LogicalKeyboardKey.digit1,
+      LogicalKeyboardKey.digit2,
+      LogicalKeyboardKey.digit3,
+      LogicalKeyboardKey.digit4,
+      LogicalKeyboardKey.digit5,
+    ];
+    final tabIdx = tabKeys.indexOf(event.logicalKey);
+    if (tabIdx >= 0) {
+      selectTab(tabIdx);
       return KeyEventResult.handled;
     }
     return KeyEventResult.ignored;

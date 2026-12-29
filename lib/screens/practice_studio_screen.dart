@@ -1,6 +1,4 @@
-// Dynamic Instrument Free-Play Practice Studio (1:1 port of
-// `scripts/screens/practice_studio_screen.gd` + every instrument module's
-// `build_studio_pane`).
+// Dynamic Instrument Free-Play Practice Studio.
 //
 // - Calm single header bar with a warm compact "Instrument: X" dropdown populated
 //   dynamically from `InstrumentRegistry.getAllModules()` (zero instrument walls!).
@@ -35,30 +33,12 @@ import '../widgets/pitch_meter_widget.dart';
 import '../widgets/staff_widget.dart';
 import '../widgets/tone_coach_pill.dart';
 import '../widgets/trumpet_valve_widget.dart';
-import '../widgets/ukulele_fretboard_widget.dart';
 import '../widgets/vocal_pitch_lane_widget.dart';
 import '../widgets/wind_fingering_widget.dart';
 import 'navigation_callbacks.dart';
+import 'screen_helpers.dart';
 
 typedef _ToggleMic = void Function(String instrumentId, bool enabled);
-
-String _capitalize(String s) => s.isEmpty ? s : '${s[0].toUpperCase()}${s.substring(1)}';
-
-/// Rebuilds safely even when a notification arrives mid-frame.
-void _safeSetState(State state, VoidCallback setter) {
-  if (!state.mounted) return;
-  if (SchedulerBinding.instance.schedulerPhase == SchedulerPhase.persistentCallbacks) {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (state.mounted) {
-        // ignore: invalid_use_of_protected_member
-        state.setState(setter);
-      }
-    });
-  } else {
-    // ignore: invalid_use_of_protected_member
-    state.setState(setter);
-  }
-}
 
 /// Fixed-width wrapper around [StorybookDropdown] so long labels ellipsize
 /// instead of overflowing on narrow phones.
@@ -168,14 +148,11 @@ class PracticeStudioScreenState extends State<PracticeStudioScreen> {
     _metroTimer?.cancel();
     _dotTimer?.cancel();
     _metroOn = false;
-    if (_droneMidi >= 0) {
-      _droneMidi = -1;
-      AudioEngine.instance.stopDrone();
-    }
-    if (_micActiveInst.isNotEmpty) {
-      _micActiveInst = '';
-      unawaited(MicPitchEngine.instance.stopListening());
-    }
+    final stopDrone = _droneMidi >= 0;
+    final stopMic = _micActiveInst.isNotEmpty;
+    _droneMidi = -1;
+    _micActiveInst = '';
+    teardownLiveAudio(stopMic: stopMic, stopDrone: stopDrone);
     super.dispose();
   }
 
@@ -193,13 +170,13 @@ class PracticeStudioScreenState extends State<PracticeStudioScreen> {
       return;
     }
     // Colour-key / vocal-range settings changed: panes re-read AppState on build.
-    _safeSetState(this, () {});
+    safeSetState(this);
   }
 
   void _onEngineChanged() {
     // Keep the picker honest if something else (stopAll / mute) stops the drone.
     if (_droneMidi >= 0 && !AudioEngine.instance.isDroneActive) {
-      _safeSetState(this, () => _droneMidi = -1);
+      safeSetState(this, () => _droneMidi = -1);
     }
   }
 
@@ -337,7 +314,7 @@ class PracticeStudioScreenState extends State<PracticeStudioScreen> {
   void _stopPaneMics() {
     if (_micActiveInst.isNotEmpty) {
       _micActiveInst = '';
-      unawaited(MicPitchEngine.instance.stopListening());
+      teardownLiveAudio(stopMic: true);
     }
     for (final k in _paneKeys.values) {
       k.currentState?.paneDeactivate();
@@ -622,8 +599,7 @@ class PracticeStudioScreenState extends State<PracticeStudioScreen> {
 }
 
 // =============================================================================
-// Studio pane contract (Godot handle dict: on_activate / on_deactivate /
-// on_mic_pitch / on_resize -> width prop)
+// Studio pane lifecycle contract (paneActivate / paneDeactivate / onMicPitch)
 // =============================================================================
 
 abstract class _StudioPane extends StatefulWidget {
@@ -655,12 +631,7 @@ abstract class _StudioPaneState<T extends _StudioPane> extends State<T> {
       padding: EdgeInsets.symmetric(horizontal: pad, vertical: compact ? 12 : 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          for (var i = 0; i < children.length; i++) ...[
-            if (i > 0) const SizedBox(height: 10),
-            children[i],
-          ],
-        ],
+        children: spacedWidgets(children, gap: 10),
       ),
     );
   }
@@ -681,19 +652,33 @@ abstract class _StudioPaneState<T extends _StudioPane> extends State<T> {
         children: children,
       );
 
-  /// Two-column split (stacked below 720 dp, Godot `on_resize` parity).
-  Widget split(Widget left, Widget right, {double gap = 16}) {
-    if (widget.width < 720.0) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [left, const SizedBox(height: 10), right],
+  /// Two-column split (stacked vertically below 720 dp).
+  Widget split(Widget left, Widget right, {double gap = 16}) => responsiveSplit(
+        stacked: widget.width < 720.0,
+        primary: left,
+        secondary: right,
+        gap: gap,
+        stackedGap: 10,
+        rowAlignment: CrossAxisAlignment.start,
       );
-    }
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [Expanded(child: left), SizedBox(width: gap), Expanded(child: right)],
-    );
-  }
+
+  Widget micButton({
+    required bool active,
+    required String idleLabel,
+    required Color fill,
+    required Color shadow,
+    required VoidCallback onPressed,
+  }) =>
+      StorybookButton(
+        key: ValueKey('studio_${instId}_mic'),
+        label: active ? 'Stop Mic' : idleLabel,
+        fontSize: 14,
+        height: 44,
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        fillColor: fill,
+        shadowColor: shadow,
+        onPressed: onPressed,
+      );
 
 }
 
@@ -770,15 +755,15 @@ class _PianoPaneState extends _StudioPaneState<_PianoPane> {
           textColor: UITheme.textDark,
           onPressed: () => _shift(-1),
         ),
-        FittedBox(
-          fit: BoxFit.scaleDown,
-          child: StorybookPill(
+        fitPill(
+          StorybookPill(
             key: const ValueKey('studio_piano_range'),
             text: _rangeText,
             backgroundColor: UITheme.bgSubtle,
             textColor: UITheme.textDark,
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           ),
+          alignment: Alignment.center,
         ),
         StorybookSoftButton(
           key: const ValueKey('studio_piano_oct_up'),
@@ -810,7 +795,7 @@ class _PianoPaneState extends _StudioPaneState<_PianoPane> {
               final isMaj = quality == 'major';
               return StorybookSoftButton(
                 key: ValueKey('studio_piano_chord_$sym'),
-                label: '$sym (${_capitalize(quality)})',
+                label: '$sym (${capitalizeFirst(quality)})',
                 height: 42,
                 tintBg: isMaj ? UITheme.skyTint : UITheme.purpleTint,
                 textColor: isMaj ? UITheme.blueShadow : UITheme.purpleShadow,
@@ -909,27 +894,17 @@ class _FrettedPaneState extends _StudioPaneState<_FrettedPane> {
           final sName = s >= 0 && s < _stringNames.length ? _stringNames[s] : '$s';
           _info = 'String $sName Fret $f → ${MusicTheory.midiToFullName(midi)} (${MusicTheory.midiToSolfege(midi)})';
         });
-    final Widget board = _isUke
-        ? UkuleleFretboardWidget(
-            key: _boardKey,
-            mode: FretboardMode.freePlay,
-            targetChord: _chord,
-            title: _title,
-            startFret: _startFret,
-            numFrets: _numFrets,
-            height: 260,
-            onStringFretTapped: onTapped,
-          )
-        : GuitarFretboardWidget(
-            key: _boardKey,
-            mode: FretboardMode.freePlay,
-            targetChord: _chord,
-            title: _title,
-            startFret: _startFret,
-            numFrets: _numFrets,
-            height: 260,
-            onStringFretTapped: onTapped,
-          );
+    final board = buildFrettedBoard(
+      key: _boardKey,
+      instrumentId: instId,
+      mode: FretboardMode.freePlay,
+      targetChord: _chord,
+      title: _title,
+      startFret: _startFret,
+      numFrets: _numFrets,
+      height: 260,
+      onStringFretTapped: onTapped,
+    );
     final strumColor = _isUke ? UITheme.teal : UITheme.orange;
     final left = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -991,7 +966,7 @@ class _FrettedPaneState extends _StudioPaneState<_FrettedPane> {
                   constraints: const BoxConstraints(minWidth: 96),
                   child: StorybookButton(
                     key: ValueKey('studio_${instId}_chord_$sym'),
-                    label: '$sym\n(${_capitalize(quality)})',
+                    label: '$sym\n(${capitalizeFirst(quality)})',
                     fontSize: 14,
                     height: 56,
                     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
@@ -1155,16 +1130,7 @@ class _BowedPaneState extends _StudioPaneState<_BowedPane> {
     return paneCard([
       infoLabel(_info),
       flow([
-        StorybookButton(
-          key: ValueKey('studio_${instId}_mic'),
-          label: _micOn ? 'Stop Mic' : _micIdleText,
-          fontSize: 14,
-          height: 44,
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-          fillColor: _col,
-          shadowColor: _shadow,
-          onPressed: _toggleMic,
-        ),
+        micButton(active: _micOn, idleLabel: _micIdleText, fill: _col, shadow: _shadow, onPressed: _toggleMic),
         StorybookSoftButton(
           key: ValueKey('studio_${instId}_free_tuner'),
           label: 'Chromatic Free Tuner',
@@ -1315,16 +1281,7 @@ class _WindPaneState extends _StudioPaneState<_WindPane> {
     return paneCard([
       infoLabel(_info),
       flow([
-        StorybookButton(
-          key: ValueKey('studio_${instId}_mic'),
-          label: _micOn ? 'Stop Mic' : 'Start Live Note Mic',
-          fontSize: 14,
-          height: 44,
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-          fillColor: micCol,
-          shadowColor: micShadow,
-          onPressed: _toggleMic,
-        ),
+        micButton(active: _micOn, idleLabel: 'Start Live Note Mic', fill: micCol, shadow: micShadow, onPressed: _toggleMic),
         StorybookSoftButton(
           key: ValueKey('studio_${instId}_scale'),
           label: _isTrumpet ? 'Hear Blues Scale on Trumpet' : 'Hear Signature Scale',
@@ -1410,7 +1367,7 @@ class _VoicePaneState extends _StudioPaneState<_VoicePane> {
     };
     _lane.onAllCompleted = () {
       AudioEngine.instance.playSfx('correct');
-      _safeSetState(this, () {
+      safeSetState(this, () {
         _label = _lane.isSirenMode
             ? 'SMOOTH SIREN! Voice warmed up — tap Siren Glide Warm-Up again for the next span!'
             : 'AWESOME! You held that note right in tune! Pick another note below!';
@@ -1552,14 +1509,11 @@ class _VoicePaneState extends _StudioPaneState<_VoicePane> {
         style: UITheme.bodyStyle(size: 14, color: UITheme.textMuted),
       ),
       flow([
-        StorybookButton(
-          key: const ValueKey('studio_voice_mic'),
-          label: _micOn ? 'Stop Mic' : 'Start Live Singing Mic',
-          fontSize: 14,
-          height: 44,
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-          fillColor: UITheme.purple,
-          shadowColor: UITheme.purpleShadow,
+        micButton(
+          active: _micOn,
+          idleLabel: 'Start Live Singing Mic',
+          fill: UITheme.purple,
+          shadow: UITheme.purpleShadow,
           onPressed: _toggleMic,
         ),
         StorybookSoftButton(
@@ -1574,7 +1528,7 @@ class _VoicePaneState extends _StudioPaneState<_VoicePane> {
           key: const ValueKey('studio_voice_siren'),
           label: 'Siren Glide Warm-Up',
           height: 44,
-          tintBg: const Color(0xFFF9EEF2),
+          tintBg: UITheme.roseTint,
           textColor: UITheme.roseShadow,
           onPressed: _siren,
         ),
@@ -1664,15 +1618,13 @@ class _GenericPaneState extends _StudioPaneState<_GenericPane> {
     final mod = widget.module;
     return paneCard([
       infoLabel('${mod.displayName} Studio — tap notes below to hear & see '
-          '${_capitalize(mod.defaultClef)} notation, or turn on your mic!'),
+          '${capitalizeFirst(mod.defaultClef)} notation, or turn on your mic!'),
       flow([
-        StorybookButton(
-          key: ValueKey('studio_${instId}_mic'),
-          label: _micOn ? 'Stop Mic' : 'Start Live Mic',
-          fontSize: 14,
-          height: 44,
-          fillColor: mod.color,
-          shadowColor: mod.accentColor,
+        micButton(
+          active: _micOn,
+          idleLabel: 'Start Live Mic',
+          fill: mod.color,
+          shadow: mod.accentColor,
           onPressed: () {
             setState(() => _micOn = !_micOn);
             widget.onToggleMic(instId, _micOn);
