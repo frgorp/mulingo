@@ -11,6 +11,8 @@ extends Node
 # _process disabled) whenever no voices or scheduled notes are active.
 
 signal mix_changed(levels: Dictionary)
+# Emitted whenever the sustained Tonic Intonation Drone starts, changes pitch, or stops (-1 = off).
+signal drone_changed(midi: int)
 
 const MIX_RATE := 22050.0
 const MAX_VOICES := 16
@@ -20,6 +22,11 @@ const GEN_BUFFER_LEN := 0.08
 const GEN_IDLE_STOP_SEC := 0.14
 const SAMPLE_GAIN_SCALE := 0.92
 const MIN_GAIN_DB := -80.0
+# Tonic Intonation Drone: smooth click-free fades & gentle pitch glides between tonics
+const DRONE_FADE_IN_SEC := 0.45
+const DRONE_FADE_OUT_SEC := 0.32
+const DRONE_GLIDE_SEC := 0.12
+const DRONE_SILENT_LEVEL := 0.0005
 
 var melody_volume: float = 1.0
 var backing_volume: float = 0.85
@@ -45,6 +52,18 @@ var _scheduled: Array[Dictionary] = []
 var _time_sec: float = 0.0
 var _muted: bool = false
 var _rng := RandomNumberGenerator.new()
+
+# Warm Tonic Intonation Drone state (rendered inside the procedural generator ONLY while sounding)
+var _drone_active: bool = false
+var _drone_midi: int = -1
+var _drone_volume: float = 0.24
+var _drone_level: float = 0.0 # current smoothed amplitude envelope (0..1)
+var _drone_freq: float = 0.0 # current (gliding) root frequency
+var _drone_target_freq: float = 0.0
+var _drone_phase_root: float = 0.0
+var _drone_phase_fifth: float = 0.0
+var _drone_lfo_phase: float = 0.0
+var _drone_release_sec: float = 0.0 # wall-clock guard so a stalled audio driver can never block idle parking
 
 
 func _ready() -> void:
@@ -228,8 +247,108 @@ func stop_all() -> void:
 
 	_voices.clear()
 	_scheduled.clear()
+	var had_drone: bool = _drone_active or _drone_level > 0.0
+	_reset_drone_state()
 	_stop_generator()
 	set_process(false)
+	if had_drone:
+		drone_changed.emit(-1)
+
+
+# ---------------------------------------------------------------------------
+# Warm Tonic Intonation Drone (pure GDScript, procedural generator)
+# ---------------------------------------------------------------------------
+
+## Starts (or smoothly glides to) a sustained warm cello/organ-like tonic pad: root + soft
+## fifth + gentle octave shimmer. Fades in click-free and keeps the generator alive only
+## while the drone is sounding.
+func start_drone(midi: int, volume: float = 0.24) -> void:
+	if _muted or midi < 21 or midi > 108:
+		return
+	var new_freq: float = MusicTheory.midi_to_freq(float(midi))
+	_drone_volume = clampf(volume, 0.0, 1.0)
+	var was_sounding: bool = _drone_active or _drone_level > DRONE_SILENT_LEVEL
+	_drone_target_freq = new_freq
+	if not was_sounding or _drone_freq <= 0.0:
+		_drone_freq = new_freq
+		_drone_level = 0.0
+		_drone_phase_root = 0.0
+		_drone_phase_fifth = 0.0
+	var changed: bool = (not _drone_active) or _drone_midi != midi
+	_drone_active = true
+	_drone_midi = midi
+	_ensure_generator_playing()
+	set_process(true)
+	if changed:
+		drone_changed.emit(midi)
+
+
+## Fades the drone out smoothly (no click). _process parks itself once the fade completes.
+func stop_drone() -> void:
+	if not _drone_active:
+		return
+	_drone_active = false
+	_drone_midi = -1
+	_drone_release_sec = 0.0
+	if _drone_level <= DRONE_SILENT_LEVEL or _playback == null:
+		_drone_level = 0.0
+	drone_changed.emit(-1)
+
+
+func is_drone_active() -> bool:
+	return _drone_active
+
+
+func get_drone_midi() -> int:
+	return _drone_midi if _drone_active else -1
+
+
+func _is_drone_sounding() -> bool:
+	return _drone_active or _drone_level > 0.0
+
+
+func _reset_drone_state() -> void:
+	_drone_active = false
+	_drone_midi = -1
+	_drone_level = 0.0
+	_drone_freq = 0.0
+	_drone_target_freq = 0.0
+	_drone_phase_root = 0.0
+	_drone_phase_fifth = 0.0
+	_drone_release_sec = 0.0
+
+
+func _sample_drone(dt: float) -> float:
+	# Click-free linear envelope toward target level
+	if _drone_active:
+		_drone_level = minf(1.0, _drone_level + dt / DRONE_FADE_IN_SEC)
+	else:
+		_drone_level = maxf(0.0, _drone_level - dt / DRONE_FADE_OUT_SEC)
+		if _drone_level <= DRONE_SILENT_LEVEL:
+			_drone_level = 0.0
+			return 0.0
+	# Gentle exponential pitch glide when switching tonics while sounding
+	if absf(_drone_freq - _drone_target_freq) > 0.001:
+		_drone_freq += (_drone_target_freq - _drone_freq) * minf(1.0, dt / DRONE_GLIDE_SEC)
+	else:
+		_drone_freq = _drone_target_freq
+
+	# Slow breathing shimmer (0.3 Hz) so the pad feels alive rather than sterile
+	_drone_lfo_phase = fmod(_drone_lfo_phase + TAU * 0.3 * dt, TAU)
+	var shimmer: float = 1.0 + 0.06 * sin(_drone_lfo_phase)
+
+	var pr: float = _drone_phase_root
+	var pf: float = _drone_phase_fifth
+	# Warm mellow cello/organ root: fundamental + soft 2nd/3rd harmonics
+	var root_s: float = sin(pr) * 0.62 + sin(pr * 2.0) * 0.17 + sin(pr * 3.0) * 0.06
+	# Soft perfect-fifth harmonic pad (slightly detuned for a gentle chorus)
+	var fifth_s: float = sin(pf) * 0.20 + sin(pf * 2.0) * 0.04
+	_drone_phase_root = fmod(pr + TAU * _drone_freq * dt, TAU)
+	_drone_phase_fifth = fmod(pf + TAU * _drone_freq * 1.5015 * dt, TAU)
+
+	# Smooth (eased) envelope curve for perceptually even fades
+	var env: float = _drone_level * _drone_level * (3.0 - 2.0 * _drone_level)
+	return (root_s + fifth_s) * env * shimmer * _drone_volume * melody_volume * 1.6
 
 
 func play_note(midi: int, duration: float = 0.85, timbre: String = "piano", velocity: float = 0.85) -> void:
@@ -587,8 +706,14 @@ func _process(delta: float) -> void:
 	# 2. Advance native C++ sampled voice envelopes & release fade-outs
 	_update_sample_voices(delta)
 
-	# 3. Synthesize procedural fallback voices ONLY when active (zero endless silence loops!)
-	if not _voices.is_empty():
+	# 2b. Guarantee the drone fade-out always completes (even if the audio driver stops pulling frames)
+	if not _drone_active and _drone_level > 0.0:
+		_drone_release_sec += delta
+		if _drone_release_sec >= DRONE_FADE_OUT_SEC + 0.12:
+			_drone_level = 0.0
+
+	# 3. Synthesize procedural fallback voices / tonic drone ONLY when active (zero endless silence loops!)
+	if not _voices.is_empty() or _is_drone_sounding():
 		_gen_idle_sec = 0.0
 		_gen_flushed_tail = false
 		if _playback != null:
@@ -611,7 +736,7 @@ func _process(delta: float) -> void:
 			_stop_generator()
 
 	# 4. Park _process completely when idle so low_processor_mode draws near-zero CPU/battery
-	if _scheduled.is_empty() and _voices.is_empty() and _active_sample_count == 0 and not _gen_active:
+	if _scheduled.is_empty() and _voices.is_empty() and _active_sample_count == 0 and not _gen_active and not _is_drone_sounding():
 		set_process(false)
 
 
@@ -619,8 +744,11 @@ func _render_procedural_buffer(frames_available: int) -> void:
 	if _mix_buf.size() != frames_available:
 		_mix_buf.resize(frames_available)
 	var dt := 1.0 / MIX_RATE
+	var drone_on: bool = _is_drone_sounding()
 	for f in range(frames_available):
 		var mix := 0.0
+		if drone_on:
+			mix += _sample_drone(dt)
 		var v_i := _voices.size() - 1
 		while v_i >= 0:
 			var v: Dictionary = _voices[v_i]
