@@ -11,8 +11,7 @@ import 'instrument_icon_widget.dart';
 import 'mascot_widget.dart';
 import 'nav_icon_widget.dart';
 
-/// Warm, skippable 2-step first-run storybook setup overlay (1:1 port of Godot
-/// `OnboardingOverlay`):
+/// Warm, skippable 2-step first-run storybook setup overlay:
 ///
 /// * **Step 1** — welcome companion, learner name field and the 9-instrument
 ///   visual card grid ([InstrumentIconWidget] + tagline; tapping previews it).
@@ -277,7 +276,7 @@ class OnboardingOverlayState extends State<OnboardingOverlay> {
                       BoxShadow(color: Color.fromRGBO(61, 46, 31, 0.18), blurRadius: 24, offset: Offset(0, 6)),
                     ],
                   ),
-                  child: _buildCardContent(cardW.toDouble(), smallMob, narrow),
+                  child: _buildCardContent(smallMob, narrow),
                 ),
               ),
             ),
@@ -287,7 +286,7 @@ class OnboardingOverlayState extends State<OnboardingOverlay> {
     });
   }
 
-  Widget _buildCardContent(double cardW, bool smallMob, bool narrow) {
+  Widget _buildCardContent(bool smallMob, bool narrow) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [

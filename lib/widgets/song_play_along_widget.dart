@@ -3,14 +3,14 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 
+import '../core/canvas_text.dart';
 import '../core/music_theory.dart';
 import '../core/ui_theme.dart';
 import '../instruments/instrument_registry.dart';
 import 'staff_widget.dart';
 
 // ==============================================================================
-// Adaptive Play-Along Notation & Vocal Pitch Bar for the Global Songbook
-// (1:1 port of `scripts/widgets/song_play_along_widget.gd`).
+// Adaptive Play-Along Notation & Vocal Pitch Bar for the Global Songbook.
 //
 // Follows Mulingo's strict 3-tier instrument notation policy:
 //  - Set-pitch (Piano, Guitar, Ukulele, Flute, Dizi, Trumpet) AND variable
@@ -28,14 +28,14 @@ import 'staff_widget.dart';
 // ==============================================================================
 
 /// Shared vector-engraving helpers for the scrolling ribbon and the printed
-/// Page View ([SheetPageWidget]). Events are plain maps (same schema as the
-/// catalogs / Godot): `beat`, `dur`|`beats`, `midi`, optional `midis` (chord),
-/// `is_rest`, `chord`, `label`, `lyric`, `tied_to_next`, `hit`, `missed`.
+/// Page View ([SheetPageWidget]). Events are plain maps: `beat`, `dur`|`beats`,
+/// `midi`, optional `midis` (chord), `is_rest`, `chord`, `label`, `lyric`,
+/// `tied_to_next`, `hit`, `missed`.
 class NotationKit {
   NotationKit._();
 
-  static const Color ink = Color(0xFF2E3545);
-  static const Color paper = Color(0xFFFFFDF7);
+  static const Color ink = StaffEngraving.ink;
+  static const Color paper = StaffEngraving.paper;
   static const Color headerBg = Color(0xFFF4ECDC);
   static const Color missedGray = Color(0xFF9A958A);
 
@@ -149,124 +149,69 @@ class NotationKit {
     return 'Key: ${ks['id'] ?? 'C'}$sym';
   }
 
-  // --- Paint primitives -----------------------------------------------------------
+  /// Resolves the engraving color for a note/rest event.
+  static Color eventColor({
+    required bool dimmed,
+    required Color dimInk,
+    required bool isHit,
+    required bool isMissed,
+    required bool isRest,
+    required bool useColor,
+    required int primaryMidi,
+  }) {
+    if (dimmed) return dimInk;
+    if (isHit) return UITheme.greenShadow;
+    if (isMissed) return missedGray;
+    if (!isRest && useColor) return UITheme.darken(MusicTheory.midiToColor(primaryMidi), 0.12);
+    return ink;
+  }
 
-  static Paint stroke(Color col, double w) => Paint()
-    ..color = col
-    ..style = PaintingStyle.stroke
-    ..strokeWidth = w
-    ..strokeCap = StrokeCap.round
-    ..isAntiAlias = true;
+  // --- Paint & vector delegates (single source of truth: StaffEngraving / CanvasText) --
 
-  static Paint fill(Color col) => Paint()
-    ..color = col
-    ..style = PaintingStyle.fill
-    ..isAntiAlias = true;
+  static Paint stroke(Color col, double w) => StaffEngraving.stroke(col, w);
+
+  static Paint fill(Color col) => StaffEngraving.fill(col);
 
   static void line(Canvas c, Offset a, Offset b, Color col, double w) =>
-      c.drawLine(a, b, Paint()
-        ..color = col
-        ..strokeWidth = w
-        ..isAntiAlias = true);
+      StaffEngraving.line(c, a, b, col, w);
 
   static TextPainter textPainter(String text, double fs, Color col,
-      {double maxW = double.infinity, bool display = false, bool bold = true}) {
-    final style = display
-        ? UITheme.displayStyle(size: fs, color: col)
-        : (bold ? UITheme.bodyBoldStyle(size: fs, color: col) : UITheme.bodyStyle(size: fs, color: col));
-    final tp = TextPainter(
-      text: TextSpan(text: text, style: style),
-      textDirection: TextDirection.ltr,
-      maxLines: 1,
-      ellipsis: '…',
-    );
-    tp.layout(maxWidth: maxW.isFinite ? math.max(1.0, maxW) : double.infinity);
-    return tp;
-  }
+          {double maxW = double.infinity, bool display = false, bool bold = true}) =>
+      CanvasText.layout(text,
+          size: fs,
+          color: col,
+          maxWidth: maxW,
+          display: display,
+          weight: (display || bold) ? FontWeight.w700 : FontWeight.w400);
 
-  static double textWidth(String text, double fs, {bool display = false, bool bold = true}) {
-    final tp = textPainter(text, fs, ink, display: display, bold: bold);
-    final w = tp.width;
-    tp.dispose();
-    return w;
-  }
+  static double textWidth(String text, double fs, {bool display = false, bool bold = true}) =>
+      CanvasText.measure(text,
+              size: fs, display: display, weight: (display || bold) ? FontWeight.w700 : FontWeight.w400)
+          .width;
 
-  /// Godot-style `draw_string`: [x] is the left edge of a box of [maxW] width
-  /// and [baseline] the alphabetic baseline; [align] positions inside the box.
+  /// Paints single-line text anchored at [baseline] inside `[x, x + maxW]`.
   static void drawText(Canvas c, String text, double x, double baseline, double fs, Color col,
-      {double maxW = double.infinity, TextAlign align = TextAlign.left, bool display = false, bool bold = true}) {
-    if (text.isEmpty) return;
-    final tp = textPainter(text, fs, col, maxW: maxW, display: display, bold: bold);
-    double left = x;
-    if (maxW.isFinite) {
-      if (align == TextAlign.center) {
-        left = x + (maxW - tp.width) * 0.5;
-      } else if (align == TextAlign.right) {
-        left = x + maxW - tp.width;
-      }
-    }
-    final asc = tp.computeDistanceToActualBaseline(TextBaseline.alphabetic);
-    tp.paint(c, Offset(left, baseline - asc));
-    tp.dispose();
-  }
+          {double maxW = double.infinity,
+          TextAlign align = TextAlign.left,
+          bool display = false,
+          bool bold = true}) =>
+      CanvasText.paintBaseline(c, text, x, baseline,
+          size: fs,
+          color: col,
+          maxWidth: maxW,
+          align: align,
+          display: display,
+          weight: (display || bold) ? FontWeight.w700 : FontWeight.w400);
 
   static void drawNoteheadOval(Canvas c, Offset center, double rx, double ry, Color col, bool filled,
-      [double hollowStroke = 2.5]) {
-    final rect = Rect.fromCenter(center: Offset.zero, width: rx * 2.0, height: ry * 2.0);
-    c.save();
-    c.translate(center.dx, center.dy);
-    c.rotate(-0.25);
-    if (filled) {
-      c.drawOval(rect, fill(col));
-    } else {
-      // Cream interior so staff lines never cut through hollow half/whole notes
-      c.drawOval(rect, fill(paper));
-      c.drawOval(rect, stroke(col, hollowStroke));
-    }
-    c.restore();
-  }
+          [double hollowStroke = 2.5]) =>
+      StaffEngraving.drawNotehead(c, center, rx, ry, col, filled, hollowStroke);
 
-  static void drawClefGlyph(Canvas c, double cx, double topY, double gap, String kind, [double w = 2.4]) {
-    final Color col = kind == 'treble' ? UITheme.blueShadow : UITheme.purpleShadow;
-    final double centerY = topY + gap * 2.0;
-    if (kind == 'treble') {
-      final double gY = topY + gap * 3.0;
-      line(c, Offset(cx, topY - gap * 0.55), Offset(cx, topY + gap * 4.45), col, w);
-      c.drawCircle(Offset(cx, gY), gap * 0.64, stroke(col, w));
-      c.drawArc(Rect.fromCircle(center: Offset(cx + gap * 0.18, topY + gap * 0.8), radius: gap * 0.66),
-          -math.pi * 0.6, math.pi * 1.25, false, stroke(col, w));
-    } else {
-      final double fY = topY + gap;
-      c.drawCircle(Offset(cx - gap * 0.38, fY), (gap * 0.34).clamp(2.4, 4.2).toDouble(), fill(col));
-      c.drawArc(Rect.fromCircle(center: Offset(cx - gap * 0.14, centerY), radius: gap * 1.02), -math.pi * 0.6,
-          math.pi * 1.05, false, stroke(col, w + 0.1));
-      final double dr = (gap * 0.21).clamp(1.5, 2.6).toDouble();
-      c.drawCircle(Offset(cx + gap * 0.88, fY - gap * 0.42), dr, fill(col));
-      c.drawCircle(Offset(cx + gap * 0.88, fY + gap * 0.42), dr, fill(col));
-    }
-  }
+  static void drawClefGlyph(Canvas c, double cx, double topY, double gap, String kind, [double w = 2.4]) =>
+      StaffEngraving.drawClefGlyph(c, cx, topY, gap, kind, w);
 
-  static void drawGrandBrace(Canvas c, double x, double topY, double botY, Color col) {
-    final double midY = (topY + botY) * 0.5;
-    final double h = botY - topY;
-    final double bow = (h * 0.085).clamp(5.0, 8.5).toDouble();
-    final pts = <Offset>[
-      Offset(x, topY),
-      Offset(x - bow * 0.72, topY + h * 0.09),
-      Offset(x - bow * 0.48, topY + h * 0.28),
-      Offset(x - bow * 0.58, midY - h * 0.08),
-      Offset(x - bow * 1.15, midY),
-      Offset(x - bow * 0.58, midY + h * 0.08),
-      Offset(x - bow * 0.48, botY - h * 0.28),
-      Offset(x - bow * 0.72, botY - h * 0.09),
-      Offset(x, botY),
-    ];
-    final path = Path()..moveTo(pts.first.dx, pts.first.dy);
-    for (int i = 1; i < pts.length; i++) {
-      path.lineTo(pts[i].dx, pts[i].dy);
-    }
-    c.drawPath(path, stroke(col, 2.1)..strokeJoin = StrokeJoin.round);
-  }
+  static void drawGrandBrace(Canvas c, double x, double topY, double botY, Color col) =>
+      StaffEngraving.drawGrandBrace(c, x, topY, botY, col);
 
   static void drawCountIn(Canvas c, Size size, int n) {
     if (n <= 0) return;
@@ -280,8 +225,7 @@ class NotationKit {
 
   // --- Note / chord engraving ------------------------------------------------------
 
-  static bool isDottedDur(double dur) =>
-      (dur - 1.5).abs() < 0.15 || (dur - 3.0).abs() < 0.15 || (dur - 0.75).abs() < 0.1;
+  static bool isDottedDur(double dur) => StaffEngraving.isDottedDuration(dur);
 
   static void drawStaffNote(
     Canvas c, {
@@ -312,14 +256,8 @@ class NotationKit {
       c.drawCircle(Offset(nx, ny), hr,
           stroke(softHalo ? UITheme.yellowShadow : UITheme.orange, softHalo ? 1.6 : 2.0));
     }
-    for (int s = -2; s >= step; s -= 2) {
-      final double ly = bottomY - s * (gap * 0.5);
-      line(c, Offset(nx - gap * st.ledgerHalf, ly), Offset(nx + gap * st.ledgerHalf, ly), ledgerCol, st.ledgerW);
-    }
-    for (int s = 10; s <= step; s += 2) {
-      final double ly = bottomY - s * (gap * 0.5);
-      line(c, Offset(nx - gap * st.ledgerHalf, ly), Offset(nx + gap * st.ledgerHalf, ly), ledgerCol, st.ledgerW);
-    }
+    StaffEngraving.drawLedgerLines(c, nx, bottomY, gap, step, step, ledgerCol,
+        halfFactor: st.ledgerHalf, strokeW: st.ledgerW);
 
     final bool isWhole = dur >= 3.5;
     final bool isHollow = dur >= 1.75;
@@ -397,14 +335,7 @@ class NotationKit {
       final double hr = math.max(gap * 1.15, (y0 - y1).abs() * 0.5 + gap * 0.7);
       c.drawCircle(Offset(nx, (y0 + y1) * 0.5), hr, fill(UITheme.yellow.withValues(alpha: softHalo ? 0.18 : 0.28)));
     }
-    for (int s = -2; s >= minStep; s -= 2) {
-      final double ly = nyOf(s);
-      line(c, Offset(nx - gap * 0.95, ly), Offset(nx + gap * 0.95, ly), ledgerCol, st.ledgerW);
-    }
-    for (int s = 10; s <= maxStep; s += 2) {
-      final double ly = nyOf(s);
-      line(c, Offset(nx - gap * 0.95, ly), Offset(nx + gap * 0.95, ly), ledgerCol, st.ledgerW);
-    }
+    StaffEngraving.drawLedgerLines(c, nx, bottomY, gap, minStep, maxStep, ledgerCol, strokeW: st.ledgerW);
 
     int prevStep = -999;
     bool prevShifted = false;
@@ -452,6 +383,70 @@ class NotationKit {
         if (isEighth) StaffEngraving.drawEighthFlag(c, tip, 1.0, gap, col);
       }
     }
+  }
+
+  /// Draws a single [EngravedItem] (rest, chord, or single note) onto [c].
+  static void drawEventGlyph(
+    Canvas c,
+    EngravedItem it, {
+    required EngraveStyle st,
+    required double gap,
+    required String keySig,
+    required bool preferFlats,
+    required bool softHalo,
+    required bool dimmed,
+    double restHaloScale = 1.05,
+    double restHaloAlpha = 0.28,
+  }) {
+    if (it.isRest) {
+      if (it.isCur) {
+        c.drawCircle(Offset(it.nx, it.topY + gap * 2.0), gap * restHaloScale,
+            fill(UITheme.yellow.withValues(alpha: restHaloAlpha)));
+      }
+      StaffEngraving.drawRest(c, it.dur, it.nx, it.topY, gap, it.col);
+      return;
+    }
+    if (it.midis.length >= 2) {
+      drawStaffChord(c,
+          st: st,
+          midis: it.midis,
+          dur: it.dur,
+          clef: it.clef,
+          nx: it.nx,
+          bottomY: it.bottomY,
+          gap: gap,
+          col: it.col,
+          active: it.isCur,
+          keySig: keySig,
+          preferFlats: preferFlats,
+          softHalo: softHalo,
+          dimmed: dimmed);
+    } else {
+      drawStaffNote(c,
+          st: st,
+          midi: it.midi,
+          dur: it.dur,
+          clef: it.clef,
+          nx: it.nx,
+          bottomY: it.bottomY,
+          gap: gap,
+          col: it.col,
+          active: it.isCur,
+          keySig: keySig,
+          preferFlats: preferFlats,
+          skipStem: it.beamed,
+          softHalo: softHalo,
+          dimmed: dimmed);
+    }
+  }
+
+  /// Resolves the Guided-mode note label under the staff, respecting key flats/sharps.
+  static String guidedNoteLabel(EngravedItem it, {required String keySig, required bool keyFlats}) {
+    final String txt = (it.ev['label'] ?? '').toString();
+    if (txt.isEmpty || ((keyFlats || keySig != 'C') && txt == MusicTheory.midiToFullName(it.midi))) {
+      return it.dispName;
+    }
+    return txt;
   }
 
   /// Groups adjacent visible single eighth notes (same staff, bar, beat-group
@@ -645,7 +640,7 @@ class EngravedItem {
   bool get tiedToNext => ev['tied_to_next'] == true;
 }
 
-/// Layout metrics of the play-along ribbon (port of `get_layout_metrics`).
+/// Layout metrics of the play-along ribbon for a given canvas size.
 class PlayAlongMetrics {
   const PlayAlongMetrics({
     required this.isNarrow,
@@ -999,7 +994,7 @@ class SongPlayAlongController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Alias matching the Godot API name.
+  /// Shorthand alias for [showTimingFeedback].
   void triggerTimingFeedback(String label, Color color) => showTimingFeedback(label, color);
 
   int? get activeTargetMidi {
@@ -1086,7 +1081,7 @@ class SongPlayAlongController extends ChangeNotifier {
 
   double get voicePulse => _voicePulse;
 
-  /// Port of `get_layout_metrics()` for a canvas of [size].
+  /// Computes responsive layout metrics for a canvas of [size].
   PlayAlongMetrics layoutMetrics(Size size) {
     final double w = size.width;
     final bool narrow = w < narrowBreakpoint;
@@ -1604,16 +1599,15 @@ class _PlayAlongPainter extends CustomPainter {
       final bool isMissed = ev['missed'] == true;
       final bool isCur =
           !dimmed && ((!isLh && i == c.activeIdx) || (isLh && (eb - g.displayBeat).abs() < 0.08 && !isHit));
-      Color col = dimmed ? dimInk : _ink;
-      if (!dimmed) {
-        if (isHit) {
-          col = UITheme.greenShadow;
-        } else if (isMissed) {
-          col = NotationKit.missedGray;
-        } else if (!isRest && useColor) {
-          col = UITheme.darken(MusicTheory.midiToColor(primary), 0.12);
-        }
-      }
+      final Color col = NotationKit.eventColor(
+        dimmed: dimmed,
+        dimInk: dimInk,
+        isHit: isHit,
+        isMissed: isMissed,
+        isRest: isRest,
+        useColor: useColor,
+        primaryMidi: primary,
+      );
       int step = 4;
       String name = '';
       double ny = tY + gap * 2.0;
@@ -1687,52 +1681,17 @@ class _PlayAlongPainter extends CustomPainter {
           }
         }
       }
-      if (it.isRest) {
-        if (it.isCur) {
-          canvas.drawCircle(Offset(nx, it.topY + gap * 2.0), gap * 1.05,
-              NotationKit.fill(UITheme.yellow.withValues(alpha: 0.28)));
-        }
-        StaffEngraving.drawRest(canvas, it.dur, nx, it.topY, gap, it.col);
-        continue;
-      }
-      if (it.midis.length >= 2) {
-        NotationKit.drawStaffChord(canvas,
-            st: st,
-            midis: it.midis,
-            dur: it.dur,
-            clef: it.clef,
-            nx: nx,
-            bottomY: it.bottomY,
-            gap: gap,
-            col: it.col,
-            active: it.isCur,
-            keySig: c.keySignature,
-            preferFlats: c.preferFlats,
-            softHalo: isLh,
-            dimmed: dimmed);
-      } else {
-        NotationKit.drawStaffNote(canvas,
-            st: st,
-            midi: it.midi,
-            dur: it.dur,
-            clef: it.clef,
-            nx: nx,
-            bottomY: it.bottomY,
-            gap: gap,
-            col: it.col,
-            active: it.isCur,
-            keySig: c.keySignature,
-            preferFlats: c.preferFlats,
-            skipStem: it.beamed,
-            softHalo: isLh,
-            dimmed: dimmed);
-      }
+      NotationKit.drawEventGlyph(canvas, it,
+          st: st,
+          gap: gap,
+          keySig: c.keySignature,
+          preferFlats: c.preferFlats,
+          softHalo: isLh,
+          dimmed: dimmed);
+      if (it.isRest) continue;
       // Compact note name below the staff ONLY in Guided mode
       if (showLabels) {
-        String txt = (ev['label'] ?? '').toString();
-        if (txt.isEmpty || ((keyFlats || c.keySignature != 'C') && txt == MusicTheory.midiToFullName(it.midi))) {
-          txt = it.dispName;
-        }
+        final String txt = NotationKit.guidedNoteLabel(it, keySig: c.keySignature, keyFlats: keyFlats);
         final double lw = math.max(24.0, NotationKit.textWidth(txt, noteFs) + 2.0);
         final double lx = (nx - lw * 0.5).clamp(g.trackX + 2.0, math.max(g.trackX + 2.0, g.staffRight - lw)).toDouble();
         if (lx >= lastLabelEnd + 3.0 || it.isCur) {

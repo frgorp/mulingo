@@ -5,14 +5,14 @@ import 'package:flutter/material.dart';
 import '../core/ui_theme.dart';
 
 /// Crisp antialiased procedural vector icons for Mulingo's navigation rail,
-/// bottom bar, HUD pills and controls (1:1 port of Godot `NavIconWidget`).
+/// bottom bar, HUD pills and controls.
 ///
 /// Never relies on system emoji fonts. Supported icon names:
 /// `learn`, `songs`, `practice`, `create`, `progress`, `profile`, `settings`,
 /// `flame`, `gem`, `star`, `mute`, `unmute`, `mic`, `midi`, `check`, `lock`,
 /// `play`, `stop`, `heart`, `music`, `back`, `close`, `sparkles`.
 ///
-/// Legacy Godot ids are accepted as aliases: `streak` → `flame`, `xp` → `star`,
+/// Shorthand aliases are also accepted: `streak` → `flame`, `xp` → `star`,
 /// `gems` → `gem`, `sound_on` → `unmute`, `sound_off` → `mute`.
 ///
 /// When [filled] is true a soft tinted disc is painted behind the glyph
@@ -133,7 +133,6 @@ class NavIconPainter extends CustomPainter {
       case 'practice':
         _practiceMetronome(canvas, c, ir, isw);
       case 'create':
-        _createSparkle(canvas, c, ir);
       case 'sparkles':
         _createSparkle(canvas, c, ir);
       case 'progress':

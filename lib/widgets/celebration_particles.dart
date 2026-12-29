@@ -3,8 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 
-/// Warm storybook confetti & starburst overlay for joyful learner feedback
-/// (1:1 port of Godot `CelebrationParticles`).
+/// Warm storybook confetti & starburst overlay for joyful learner feedback.
 ///
 /// Place it in a [Stack] over the content (it ignores pointer events). Trigger
 /// a burst through a [GlobalKey<CelebrationParticlesState>] or a

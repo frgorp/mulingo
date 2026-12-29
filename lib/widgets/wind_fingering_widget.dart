@@ -1,5 +1,5 @@
 // Custom-painted interactive Concert Silver Flute & Chinese Bamboo Dizi (笛子)
-// fingering diagram (port of `scripts/widgets/wind_fingering_widget.gd`).
+// fingering diagram.
 //
 // * Concert Flute (`instrumentId: 'flute'`): metallic silver tube, embouchure
 //   lip plate, thumb key, left 3 + right 3 keys and the Eb pinky key.
@@ -18,6 +18,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 
+import '../core/canvas_text.dart';
 import '../core/music_theory.dart';
 import '../core/ui_theme.dart';
 import '../services/audio_engine.dart';
@@ -142,8 +143,7 @@ class WindFingeringWidgetState extends State<WindFingeringWidget> with SingleTic
   @override
   void didUpdateWidget(covariant WindFingeringWidget oldWidget) {
     super.didUpdateWidget(oldWidget);
-    final old = oldWidget;
-    if (old.instrumentId != widget.instrumentId) _resetUser();
+    if (oldWidget.instrumentId != widget.instrumentId) _resetUser();
   }
 
   @override
@@ -178,7 +178,7 @@ class WindFingeringWidgetState extends State<WindFingeringWidget> with SingleTic
   }
 
   // ---------------------------------------------------------------------------
-  // Public API (Godot parity)
+  // Public API
   // ---------------------------------------------------------------------------
 
   void clearUserFingering() {
@@ -402,7 +402,6 @@ class WindFingeringWidgetState extends State<WindFingeringWidget> with SingleTic
                           userLeft: List<bool>.of(userLeft),
                           userRight: List<bool>.of(userRight),
                           userPinky: userPinky,
-                          flash: _flash,
                         ),
                       ),
                     ),
@@ -549,7 +548,6 @@ class _WindPainter extends CustomPainter {
     required this.userLeft,
     required this.userRight,
     required this.userPinky,
-    required this.flash,
   });
 
   final bool dizi;
@@ -563,7 +561,6 @@ class _WindPainter extends CustomPainter {
   final List<bool> userLeft;
   final List<bool> userRight;
   final bool userPinky;
-  final double flash;
 
   static const Color ink = Color(0xFF3A2D28);
   static const Color paper = Color(0xFFFFFDF7);
@@ -697,16 +694,17 @@ class _WindPainter extends CustomPainter {
     const iconR = 5.5;
     const gapIcon = 4.0;
     const gapItem = 12.0;
-    final widths = [for (final it in items) iconR * 2 + gapIcon + _tp(it.$2, fs, ink, 999, 1).width];
+    final labelWs = [for (final it in items) CanvasText.measure(it.$2, size: fs, display: true).width];
+    final widths = [for (final lw in labelWs) iconR * 2 + gapIcon + lw];
     final legendW = widths.fold<double>(0, (a, b) => a + b) + gapItem * (items.length - 1);
-    final tailW = _tp(tail, fs, tailColor, 9999, 1).width;
+    final tailW = CanvasText.measure(tail, size: fs, display: true).width;
     final oneLine = legendW + 20 + tailW <= box.width;
     final legendY = oneLine ? box.center.dy : box.top + box.height * 0.27;
     var x = oneLine ? box.center.dx - (legendW + 20 + tailW) / 2 : box.center.dx - legendW / 2;
     for (var i = 0; i < items.length; i++) {
       final c = Offset(x + iconR, legendY);
       final state = items[i].$1;
-      canvas.drawCircle(c, iconR, Paint()..color = state == 0 ? paper : (state == 2 ? ink : paper));
+      canvas.drawCircle(c, iconR, Paint()..color = state == 2 ? ink : paper);
       if (state == 1) {
         canvas.save();
         canvas.clipRect(Rect.fromLTWH(c.dx - iconR, c.dy - iconR, iconR, iconR * 2));
@@ -714,13 +712,27 @@ class _WindPainter extends CustomPainter {
         canvas.restore();
       }
       _stroke(canvas, c, iconR, ink, 1.3);
-      final tp = _tp(items[i].$2, fs, UITheme.textMuted, 999, 1);
-      tp.paint(canvas, Offset(x + iconR * 2 + gapIcon, legendY - tp.height / 2));
+      CanvasText.paintInRect(
+        canvas,
+        items[i].$2,
+        Rect.fromLTWH(x + iconR * 2 + gapIcon, legendY, labelWs[i] + 2, 0),
+        size: fs,
+        color: UITheme.textMuted,
+        align: TextAlign.left,
+        display: true,
+      );
       x += widths[i] + gapItem;
     }
     if (oneLine) {
-      final tp = _tp(tail, fs, tailColor, tailW + 1, 1);
-      tp.paint(canvas, Offset(x - gapItem + 20, legendY - tp.height / 2));
+      CanvasText.paintInRect(
+        canvas,
+        tail,
+        Rect.fromLTWH(x - gapItem + 20, legendY, tailW + 2, 0),
+        size: fs,
+        color: tailColor,
+        align: TextAlign.left,
+        display: true,
+      );
     } else {
       _text(canvas, tail, Rect.fromLTWH(box.left, box.top + box.height * 0.54, box.width, box.height * 0.46), fs, tailColor);
     }
@@ -812,29 +824,8 @@ class _WindPainter extends CustomPainter {
   bool shouldRepaint(covariant _WindPainter o) => true;
 }
 
-TextPainter _tp(String s, double size, Color color, double maxW, int maxLines) => TextPainter(
-      text: TextSpan(
-        text: s,
-        style: TextStyle(
-          fontFamily: UITheme.fontDisplay,
-          fontSize: size,
-          fontWeight: FontWeight.w700,
-          color: color,
-          height: 1.15,
-        ),
-      ),
-      textAlign: TextAlign.center,
-      textDirection: TextDirection.ltr,
-      maxLines: maxLines,
-      ellipsis: '…',
-    )..layout(maxWidth: math.max(1.0, maxW));
+void _text(Canvas canvas, String s, Rect box, double size, Color color) =>
+    CanvasText.paintInRect(canvas, s, box, size: size, color: color, display: true);
 
-void _text(Canvas canvas, String s, Rect box, double size, Color color) {
-  final tp = _tp(s, size, color, box.width, 1);
-  tp.paint(canvas, Offset(box.left + (box.width - tp.width) / 2, box.top + (box.height - tp.height) / 2));
-}
-
-void _wrapText(Canvas canvas, String s, Rect box, double size, Color color, int maxLines) {
-  final tp = _tp(s, size, color, box.width, maxLines);
-  tp.paint(canvas, Offset(box.left + (box.width - tp.width) / 2, box.top + (box.height - tp.height) / 2));
-}
+void _wrapText(Canvas canvas, String s, Rect box, double size, Color color, int maxLines) =>
+    CanvasText.paintInRect(canvas, s, box, size: size, color: color, display: true, maxLines: maxLines);

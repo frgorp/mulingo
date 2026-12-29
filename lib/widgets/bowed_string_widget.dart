@@ -1,5 +1,4 @@
-// Custom-painted Violin / Cello fingerboard (port of
-// `scripts/widgets/bowed_string_widget.gd`).
+// Custom-painted Violin / Cello fingerboard.
 //
 // Dark tapered ebony fingerboard with a warm wooden scroll/nut, golden
 // Suzuki-style finger tapes (1st position, auto-expanding to 3rd/4th position),
@@ -14,6 +13,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 
+import '../core/canvas_text.dart';
 import '../core/music_theory.dart';
 import '../core/ui_theme.dart';
 import '../services/audio_engine.dart';
@@ -341,7 +341,8 @@ class _BowedPainter extends CustomPainter {
     final title = (sightRead || !hasTarget)
         ? '$instLbl Fingerboard  |  Tap string & finger position!'
         : '$instLbl  |  ${MusicTheory.midiToFullName(targetMidi)} (${fpos['label']})';
-    _text(canvas, title, Rect.fromLTWH(8, 4, size.width - 16, 22), 14, UITheme.textDark);
+    CanvasText.paintInRect(canvas, title, Rect.fromLTWH(8, 4, size.width - 16, 22),
+        size: 14, color: UITheme.textDark, display: true);
 
     const topExtra = 12.0;
     const botExtra = 22.0;
@@ -397,8 +398,9 @@ class _BowedPainter extends CustomPainter {
             Paint()
               ..color = BowedStringWidget.tapeColors[i].withValues(alpha: 0.75)
               ..strokeWidth = 3);
-        _text(canvas, 'F${i + 1}', Rect.fromLTWH(math.max(2.0, board.left - extra - 30), ty - 8, 26, 16), 12,
-            UITheme.textMuted);
+        CanvasText.paintInRect(
+            canvas, 'F${i + 1}', Rect.fromLTWH(math.max(2.0, board.left - extra - 30), ty - 8, 26, 16),
+            size: 12, color: UITheme.textMuted, display: true);
       }
     }
 
@@ -414,7 +416,8 @@ class _BowedPainter extends CustomPainter {
           Paint()
             ..color = col
             ..strokeWidth = thick);
-      _text(canvas, names[s], Rect.fromLTWH(sx - 14, board.bottom + 4, 28, 20), 14, UITheme.textDark);
+      CanvasText.paintInRect(canvas, names[s], Rect.fromLTWH(sx - 14, board.bottom + 4, 28, 20),
+          size: 14, color: UITheme.textDark, display: true);
     }
 
     final toff = fpos['semitone_offset'] as int;
@@ -431,8 +434,14 @@ class _BowedPainter extends CustomPainter {
             ..color = Colors.white
             ..style = PaintingStyle.stroke
             ..strokeWidth = 2);
-      _text(canvas, toff == 0 ? 'O' : '${fpos['finger']}', Rect.fromCenter(center: Offset(tx, ty), width: 22, height: 20),
-          13, Colors.white);
+      CanvasText.paintInRect(
+        canvas,
+        toff == 0 ? 'O' : '${fpos['finger']}',
+        Rect.fromCenter(center: Offset(tx, ty), width: 22, height: 20),
+        size: 13,
+        color: Colors.white,
+        display: true,
+      );
     } else if (tapFlash > 0.05 && tapString >= 0) {
       final lx = board.left + tapString * spacing;
       final ly = tapSemi <= 0 ? board.top - 14 : yFor(tapSemi.toDouble());
@@ -464,23 +473,4 @@ class _BowedPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _BowedPainter o) => true;
-}
-
-void _text(Canvas canvas, String s, Rect box, double size, Color color) {
-  final tp = TextPainter(
-    text: TextSpan(
-      text: s,
-      style: TextStyle(
-        fontFamily: UITheme.fontDisplay,
-        fontSize: size,
-        fontWeight: FontWeight.w700,
-        color: color,
-        height: 1.1,
-      ),
-    ),
-    textDirection: TextDirection.ltr,
-    maxLines: 1,
-    ellipsis: '…',
-  )..layout(maxWidth: math.max(1.0, box.width));
-  tp.paint(canvas, Offset(box.left + (box.width - tp.width) / 2, box.top + (box.height - tp.height) / 2));
 }

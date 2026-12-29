@@ -8,8 +8,7 @@ import 'celebration_particles.dart';
 import 'mascot_widget.dart';
 import 'nav_icon_widget.dart';
 
-/// End-of-lesson celebration & progression summary (1:1 port of Godot
-/// `LessonSummaryView`).
+/// End-of-lesson celebration & progression summary view.
 ///
 /// Renders confetti ([CelebrationParticles]), an excited companion, a 1–3 golden
 /// star rating, `+XP` / `+Gems` / Accuracy / Streak pills, Level & Daily Goal
@@ -40,9 +39,9 @@ class LessonSummaryView extends StatefulWidget {
     this.onFinish,
   });
 
-  /// Builds the view from a Godot-style `show_summary(params)` dictionary
-  /// (`outcome`, `accuracy`, `total_xp`, `base_gems`, `session_title`,
-  /// `session_id`, `instrument_id`, `is_daily_pitch`, `session_skills`).
+  /// Builds the view from a session summary map (`outcome`, `accuracy`,
+  /// `total_xp`, `base_gems`, `session_title`, `session_id`, `instrument_id`,
+  /// `is_daily_pitch`, `session_skills`).
   factory LessonSummaryView.fromParams(
     Map<String, dynamic> params, {
     Key? key,

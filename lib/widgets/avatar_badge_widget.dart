@@ -2,10 +2,11 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../core/canvas_text.dart';
 import '../core/ui_theme.dart';
 
 /// Circular storybook avatar portrait medallion for profiles, the HUD and the
-/// navigation rail (1:1 port of Godot `AvatarBadgeWidget`).
+/// navigation rail.
 ///
 /// * The 6 companions (`pip`, `bramble`, `sootie`, `ember`, `mochi`, `koda`)
 ///   render a cleanly cropped circular portrait of `assets/mascot/<id>_idle.png`.
@@ -289,18 +290,14 @@ void _paintMonogram(Canvas canvas, Offset c, double r, Color accent, String lett
     r,
     Paint()..color = Color.lerp(accent, UITheme.bgSurface, 0.80)!,
   );
-  final tp = TextPainter(
-    text: TextSpan(
-      text: letter,
-      style: UITheme.displayStyle(
-        size: math.max(10.0, r * 1.05),
-        color: UITheme.darken(accent, 0.16),
-        height: 1.0,
-      ),
-    ),
-    textDirection: TextDirection.ltr,
-  )..layout();
-  tp.paint(canvas, c - Offset(tp.width / 2, tp.height / 2));
+  CanvasText.paintInRect(
+    canvas,
+    letter,
+    Rect.fromCircle(center: c, radius: r),
+    size: math.max(10.0, r * 1.05),
+    color: UITheme.darken(accent, 0.16),
+    display: true,
+  );
 }
 
 class _AvatarEmblemPainter extends CustomPainter {

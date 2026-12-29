@@ -1,5 +1,4 @@
-// Interactive custom-painted 6-string Guitar Fretboard & Chord Diagram
-// (port of `scripts/widgets/guitar_fretboard_widget.gd`).
+// Interactive custom-painted 6-string Guitar Fretboard & Chord Diagram.
 //
 // This file also hosts the shared [FrettedBoardWidget] engine reused by
 // `UkuleleFretboardWidget` (4-string G-C-E-A) so both fretted instruments get
@@ -20,11 +19,12 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 
+import '../core/canvas_text.dart';
 import '../core/music_theory.dart';
 import '../core/ui_theme.dart';
 import '../services/audio_engine.dart';
 
-/// Interaction modes (Godot `mode` parity).
+/// Interaction modes for [FrettedBoardWidget].
 class FretboardMode {
   FretboardMode._();
   static const String freePlay = 'free_play';
@@ -283,16 +283,15 @@ class FrettedBoardState extends State<FrettedBoardWidget> with SingleTickerProvi
   @override
   void didUpdateWidget(covariant FrettedBoardWidget oldWidget) {
     super.didUpdateWidget(oldWidget);
-    final old = oldWidget;
-    if (old.config != widget.config) {
+    if (oldWidget.config != widget.config) {
       _placed = List<int>.filled(_n, 0);
       _vib = List<double>.filled(_n, 0.0);
     }
-    final modeChanged = (old.chordBuildMode ? FretboardMode.chordBuild : old.mode) != _mode;
-    if (old.targetChord != widget.targetChord || modeChanged || old.config != widget.config) {
+    final modeChanged = (oldWidget.chordBuildMode ? FretboardMode.chordBuild : oldWidget.mode) != _mode;
+    if (oldWidget.targetChord != widget.targetChord || modeChanged || oldWidget.config != widget.config) {
       _loadChord();
     }
-    if (widget.frets != null && !listEquals(old.frets, widget.frets)) _applyFrets(widget.frets!);
+    if (widget.frets != null && !listEquals(oldWidget.frets, widget.frets)) _applyFrets(widget.frets!);
   }
 
   @override
@@ -746,6 +745,11 @@ class _FretboardPainter extends CustomPainter {
   final double strumAnim;
   final double strumDir;
 
+  static Paint _stroke(Color col, double w) => Paint()
+    ..color = col
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = w;
+
   @override
   void paint(Canvas canvas, Size size) {
     final n = cfg.numStrings;
@@ -756,15 +760,11 @@ class _FretboardPainter extends CustomPainter {
     // Warm cream parchment card.
     final card = Offset.zero & size;
     canvas.drawRect(card, Paint()..color = cfg.guitarSizing ? UITheme.bgSurface : UITheme.bgCard);
-    canvas.drawRect(
-        card.deflate(1),
-        Paint()
-          ..color = UITheme.borderSoft
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 2);
+    canvas.drawRect(card.deflate(1), _stroke(UITheme.borderSoft, 2));
 
     if (title.isNotEmpty) {
-      _text(canvas, title, Rect.fromLTWH(14, 8, size.width - 28, 22), 16, UITheme.textDark);
+      CanvasText.paintInRect(canvas, title, Rect.fromLTWH(14, 8, size.width - 28, 22),
+          size: 16, color: UITheme.textDark, display: true);
     }
 
     // Fretboard wood with subtle grain.
@@ -777,12 +777,7 @@ class _FretboardPainter extends CustomPainter {
       final gx = wood.left + wood.width * i / 6 + math.sin(i * 1.7) * 4;
       canvas.drawLine(Offset(gx, wood.top + 2), Offset(gx + 3, wood.bottom - 2), grain);
     }
-    canvas.drawRect(
-        wood,
-        Paint()
-          ..color = cfg.woodEdge
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 2);
+    canvas.drawRect(wood, _stroke(cfg.woodEdge, 2));
 
     // Pearl inlay dots.
     for (var rel = 0; rel < numFrets; rel++) {
@@ -813,8 +808,9 @@ class _FretboardPainter extends CustomPainter {
           Paint()
             ..color = const Color(0x55B8892E)
             ..strokeWidth = 1);
-      _text(canvas, '${startFret + f - 1}', Rect.fromLTWH(wood.left - 28, fy - fretH * 0.5 - 9, 22, 18), 12,
-          UITheme.textMuted);
+      CanvasText.paintInRect(
+          canvas, '${startFret + f - 1}', Rect.fromLTWH(wood.left - 28, fy - fretH * 0.5 - 9, 22, 18),
+          size: 12, color: UITheme.textMuted, display: true);
     }
 
     // Strings + O/X indicators + string names.
@@ -846,14 +842,11 @@ class _FretboardPainter extends CustomPainter {
         canvas.drawLine(Offset(sx - 5.5, topY - 5.5), Offset(sx + 5.5, topY + 5.5), xp);
         canvas.drawLine(Offset(sx + 5.5, topY - 5.5), Offset(sx - 5.5, topY + 5.5), xp);
       } else if (pf == 0) {
-        canvas.drawCircle(Offset(sx, topY), 6.5,
-            Paint()
-              ..color = v > 0.01 ? UITheme.green : UITheme.textDark
-              ..style = PaintingStyle.stroke
-              ..strokeWidth = 2.2);
+        canvas.drawCircle(Offset(sx, topY), 6.5, _stroke(v > 0.01 ? UITheme.green : UITheme.textDark, 2.2));
       }
       if (showNames) {
-        _text(canvas, cfg.stringNames[s], Rect.fromLTWH(sx - 12, board.bottom + 6, 24, 18), 14, UITheme.textDark);
+        CanvasText.paintInRect(canvas, cfg.stringNames[s], Rect.fromLTWH(sx - 12, board.bottom + 6, 24, 18),
+            size: 14, color: UITheme.textDark, display: true);
       }
     }
 
@@ -862,37 +855,23 @@ class _FretboardPainter extends CustomPainter {
       final capoR = RRect.fromRectAndRadius(
           Rect.fromLTWH(wood.left - 4, board.top - 7, wood.width + 8, 10), const Radius.circular(5));
       canvas.drawRRect(capoR, Paint()..color = const Color(0xFF3A2D28));
-      canvas.drawRRect(
-          capoR,
-          Paint()
-            ..color = UITheme.yellow
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = 1.5);
+      canvas.drawRRect(capoR, _stroke(UITheme.yellow, 1.5));
       final pill = Rect.fromLTWH(wood.right + 6, board.top - 12, 54, 20);
       if (pill.right <= size.width - 2) {
         canvas.drawRRect(RRect.fromRectAndRadius(pill, const Radius.circular(10)), Paint()..color = UITheme.yellow);
-        _text(canvas, 'Capo $capo', pill, 11, UITheme.textDark);
+        CanvasText.paintInRect(canvas, 'Capo $capo', pill, size: 11, color: UITheme.textDark, display: true);
       }
     }
 
     // Ghost guide rings (chord-build mode).
-    final gold = Paint()
-      ..color = UITheme.yellow
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 3;
+    final gold = _stroke(UITheme.yellow, 3);
     if (mode == FretboardMode.chordBuild && guides.length == n) {
       for (var s = 0; s < n; s++) {
         final gf = guides[s];
         if (gf >= startFret && gf <= endFret && placed[s] != gf) {
           final c = Offset(board.left + s * spacing, board.top + (gf - startFret + 0.5) * fretH);
           canvas.drawCircle(c, 14.5, Paint()..color = cfg.accent.withValues(alpha: 0.3));
-          canvas.drawCircle(
-              c,
-              11.5,
-              Paint()
-                ..color = cfg.accent
-                ..style = PaintingStyle.stroke
-                ..strokeWidth = 2.2);
+          canvas.drawCircle(c, 11.5, _stroke(cfg.accent, 2.2));
           if (anchors.contains(s)) canvas.drawCircle(c, 16.5, gold);
         }
       }
@@ -912,19 +891,19 @@ class _FretboardPainter extends CustomPainter {
       }
       const r = 13.0;
       canvas.drawCircle(c, r, Paint()..color = dot);
-      canvas.drawCircle(
-          c,
-          r,
-          Paint()
-            ..color = Colors.white
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = 2);
+      canvas.drawCircle(c, r, _stroke(Colors.white, 2));
       if (anchors.contains(s)) canvas.drawCircle(c, r + 3.5, gold);
       var finger = 0;
       if (fingers.length == n && (guides.length != n || guides[s] == pf)) finger = fingers[s];
       final label = finger > 0 ? '$finger' : MusicTheory.midiToNoteName(midi + capo);
-      _text(canvas, label, Rect.fromCenter(center: c, width: r * 2 + 4, height: r * 2), label.length > 1 ? 11 : 13,
-          Colors.white);
+      CanvasText.paintInRect(
+        canvas,
+        label,
+        Rect.fromCenter(center: c, width: r * 2 + 4, height: r * 2),
+        size: label.length > 1 ? 11 : 13,
+        color: Colors.white,
+        display: true,
+      );
     }
 
     // Golden strum sweep.
@@ -941,23 +920,4 @@ class _FretboardPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _FretboardPainter o) => true;
-}
-
-void _text(Canvas canvas, String s, Rect box, double size, Color color) {
-  final tp = TextPainter(
-    text: TextSpan(
-      text: s,
-      style: TextStyle(
-        fontFamily: UITheme.fontDisplay,
-        fontSize: size,
-        fontWeight: FontWeight.w700,
-        color: color,
-        height: 1.1,
-      ),
-    ),
-    textDirection: TextDirection.ltr,
-    maxLines: 1,
-    ellipsis: '…',
-  )..layout(maxWidth: math.max(1.0, box.width));
-  tp.paint(canvas, Offset(box.left + (box.width - tp.width) / 2, box.top + (box.height - tp.height) / 2));
 }

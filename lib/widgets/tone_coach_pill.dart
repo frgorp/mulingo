@@ -3,9 +3,9 @@ import 'package:flutter/material.dart';
 import '../core/music_theory.dart';
 import '../core/ui_theme.dart';
 
-/// One acoustic tone/technique coaching result (mirrors Godot
-/// `AcousticCoach._make_result`): `issue`, `severity` (`good` | `hint` | `warn`),
-/// short uppercase `badge`, physical `tip` and accent `color`.
+/// One acoustic tone/technique coaching result: `issue`, `severity`
+/// (`good` | `hint` | `warn`), short uppercase `badge`, physical `tip` and
+/// accent `color`.
 @immutable
 class ToneCoachAdvice {
   const ToneCoachAdvice({
@@ -65,10 +65,10 @@ class ToneCoachAdvice {
   int get hashCode => Object.hash(issue, severity, badge, tip, color);
 }
 
-/// Smoothed live tone-coach state (port of Godot `ToneCoachPill.feed_pitch`
-/// debounce logic): strong `warn` issues show instantly, `hint` issues need 2
-/// consecutive frames, healthy tone needs 3 good frames to clear a tip, and
-/// silence returns to idle after a short grace period.
+/// Smoothed live tone-coach state with debounce: strong `warn` issues show
+/// instantly, `hint` issues need 2 consecutive frames, healthy tone needs 3
+/// good frames to clear a tip, and silence returns to idle after a short grace
+/// period.
 class ToneCoachController extends ChangeNotifier {
   ToneCoachController();
 
@@ -190,7 +190,7 @@ class ToneCoachPill extends StatelessWidget {
     );
   }
 
-  /// Instrument-specific technique tips (1:1 with the Godot instrument modules).
+  /// Instrument-specific technique tips keyed by instrument id.
   static List<ToneCoachAdvice> techniqueTipsFor(String instrumentId) {
     ToneCoachAdvice t(String issue, String sev, String badge, String tip, Color c) =>
         ToneCoachAdvice(issue: issue, severity: sev, badge: badge, tip: tip, color: c);

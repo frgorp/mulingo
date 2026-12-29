@@ -1,5 +1,4 @@
 // Warm Studio Ghibli Storybook Pop Lead Sheet & Groove Coach.
-// 1:1 port of `scripts/widgets/pop_band_stage_widget.gd`.
 //
 // Matches the Global Songbook parchment sheet-music aesthetic (AGENTS.md §2):
 //  - Top row: real 4-bar Pop Lead Sheet on ivory parchment with vertical measure
@@ -19,6 +18,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../core/canvas_text.dart';
 import '../core/music_theory.dart';
 import '../core/ui_theme.dart';
 
@@ -87,7 +87,7 @@ class PopBandStageWidget extends StatefulWidget {
 class PopBandStageWidgetState extends State<PopBandStageWidget> with SingleTickerProviderStateMixin {
   late final AnimationController _flash = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 286), // GDScript decays at 3.5/sec
+    duration: const Duration(milliseconds: 286),
   );
 
   /// Current hit-flash intensity (1.0 → 0.0).
@@ -205,25 +205,6 @@ void _roundBox(Canvas c, Rect r, Color fill, Color border, double radius, double
   }
 }
 
-/// Draws single-line text with its alphabetic baseline at [baselineY], clipped
-/// with an ellipsis to [maxW]; [align] positions it inside [x, x + maxW].
-double _text(Canvas c, String s, double x, double baselineY, double maxW, TextStyle style,
-    {TextAlign align = TextAlign.left}) {
-  if (s.isEmpty || maxW <= 2) return 0.0;
-  final tp = TextPainter(
-    text: TextSpan(text: s, style: style),
-    textDirection: TextDirection.ltr,
-    maxLines: 1,
-    ellipsis: '…',
-  )..layout(maxWidth: maxW);
-  double dx = x;
-  if (align == TextAlign.center) dx = x + (maxW - tp.width) / 2;
-  if (align == TextAlign.right) dx = x + maxW - tp.width;
-  final asc = tp.computeDistanceToActualBaseline(TextBaseline.alphabetic);
-  tp.paint(c, Offset(dx, baselineY - asc));
-  return tp.width;
-}
-
 /// Procedural strum arrow centered at [center] (no Unicode glyph tofu risk).
 void _strumArrow(Canvas c, Offset center, double h, bool up, Color col) {
   final double dir = up ? -1.0 : 1.0;
@@ -303,7 +284,7 @@ class _PopBandPainter extends CustomPainter {
 
     final lay = PopBandLayout.of(size);
     final double padX = lay.padX;
-    final double stripX = lay.stripX, stripW = lay.stripW, topY = lay.topY, topH = lay.topH;
+    final double topY = lay.topY, topH = lay.topH;
     final double botY = lay.botY, botH = lay.botH;
 
     if (compact) {
@@ -313,50 +294,49 @@ class _PopBandPainter extends CustomPainter {
       _roundBox(canvas, bannerRect, _ribbon, UITheme.borderSoft, 8, 1.2);
       canvas.drawRect(Rect.fromLTWH(padX + 2, bannerY + 5, 4, bannerH - 10), Paint()..color = secCol);
       final double half = (bannerRect.width - 20) * 0.55;
-      _text(canvas, '$secName · Bar ${active + 1}/${bars.length}', padX + 12, bannerY + 18, half,
-          UITheme.displayStyle(size: 13, color: UITheme.darken(secCol, 0.1)));
-      _text(canvas, '$grooveTitle · Hits: ${widget.grooveHits}', padX + 12 + half, bannerY + 18,
-          bannerRect.width - half - 20, UITheme.bodyBoldStyle(size: 11, color: UITheme.greenShadow),
-          align: TextAlign.right);
+      CanvasText.paintBaseline(canvas, '$secName · Bar ${active + 1}/${bars.length}', padX + 12, bannerY + 18,
+          size: 13, color: UITheme.darken(secCol, 0.1), maxWidth: half, display: true);
+      CanvasText.paintBaseline(canvas, '$grooveTitle · Hits: ${widget.grooveHits}', padX + 12 + half, bannerY + 18,
+          size: 11, color: UITheme.greenShadow, maxWidth: bannerRect.width - half - 20, align: TextAlign.right);
     } else {
       final double secW = lay.secW;
       // Left Section Storybook Ribbon (VERSE / PRE-CHORUS / CHORUS + Bar Count)
       final secRect = Rect.fromLTWH(padX, topY, secW, topH);
       _roundBox(canvas, secRect, _ribbon, UITheme.borderSoft, 10, 1.5);
       canvas.drawRect(Rect.fromLTWH(padX + 2, topY + 8, 5, topH - 16), Paint()..color = secCol);
-      _text(canvas, secName, padX + 14, topY + 28, secW - 18,
-          UITheme.displayStyle(size: 14, color: UITheme.darken(secCol, 0.1)));
-      _text(canvas, 'Bar ${active + 1} of ${bars.length}', padX + 14, topY + 47, secW - 18,
-          UITheme.bodyStyle(size: 12, color: UITheme.textDark));
-      _text(canvas, 'LEAD SHEET', padX + 14, topY + 64, secW - 18,
-          UITheme.bodyStyle(size: 10, color: UITheme.textMuted));
+      CanvasText.paintBaseline(canvas, secName, padX + 14, topY + 28,
+          size: 14, color: UITheme.darken(secCol, 0.1), maxWidth: secW - 18, display: true);
+      CanvasText.paintBaseline(canvas, 'Bar ${active + 1} of ${bars.length}', padX + 14, topY + 47,
+          size: 12, color: UITheme.textDark, maxWidth: secW - 18, weight: FontWeight.w400);
+      CanvasText.paintBaseline(canvas, 'LEAD SHEET', padX + 14, topY + 64,
+          size: 10, color: UITheme.textMuted, maxWidth: secW - 18, weight: FontWeight.w400);
 
       // Left Groove Summary Card
       final gRect = Rect.fromLTWH(padX, botY, secW, botH);
       _roundBox(canvas, gRect, _ribbon, UITheme.borderSoft, 10, 1.5);
-      _text(canvas, grooveTitle, padX + 6, botY + botH * 0.5 - 4, secW - 12,
-          UITheme.bodyBoldStyle(size: 11, color: UITheme.orangeShadow),
-          align: TextAlign.center);
-      _text(canvas, 'Hits: ${widget.grooveHits}', padX + 6, botY + botH * 0.5 + 15, secW - 12,
-          UITheme.bodyBoldStyle(size: 13, color: UITheme.greenShadow),
-          align: TextAlign.center);
+      CanvasText.paintBaseline(canvas, grooveTitle, padX + 6, botY + botH * 0.5 - 4,
+          size: 11, color: UITheme.orangeShadow, maxWidth: secW - 12, align: TextAlign.center);
+      CanvasText.paintBaseline(canvas, 'Hits: ${widget.grooveHits}', padX + 6, botY + botH * 0.5 + 15,
+          size: 13, color: UITheme.greenShadow, maxWidth: secW - 12, align: TextAlign.center);
     }
 
-    _paintLeadSheet(canvas, bars, active, pageStart, stripX, stripW, topY, topH, hitFlash, compact);
-    _paintGroove(canvas, slots, isMelodic, stripX, stripW, botY, botH, compact);
+    _paintLeadSheet(canvas, lay, bars, active, pageStart, hitFlash);
+    _paintGroove(canvas, lay, slots, isMelodic);
 
     // 4-beat Count-In Overlay
     if (widget.countInNum > 0) {
       final double cw = (size.width - 24).clamp(80.0, 240.0);
       final cr = Rect.fromLTWH(size.width * 0.5 - cw / 2, size.height * 0.5 - 24, cw, 48);
       _roundBox(canvas, cr, UITheme.yellow.withValues(alpha: 0.96), Colors.white, 12, 2.5);
-      _text(canvas, 'BAND COUNT-IN: ${widget.countInNum}', cr.left + 6, cr.top + 31, cr.width - 12,
-          UITheme.displayStyle(size: compact ? 16 : 18), align: TextAlign.center);
+      CanvasText.paintBaseline(canvas, 'BAND COUNT-IN: ${widget.countInNum}', cr.left + 6, cr.top + 31,
+          size: compact ? 16 : 18, maxWidth: cr.width - 12, align: TextAlign.center, display: true);
     }
   }
 
-  void _paintLeadSheet(Canvas canvas, List<Map<String, dynamic>> bars, int active, int pageStart, double stripX,
-      double stripW, double topY, double topH, double hitFlash, bool compact) {
+  void _paintLeadSheet(Canvas canvas, PopBandLayout lay, List<Map<String, dynamic>> bars, int active, int pageStart,
+      double hitFlash) {
+    final bool compact = lay.compact;
+    final double stripX = lay.stripX, stripW = lay.stripW, topY = lay.topY, topH = lay.topH;
     final double barW = stripW / 4.0;
     _roundBox(canvas, Rect.fromLTWH(stripX, topY, stripW, topH), _sheet, const Color(0xFFD7CBB5), 10, 1.5);
 
@@ -368,6 +348,7 @@ class _PopBandPainter extends CustomPainter {
           ..strokeWidth = 1.5);
 
     final double chordSize = compact ? 18.0 : 22.0;
+    final double tagFs = compact ? 10.0 : 12.0;
     final double tagMinW = compact ? 30.0 : 40.0;
     final double tagH = compact ? 18.0 : 22.0;
 
@@ -402,23 +383,19 @@ class _PopBandPainter extends CustomPainter {
       final String romanTxt = widget.hideCues ? (compact ? 'Staff' : 'Read Staff') : roman;
 
       // Big bold chord symbol + Nashville numeral tag on the top half of the measure
-      // Nashville tag grows to fit its text (e.g. "Read Staff"), capped at half the bar.
-      final tagStyle = UITheme.bodyBoldStyle(size: compact ? 10 : 12, color: UITheme.textDark);
-      final double tagTextW =
-          (TextPainter(text: TextSpan(text: romanTxt, style: tagStyle), textDirection: TextDirection.ltr)..layout())
-              .width;
+      final double tagTextW = CanvasText.measure(romanTxt, size: tagFs).width;
       final double tagW = math.min(math.max(tagMinW, tagTextW + 12), math.max(tagMinW, barW * 0.5));
       final double tagLeft = bx + barW - tagW - (compact ? 6.0 : 10.0);
       final bool showTag = barW >= tagW + 34;
       final double chordMaxW = (showTag ? tagLeft - (bx + 8) : barW - 16).clamp(10.0, 400.0);
-      _text(canvas, chordTxt, bx + (compact ? 8.0 : 12.0), topY + (compact ? 27.0 : 34.0), chordMaxW,
-          UITheme.displayStyle(size: chordSize, color: isCur ? UITheme.redShadow : _ink));
+      CanvasText.paintBaseline(canvas, chordTxt, bx + (compact ? 8.0 : 12.0), topY + (compact ? 27.0 : 34.0),
+          size: chordSize, color: isCur ? UITheme.redShadow : _ink, maxWidth: chordMaxW, display: true);
       if (showTag) {
         final tagR = Rect.fromLTWH(tagLeft, topY + (compact ? 8.0 : 12.0), tagW, tagH);
         _roundBox(canvas, tagR, isCur ? const Color(0xFFF7DFAC) : const Color(0xFFEFE6D5),
             const Color(0xFFD6C8AF), 6, 1);
-        _text(canvas, romanTxt, tagR.left + 2, tagR.top + tagH * 0.5 + 4, tagR.width - 4, tagStyle,
-            align: TextAlign.center);
+        CanvasText.paintBaseline(canvas, romanTxt, tagR.left + 2, tagR.top + tagH * 0.5 + 4,
+            size: tagFs, color: UITheme.textDark, maxWidth: tagR.width - 4, align: TextAlign.center);
       }
 
       // 4 diagonal rhythmic slashes ( /  /  /  / ) on the lead-sheet beat line
@@ -445,10 +422,9 @@ class _PopBandPainter extends CustomPainter {
     }
   }
 
-  void _paintGroove(Canvas canvas, List slots, bool isMelodic, double stripX, double stripW, double botY,
-      double botH, bool compact) {
-    final lay = PopBandLayout(
-        compact: compact, padX: 0, secW: 0, stripX: stripX, stripW: stripW, topY: 0, topH: 0, botY: botY, botH: botH);
+  void _paintGroove(Canvas canvas, PopBandLayout lay, List slots, bool isMelodic) {
+    final bool compact = lay.compact;
+    final double botY = lay.botY, botH = lay.botH;
     final double slotW = lay.slotWidth;
     final bool longLabels = slotW >= 74;
 
@@ -493,9 +469,8 @@ class _PopBandPainter extends CustomPainter {
       _roundBox(canvas, sr, bg, border, compact ? 8 : 10, isNow ? 2.2 : 1.4);
 
       final Color beatCol = (isNow && isHitSlot) ? const Color(0xFFEBFCE8) : UITheme.textMuted;
-      _text(canvas, _beatLabels[s], sx + 2, botY + (compact ? 16.0 : 18.0), slotW - 4,
-          UITheme.bodyBoldStyle(size: 12, color: beatCol),
-          align: TextAlign.center);
+      CanvasText.paintBaseline(canvas, _beatLabels[s], sx + 2, botY + (compact ? 16.0 : 18.0),
+          size: 12, color: beatCol, maxWidth: slotW - 4, align: TextAlign.center);
 
       final double symBase = (botY + botH * 0.5 + (longLabels ? 14.0 : 16.0)).clamp(botY + 30.0, botY + botH - 6.0);
       final double cx = sx + slotW / 2;
@@ -508,13 +483,12 @@ class _PopBandPainter extends CustomPainter {
         final double ah = longLabels ? 11.0 : (compact ? 15.0 : 17.0);
         if (longLabels) {
           final String cap = up ? 'UP' : 'DOWN';
-          final style = UITheme.bodyBoldStyle(size: 12, color: textCol);
-          final tp = TextPainter(text: TextSpan(text: cap, style: style), textDirection: TextDirection.ltr)
-            ..layout();
-          final double total = 8 + 4 + tp.width;
+          final double capW = CanvasText.measure(cap, size: 12).width;
+          final double total = 8 + 4 + capW;
           final double ax = cx - total / 2 + 4;
           _strumArrow(canvas, Offset(ax, symBase - 4.5), ah, up, textCol);
-          _text(canvas, cap, ax + 8, symBase, slotW - 16, style);
+          CanvasText.paintBaseline(canvas, cap, ax + 8, symBase,
+              size: 12, color: textCol, maxWidth: slotW - 16);
         } else {
           _strumArrow(canvas, Offset(cx, symBase - 6), ah, up, textCol);
         }
@@ -522,11 +496,13 @@ class _PopBandPainter extends CustomPainter {
         String disp = '·';
         if (!isMelodic && sym == 'B') disp = longLabels ? 'LH BASS' : 'B';
         if (!isMelodic && sym == 'C') disp = longLabels ? 'RH CHORD' : 'C';
-        _text(canvas, disp, sx + 2, symBase, slotW - 4,
-            longLabels || disp == '·'
-                ? UITheme.bodyBoldStyle(size: longLabels ? 12 : 16, color: textCol)
-                : UITheme.displayStyle(size: compact ? 16 : 18, color: textCol),
-            align: TextAlign.center);
+        final bool bodyDisp = longLabels || disp == '·';
+        CanvasText.paintBaseline(canvas, disp, sx + 2, symBase,
+            size: bodyDisp ? (longLabels ? 12 : 16) : (compact ? 16 : 18),
+            color: textCol,
+            maxWidth: slotW - 4,
+            align: TextAlign.center,
+            display: !bodyDisp);
       }
     }
   }

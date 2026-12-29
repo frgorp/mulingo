@@ -1,5 +1,4 @@
 // Synchronized 2-lane Duet Timeline canvas.
-// 1:1 port of `scripts/widgets/duet_timeline_widget.gd`.
 //
 // - Top lane: Player 1 (Kiki crimson `UITheme.red`).
 // - Bottom lane: Player 2 (Koriko sky blue `UITheme.blue`).
@@ -9,8 +8,7 @@
 // - Free Jam mode: chord cells on the P1 lane + live beat-pulse dots on the P2 lane.
 //
 // Look: defaults to warm ivory storybook parchment (dark backdrops are reserved
-// for vocal pitch lanes); pass `parchment: false` for the twilight stage of
-// `docs/screenshots/16_duet_mode.png`.
+// for vocal pitch lanes); pass `parchment: false` for the twilight stage.
 //
 // Performance: CustomPainter only. Feed `beatListenable` (e.g. a ValueNotifier
 // updated by the song clock) to scroll at 60fps without rebuilding parents.
@@ -21,6 +19,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../core/canvas_text.dart';
 import '../core/ui_theme.dart';
 
 class DuetTimelineWidget extends StatefulWidget {
@@ -99,7 +98,7 @@ class DuetTimelineWidgetState extends State<DuetTimelineWidget> with TickerProvi
   double get p2HitFlash => _decay(_p2);
   double get harmonyFlash => _decay(_harmony);
 
-  /// GDScript `trigger_hit(player_num, both_in_sync)`.
+  /// Flashes the hit target for [playerNum] (and the HARMONY badge if [bothInSync]).
   void triggerHit(int playerNum, {bool bothInSync = false}) {
     (playerNum == 1 ? _p1 : _p2).forward(from: 0.0);
     if (bothInSync) _harmony.forward(from: 0.0);
@@ -209,22 +208,6 @@ class _DuetPalette {
 
 // --- Canvas helpers ----------------------------------------------------------------
 
-double _text(Canvas c, String s, double x, double baselineY, double maxW, TextStyle style,
-    {TextAlign align = TextAlign.left}) {
-  if (s.isEmpty || maxW <= 2) return 0.0;
-  final tp = TextPainter(
-    text: TextSpan(text: s, style: style),
-    textDirection: TextDirection.ltr,
-    maxLines: 1,
-    ellipsis: '…',
-  )..layout(maxWidth: maxW);
-  double dx = x;
-  if (align == TextAlign.center) dx = x + (maxW - tp.width) / 2;
-  if (align == TextAlign.right) dx = x + maxW - tp.width;
-  tp.paint(c, Offset(dx, baselineY - tp.computeDistanceToActualBaseline(TextBaseline.alphabetic)));
-  return tp.width;
-}
-
 Paint _fill(Color c) => Paint()..color = c;
 Paint _stroke(Color c, double w) => Paint()
   ..color = c
@@ -313,12 +296,16 @@ class _DuetPainter extends CustomPainter {
     final double scoreFs = compact ? 10.5 : 11;
     final double tOff = math.min(18.0, laneH * 0.42);
     final double sOff = math.min(36.0, laneH * 0.82);
-    _text(canvas, widget.p1Title, 16, 8 + tOff, infoW, UITheme.displayStyle(size: titleFs, color: pal.title1));
-    _text(canvas, 'Hits: ${widget.p1ScoreText}${widget.p1HideLabels ? ' [STAFF]' : ''}', 16, 8 + sOff, infoW,
-        UITheme.bodyStyle(size: scoreFs, color: pal.score1));
-    _text(canvas, widget.p2Title, 16, midY + 4 + tOff, infoW, UITheme.displayStyle(size: titleFs, color: pal.title2));
-    _text(canvas, 'Hits: ${widget.p2ScoreText}${widget.p2HideLabels ? ' [STAFF]' : ''}', 16, midY + 4 + sOff, infoW,
-        UITheme.bodyStyle(size: scoreFs, color: pal.score2));
+    CanvasText.paintBaseline(canvas, widget.p1Title, 16, 8 + tOff,
+        size: titleFs, color: pal.title1, maxWidth: infoW, display: true);
+    CanvasText.paintBaseline(
+        canvas, 'Hits: ${widget.p1ScoreText}${widget.p1HideLabels ? ' [STAFF]' : ''}', 16, 8 + sOff,
+        size: scoreFs, color: pal.score1, maxWidth: infoW, weight: FontWeight.w400);
+    CanvasText.paintBaseline(canvas, widget.p2Title, 16, midY + 4 + tOff,
+        size: titleFs, color: pal.title2, maxWidth: infoW, display: true);
+    CanvasText.paintBaseline(
+        canvas, 'Hits: ${widget.p2ScoreText}${widget.p2HideLabels ? ' [STAFF]' : ''}', 16, midY + 4 + sOff,
+        size: scoreFs, color: pal.score2, maxWidth: infoW, weight: FontWeight.w400);
 
     if (widget.isFreeJam) {
       _paintFreeJam(canvas, pal, lane1, lane2, currentBeat, compact);
@@ -371,15 +358,17 @@ class _DuetPainter extends CustomPainter {
       final pill = Rect.fromLTWH(math.min(hitX + 40, size.width - pw - 8), midY - 24, pw, 48);
       canvas.drawRect(pill, _fill(UITheme.yellow.withValues(alpha: 0.94)));
       canvas.drawRect(pill, _stroke(const Color(0xFFFFFDF7), 2.5));
-      _text(canvas, 'GET READY: $countNum', pill.left + 4, midY + 8, pill.width - 8,
-          UITheme.displayStyle(size: compact ? 17 : 22), align: TextAlign.center);
+      CanvasText.paintBaseline(canvas, 'GET READY: $countNum', pill.left + 4, midY + 8,
+          size: compact ? 17 : 22, maxWidth: pill.width - 8, align: TextAlign.center, display: true);
     } else if (harmony > 0.15) {
       final double hw = math.min(150.0, trackW - 8);
       final hr = Rect.fromLTWH(size.width - hw - 18, midY - 18, hw, 36);
       canvas.drawRect(hr, _fill(UITheme.green.withValues(alpha: harmony.clamp(0.2, 0.95))));
       canvas.drawRect(hr, _stroke(Colors.white, 2));
-      final double tw = _text(canvas, 'HARMONY!', hr.left + 20, midY + 6, hr.width - 40,
-          UITheme.displayStyle(size: 15, color: Colors.white), align: TextAlign.center);
+      final double maxW = math.max(1.0, hr.width - 40);
+      final double tw = CanvasText.measure('HARMONY!', size: 15, maxWidth: maxW, display: true).width;
+      CanvasText.paintBaseline(canvas, 'HARMONY!', hr.left + 20, midY + 6,
+          size: 15, color: Colors.white, maxWidth: maxW, align: TextAlign.center, display: true);
       _star(canvas, Offset(hr.center.dx - tw / 2 - 10, midY), 6, Colors.white);
       _star(canvas, Offset(hr.center.dx + tw / 2 + 10, midY), 6, Colors.white);
     }
@@ -413,8 +402,8 @@ class _DuetPainter extends CustomPainter {
         if (hideLabels) {
           _eighthNote(canvas, Offset(br.left + 10, br.center.dy + fs * 0.3), fs * 0.3, Colors.white);
         } else {
-          _text(canvas, '${ev['label'] ?? ''}', br.left + 5, br.center.dy + fs * 0.36, cw - 8,
-              UITheme.displayStyle(size: fs, color: Colors.white, weight: FontWeight.w600));
+          CanvasText.paintBaseline(canvas, '${ev['label'] ?? ''}', br.left + 5, br.center.dy + fs * 0.36,
+              size: fs, color: Colors.white, maxWidth: cw - 8, display: true, weight: FontWeight.w600);
         }
       }
     }
@@ -437,9 +426,12 @@ class _DuetPainter extends CustomPainter {
       canvas.drawRect(cr, _stroke(isCur ? Colors.white : pal.jamIdleBorder, 2));
       final String label = cellW >= 96 ? 'Chord: ${chords[i]}' : chords[i];
       final double fs = math.min(compact ? 14.0 : 17.0, cr.height * 0.6);
-      _text(canvas, label, cr.left + 2, cr.center.dy + fs * 0.36, cr.width - 4,
-          UITheme.displayStyle(size: fs, color: isCur ? UITheme.textDark : pal.jamIdleText),
-          align: TextAlign.center);
+      CanvasText.paintBaseline(canvas, label, cr.left + 2, cr.center.dy + fs * 0.36,
+          size: fs,
+          color: isCur ? UITheme.textDark : pal.jamIdleText,
+          maxWidth: cr.width - 4,
+          align: TextAlign.center,
+          display: true);
     }
 
     // Bottom lane: live beat pulse dots
@@ -452,9 +444,12 @@ class _DuetPainter extends CustomPainter {
       canvas.drawCircle(c, rad,
           _fill(lit && bi == 0 ? UITheme.green : (lit ? UITheme.blue : pal.dotIdle)));
       canvas.drawCircle(c, rad, _stroke(pal.dotRing, 2));
-      _text(canvas, '${bi + 1}', c.dx - rad, c.dy + 5.5, rad * 2,
-          UITheme.displayStyle(size: math.min(16.0, rad * 1.1), color: lit ? Colors.white : pal.jamIdleText),
-          align: TextAlign.center);
+      CanvasText.paintBaseline(canvas, '${bi + 1}', c.dx - rad, c.dy + 5.5,
+          size: math.min(16.0, rad * 1.1),
+          color: lit ? Colors.white : pal.jamIdleText,
+          maxWidth: rad * 2,
+          align: TextAlign.center,
+          display: true);
     }
   }
 

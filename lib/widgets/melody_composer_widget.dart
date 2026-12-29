@@ -1,6 +1,5 @@
 // Learner-friendly Rainbow Piano-Roll Melody Composer grid (step sequencer).
-// Port of the grid canvas of `scripts/widgets/melody_composer_widget.gd`
-// (`_draw_grid` / `_on_grid_input`); the surrounding transport buttons, staff
+// Renders the interactive pitch-step grid; surrounding transport buttons, staff
 // preview, and save row live in the hosting screen.
 //
 // - 8- or 16-step × 13-pitch chromatic grid (C5 at top → C4 at bottom, shifted by
@@ -18,6 +17,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../core/canvas_text.dart';
 import '../core/music_theory.dart';
 import '../core/ui_theme.dart';
 import '../data/composition_evaluator.dart';
@@ -92,8 +92,7 @@ class MelodyComposerWidget extends StatelessWidget {
   /// Resolved in-scale pitch classes for [challengeId].
   static List<int> pitchClassesFor(String challengeId) => CompositionEvaluator.getScalePitchClasses(challengeId);
 
-  /// GDScript `_snap_existing_notes`: snaps every placed note into the scale
-  /// (use when the learner turns Snap to Key ON).
+  /// Snaps every placed note into [pcs] (called when toggling Snap to Key ON).
   static List<int> snapSteps(List<int> steps, List<int> pcs, {int octaveShift = 0}) {
     final int lo = pitchRows.last + octaveShift;
     final int hi = pitchRows.first + octaveShift;
@@ -205,22 +204,6 @@ class MelodyComposerWidget extends StatelessWidget {
   }
 }
 
-double _text(Canvas c, String s, double x, double baselineY, double maxW, TextStyle style,
-    {TextAlign align = TextAlign.left}) {
-  if (s.isEmpty || maxW <= 2) return 0.0;
-  final tp = TextPainter(
-    text: TextSpan(text: s, style: style),
-    textDirection: TextDirection.ltr,
-    maxLines: 1,
-    ellipsis: '…',
-  )..layout(maxWidth: maxW);
-  double dx = x;
-  if (align == TextAlign.center) dx = x + (maxW - tp.width) / 2;
-  tp.paint(c, Offset(dx, baselineY - tp.computeDistanceToActualBaseline(TextBaseline.alphabetic)));
-  return tp.width;
-}
-
-
 /// Procedural 5-point star (no Unicode glyph tofu risk).
 void _star(Canvas c, Offset center, double r, Color col) {
   final path = Path();
@@ -287,8 +270,10 @@ class _ComposerPainter extends CustomPainter {
     // Beat column headers (1..N)
     final double hdrFs = cellW < 20 ? 10 : 12;
     for (int c = 0; c < numSteps; c++) {
-      _text(canvas, '${c + 1}', g.left + c * cellW, 16, cellW,
-          UITheme.bodyBoldStyle(size: hdrFs, color: c == playhead ? UITheme.yellowShadow : UITheme.textMuted),
+      CanvasText.paintBaseline(canvas, '${c + 1}', g.left + c * cellW, 16,
+          size: hdrFs,
+          color: c == playhead ? UITheme.yellowShadow : UITheme.textMuted,
+          maxWidth: cellW,
           align: TextAlign.center);
     }
 
@@ -317,9 +302,11 @@ class _ComposerPainter extends CustomPainter {
       if (showGlow && inSc) {
         canvas.drawCircle(Offset(8, ry + cellH * 0.5), 3, Paint()..color = MusicTheory.midiToColor(midi));
       }
-      final double lw =
-          _text(canvas, lbl, 15, ry + cellH * 0.5 + lblFs * 0.36, lblW - 10, UITheme.bodyBoldStyle(size: lblFs, color: lcol));
+      final double maxLblW = math.max(1.0, lblW - 10);
+      CanvasText.paintBaseline(canvas, lbl, 15, ry + cellH * 0.5 + lblFs * 0.36,
+          size: lblFs, color: lcol, maxWidth: maxLblW);
       if (showGlow && isStar) {
+        final double lw = CanvasText.measure(lbl, size: lblFs, maxWidth: maxLblW).width;
         _star(canvas, Offset(15 + lw + 7, ry + cellH * 0.5), math.min(5.0, cellH * 0.36), UITheme.yellowShadow);
       }
     }

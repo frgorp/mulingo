@@ -3,16 +3,17 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../core/canvas_text.dart';
 import '../core/music_theory.dart';
 import '../core/ui_theme.dart';
 
-/// Clean custom-drawn musical staff renderer (Treble, Bass, and Grand Staff)
+/// Custom-drawn musical staff renderer (Treble, Bass, and Grand Staff)
 /// with procedural vector engraving for key signatures, time signatures,
 /// sharps/flats/naturals, rests, dotted notes, beamed eighth-note pairs, ties,
 /// phrase progress, and rhythm cards.
 ///
 /// Zero Unicode musical glyph font dependency — every clef, accidental, and
-/// rest is drawn with vector primitives (port of `scripts/widgets/staff_widget.gd`).
+/// rest is drawn with vector primitives.
 class StaffWidget extends StatelessWidget {
   const StaffWidget({
     super.key,
@@ -117,20 +118,27 @@ class StaffEngraving {
 
   // --- Primitive helpers -------------------------------------------------------
 
-  static Paint _stroke(Color col, double w) => Paint()
-    ..color = col
-    ..style = PaintingStyle.stroke
-    ..strokeWidth = w
-    ..isAntiAlias = true;
+  static Paint stroke(
+    Color col,
+    double w, {
+    StrokeCap cap = StrokeCap.round,
+    StrokeJoin join = StrokeJoin.miter,
+  }) =>
+      Paint()
+        ..color = col
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = w
+        ..strokeCap = cap
+        ..strokeJoin = join
+        ..isAntiAlias = true;
 
-  static Paint _fill(Color col) => Paint()
+  static Paint fill(Color col) => Paint()
     ..color = col
     ..style = PaintingStyle.fill
     ..isAntiAlias = true;
 
-  static void _line(Canvas c, Offset a, Offset b, Color col, double w) {
-    c.drawLine(a, b, _stroke(col, w));
-  }
+  static void line(Canvas c, Offset a, Offset b, Color col, double w) =>
+      c.drawLine(a, b, stroke(col, w, cap: StrokeCap.butt));
 
   static void _polyline(Canvas c, List<Offset> pts, Color col, double w) {
     if (pts.length < 2) return;
@@ -138,30 +146,44 @@ class StaffEngraving {
     for (int i = 1; i < pts.length; i++) {
       path.lineTo(pts[i].dx, pts[i].dy);
     }
-    c.drawPath(path, _stroke(col, w)..strokeJoin = StrokeJoin.round);
+    c.drawPath(path, stroke(col, w, cap: StrokeCap.butt, join: StrokeJoin.round));
   }
 
   static void _polygon(Canvas c, List<Offset> pts, Color col) {
     if (pts.length < 3) return;
     final path = Path()..addPolygon(pts, true);
-    c.drawPath(path, _fill(col));
+    c.drawPath(path, fill(col));
   }
 
   static void _arc(Canvas c, Offset center, double r, double start, double end, Color col, double w) {
-    c.drawArc(Rect.fromCircle(center: center, radius: r), start, end - start, false, _stroke(col, w));
+    c.drawArc(Rect.fromCircle(center: center, radius: r), start, end - start, false,
+        stroke(col, w, cap: StrokeCap.butt));
   }
 
-  static TextPainter _text(String text, double fs, Color col, {FontWeight weight = FontWeight.w700}) {
-    return TextPainter(
-      text: TextSpan(text: text, style: UITheme.displayStyle(size: fs, color: col, weight: weight)),
-      textDirection: TextDirection.ltr,
-      maxLines: 1,
-    )..layout();
-  }
+  static bool isDottedDuration(double dur) =>
+      (dur - 1.5).abs() < 0.15 || (dur - 3.0).abs() < 0.15 || (dur - 0.75).abs() < 0.1;
 
-  static void _paintAtBaseline(Canvas c, TextPainter tp, double x, double baselineY) {
-    final double asc = tp.computeDistanceToActualBaseline(TextBaseline.alphabetic);
-    tp.paint(c, Offset(x, baselineY - asc));
+  /// Draws ledger lines below (`step <= -2`) and above (`step >= 10`) the 5-line staff.
+  static void drawLedgerLines(
+    Canvas c,
+    double nx,
+    double bottomY,
+    double gap,
+    int minStep,
+    int maxStep,
+    Color col, {
+    double halfFactor = 0.95,
+    double strokeW = 1.7,
+  }) {
+    final double half = gap * halfFactor;
+    for (int s = -2; s >= minStep; s -= 2) {
+      final double ly = bottomY - s * (gap * 0.5);
+      line(c, Offset(nx - half, ly), Offset(nx + half, ly), col, strokeW);
+    }
+    for (int s = 10; s <= maxStep; s += 2) {
+      final double ly = bottomY - s * (gap * 0.5);
+      line(c, Offset(nx - half, ly), Offset(nx + half, ly), col, strokeW);
+    }
   }
 
   // --- Accidentals ---------------------------------------------------------------
@@ -177,18 +199,18 @@ class StaffEngraving {
       final double hThick = math.max(1.9, h * 0.215);
       final double vxL = cx - w * 0.26;
       final double vxR = cx + w * 0.26;
-      _line(c, Offset(vxL, cy - h * 0.78), Offset(vxL, cy + h * 0.90), col, vThick);
-      _line(c, Offset(vxR, cy - h * 0.90), Offset(vxR, cy + h * 0.78), col, vThick);
+      line(c, Offset(vxL, cy - h * 0.78), Offset(vxL, cy + h * 0.90), col, vThick);
+      line(c, Offset(vxR, cy - h * 0.90), Offset(vxR, cy + h * 0.78), col, vThick);
       // Two angled horizontal bars slanting gently upward left -> right
-      _line(c, Offset(cx - w * 0.56, cy - h * 0.18), Offset(cx + w * 0.56, cy - h * 0.38), col, hThick);
-      _line(c, Offset(cx - w * 0.56, cy + h * 0.38), Offset(cx + w * 0.56, cy + h * 0.18), col, hThick);
+      line(c, Offset(cx - w * 0.56, cy - h * 0.18), Offset(cx + w * 0.56, cy - h * 0.38), col, hThick);
+      line(c, Offset(cx - w * 0.56, cy + h * 0.38), Offset(cx + w * 0.56, cy + h * 0.18), col, hThick);
     } else if (acc == 'b') {
       final double w = h * 0.66;
       final double stemX = cx - w * 0.30;
       final double vThick = math.max(1.4, h * 0.13);
       final double bellyThick = math.max(1.65, h * 0.165);
       // Tall vertical stem rising above the belly (belly centers on center.y)
-      _line(c, Offset(stemX, cy - h * 1.12), Offset(stemX, cy + h * 0.44), col, vThick);
+      line(c, Offset(stemX, cy - h * 1.12), Offset(stemX, cy + h * 0.44), col, vThick);
       // Sculpted teardrop belly loop
       _polyline(c, [
         Offset(stemX, cy - h * 0.12),
@@ -206,11 +228,11 @@ class StaffEngraving {
       final double vxL = cx - w * 0.30;
       final double vxR = cx + w * 0.30;
       // Left stem rises up; right stem descends down
-      _line(c, Offset(vxL, cy - h * 0.96), Offset(vxL, cy + h * 0.36), col, vThick);
-      _line(c, Offset(vxR, cy - h * 0.36), Offset(vxR, cy + h * 0.96), col, vThick);
+      line(c, Offset(vxL, cy - h * 0.96), Offset(vxL, cy + h * 0.36), col, vThick);
+      line(c, Offset(vxR, cy - h * 0.36), Offset(vxR, cy + h * 0.96), col, vThick);
       // Two angled bars forming the crisp central box
-      _line(c, Offset(vxL - 0.3, cy - h * 0.20), Offset(vxR + 0.3, cy - h * 0.35), col, hThick);
-      _line(c, Offset(vxL - 0.3, cy + h * 0.35), Offset(vxR + 0.3, cy + h * 0.20), col, hThick);
+      line(c, Offset(vxL - 0.3, cy - h * 0.20), Offset(vxR + 0.3, cy - h * 0.35), col, hThick);
+      line(c, Offset(vxL - 0.3, cy + h * 0.35), Offset(vxR + 0.3, cy + h * 0.20), col, hThick);
     }
   }
 
@@ -253,19 +275,16 @@ class StaffEngraving {
     final String botNum = parts[1].trim();
     if (topNum.isEmpty || botNum.isEmpty) return centerX;
     final double fs = (lineGap * 2.02).round().clamp(12, 28).toDouble();
-    final topTp = _text(topNum, fs, col);
-    final botTp = _text(botNum, fs, col);
+    final double topW = CanvasText.measure(topNum, size: fs, display: true).width;
+    final double botW = CanvasText.measure(botNum, size: fs, display: true).width;
     final double capHalf = fs * 0.36;
     if (c != null) {
-      final double topCy = topY + lineGap * 1.0;
-      final double botCy = topY + lineGap * 3.0;
-      _paintAtBaseline(c, topTp, centerX - topTp.width * 0.5, topCy + capHalf);
-      _paintAtBaseline(c, botTp, centerX - botTp.width * 0.5, botCy + capHalf);
+      CanvasText.paintBaseline(c, topNum, centerX - topW * 0.5, topY + lineGap * 1.0 + capHalf,
+          size: fs, color: col, display: true);
+      CanvasText.paintBaseline(c, botNum, centerX - botW * 0.5, topY + lineGap * 3.0 + capHalf,
+          size: fs, color: col, display: true);
     }
-    final double maxW = math.max(topTp.width, botTp.width);
-    topTp.dispose();
-    botTp.dispose();
-    return centerX + math.max(lineGap * 0.72, maxW * 0.5 + 3.0);
+    return centerX + math.max(lineGap * 0.72, math.max(topW, botW) * 0.5 + 3.0);
   }
 
   // --- Rests ---------------------------------------------------------------------
@@ -274,21 +293,21 @@ class StaffEngraving {
     final double g = math.max(6.5, lineGap);
     final double midY = topY + g * 2.0; // Line 3 (middle staff line)
     final double d = dur.abs() > 0.001 ? dur.abs() : 1.0;
-    final fill = _fill(col);
+    final fillPaint = fill(col);
 
     if (d >= 3.5) {
       // Whole rest: solid bar hanging DOWN from line 4 (2nd line from top)
       final double l4Y = topY + g * 1.0;
       final double rw = g * 1.16;
       final double rh = g * 0.48;
-      c.drawRect(Rect.fromLTWH(cx - rw * 0.5, l4Y, rw, rh), fill);
+      c.drawRect(Rect.fromLTWH(cx - rw * 0.5, l4Y, rw, rh), fillPaint);
     } else if (d >= 1.75) {
       // Half rest: solid bar sitting UP on line 3 (like a top hat)
       final double rw = g * 1.16;
       final double rh = g * 0.48;
-      c.drawRect(Rect.fromLTWH(cx - rw * 0.5, midY - rh, rw, rh), fill);
+      c.drawRect(Rect.fromLTWH(cx - rw * 0.5, midY - rh, rw, rh), fillPaint);
       if ((d - 3.0).abs() < 0.15) {
-        c.drawCircle(Offset(cx + rw * 0.5 + g * 0.35, midY - g * 0.48), math.max(2.0, g * 0.17), fill);
+        c.drawCircle(Offset(cx + rw * 0.5 + g * 0.35, midY - g * 0.48), math.max(2.0, g * 0.17), fillPaint);
       }
     } else if (d <= 0.62) {
       // Eighth rest: round bulb + concave flag curve + angled stem
@@ -296,14 +315,14 @@ class StaffEngraving {
       final Offset bulbC = Offset(cx - g * 0.24, midY - g * 0.44);
       final Offset tip = Offset(cx + g * 0.36, midY - g * 0.58);
       final Offset foot = Offset(cx - g * 0.14, midY + g * 0.96);
-      c.drawCircle(bulbC, bulbR, fill);
+      c.drawCircle(bulbC, bulbR, fillPaint);
       _polyline(c, [
         Offset(bulbC.dx + bulbR * 0.2, bulbC.dy + bulbR * 0.45),
         Offset(cx + g * 0.04, midY - g * 0.20),
         Offset(cx + g * 0.22, midY - g * 0.34),
         tip,
       ], col, math.max(1.8, g * 0.17));
-      _line(c, tip, foot, col, math.max(1.8, g * 0.17));
+      line(c, tip, foot, col, math.max(1.8, g * 0.17));
     } else {
       // Quarter rest: sculpted classic squiggle with bold center slash + lower C-hook
       final p0 = Offset(cx - g * 0.20, midY - g * 1.24);
@@ -312,9 +331,9 @@ class StaffEngraving {
       final p3 = Offset(cx + g * 0.26, midY + g * 0.60);
       final double thinW = math.max(1.7, g * 0.16);
       final double boldW = math.max(2.8, g * 0.30);
-      _line(c, p0, p1, col, thinW);
-      _line(c, p1, p2, col, boldW);
-      _line(c, p2, p3, col, thinW);
+      line(c, p0, p1, col, thinW);
+      line(c, p1, p2, col, boldW);
+      line(c, p2, p3, col, thinW);
       _polyline(c, [
         p3,
         Offset(cx + g * 0.02, midY + g * 0.52),
@@ -324,7 +343,7 @@ class StaffEngraving {
         Offset(cx + g * 0.18, midY + g * 1.28),
       ], col, math.max(1.9, g * 0.19));
       if ((d - 1.5).abs() < 0.15) {
-        c.drawCircle(Offset(cx + g * 0.56, midY - g * 0.48), math.max(2.0, g * 0.17), fill);
+        c.drawCircle(Offset(cx + g * 0.56, midY - g * 0.48), math.max(2.0, g * 0.17), fillPaint);
       }
     }
   }
@@ -378,49 +397,91 @@ class StaffEngraving {
     ], col, (g * 0.22).clamp(2.2, 3.4).toDouble());
   }
 
-  static void drawNotehead(Canvas c, Offset center, double rx, double ry, Color col, bool filled) {
+  static void drawNotehead(Canvas c, Offset center, double rx, double ry, Color col, bool filled,
+      [double hollowStroke = 2.8]) {
     const double tilt = -0.25;
     final rect = Rect.fromCenter(center: Offset.zero, width: rx * 2.0, height: ry * 2.0);
     c.save();
     c.translate(center.dx, center.dy);
     c.rotate(tilt);
     if (filled) {
-      c.drawOval(rect, _fill(col));
+      c.drawOval(rect, fill(col));
     } else {
-      c.drawOval(rect, _fill(paper));
-      c.drawOval(rect, _stroke(col, 2.8));
+      // Cream interior so staff lines never cut through hollow half/whole notes.
+      c.drawOval(rect, fill(paper));
+      c.drawOval(rect, stroke(col, hollowStroke, cap: StrokeCap.butt));
     }
     c.restore();
   }
 
-  // --- Clefs ---------------------------------------------------------------------
+  // --- Clefs & Grand Staff brace ------------------------------------------------
 
+  /// Stylized clef with a compact `TREBLE` / `BASS` caption above the staff.
   static void drawClef(Canvas c, double cx, double topY, double gap, String clef) {
     final bool treble = clef != 'bass';
     final Color badge = treble ? UITheme.blue : UITheme.purple;
     final double centerY = topY + gap * 2.0;
     final double captionBaseline = math.max(13.0, topY - 10.0);
     if (treble) {
-      // Stylized G-clef swirl around G4 line (2nd line from bottom)
       final double gY = topY + gap * 3.0;
-      _line(c, Offset(cx, topY - gap * 0.6), Offset(cx, topY + gap * 4.5), badge, 2.8);
-      c.drawCircle(Offset(cx, gY), gap * 0.72, _stroke(badge, 2.8));
+      line(c, Offset(cx, topY - gap * 0.6), Offset(cx, topY + gap * 4.5), badge, 2.8);
+      c.drawCircle(Offset(cx, gY), gap * 0.72, stroke(badge, 2.8, cap: StrokeCap.butt));
       _arc(c, Offset(cx + 3.0, topY + gap * 0.8), gap * 0.75, -math.pi * 0.6, math.pi * 0.65, badge, 2.8);
-      final tp = _text('TREBLE', 10, badge);
-      _paintAtBaseline(c, tp, cx - 16.0, captionBaseline);
-      tp.dispose();
+      CanvasText.paintBaseline(c, 'TREBLE', cx - 16.0, captionBaseline, size: 10, color: badge, display: true);
     } else {
-      // Stylized F-clef curve + 2 dots straddling F3 line (2nd line from top)
       final double fY = topY + gap;
-      final fill = _fill(badge);
-      c.drawCircle(Offset(cx - 6.0, fY), 4.6, fill);
+      final dotFill = fill(badge);
+      c.drawCircle(Offset(cx - 6.0, fY), 4.6, dotFill);
       _arc(c, Offset(cx - 2.0, centerY), gap * 1.15, -math.pi * 0.6, math.pi * 0.45, badge, 3.0);
-      c.drawCircle(Offset(cx + 13.0, fY - gap * 0.45), 2.8, fill);
-      c.drawCircle(Offset(cx + 13.0, fY + gap * 0.45), 2.8, fill);
-      final tp = _text('BASS', 10, badge);
-      _paintAtBaseline(c, tp, cx - 12.0, captionBaseline);
-      tp.dispose();
+      c.drawCircle(Offset(cx + 13.0, fY - gap * 0.45), 2.8, dotFill);
+      c.drawCircle(Offset(cx + 13.0, fY + gap * 0.45), 2.8, dotFill);
+      CanvasText.paintBaseline(c, 'BASS', cx - 12.0, captionBaseline, size: 10, color: badge, display: true);
     }
+  }
+
+  /// Compact clef glyph without caption for scrolling ribbons and multi-system pages.
+  static void drawClefGlyph(Canvas c, double cx, double topY, double gap, String kind, [double w = 2.4]) {
+    final Color col = kind == 'treble' ? UITheme.blueShadow : UITheme.purpleShadow;
+    final double centerY = topY + gap * 2.0;
+    if (kind == 'treble') {
+      final double gY = topY + gap * 3.0;
+      line(c, Offset(cx, topY - gap * 0.55), Offset(cx, topY + gap * 4.45), col, w);
+      c.drawCircle(Offset(cx, gY), gap * 0.64, stroke(col, w));
+      c.drawArc(Rect.fromCircle(center: Offset(cx + gap * 0.18, topY + gap * 0.8), radius: gap * 0.66),
+          -math.pi * 0.6, math.pi * 1.25, false, stroke(col, w));
+    } else {
+      final double fY = topY + gap;
+      final dotFill = fill(col);
+      c.drawCircle(Offset(cx - gap * 0.38, fY), (gap * 0.34).clamp(2.4, 4.2).toDouble(), dotFill);
+      c.drawArc(Rect.fromCircle(center: Offset(cx - gap * 0.14, centerY), radius: gap * 1.02), -math.pi * 0.6,
+          math.pi * 1.05, false, stroke(col, w + 0.1));
+      final double dr = (gap * 0.21).clamp(1.5, 2.6).toDouble();
+      c.drawCircle(Offset(cx + gap * 0.88, fY - gap * 0.42), dr, dotFill);
+      c.drawCircle(Offset(cx + gap * 0.88, fY + gap * 0.42), dr, dotFill);
+    }
+  }
+
+  /// Curly Grand Staff brace spanning from [topY] to [botY].
+  static void drawGrandBrace(Canvas c, double x, double topY, double botY, Color col) {
+    final double midY = (topY + botY) * 0.5;
+    final double h = botY - topY;
+    final double bow = (h * 0.085).clamp(5.0, 8.5).toDouble();
+    final pts = <Offset>[
+      Offset(x, topY),
+      Offset(x - bow * 0.72, topY + h * 0.09),
+      Offset(x - bow * 0.48, topY + h * 0.28),
+      Offset(x - bow * 0.58, midY - h * 0.08),
+      Offset(x - bow * 1.15, midY),
+      Offset(x - bow * 0.58, midY + h * 0.08),
+      Offset(x - bow * 0.48, botY - h * 0.28),
+      Offset(x - bow * 0.72, botY - h * 0.09),
+      Offset(x, botY),
+    ];
+    final path = Path()..moveTo(pts.first.dx, pts.first.dy);
+    for (int i = 1; i < pts.length; i++) {
+      path.lineTo(pts[i].dx, pts[i].dy);
+    }
+    c.drawPath(path, stroke(col, 2.1, join: StrokeJoin.round));
   }
 }
 
@@ -662,16 +723,11 @@ class _StaffPainter extends CustomPainter {
 
   void _paintSingleStaff(Canvas canvas, Size size, _StaffLayout l) {
     final double g = l.lineGap;
-    final linePaint = Paint()
-      ..color = _lineCol
-      ..strokeWidth = 1.8;
     for (int i = 0; i < 5; i++) {
       final double ly = l.topT + i * g;
-      canvas.drawLine(Offset(l.padX, ly), Offset(size.width - l.padX, ly), linePaint);
+      StaffEngraving.line(canvas, Offset(l.padX, ly), Offset(size.width - l.padX, ly), _lineCol, 1.8);
     }
-    canvas.drawLine(Offset(l.padX, l.topT), Offset(l.padX, l.botT), Paint()
-      ..color = _lineCol
-      ..strokeWidth = 3.0);
+    StaffEngraving.line(canvas, Offset(l.padX, l.topT), Offset(l.padX, l.botT), _lineCol, 3.0);
     StaffEngraving.drawClef(canvas, l.padX + 24.0, l.topT, g, w.clef);
     StaffEngraving.drawKeySignature(canvas, w.clef, w.keySignature, l.ksStart, l.botT, g, StaffEngraving.ink);
     if (l.tsCenter >= 0) {
@@ -683,24 +739,16 @@ class _StaffPainter extends CustomPainter {
     final double g = l.lineGap;
     final double px = l.padX;
     // Connecting Grand Staff barline & purple brace
-    canvas.drawLine(Offset(px, l.topT), Offset(px, l.botB), Paint()
-      ..color = _lineCol
-      ..strokeWidth = 3.0);
-    final brace = Paint()
-      ..color = UITheme.purple
-      ..strokeWidth = 2.4;
-    canvas.drawLine(Offset(px - 6.0, l.topT + 2.0), Offset(px - 6.0, l.botB - 2.0), brace);
-    canvas.drawLine(Offset(px - 6.0, l.topT + 2.0), Offset(px, l.topT + 2.0), brace);
-    canvas.drawLine(Offset(px - 6.0, l.botB - 2.0), Offset(px, l.botB - 2.0), brace);
+    StaffEngraving.line(canvas, Offset(px, l.topT), Offset(px, l.botB), _lineCol, 3.0);
+    StaffEngraving.line(canvas, Offset(px - 6.0, l.topT + 2.0), Offset(px - 6.0, l.botB - 2.0), UITheme.purple, 2.4);
+    StaffEngraving.line(canvas, Offset(px - 6.0, l.topT + 2.0), Offset(px, l.topT + 2.0), UITheme.purple, 2.4);
+    StaffEngraving.line(canvas, Offset(px - 6.0, l.botB - 2.0), Offset(px, l.botB - 2.0), UITheme.purple, 2.4);
 
-    final linePaint = Paint()
-      ..color = _lineCol
-      ..strokeWidth = 1.6;
     for (int i = 0; i < 5; i++) {
       final double ty = l.topT + i * g;
       final double by = l.topB + i * g;
-      canvas.drawLine(Offset(px, ty), Offset(size.width - px, ty), linePaint);
-      canvas.drawLine(Offset(px, by), Offset(size.width - px, by), linePaint);
+      StaffEngraving.line(canvas, Offset(px, ty), Offset(size.width - px, ty), _lineCol, 1.6);
+      StaffEngraving.line(canvas, Offset(px, by), Offset(size.width - px, by), _lineCol, 1.6);
     }
 
     StaffEngraving.drawClef(canvas, px + 20.0, l.topT, g, 'treble');
@@ -737,10 +785,6 @@ class _StaffPainter extends CustomPainter {
       idx += 1;
     }
 
-    final ledgerPaint = Paint()
-      ..color = _lineCol
-      ..strokeWidth = 1.7;
-
     // 2. Highlights, ledger lines, noteheads, dots, accidentals, rests, individual stems
     for (final item in items) {
       final double nx = item.nx;
@@ -749,8 +793,9 @@ class _StaffPainter extends CustomPainter {
       final double dur = item.dur;
 
       if (item.isActive) {
-        canvas.drawCircle(Offset(nx, ny), g * 1.12, Paint()..color = UITheme.yellow.withValues(alpha: 0.34));
-        canvas.drawCircle(Offset(nx, ny), g * 1.12, StaffEngraving._stroke(UITheme.orange, 2.0));
+        canvas.drawCircle(Offset(nx, ny), g * 1.12, StaffEngraving.fill(UITheme.yellow.withValues(alpha: 0.34)));
+        canvas.drawCircle(
+            Offset(nx, ny), g * 1.12, StaffEngraving.stroke(UITheme.orange, 2.0, cap: StrokeCap.butt));
       }
 
       if (item.isRest) {
@@ -759,23 +804,12 @@ class _StaffPainter extends CustomPainter {
       }
 
       final int step = item.step;
-      final double bottomY = item.bottomY;
-
-      // Ledger lines below staff (step <= -2)
-      for (int s = -2; s >= step; s -= 2) {
-        final double ly = bottomY - s * (g * 0.5);
-        canvas.drawLine(Offset(nx - g * 0.95, ly), Offset(nx + g * 0.95, ly), ledgerPaint);
-      }
-      // Ledger lines above staff (step >= 10)
-      for (int s = 10; s <= step; s += 2) {
-        final double ly = bottomY - s * (g * 0.5);
-        canvas.drawLine(Offset(nx - g * 0.95, ly), Offset(nx + g * 0.95, ly), ledgerPaint);
-      }
+      StaffEngraving.drawLedgerLines(canvas, nx, item.bottomY, g, step, step, _lineCol);
 
       final bool isWhole = dur >= 3.5;
       final bool isHollow = dur >= 1.75;
       final bool isEighth = dur <= 0.62;
-      final bool isDotted = (dur - 1.5).abs() < 0.15 || (dur - 3.0).abs() < 0.15 || (dur - 0.75).abs() < 0.1;
+      final bool isDotted = StaffEngraving.isDottedDuration(dur);
 
       final double rx = g * (isWhole ? 0.62 : 0.54);
       final double ry = g * 0.41;
@@ -785,7 +819,7 @@ class _StaffPainter extends CustomPainter {
       if (isDotted) {
         final double dotY = MusicTheory.posMod(step, 2) == 0 ? ny - g * 0.24 : ny;
         canvas.drawCircle(Offset(nx + rx + (g * 0.36).clamp(4.0, 6.0), dotY), (g * 0.17).clamp(2.0, 3.0).toDouble(),
-            StaffEngraving._fill(col));
+            StaffEngraving.fill(col));
       }
 
       // Individual stem + flag (skipped for whole notes and beamed pairs)
@@ -794,12 +828,12 @@ class _StaffPainter extends CustomPainter {
         if (step < 4) {
           final double sx = nx + rx * 0.88;
           final tip = Offset(sx, ny - stemLen);
-          StaffEngraving._line(canvas, Offset(sx, ny), tip, col, 2.1);
+          StaffEngraving.line(canvas, Offset(sx, ny), tip, col, 2.1);
           if (isEighth) StaffEngraving.drawEighthFlag(canvas, tip, -1.0, g, col);
         } else {
           final double sx = nx - rx * 0.88;
           final tip = Offset(sx, ny + stemLen);
-          StaffEngraving._line(canvas, Offset(sx, ny), tip, col, 2.1);
+          StaffEngraving.line(canvas, Offset(sx, ny), tip, col, 2.1);
           if (isEighth) StaffEngraving.drawEighthFlag(canvas, tip, 1.0, g, col);
         }
       }
@@ -844,8 +878,8 @@ class _StaffPainter extends CustomPainter {
       }
 
       final Color beamCol = a.col == b.col ? a.col : StaffEngraving.ink;
-      StaffEngraving._line(canvas, Offset(sx1, ny1), Offset(sx1, t1), a.col, 2.1);
-      StaffEngraving._line(canvas, Offset(sx2, ny2), Offset(sx2, t2), b.col, 2.1);
+      StaffEngraving.line(canvas, Offset(sx1, ny1), Offset(sx1, t1), a.col, 2.1);
+      StaffEngraving.line(canvas, Offset(sx2, ny2), Offset(sx2, t2), b.col, 2.1);
       StaffEngraving.drawBeamQuad(
           canvas, Offset(sx1, t1), Offset(sx2, t2), (g * 0.34).clamp(3.4, 5.2).toDouble(), stemDir, beamCol);
     }
@@ -872,14 +906,13 @@ class _StaffPainter extends CustomPainter {
     for (final item in l.items) {
       if (item.isRest || item.displayName.isEmpty) continue;
       final Color col = item.col == StaffEngraving.ink ? UITheme.textMuted : UITheme.darken(item.col, 0.12);
-      final tp = StaffEngraving._text(item.displayName, fs, col);
+      final sz = CanvasText.measure(item.displayName, size: fs, display: true);
       double top = math.max(staffBottom + g * 1.0, item.ny + g * 0.75);
-      top = math.min(top, size.height - tp.height - 2.0);
+      top = math.min(top, size.height - sz.height - 2.0);
       top = math.max(top, 2.0);
-      double left = item.nx - tp.width * 0.5;
-      left = left.clamp(2.0, math.max(2.0, size.width - tp.width - 2.0)).toDouble();
-      tp.paint(canvas, Offset(left, top));
-      tp.dispose();
+      final double left =
+          (item.nx - sz.width * 0.5).clamp(2.0, math.max(2.0, size.width - sz.width - 2.0)).toDouble();
+      CanvasText.paint(canvas, item.displayName, Offset(left, top), size: fs, color: col, display: true);
     }
   }
 
@@ -901,7 +934,7 @@ class _StaffPainter extends CustomPainter {
     final Offset c = Offset(size.width * 0.5, size.height * 0.5 + 8.0);
     String label = '';
     void stem(Offset from, double len, Color col, double width) =>
-        StaffEngraving._line(canvas, from, Offset(from.dx, from.dy - len), col, width);
+        StaffEngraving.line(canvas, from, Offset(from.dx, from.dy - len), col, width);
 
     switch (w.rhythmSymbol) {
       case 'quarter':
@@ -916,7 +949,7 @@ class _StaffPainter extends CustomPainter {
         final dh = c + const Offset(-8.0, 0.0);
         StaffEngraving.drawNotehead(canvas, dh, 16.0, 12.0, UITheme.teal, false);
         stem(Offset(dh.dx + 14.0, dh.dy), 54.0, UITheme.teal, 4.0);
-        canvas.drawCircle(Offset(dh.dx + 28.0, dh.dy), 5.5, StaffEngraving._fill(UITheme.teal));
+        canvas.drawCircle(Offset(dh.dx + 28.0, dh.dy), 5.5, StaffEngraving.fill(UITheme.teal));
         label = 'Dotted Half Note (3 Beats)';
       case 'whole':
         StaffEngraving.drawNotehead(canvas, c - const Offset(0, 12.0), 20.0, 13.0, UITheme.green, false);
@@ -928,7 +961,7 @@ class _StaffPainter extends CustomPainter {
         StaffEngraving.drawNotehead(canvas, c2, 14.0, 10.0, UITheme.orange, true);
         stem(Offset(c1.dx + 12.0, c1.dy), 50.0, UITheme.orange, 3.5);
         stem(Offset(c2.dx + 12.0, c2.dy), 50.0, UITheme.orange, 3.5);
-        StaffEngraving._line(canvas, Offset(c1.dx + 11.0, c1.dy - 50.0), Offset(c2.dx + 13.0, c2.dy - 50.0),
+        StaffEngraving.line(canvas, Offset(c1.dx + 11.0, c1.dy - 50.0), Offset(c2.dx + 13.0, c2.dy - 50.0),
             UITheme.orange, 7.0);
         label = 'Pair of Eighth Notes';
       case 'quarter_rest':
@@ -960,9 +993,9 @@ class _StaffPainter extends CustomPainter {
           ('Natural', UITheme.greenShadow, c.dx + span),
         ];
         for (final (text, col, x) in captions) {
-          final tp = StaffEngraving._text(text, 12, col);
-          StaffEngraving._paintAtBaseline(canvas, tp, x - tp.width * 0.5, gy + gh + 10.0);
-          tp.dispose();
+          final double tw = CanvasText.measure(text, size: 12, display: true).width;
+          CanvasText.paintBaseline(canvas, text, x - tw * 0.5, gy + gh + 10.0,
+              size: 12, color: col, display: true);
         }
         label = 'Sharp · Flat · Natural';
       default:
@@ -971,14 +1004,13 @@ class _StaffPainter extends CustomPainter {
 
     if (label.isNotEmpty) {
       double fs = 14;
-      TextPainter tp = StaffEngraving._text(label, fs, UITheme.textMuted);
-      while (fs > 10 && tp.width > size.width - 16.0) {
-        tp.dispose();
+      double tw = CanvasText.measure(label, size: fs, display: true).width;
+      while (fs > 10 && tw > size.width - 16.0) {
         fs -= 1;
-        tp = StaffEngraving._text(label, fs, UITheme.textMuted);
+        tw = CanvasText.measure(label, size: fs, display: true).width;
       }
-      StaffEngraving._paintAtBaseline(canvas, tp, (size.width - tp.width) * 0.5, size.height - 10.0);
-      tp.dispose();
+      CanvasText.paintBaseline(canvas, label, (size.width - tw) * 0.5, size.height - 10.0,
+          size: fs, color: UITheme.textMuted, display: true);
     }
   }
 

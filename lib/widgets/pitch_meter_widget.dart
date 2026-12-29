@@ -1,5 +1,4 @@
 // Precision real-time Pitch Meter / Intonation Gauge (-50c Flat ... 0c IN TUNE ... +50c Sharp).
-// 1:1 port of `scripts/widgets/pitch_meter_widget.gd`.
 //
 // Used by Singing Karaoke, Singing Lessons, and Violin / Cello intonation
 // (thin mode, alongside sheet music — see AGENTS.md §4A).
@@ -14,6 +13,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 
+import '../core/canvas_text.dart';
 import '../core/music_theory.dart';
 import '../core/ui_theme.dart';
 
@@ -44,7 +44,7 @@ class PitchMeterController extends ChangeNotifier {
   Color _statusColor = UITheme.textMuted;
   double _rms = 0.0;
 
-  // Live acoustic technique coaching (pushed in explicitly; no AcousticCoach in Dart yet).
+  // Live acoustic technique coaching pushed from AcousticCoach.
   bool _toneActive = false;
   String _toneBadge = '';
   String _toneTip = '';
@@ -381,15 +381,17 @@ class _PitchMeterPainter extends CustomPainter {
       final targetStr = c.targetMidi >= 0
           ? 'NOTE: ${MusicTheory.midiToFullName(c.targetMidi)} (${MusicTheory.midiToSolfege(c.targetMidi)})'
           : 'CHROMATIC TUNER';
-      final leftW = _text(canvas, targetStr,
+      final leftMax = math.min(210.0, meterW * 0.32);
+      final leftW = math.min(leftMax, CanvasText.measure(targetStr, size: 15).width);
+      _text(canvas, targetStr,
           x: padX,
           cy: topCy,
-          maxW: math.min(210.0, meterW * 0.32),
+          maxW: leftMax,
           size: 15,
           color: const Color(0xFFF6DC93));
       final heardStr = 'HEARD: ${c._heardName}';
       final rightMax = math.min(134.0, meterW * 0.28);
-      final rightW = math.min(rightMax, _measure(heardStr, 15));
+      final rightW = math.min(rightMax, CanvasText.measure(heardStr, size: 15).width);
       _text(canvas, heardStr,
           x: size.width - padX - rightMax,
           cy: topCy,
@@ -415,9 +417,10 @@ class _PitchMeterPainter extends CustomPainter {
     final flatStr = compact ? '◄ FLAT' : '◄ FLAT (-50c)';
     final sharpStr = compact ? 'SHARP ►' : 'SHARP (+50c) ►';
     final sideMax = math.min(110.0, meterW * 0.3);
-    final flatW = _text(canvas, flatStr,
+    final flatW = math.min(sideMax, CanvasText.measure(flatStr, size: lblFs).width);
+    _text(canvas, flatStr,
         x: padX, cy: lblCy, maxW: sideMax, size: lblFs, color: _flatCol);
-    final sharpW = math.min(sideMax, _measure(sharpStr, lblFs));
+    final sharpW = math.min(sideMax, CanvasText.measure(sharpStr, size: lblFs).width);
     _text(canvas, sharpStr,
         x: size.width - padX - sideMax,
         cy: lblCy,
@@ -439,7 +442,7 @@ class _PitchMeterPainter extends CustomPainter {
     if (c._toneActive && c._toneBadge.isNotEmpty) {
       final pillFs = compact ? 11.0 : 12.0;
       final tipFs = compact ? 12.0 : 13.0;
-      final pillW = (_measure(c._toneBadge, pillFs) + 16.0).clamp(74.0, 140.0).toDouble();
+      final pillW = (CanvasText.measure(c._toneBadge, size: pillFs).width + 16.0).clamp(74.0, 140.0).toDouble();
       const pillH = 21.0;
       final pillY = size.height - pillH - 5.0;
       final pill = Rect.fromLTWH(padX, pillY, pillW, pillH);
@@ -485,7 +488,7 @@ class _PitchMeterPainter extends CustomPainter {
     } else {
       tLbl = isCompact ? 'MIC' : 'TUNER';
     }
-    final leftPillW = (_measure(tLbl, leftFs) + (isCompact ? 18.0 : 22.0))
+    final leftPillW = (CanvasText.measure(tLbl, size: leftFs).width + (isCompact ? 18.0 : 22.0))
         .clamp(isCompact ? 46.0 : 88.0, isCompact ? 68.0 : 124.0)
         .toDouble();
 
@@ -500,10 +503,10 @@ class _PitchMeterPainter extends CustomPainter {
 
     final badgeFs = isCompact ? 12.0 : 13.0;
     final badgeW = showBadge
-        ? (_measure(c._toneBadge, badgeFs) + 16.0).clamp(76.0, 122.0).toDouble()
+        ? (CanvasText.measure(c._toneBadge, size: badgeFs).width + 16.0).clamp(76.0, 122.0).toDouble()
         : 0.0;
     final wideWithBadge = showBadge && w >= 540.0;
-    final statusW = (_measure(statusStr, rightFs) + 6.0)
+    final statusW = (CanvasText.measure(statusStr, size: rightFs).width + 6.0)
         .clamp(isCompact ? 62.0 : 76.0, isCompact ? 106.0 : 148.0)
         .toDouble();
     final rightW = wideWithBadge
@@ -606,36 +609,7 @@ class _PitchMeterPainter extends CustomPainter {
 // Text & pill helpers (single-line, ellipsis-fitted — never overflow).
 // ---------------------------------------------------------------------------
 
-TextPainter _layoutText(String s, double size, Color color, double maxW) {
-  return TextPainter(
-    text: TextSpan(
-      text: s,
-      style: TextStyle(
-        fontFamily: UITheme.fontBody,
-        fontFamilyFallback: UITheme.fontFallbacks,
-        fontSize: size,
-        fontWeight: FontWeight.w700,
-        color: color,
-        height: 1.15,
-      ),
-    ),
-    textDirection: TextDirection.ltr,
-    maxLines: 1,
-    ellipsis: '…',
-  )..layout(maxWidth: maxW);
-}
-
-double _measure(String s, double size) {
-  if (s.isEmpty) return 0.0;
-  final tp = _layoutText(s, size, Colors.white, double.infinity);
-  final w = tp.width;
-  tp.dispose();
-  return w;
-}
-
-/// Paints [s] on one line inside `[x, x + maxW]`, vertically centered on [cy].
-/// Returns the painted width.
-double _text(
+void _text(
   Canvas canvas,
   String s, {
   required double x,
@@ -645,18 +619,9 @@ double _text(
   Color color = Colors.white,
   TextAlign align = TextAlign.left,
 }) {
-  if (s.isEmpty || maxW < 6.0) return 0.0;
-  final tp = _layoutText(s, size, color, maxW);
-  var dx = x;
-  if (align == TextAlign.center) {
-    dx = x + (maxW - tp.width) * 0.5;
-  } else if (align == TextAlign.right) {
-    dx = x + maxW - tp.width;
-  }
-  tp.paint(canvas, Offset(dx, cy - tp.height * 0.5));
-  final w = tp.width;
-  tp.dispose();
-  return w;
+  if (s.isEmpty || maxW < 6.0) return;
+  CanvasText.paintInRect(canvas, s, Rect.fromLTWH(x, cy, maxW, 0),
+      size: size, color: color, align: align);
 }
 
 void _pill(Canvas canvas, Rect r, Color fill, {Color? border, double borderW = 0}) {
