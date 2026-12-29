@@ -4,11 +4,18 @@ extends VBoxContainer
 # Redesigned "Progress & Trophies" Hub:
 #  - Card 1: Musician Overview (AvatarBadgeWidget, Level XP bar, Daily Goal bar, Profiles & Settings CTA)
 #  - Card 2: 7-Day Practice Rhythm Strip + Crisp Vector Stat Tiles
+#  - Card 2b: Memory Strength & Smart Review (SRS decayed strengths, Strong/Fading/Due pills, review CTA)
 #  - Card 3: Instrument Mastery Breakdown (responsive 3/2/1-col grid with rank pills & Continue buttons)
 #  - Card 4: Responsive Trophy Shelf Grid (unlocked cards first on warm cream, calm borderless locked cards)
 
 signal open_profile_requested
 signal practice_instrument_requested(instrument_id: String)
+signal smart_review_requested
+
+const MEMORY_MAX_ROWS := 6
+const MEMORY_STRONG_MIN := 0.75
+const MEMORY_FADING_MIN := 0.45
+const MEMORY_ROSE_TINT := Color("#F9EEF2")
 
 var _overview_top_box: BoxContainer
 var _avatar_badge: AvatarBadgeWidget
@@ -30,6 +37,18 @@ var _stats_grid: GridContainer
 var _mastery_grid: GridContainer
 var _mastery_item_count: int = 1
 
+var _memory_sub_lbl: Label
+var _memory_pills_flow: HFlowContainer
+var _memory_strong_lbl: Label
+var _memory_fading_lbl: Label
+var _memory_due_pill: PanelContainer
+var _memory_due_lbl: Label
+var _memory_empty_lbl: Label
+var _memory_grid: GridContainer
+var _memory_item_count: int = 0
+var _memory_cta_btn: Button
+var _memory_summary: Dictionary = {"total": 0, "strong": 0, "fading": 0, "due": 0}
+
 var _trophy_count_pill: PanelContainer
 var _trophy_count_lbl: Label
 var _badges_grid: GridContainer
@@ -39,6 +58,7 @@ func _ready() -> void:
 	add_theme_constant_override("separation", 16)
 	_build_overview_card()
 	_build_rhythm_and_stats_card()
+	_build_memory_card()
 	_build_mastery_card()
 	_build_trophy_shelf_card()
 
@@ -210,6 +230,189 @@ func _build_rhythm_and_stats_card() -> void:
 	v.add_child(_stats_grid)
 
 
+func _build_memory_card() -> void:
+	var card := PanelContainer.new()
+	card.add_theme_stylebox_override("panel", UITheme.make_card_style(UITheme.BG_SURFACE, UITheme.BORDER_HAIRLINE, 20, true))
+	add_child(card)
+
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 12)
+	card.add_child(v)
+
+	var hdr := HBoxContainer.new()
+	hdr.add_theme_constant_override("separation", 8)
+	v.add_child(hdr)
+	var ic := NavIconWidget.new()
+	ic.set_icon("learn", UITheme.ROSE, 18.0)
+	ic.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	hdr.add_child(ic)
+	var title := UITheme.make_heading("Memory Strength & Smart Review", 18, UITheme.TEXT_DARK)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	hdr.add_child(title)
+
+	_memory_sub_lbl = UITheme.make_label("How well your skills are sticking. Review fading ones before they slip away.", 13, UITheme.TEXT_MUTED)
+	v.add_child(_memory_sub_lbl)
+
+	_memory_pills_flow = HFlowContainer.new()
+	_memory_pills_flow.add_theme_constant_override("h_separation", 8)
+	_memory_pills_flow.add_theme_constant_override("v_separation", 6)
+	v.add_child(_memory_pills_flow)
+
+	var strong_pill := UITheme.make_pill("Strong: 0", UITheme.SAGE_TINT, UITheme.GREEN_SHADOW, 13)
+	_memory_strong_lbl = strong_pill.get_child(0) as Label
+	_memory_pills_flow.add_child(strong_pill)
+	var fading_pill := UITheme.make_pill("Fading: 0", UITheme.GOLD_TINT, UITheme.YELLOW_SHADOW, 13)
+	_memory_fading_lbl = fading_pill.get_child(0) as Label
+	_memory_pills_flow.add_child(fading_pill)
+	_memory_due_pill = UITheme.make_pill("Due Now: 0", MEMORY_ROSE_TINT, UITheme.ROSE_SHADOW, 13)
+	_memory_due_lbl = _memory_due_pill.get_child(0) as Label
+	_memory_pills_flow.add_child(_memory_due_pill)
+
+	_memory_empty_lbl = UITheme.make_label("Complete a lesson or Smart Review to start building your long-term memory map!", 14, UITheme.TEXT_MUTED)
+	_memory_empty_lbl.visible = false
+	v.add_child(_memory_empty_lbl)
+
+	_memory_grid = GridContainer.new()
+	_memory_grid.columns = 3
+	_memory_grid.add_theme_constant_override("h_separation", 10)
+	_memory_grid.add_theme_constant_override("v_separation", 10)
+	v.add_child(_memory_grid)
+
+	_memory_cta_btn = Button.new()
+	_memory_cta_btn.text = "Start Smart Review →"
+	_memory_cta_btn.custom_minimum_size = Vector2(220, 48)
+	_memory_cta_btn.size_flags_horizontal = Control.SIZE_SHRINK_END
+	UITheme.style_button(_memory_cta_btn, UITheme.ROSE, UITheme.ROSE_SHADOW, Color.WHITE, 15, 14)
+	_memory_cta_btn.pressed.connect(func(): smart_review_requested.emit())
+	v.add_child(_memory_cta_btn)
+
+
+func get_memory_summary() -> Dictionary:
+	return _memory_summary.duplicate()
+
+
+static func _memory_tier_color(strength: float) -> Color:
+	if strength >= MEMORY_STRONG_MIN:
+		return UITheme.GREEN
+	if strength >= MEMORY_FADING_MIN:
+		return UITheme.YELLOW
+	return UITheme.ROSE
+
+
+func _refresh_memory_card() -> void:
+	if _memory_grid == null:
+		return
+	for c in _memory_grid.get_children():
+		_memory_grid.remove_child(c)
+		c.queue_free()
+
+	var active_inst: String = AppState.get_active_instrument()
+	var inst_name: String = active_inst.capitalize()
+	if InstrumentRegistry.has_module(active_inst):
+		inst_name = str(InstrumentRegistry.get_module(active_inst).get_metadata().get("name", inst_name))
+	_memory_sub_lbl.text = "How well your %s skills are sticking. Review fading ones before they slip away." % inst_name
+
+	var raw_sm: Variant = AppState.get_instrument_progress(active_inst).get("skill_memory", {})
+	var sm: Dictionary = (raw_sm as Dictionary) if typeof(raw_sm) == TYPE_DICTIONARY else {}
+	var now_ts: int = int(Time.get_unix_time_from_system())
+
+	var rows: Array[Dictionary] = []
+	var strong: int = 0
+	var fading: int = 0
+	for raw_cid in sm.keys():
+		var raw_e: Variant = sm[raw_cid]
+		if typeof(raw_e) != TYPE_DICTIONARY:
+			continue
+		var e: Dictionary = raw_e as Dictionary
+		var decayed: float = AppState.compute_decayed_strength(e, now_ts)
+		if decayed >= MEMORY_STRONG_MIN:
+			strong += 1
+		elif decayed >= MEMORY_FADING_MIN:
+			fading += 1
+		var cid: String = str(raw_cid)
+		rows.append({"concept_id": cid, "label": str(e.get("label", cid)), "strength": decayed})
+
+	rows.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		var sa: float = float(a.get("strength", 0.0))
+		var sb: float = float(b.get("strength", 0.0))
+		if absf(sa - sb) > 0.0001:
+			return sa < sb
+		return str(a.get("concept_id", "")) < str(b.get("concept_id", ""))
+	)
+
+	var due: int = AppState.get_due_review_count(active_inst)
+	_memory_summary = {"total": rows.size(), "strong": strong, "fading": fading, "due": due}
+
+	_memory_strong_lbl.text = "Strong: %d" % strong
+	_memory_fading_lbl.text = "Fading: %d" % fading
+	_memory_due_lbl.text = "Due Now: %d" % due
+	var due_sb := (_memory_due_pill.get_theme_stylebox("panel") as StyleBoxFlat)
+	if due_sb != null:
+		var new_due_sb := due_sb.duplicate() as StyleBoxFlat
+		new_due_sb.bg_color = UITheme.ROSE if due > 0 else MEMORY_ROSE_TINT
+		_memory_due_pill.add_theme_stylebox_override("panel", new_due_sb)
+	_memory_due_lbl.add_theme_color_override("font_color", Color.WHITE if due > 0 else UITheme.ROSE_SHADOW)
+
+	var has_rows: bool = not rows.is_empty()
+	_memory_pills_flow.visible = has_rows
+	_memory_empty_lbl.visible = not has_rows
+	_memory_grid.visible = has_rows
+	_memory_item_count = mini(MEMORY_MAX_ROWS, rows.size())
+
+	for i in range(_memory_item_count):
+		_memory_grid.add_child(_make_memory_row(rows[i]))
+
+	_memory_cta_btn.text = "Start Smart Review →  (%d due)" % due if due > 0 else "Start Smart Review →"
+
+
+func _make_memory_row(row: Dictionary) -> PanelContainer:
+	var strength: float = float(row.get("strength", 0.0))
+	var col: Color = _memory_tier_color(strength)
+	var pct: int = int(round(strength * 100.0))
+
+	var rc := PanelContainer.new()
+	rc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var rsb := UITheme.make_card_style(UITheme.BG_SUBTLE, UITheme.BORDER_HAIRLINE, 14, false)
+	rsb.content_margin_left = 12
+	rsb.content_margin_right = 12
+	rsb.content_margin_top = 9
+	rsb.content_margin_bottom = 10
+	rc.add_theme_stylebox_override("panel", rsb)
+
+	var rv := VBoxContainer.new()
+	rv.add_theme_constant_override("separation", 6)
+	rc.add_child(rv)
+
+	var top := HBoxContainer.new()
+	top.add_theme_constant_override("separation", 8)
+	rv.add_child(top)
+
+	var name_lbl := UITheme.make_label(str(row.get("label", "Skill")), 14, UITheme.TEXT_DARK)
+	name_lbl.add_theme_font_override("font", UITheme.get_body_bold_font())
+	name_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
+	name_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	name_lbl.clip_text = true
+	name_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	name_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	top.add_child(name_lbl)
+
+	var pct_lbl := UITheme.make_label("%d%%" % pct, 14, col.darkened(0.25))
+	pct_lbl.add_theme_font_override("font", UITheme.get_display_font())
+	pct_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
+	pct_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	top.add_child(pct_lbl)
+
+	var bar := ProgressBar.new()
+	bar.max_value = 100.0
+	bar.value = float(pct)
+	bar.show_percentage = false
+	bar.custom_minimum_size = Vector2(0, 8)
+	UITheme.style_progress_bar(bar, col)
+	rv.add_child(bar)
+	return rc
+
+
 func _build_mastery_card() -> void:
 	var card := PanelContainer.new()
 	card.add_theme_stylebox_override("panel", UITheme.make_card_style(UITheme.BG_SURFACE, UITheme.BORDER_HAIRLINE, 20, true))
@@ -285,6 +488,14 @@ func _update_responsive_layout() -> void:
 		var max_m_cols := 3 if w >= 880.0 else (2 if w >= 560.0 else 1)
 		_mastery_grid.columns = maxi(1, mini(_mastery_item_count, max_m_cols))
 
+	if _memory_grid != null:
+		var max_mem_cols: int = 3 if w >= 1000.0 else (2 if w >= 600.0 else 1)
+		_memory_grid.columns = maxi(1, mini(maxi(1, _memory_item_count), max_mem_cols))
+	if _memory_cta_btn != null:
+		var narrow_cta: bool = (w < 600.0)
+		_memory_cta_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL if narrow_cta else Control.SIZE_SHRINK_END
+		_memory_cta_btn.custom_minimum_size = Vector2(0 if narrow_cta else 240, 52 if narrow_cta else 48)
+
 	if _badges_grid != null:
 		_badges_grid.columns = 4 if w >= 1040.0 else (3 if w >= 740.0 else (2 if w >= 480.0 else 1))
 
@@ -326,6 +537,9 @@ func refresh() -> void:
 	_streak_pill_lbl.text = "%d-day streak" % streak if streak > 0 else "Start your streak!"
 	_rebuild_7_day_strip()
 	_rebuild_stat_tiles(p)
+
+	# Card 2b: Memory Strength & Smart Review
+	_refresh_memory_card()
 
 	# Card 3: Instrument Mastery
 	_rebuild_instrument_mastery(p)

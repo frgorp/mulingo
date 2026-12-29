@@ -246,10 +246,6 @@ func _build_ui() -> void:
 	stats_flow.add_theme_constant_override("v_separation", 6)
 	hdr_v.add_child(stats_flow)
 
-	_mastered_pill = UITheme.make_pill("Mastered: 0 notes", UITheme.SAGE_TINT, UITheme.GREEN_SHADOW, 12)
-	_mastered_lbl = _mastered_pill.get_child(0) as Label
-	stats_flow.add_child(_mastered_pill)
-
 	_best_pill = UITheme.make_pill("Best: 0", UITheme.GOLD_TINT, UITheme.YELLOW_SHADOW, 12)
 	_best_lbl = _best_pill.get_child(0) as Label
 	stats_flow.add_child(_best_pill)
@@ -295,6 +291,11 @@ func _build_ui() -> void:
 	_score_pill = UITheme.make_pill("Score: 0", UITheme.SAGE_TINT, UITheme.GREEN_SHADOW, 13)
 	_score_lbl = _score_pill.get_child(0) as Label
 	metrics_flow.add_child(_score_pill)
+
+	# Live Mastered-notes pill (updates after every answer; synced with SRS note mastery)
+	_mastered_pill = UITheme.make_pill("Mastered: 0", Color("#F1ECF7"), UITheme.PURPLE_SHADOW, 13)
+	_mastered_lbl = _mastered_pill.get_child(0) as Label
+	metrics_flow.add_child(_mastered_pill)
 
 	_speed_pill = UITheme.make_pill("0 /min", UITheme.SKY_TINT, UITheme.BLUE_SHADOW, 13)
 	_speed_lbl = _speed_pill.get_child(0) as Label
@@ -504,6 +505,10 @@ func get_score() -> int:
 
 func get_streak() -> int:
 	return _streak
+
+
+func get_mastered_pill_text() -> String:
+	return _mastered_lbl.text if _mastered_lbl != null else ""
 
 
 func is_using_instrument_input() -> bool:
@@ -1100,14 +1105,14 @@ func _update_responsive_layout() -> void:
 
 	# Header & Sprint stat pills
 	var hdr_pill_fs: int = 13 if small_mob else 12
-	for h_lbl in [_mastered_lbl, _best_lbl, _weak_lbl, _midi_lbl]:
+	for h_lbl in [_best_lbl, _weak_lbl, _midi_lbl]:
 		if h_lbl != null:
 			h_lbl.add_theme_font_size_override("font_size", hdr_pill_fs)
 
 	var stat_pill_fs: int = 15 if small_mob else 13
 	if _timer_lbl != null:
 		_timer_lbl.add_theme_font_size_override("font_size", 15 if small_mob else 14)
-	for s_lbl in [_score_lbl, _speed_lbl, _streak_lbl]:
+	for s_lbl in [_score_lbl, _mastered_lbl, _speed_lbl, _streak_lbl]:
 		if s_lbl != null:
 			s_lbl.add_theme_font_size_override("font_size", stat_pill_fs)
 
@@ -1389,7 +1394,10 @@ func _apply_grade_result(hit: bool, given_label: String, extra_tag: String) -> v
 	var solfege: String = MusicTheory.midi_to_solfege(target_midi)
 
 	_attempts += 1
-	AppState.record_note_attempt(target_midi, hit, AppState.get_active_instrument())
+	var inst_id: String = AppState.get_active_instrument()
+	AppState.record_note_attempt(target_midi, hit, inst_id)
+	# Every Sight-Reading answer also strengthens the learner's Spaced Repetition memory
+	AppState.record_skill_attempt("note_%d" % target_midi, "note", full_name, hit, {"midi": target_midi}, inst_id)
 
 	if hit:
 		_score += 1
@@ -1650,7 +1658,7 @@ func _refresh_mode_styles() -> void:
 func _refresh_header_stats(inst: String) -> void:
 	if _mastered_lbl != null:
 		var mastered: int = AppState.get_mastered_note_count(inst)
-		_mastered_lbl.text = "Mastered: %d %s" % [mastered, "note" if mastered == 1 else "notes"]
+		_mastered_lbl.text = "Mastered: %d" % mastered
 
 	if _best_lbl != null:
 		var best: int = int(_best_scores.get(inst, 0))
