@@ -897,8 +897,8 @@ func get_personal_vocal_range() -> Dictionary:
 		}
 	var bucket: String = get_vocal_range_id()
 	var vr: Dictionary = MusicTheory.VOCAL_RANGES.get(bucket, MusicTheory.VOCAL_RANGES["soprano"])
-	var b_lo: int = int(vr.get("low", 60))
-	var b_hi: int = int(vr.get("high", 72))
+	var b_lo: int = int(vr.get("min_midi", vr.get("low", 60)))
+	var b_hi: int = int(vr.get("max_midi", vr.get("high", 72)))
 	return {
 		"low": b_lo,
 		"high": b_hi,

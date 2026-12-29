@@ -46,6 +46,7 @@ func _run_all() -> void:
 	_test_small_mobile_ux_and_lesson_widgets()
 	_test_gemini_omr_and_offline_backup()
 	_test_mobile_hidpi_scaling_and_redesign()
+	_test_learning_upgrades_chords_singing_srs()
 
 	AudioEngine.stop_all()
 	MicPitchEngine.stop_listening()
@@ -2850,3 +2851,227 @@ func _test_mobile_hidpi_scaling_and_redesign() -> void:
 	_assert(tab_rng.x == 48 and tab_rng.y == 72, "Tablet-width PianoWidget shows full 2-octave range C3..C5")
 	remove_child(pw)
 	pw.free()
+
+
+func _test_learning_upgrades_chords_singing_srs() -> void:
+	print("-- Testing Playable Chords, Vocal Coach, Spaced Repetition & Step-by-Step Song Chunking --")
+	var saved_data: Dictionary = AppState.data.duplicate(true)
+	var saved_muted: bool = AudioEngine.is_muted()
+	AudioEngine.set_muted(true)
+
+	# 1. AppState Practice Input Modes, Personal Vocal Range (bucket + calibrated), and SRS skill_memory
+	AppState.set_practice_input_mode(AppState.PRACTICE_MODE_MIC)
+	_assert(AppState.get_practice_input_mode() == AppState.PRACTICE_MODE_MIC, "AppState persists PRACTICE_MODE_MIC")
+	AppState.set_practice_input_mode(AppState.PRACTICE_MODE_MIDI)
+	_assert(AppState.get_practice_input_mode() == AppState.PRACTICE_MODE_MIDI, "AppState persists PRACTICE_MODE_MIDI")
+	AppState.set_practice_input_mode(AppState.PRACTICE_MODE_TOUCH)
+	_assert(AppState.get_practice_input_mode() == AppState.PRACTICE_MODE_TOUCH, "AppState persists PRACTICE_MODE_TOUCH")
+
+	AppState.clear_personal_vocal_range()
+	AppState.set_vocal_range_id("alto")
+	var alto_uncal: Dictionary = AppState.get_personal_vocal_range()
+	_assert(not bool(alto_uncal["calibrated"]) and int(alto_uncal["low"]) == 55 and int(alto_uncal["high"]) == 67, "Uncalibrated alto range reads VOCAL_RANGES min_midi/max_midi (G3=55..G4=67)")
+	AppState.set_personal_vocal_range(53, 70)
+	var cal_rng: Dictionary = AppState.get_personal_vocal_range()
+	_assert(bool(cal_rng["calibrated"]) and int(cal_rng["low"]) == 53 and int(cal_rng["high"]) == 70, "Calibrated personal vocal range persists low/high MIDI")
+
+	var t0: int = 1700000000
+	AppState.record_skill_attempt("chord_G", "chord", "G Major", false, {"chord": "G"}, MusicTheory.INSTRUMENT_PIANO, t0)
+	AppState.record_skill_attempt("note_64", "note", "E4", true, {"midi": 64}, MusicTheory.INSTRUMENT_PIANO, t0)
+	var due_now: Array[Dictionary] = AppState.get_due_review_skills(6, MusicTheory.INSTRUMENT_PIANO, t0 + 60)
+	_assert(due_now.size() >= 1 and str(due_now[0]["concept_id"]) == "chord_G", "Missed skill 'chord_G' surfaces immediately at top of SRS Smart Review")
+	var due_later: Array[Dictionary] = AppState.get_due_review_skills(6, MusicTheory.INSTRUMENT_PIANO, t0 + 86400 * 10)
+	var has_note64_later: bool = false
+	for item in due_later:
+		if str(item["concept_id"]) == "note_64":
+			has_note64_later = true
+	_assert(has_note64_later, "Hit skill 'note_64' decays and becomes due after 10 days")
+	_assert(AppState.get_due_review_skills(6, MusicTheory.INSTRUMENT_GUITAR, t0 + 60).is_empty(), "SRS skill_memory stays strictly isolated per instrument")
+
+	# CloudSync v2 conflict-free merge of skill_memory
+	var local_copy: Dictionary = AppState.data.duplicate(true)
+	var remote_copy: Dictionary = AppState.data.duplicate(true)
+	var rem_p: Dictionary = (remote_copy["profiles"] as Array)[0]
+	var rem_ip: Dictionary = rem_p.get("instrument_progress", {})
+	var rem_piano: Dictionary = rem_ip.get(MusicTheory.INSTRUMENT_PIANO, {})
+	var rem_sm: Dictionary = rem_piano.get("skill_memory", {})
+	rem_sm["chord_Am"] = {"kind": "chord", "label": "A Minor", "strength": 0.72, "interval_days": 3.0, "last_ts": t0 + 500, "due_ts": t0 + 500 + 259200, "hits": 3, "misses": 0, "meta": {"chord": "Am"}}
+	rem_piano["skill_memory"] = rem_sm
+	rem_ip[MusicTheory.INSTRUMENT_PIANO] = rem_piano
+	rem_p["instrument_progress"] = rem_ip
+	var merged_srs: Dictionary = CloudSync.merge_save_data(local_copy, remote_copy)
+	var mp: Dictionary = (merged_srs["profiles"] as Array)[0]
+	var m_sm: Dictionary = ((mp.get("instrument_progress", {}) as Dictionary).get(MusicTheory.INSTRUMENT_PIANO, {}) as Dictionary).get("skill_memory", {})
+	_assert(m_sm.has("chord_G") and m_sm.has("chord_Am"), "CloudSync v2 merges local and remote SRS skill_memory cleanly")
+
+	# 2. PianoWidget wide-chord mobile auto-framing, multi-touch, and 1-5 finger hints
+	var pw := PianoWidget.new()
+	pw.set_range(60, 76) # C4..E5
+	pw.chord_select_mode = true
+	add_child(pw)
+	pw.size = Vector2(340, 175)
+	pw.set_guides([67, 71, 74]) # G4-B4-D5 crosses C5 octave boundary
+	pw.set_finger_hints({67: "1", 71: "3", 74: "5"})
+	var g_rng: Vector2i = pw.get_visible_midi_range()
+	_assert(g_rng.x <= 67 and g_rng.y >= 74, "Narrow 340dp PianoWidget auto-frames wide G chord (G4..D5) simultaneously on screen")
+	_assert(str(pw.finger_hints.get(67, "")) == "1" and str(pw.finger_hints.get(74, "")) == "5", "PianoWidget stores 1-3-5 finger hints cleanly")
+	# Multi-touch simultaneous triad (2 fingers on device 0, ignoring emulated device -1)
+	var ev_emul := InputEventScreenTouch.new()
+	ev_emul.device = -1
+	ev_emul.index = 0
+	ev_emul.pressed = true
+	ev_emul.position = Vector2(100, 120)
+	pw._gui_input(ev_emul)
+	_assert(pw.selected_midis.is_empty(), "PianoWidget ignores emulated mouse-touch events (device == -1) to prevent double-triggers")
+	pw.reset_state()
+	_assert(pw.finger_hints.is_empty() and pw.selected_midis.is_empty(), "PianoWidget.reset_state() clears finger_hints and selected_midis")
+	remove_child(pw)
+	pw.free()
+
+	# 3. LessonSessionScreen chord slots, echo_play & Mic Arpeggio chord check
+	AppState.set_active_instrument(MusicTheory.INSTRUMENT_PIANO)
+	AppState.set_practice_input_mode(AppState.PRACTICE_MODE_MIC)
+	var lss := LessonSessionScreen.new()
+	add_child(lss)
+	var c_chord_ex: Array[Dictionary] = [{
+		"type": "piano_chord_build",
+		"prompt": "Build C Major!",
+		"chord_symbol": "C",
+		"target_midis": [60, 64, 67],
+		"show_guide": true,
+		"hint": "C + E + G",
+	}]
+	lss.start_session("test_chord_mic", "Test Chord", c_chord_ex, false, 20, 5, MusicTheory.INSTRUMENT_PIANO)
+	_assert(MicPitchEngine.is_listening(), "Mic mode starts MicPitchEngine for Mic Arpeggio Chord Check in piano_chord_build")
+	MicPitchEngine.stop_listening()
+
+	# Echo Play exercise across Piano & Voice (3-tier policy respected!)
+	var echo_piano: Dictionary = ExerciseGenerator.generate_echo_play_exercise(MusicTheory.INSTRUMENT_PIANO, [60, 62, 64])
+	_assert(str(echo_piano.get("type", "")) == "echo_play" and (echo_piano.get("target_midis", []) as Array).size() == 3, "ExerciseGenerator.generate_echo_play_exercise produces valid echo_play card")
+	AppState.set_practice_input_mode(AppState.PRACTICE_MODE_TOUCH)
+	lss.start_session("test_echo_piano", "Echo Piano", [echo_piano], false, 20, 5, MusicTheory.INSTRUMENT_PIANO)
+	_assert(lss._active_piano != null, "echo_play mounts PianoWidget for Piano")
+
+	var echo_voice: Dictionary = ExerciseGenerator.generate_echo_play_exercise(MusicTheory.INSTRUMENT_VOICE, [60, 64, 67])
+	AppState.set_active_instrument(MusicTheory.INSTRUMENT_VOICE)
+	lss.start_session("test_echo_voice", "Echo Voice", [echo_voice], false, 20, 5, MusicTheory.INSTRUMENT_VOICE)
+	_assert(lss._active_vocal_lane != null and lss._active_piano == null, "echo_play respects 3-tier policy for Voice (Pitch Lane, no keyboard/staff)")
+	MicPitchEngine.stop_listening()
+	remove_child(lss)
+	lss.free()
+
+	# 4. Smart Review Generator across multiple instruments (including Voice & Piano)
+	var sr_piano: Array[Dictionary] = ExerciseGenerator.generate_smart_review_session(MusicTheory.INSTRUMENT_PIANO, "soprano", 5)
+	_assert(sr_piano.size() == 5, "Smart Review generates 5 cards for Piano")
+	var has_echo_sr: bool = false
+	for ex in sr_piano:
+		if str(ex.get("type", "")) == "echo_play":
+			has_echo_sr = true
+	_assert(has_echo_sr, "Smart Review includes at least one Echo Play call-and-response card")
+	var sr_voice: Array[Dictionary] = ExerciseGenerator.generate_smart_review_session(MusicTheory.INSTRUMENT_VOICE, "alto", 5)
+	_assert(sr_voice.size() == 5, "Smart Review generates 5 vocal-safe cards for Singing")
+
+	# 5. PopStageScreen Smart Chord Pads & validated piano scoring (no free hits for wrong keys!)
+	AppState.set_active_instrument(MusicTheory.INSTRUMENT_PIANO)
+	AppState.set_practice_input_mode(AppState.PRACTICE_MODE_TOUCH)
+	var pop := PopStageScreen.new()
+	add_child(pop)
+	pop.size = Vector2(1000, 720)
+	pop.refresh()
+	_assert(pop._chord_pads_allowed(), "PopStageScreen enables Smart Chord Pads in Touch mode for Piano")
+	pop.start_pop_jam()
+	pop._count_in_beats = 0.0
+	var b0: Dictionary = pop._bars[0]
+	var c_sym: String = str(b0["chord"])
+	var c_midis: Array[int] = MusicTheory.chord_symbol_to_midis(c_sym, 4)
+	# Find a pitch class NOT in the chord or bass
+	var wrong_midi: int = 61
+	for cand_m in range(60, 72):
+		var in_c: bool = false
+		for cm in c_midis:
+			if posmod(cm, 12) == posmod(cand_m, 12):
+				in_c = true
+				break
+		if not in_c:
+			wrong_midi = cand_m
+			break
+	var hits_before: int = pop._hits
+	pop._on_pop_piano_note(wrong_midi)
+	_assert(pop._hits == hits_before, "PopStageScreen rejects wrong piano key taps (no fake groove hits)")
+	pop._on_pop_piano_note(c_midis[0])
+	_assert(pop._hits == hits_before + 1, "PopStageScreen awards groove hit for matching chord tone")
+	var hits_after_note: int = pop._hits
+	pop._on_chord_pad(c_sym)
+	_assert(pop._hits == hits_after_note + 1, "PopStageScreen Smart Chord Pad awards groove hit on matching bar chord")
+	pop.stop_pop_jam()
+	remove_child(pop)
+	pop.free()
+
+	# 6. VocalCoachAnalyzer (onset scoop, flat sustain drift, optimal transpose & tonal anchor)
+	var vca := VocalCoachAnalyzer.new()
+	# Simulate a sustained note drifting flat (-24c) over 1.2s
+	for i in range(24):
+		var c_err: float = 2.0 if i < 12 else -24.0
+		vca.feed_sample(64, 64.0 + c_err / 100.0, c_err, 0.16, 0.05, 0)
+	vca.flush()
+	var drift_sum: Dictionary = vca.summarize()
+	_assert(bool(drift_sum["valid"]) and str(drift_sum["issue"]) == "flat_drift" and float(drift_sum["drift_cents"]) < -12.0, "VocalCoachAnalyzer detects flat sustain pitch drift")
+
+	var vca_scoop := VocalCoachAnalyzer.new()
+	# Simulate 2 notes with sharp upward onset scoop (-48c -> 0c)
+	for n_idx in range(2):
+		for i in range(12):
+			var sc_err: float = -48.0 if i == 0 else (-25.0 if i == 1 else 0.0)
+			vca_scoop.feed_sample(67, 67.0 + sc_err / 100.0, sc_err, 0.16, 0.05, n_idx)
+	vca_scoop.flush()
+	var scoop_sum: Dictionary = vca_scoop.summarize()
+	_assert(bool(scoop_sum["valid"]) and int(scoop_sum["scoop_count"]) >= 2 and str(scoop_sum["issue"]) == "onset_scoop", "VocalCoachAnalyzer detects onset scoop reliably")
+
+	var opt_shift: int = VocalCoachAnalyzer.compute_optimal_transpose([64, 67, 69, 72, 74], 55, 67)
+	_assert(opt_shift <= -5 and opt_shift >= -7, "VocalCoachAnalyzer.compute_optimal_transpose shifts high melody down into G3-G4 range (got %d)" % opt_shift)
+	var anchor_m: Array[int] = VocalCoachAnalyzer.get_tonal_anchor_midis(60)
+	_assert(anchor_m == [60, 64, 67, 72], "VocalCoachAnalyzer tonal anchor builds Do-Mi-Sol-Do triad")
+
+	# 7. KaraokeScreen Auto Key Transpose
+	AppState.set_active_instrument(MusicTheory.INSTRUMENT_VOICE)
+	AppState.set_personal_vocal_range(50, 62) # Low singer D3..D4
+	var kar := KaraokeScreen.new()
+	add_child(kar)
+	kar.set_key_mode("auto")
+	_assert(kar.get_key_mode() == "auto" and kar.get_transpose_semitones() < 0, "KaraokeScreen Key: Auto transposes song down to fit low personal vocal range")
+	kar.set_key_mode("orig")
+	_assert(kar.get_transpose_semitones() == 0, "KaraokeScreen Key: Orig restores 0-semitone transposition")
+	remove_child(kar)
+	kar.free()
+
+	# 8. SongbookScreen Step-by-Step 2-Bar Chunking (70% -> 85% -> 100% auto-ramp) & Mic Stand Mode
+	AppState.set_active_instrument(MusicTheory.INSTRUMENT_PIANO)
+	AppState.set_practice_input_mode(AppState.PRACTICE_MODE_TOUCH)
+	var sb := SongbookScreen.new()
+	add_child(sb)
+	sb.refresh()
+	sb.set_step_by_step_mode(true)
+	var c0: Dictionary = sb.get_step_chunk_info()
+	_assert(sb.is_step_by_step_mode() and int(c0["chunk_idx"]) == 0 and absf(float(c0["speed"]) - 0.70) < 0.02, "Songbook Step-by-Step starts Chunk 1 at 70% speed in Wait Mode")
+	var step1_res: String = sb.complete_chunk_pass(0.92)
+	var c1: Dictionary = sb.get_step_chunk_info()
+	_assert(not step1_res.is_empty() and absf(float(c1["speed"]) - 0.85) < 0.02, "Passing chunk at >=85% ramps speed from 70% -> 85%")
+	sb.complete_chunk_pass(0.90)
+	var c2: Dictionary = sb.get_step_chunk_info()
+	_assert(absf(float(c2["speed"]) - 1.00) < 0.02, "Second pass at >=85% ramps speed from 85% -> 100%")
+	sb.complete_chunk_pass(0.91)
+	var c3: Dictionary = sb.get_step_chunk_info()
+	_assert(int(c3["chunk_idx"]) >= 1 or not sb.is_step_by_step_mode(), "Completing 100% chunk advances to next 2-bar chunk (or finishes short song)")
+	sb.set_step_by_step_mode(false)
+	AppState.set_practice_input_mode(AppState.PRACTICE_MODE_MIC)
+	sb.refresh()
+	_assert(sb.is_mic_stand_mode(), "Songbook enters Mic Stand mode when Practice Setup is Real Instrument (Mic)")
+	remove_child(sb)
+	sb.free()
+
+	# Restore clean state
+	MicPitchEngine.stop_listening()
+	AudioEngine.stop_all()
+	AudioEngine.set_muted(saved_muted)
+	AppState.data = saved_data
+	AppState.save_state()
