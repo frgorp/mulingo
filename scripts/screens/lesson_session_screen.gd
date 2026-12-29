@@ -109,6 +109,7 @@ var _active_guitar: GuitarFretboardWidget
 var _active_ukulele: UkuleleFretboardWidget
 var _active_vocal_lane: VocalPitchLaneWidget
 var _active_pitch_meter: PitchMeterWidget
+var _active_tone_pill: ToneCoachPill
 
 
 func _ready() -> void:
@@ -408,6 +409,7 @@ func _load_current_exercise() -> void:
 	_active_ukulele = null
 	_active_vocal_lane = null
 	_active_pitch_meter = null
+	_active_tone_pill = null
 	_sight_read_mic_target = -1
 	_sight_read_mic_hold = 0.0
 	_sight_read_mode_kind = ""
@@ -632,6 +634,7 @@ func _mount_piano_find(ex: Dictionary) -> void:
 			"Sight-Reading Mode: On-screen keyboard hidden! Read the note on the staff and play your real instrument (Mic) or PC keyboard (A-L), or tap 'Show Keys & Cues' above.",
 			13, UITheme.PURPLE_SHADOW, HORIZONTAL_ALIGNMENT_CENTER
 		))
+		_attach_tone_coach_pill(_stage_box)
 		_sight_read_mic_target = target_midi
 		_sight_read_mic_hold = 0.0
 		_sight_read_mode_kind = "piano_find"
@@ -1151,6 +1154,7 @@ func _mount_scale_play(ex: Dictionary) -> void:
 			"Sight-Reading Mode: Visual instrument hidden! Read the scale on the staff & play your real instrument (Mic) or PC keys!",
 			13, UITheme.PURPLE_SHADOW, HORIZONTAL_ALIGNMENT_CENTER
 		))
+		_attach_tone_coach_pill(_stage_box)
 		_sight_read_mic_target = _scale_notes[0]
 		_sight_read_mic_hold = 0.0
 		_sight_read_mode_kind = "scale_play"
@@ -1377,6 +1381,7 @@ func _mount_bowed_play_along(ex: Dictionary) -> void:
 	_bowed_meter.set_thin_mode(true)
 	_bowed_meter.custom_minimum_size = Vector2(220, 44)
 	_bowed_meter.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_attach_tone_coach_pill(left_v)
 
 	_bowed_board = BowedStringWidget.new()
 	_bowed_board.set_instrument(_bowed_instrument)
@@ -1581,6 +1586,7 @@ func _mount_mic_pitch(ex: Dictionary, is_melody: bool) -> void:
 			13, UITheme.TEXT_MUTED, HORIZONTAL_ALIGNMENT_CENTER
 		))
 
+	_attach_tone_coach_pill(_stage_box)
 	MicPitchEngine.start_listening()
 
 	# Kid/Quiet-Room 1-tap Piano Fallback toggle!
@@ -1614,8 +1620,12 @@ func _mount_mic_pitch(ex: Dictionary, is_melody: bool) -> void:
 		fallback_piano.visible = _using_piano_fallback
 		if _using_piano_fallback:
 			MicPitchEngine.stop_listening()
+			if _active_tone_pill != null:
+				_active_tone_pill.reset()
 			toggle_btn.text = "Switch Back to Live Microphone"
 		else:
+			if _active_tone_pill != null:
+				_active_tone_pill.reset()
 			MicPitchEngine.start_listening()
 			toggle_btn.text = "No Mic / Quiet Room? Tap Piano Keys Instead"
 	)
@@ -1681,6 +1691,8 @@ func _on_mic_pitch(info: Dictionary) -> void:
 			_bowed_meter.feed_pitch(info)
 		if _bowed_board != null:
 			_bowed_board.feed_live_pitch(info)
+		if _active_tone_pill != null:
+			_active_tone_pill.feed_pitch(_bowed_instrument, _bowed_notes[_bowed_step], info)
 		var detected := bool(info.get("detected", false))
 		if detected:
 			var target := _bowed_notes[_bowed_step]
@@ -1707,6 +1719,8 @@ func _on_mic_pitch(info: Dictionary) -> void:
 	if _wb_active and _wb_step < _wb_notes.size():
 		if _wb_meter != null:
 			_wb_meter.feed_pitch(info)
+		if _active_tone_pill != null:
+			_active_tone_pill.feed_pitch(_wb_instrument, _wb_notes[_wb_step], info)
 		if bool(info.get("detected", false)):
 			var target := _wb_notes[_wb_step]
 			var midi_f := float(info.get("midi_float", -1.0))
@@ -1722,6 +1736,17 @@ func _on_mic_pitch(info: Dictionary) -> void:
 		_active_pitch_meter.feed_pitch(info)
 	if _active_vocal_lane != null and not _using_piano_fallback:
 		_active_vocal_lane.feed_pitch(info, 0.05)
+
+	if _active_tone_pill != null and not _using_piano_fallback:
+		if _active_vocal_lane != null:
+			var mic_target := -1
+			if _active_vocal_lane.current_step < _active_vocal_lane.target_midis.size():
+				mic_target = _active_vocal_lane.target_midis[_active_vocal_lane.current_step]
+			elif _active_pitch_meter != null:
+				mic_target = _active_pitch_meter.target_midi
+			_active_tone_pill.feed_pitch(_instrument_id, mic_target, info)
+		elif _sight_read_mic_target >= 0 and not _sight_read_mode_kind.is_empty():
+			_active_tone_pill.feed_pitch(_instrument_id, _sight_read_mic_target, info)
 
 	# Sight-Reading Mode mic input when on-screen keyboard/fretboard is hidden!
 	if _sight_read_mic_target >= 0 and not _sight_read_mode_kind.is_empty():
@@ -1770,6 +1795,9 @@ func _mount_wind_brass_play(ex: Dictionary) -> void:
 	_stage_box.add_child(_wb_staff)
 	_wb_staff.custom_minimum_size = Vector2(240, 140 if hide_cues else 124)
 	_wb_staff.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+
+	# Calm 1-line ToneCoachPill (auto-hides until breath/overblow/lip-partial feedback fires; NOT a pitch bar!)
+	_attach_tone_coach_pill(_stage_box)
 
 	if _wb_instrument == MusicTheory.INSTRUMENT_TRUMPET:
 		_wb_trumpet = TrumpetValveWidget.new()
@@ -1872,6 +1900,16 @@ func _refresh_sight_read_btn() -> void:
 		UITheme.style_soft_button(_sight_read_btn, UITheme.PURPLE.lerp(UITheme.BG_SURFACE, 0.86), UITheme.PURPLE_SHADOW, 14, 14)
 
 
+func _attach_tone_coach_pill(parent: Control) -> ToneCoachPill:
+	var pill := ToneCoachPill.new()
+	pill.auto_hide_when_good = true
+	pill.set_idle()
+	pill.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	parent.add_child(pill)
+	_active_tone_pill = pill
+	return pill
+
+
 func _handle_answer(is_correct: bool, detail_msg: String) -> void:
 	_answered_current = true
 	_attempts_count += 1
@@ -1879,6 +1917,8 @@ func _handle_answer(is_correct: bool, detail_msg: String) -> void:
 	_bowed_metro_running = false
 	_wb_active = false
 	_combo_metro_on = false
+	if _active_tone_pill != null:
+		_active_tone_pill.reset()
 	MicPitchEngine.stop_listening()
 
 	if is_correct:

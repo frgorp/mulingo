@@ -38,6 +38,7 @@ var _band_btn: Button
 var _cue_btn: Button
 var _play_btn: Button
 var _play_lane: SongPlayAlongWidget
+var _tone_pill: ToneCoachPill
 var _result_card: PanelContainer
 var _result_inner: VBoxContainer
 var _inst_stage: VBoxContainer
@@ -262,6 +263,13 @@ func _build_ui() -> void:
 	stv.add_child(_play_lane)
 	_play_lane.custom_minimum_size = Vector2(0, 152)
 
+	# Calm 1-line Acoustic Tone Coach pill (auto-hides unless a real mic technique tip fires; NOT a pitch bar!)
+	_tone_pill = ToneCoachPill.new()
+	_tone_pill.auto_hide_when_good = true
+	_tone_pill.set_idle()
+	_tone_pill.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	stv.add_child(_tone_pill)
+
 	# Celebration Banner (hidden until song finishes)
 	_result_card = PanelContainer.new()
 	_result_card.visible = false
@@ -349,6 +357,8 @@ func _rebuild_instrument_stage() -> void:
 	_meter = null
 	_stage_split = null
 	_stage_side = null
+	if _tone_pill != null:
+		_tone_pill.reset()
 
 	var inst_id := AppState.get_active_instrument()
 	_active_inst_built = inst_id
@@ -611,6 +621,8 @@ func start_song() -> void:
 	_play_lane.count_in_num = 0 if _wait_mode else 4
 	_play_btn.text = "■ STOP"
 	UITheme.style_button(_play_btn, UITheme.RED, UITheme.RED_SHADOW, Color.WHITE, 14)
+	if _tone_pill != null:
+		_tone_pill.reset()
 
 	var inst_id := AppState.get_active_instrument()
 	if _hide_cues or inst_id in [
@@ -631,6 +643,8 @@ func stop_song() -> void:
 	if _play_btn != null:
 		_play_btn.text = "▶ PLAY SONG"
 		UITheme.style_button(_play_btn, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, 14)
+	if _tone_pill != null:
+		_tone_pill.reset()
 	MicPitchEngine.stop_listening()
 	AudioEngine.stop_all()
 
@@ -735,9 +749,11 @@ func _on_mic_pitch(info: Dictionary) -> void:
 		_meter.feed_pitch(info)
 	if _bowed != null:
 		_bowed.feed_live_pitch(info)
+	var target_m: int = int(_events[_active_idx]["midi"])
+	if _tone_pill != null:
+		_tone_pill.feed_pitch(AppState.get_active_instrument(), target_m, info)
 	if not bool(info.get("detected", false)) or _mic_cooldown > 0.0:
 		return
-	var target_m: int = int(_events[_active_idx]["midi"])
 	if MusicTheory.pitch_matches_target(float(info.get("midi_float", -1.0)), target_m, 38.0, true):
 		_mic_cooldown = 0.24
 		_on_player_note_hit(target_m)

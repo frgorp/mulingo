@@ -28,6 +28,10 @@ func _run_all() -> void:
 	_test_app_state_and_streaks()
 	_test_audio_and_mic_engines()
 	_test_widgets_karaoke_and_main_scene()
+	_test_design_system_widgets()
+	_test_progression_and_onboarding()
+	_test_acoustic_coach()
+	_test_responsive_5tab_shell()
 
 	print("")
 	print("===================================")
@@ -663,3 +667,608 @@ func _test_widgets_karaoke_and_main_scene() -> void:
 
 		remove_child(main_node)
 		main_node.free()
+
+
+func _test_design_system_widgets() -> void:
+	print("-- Testing Design System Widgets (UITheme, NavIconWidget x14, AvatarBadgeWidget) --")
+	# UITheme responsive breakpoints
+	_assert(UITheme.is_mobile(390.0) and UITheme.is_mobile(412.0), "390/412px are mobile")
+	_assert(not UITheme.is_mobile(640.0) and UITheme.is_compact(640.0), "640px is compact non-mobile")
+	_assert(not UITheme.is_compact(880.0) and not UITheme.is_desktop(880.0), "880px is tablet landscape")
+	_assert(not UITheme.is_compact(1280.0) and UITheme.is_desktop(1280.0), "1280px >= 1240 is desktop")
+	_assert(UITheme.is_desktop(1440.0), "1440px is desktop")
+
+	# UITheme bundled typography & fallbacks
+	_assert(UITheme.get_display_font() != null, "Display bold font loads")
+	_assert(UITheme.get_display_medium_font() != null, "Display medium font loads")
+	_assert(UITheme.get_body_font() != null, "Body regular font loads")
+	_assert(UITheme.get_body_bold_font() != null, "Body bold font loads")
+	_assert(UITheme.get_fallback_fonts().size() >= 4, "Multi-script fallback font chain populated")
+
+	# UITheme style helpers
+	var card_sb := UITheme.make_card_style(UITheme.BG_SURFACE, UITheme.BORDER_HAIRLINE, 20, true)
+	_assert(card_sb.corner_radius_top_left == 20 and card_sb.shadow_size > 0, "Elevated card style configured")
+	var flat_sb := UITheme.make_card_style(UITheme.BG_SUBTLE, UITheme.BORDER_HAIRLINE, 14, false)
+	_assert(flat_sb.shadow_size == 0, "Non-elevated card style has zero shadow")
+
+	var test_btn := Button.new()
+	UITheme.style_button(test_btn, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, 16)
+	_assert(test_btn.get_theme_stylebox("normal") is StyleBoxFlat, "style_button applies StyleBoxFlat")
+	UITheme.style_outline_button(test_btn, UITheme.BORDER_SOFT, UITheme.TEXT_DARK, 15)
+	_assert(test_btn.get_theme_color("font_color") == UITheme.TEXT_DARK, "style_outline_button sets dark ink")
+	UITheme.style_soft_button(test_btn, UITheme.SAGE_TINT, UITheme.GREEN_SHADOW, 14)
+	_assert((test_btn.get_theme_stylebox("normal") as StyleBoxFlat).bg_color == UITheme.SAGE_TINT, "style_soft_button applies tint bg")
+	UITheme.style_segmented_button(test_btn, true, UITheme.BLUE, 14)
+	_assert((test_btn.get_theme_stylebox("normal") as StyleBoxFlat).bg_color == UITheme.BLUE, "Active segmented button uses accent fill")
+	UITheme.style_segmented_button(test_btn, false, UITheme.BLUE, 14)
+	_assert(test_btn.get_theme_color("font_color") == UITheme.TEXT_MUTED, "Inactive segmented button uses muted ink")
+	UITheme.style_nav_button(test_btn, true, UITheme.RED)
+	_assert(test_btn.get_theme_stylebox("normal") is StyleBoxFlat, "Active nav button styled")
+	UITheme.style_nav_button(test_btn, false, UITheme.RED)
+	_assert((test_btn.get_theme_stylebox("normal") as StyleBoxFlat).bg_color.a == 0.0, "Inactive nav button has transparent bg")
+	test_btn.free()
+
+	var opt := OptionButton.new()
+	opt.add_item("Piano", 0)
+	UITheme.style_option_button(opt, UITheme.BLUE, UITheme.TEXT_DARK, 14)
+	_assert(opt.get_theme_color("font_color") == UITheme.TEXT_DARK, "style_option_button sets dark ink")
+	opt.free()
+
+	var cb := CheckButton.new()
+	UITheme.style_check_button(cb, UITheme.TEXT_DARK, 14)
+	_assert(cb.get_theme_color("font_pressed_color") == UITheme.TEXT_DARK, "style_check_button keeps checked text dark")
+	cb.free()
+
+	var bar := ProgressBar.new()
+	UITheme.style_progress_bar(bar, UITheme.GREEN)
+	_assert((bar.get_theme_stylebox("fill") as StyleBoxFlat).bg_color == UITheme.GREEN, "style_progress_bar sets fill color")
+	bar.free()
+
+	var hd := UITheme.make_heading("Storybook Heading", 20, UITheme.TEXT_DARK)
+	_assert(hd.text == "Storybook Heading" and hd.get_theme_font_size("font_size") == 20, "make_heading configures text and size")
+	hd.free()
+
+	var pill := UITheme.make_pill("50 XP", UITheme.GOLD_TINT, UITheme.TEXT_DARK, 13)
+	_assert(pill.get_child_count() == 1 and (pill.get_child(0) as Label).text == "50 XP", "make_pill creates centered pill label")
+	pill.free()
+
+	# NavIconWidget — verify all 14 procedural vector icons
+	var all_icons: Array[String] = [
+		"learn", "songs", "practice", "create", "progress",
+		"streak", "xp", "gems", "sound_on", "sound_off",
+		"lock", "check", "settings", "play",
+	]
+	var nav_ic := NavIconWidget.new()
+	_assert(nav_ic.mouse_filter == Control.MOUSE_FILTER_IGNORE, "NavIconWidget ignores mouse events")
+	for ic_id in all_icons:
+		nav_ic.set_icon(ic_id, UITheme.BLUE, 20.0)
+		_assert(nav_ic.icon_id == ic_id and nav_ic.custom_minimum_size == Vector2(20.0, 20.0), "NavIconWidget configures icon %s" % ic_id)
+	nav_ic.set_color(UITheme.RED)
+	_assert(nav_ic.icon_color == UITheme.RED, "NavIconWidget updates color cleanly")
+	nav_ic.free()
+
+	# AvatarBadgeWidget — portraits, vector emblems, monogram & empty fallback
+	var av := AvatarBadgeWidget.new()
+	_assert(av.mouse_filter == Control.MOUSE_FILTER_IGNORE, "AvatarBadgeWidget ignores mouse events")
+	for portrait_id in ["pip", "bramble"]:
+		var pid: String = str(portrait_id)
+		av.set_avatar(pid, 44.0)
+		_assert(av.avatar_id == pid and av.custom_minimum_size == Vector2(44.0, 44.0), "AvatarBadgeWidget configures portrait %s" % pid)
+		var tex := AvatarBadgeWidget._get_circular_portrait(pid)
+		_assert(tex != null, "AvatarBadgeWidget generates circular portrait texture for %s" % pid)
+	for emblem_id in ["coro", "lulu", "momo", "zoe"]:
+		var eid: String = str(emblem_id)
+		av.set_avatar(eid, 36.0)
+		_assert(av.avatar_id == eid and av.badge_size == 36.0, "AvatarBadgeWidget configures emblem/monogram %s" % eid)
+	av.set_avatar("   ", 28.0)
+	_assert(av.avatar_id == "pip" and av.badge_size == 28.0, "AvatarBadgeWidget falls back to pip on empty id")
+	av.free()
+
+
+func _test_progression_and_onboarding() -> void:
+	print("-- Testing Progression Engine, Daily Goals, CloudSync Merge & OnboardingOverlay --")
+	var state_script := load("res://scripts/autoload/app_state.gd")
+	var st = state_script.new()
+	st.save_path = "user://mulingo_prog_unit_test_save.json"
+	var abs_test_save := ProjectSettings.globalize_path(st.save_path)
+	if FileAccess.file_exists(st.save_path):
+		DirAccess.remove_absolute(abs_test_save)
+	st.load_state()
+
+	# Fresh default profile starts with onboarding_completed == false and default 50 XP goal
+	_assert(not st.is_onboarding_completed(), "Fresh default profile requires onboarding")
+	_assert(st.get_daily_xp_goal() == AppState.DEFAULT_DAILY_XP_GOAL, "Default daily XP goal is 50")
+	_assert(not st.get_free_explore_mode(), "Free Explore defaults to false")
+
+	# Goal clamping & presets
+	st.set_daily_xp_goal(30)
+	_assert(st.get_daily_xp_goal() == 30, "Daily goal updates to 30 XP")
+	st.set_daily_xp_goal(2)
+	_assert(st.get_daily_xp_goal() == 10, "Daily goal clamps low bound to 10")
+	st.set_daily_xp_goal(999)
+	_assert(st.get_daily_xp_goal() == 500, "Daily goal clamps high bound to 500")
+	st.set_daily_xp_goal(50)
+
+	# Daily XP accumulation & 7-day history
+	st.today_override = "2026-12-25"
+	var out1: Dictionary = st.record_session_complete("basics_high_low", false, 1.0, 30, 10, MusicTheory.INSTRUMENT_PIANO)
+	_assert(st.get_today_xp() == 30 and not st.is_daily_goal_complete(), "30/50 XP recorded today")
+	_assert(not bool(out1["daily_goal_reached"]) and not bool(out1["daily_goal_just_completed"]), "Daily goal not reached at 30 XP")
+	_assert_near(st.get_daily_goal_ratio(), 0.6, 0.01, "Daily goal ratio is 0.6")
+
+	var out2: Dictionary = st.record_session_complete("basics_notes", false, 0.96, 35, 15, MusicTheory.INSTRUMENT_PIANO)
+	_assert(st.get_today_xp() == 65 and st.is_daily_goal_complete(), "65/50 XP completes daily goal")
+	_assert(bool(out2["daily_goal_reached"]) and bool(out2["daily_goal_just_completed"]), "daily_goal_just_completed fires on crossing threshold")
+	_assert_near(st.get_daily_goal_ratio(), 1.0, 0.001, "Daily goal ratio clamps at 1.0")
+
+	st.today_override = "2026-12-27"
+	var out3: Dictionary = st.record_session_complete("basics_pitch_match", false, 0.9, 45, 15, MusicTheory.INSTRUMENT_PIANO)
+	_assert(bool(out3["leveled_up"]) and int(out3["level_after"]) == 2, "Crossing 100 XP triggers level up")
+	var days7: Array = st.get_recent_7_days()
+	_assert(days7.size() == 7, "get_recent_7_days returns exactly 7 days")
+	_assert(str(days7[6]["date"]) == "2026-12-27" and bool(days7[6]["is_today"]) and int(days7[6]["xp"]) == 45, "Day 7 is today with 45 XP")
+	_assert(str(days7[4]["date"]) == "2026-12-25" and int(days7[4]["xp"]) == 65 and bool(days7[4]["met_goal"]), "Day 5 shows 65 XP & met_goal")
+	_assert(not bool(days7[5]["practiced"]) and int(days7[5]["xp"]) == 0, "Gap day 2026-12-26 shows unpracticed")
+
+	# Unit progress & progression states (locked vs current vs unlocked vs completed + Free Explore)
+	var piano_units: Array[Dictionary] = Curriculum.get_units_for_instrument(MusicTheory.INSTRUMENT_PIANO)
+	var u0: Dictionary = piano_units[0]
+	var u0_prog: Dictionary = st.get_unit_progress(u0)
+	_assert(int(u0_prog["completed"]) >= 3 and int(u0_prog["stars"]) >= 8, "Unit 0 tracks completed lessons and stars")
+
+	var next_rec: Dictionary = st.get_next_recommended_lesson(MusicTheory.INSTRUMENT_PIANO)
+	var next_id := str(next_rec.get("id", ""))
+	_assert(not next_id.is_empty(), "get_next_recommended_lesson returns next uncompleted lesson")
+	_assert(st.get_lesson_progression_state("basics_high_low", MusicTheory.INSTRUMENT_PIANO) == "completed", "Completed lesson state is 'completed'")
+	_assert(st.get_lesson_progression_state(next_id, MusicTheory.INSTRUMENT_PIANO) == "current", "First uncompleted lesson state is 'current'")
+
+	var far_unit: Dictionary = piano_units[piano_units.size() - 1]
+	var far_lesson_id := str((far_unit["lessons"] as Array)[0]["id"])
+	_assert(st.get_lesson_progression_state(far_lesson_id, MusicTheory.INSTRUMENT_PIANO) == "locked", "Far unit lesson is locked when free_explore_mode is false")
+	st.set_free_explore_mode(true)
+	_assert(st.get_free_explore_mode(), "Free Explore mode persists")
+	_assert(st.get_lesson_progression_state(far_lesson_id, MusicTheory.INSTRUMENT_PIANO) == "unlocked", "Far unit lesson unlocks when free_explore_mode is true")
+	st.set_free_explore_mode(false)
+
+	# get_following_lesson across lessons, unit boundaries & daily_pitch
+	var fol1: Dictionary = st.get_following_lesson("basics_high_low", MusicTheory.INSTRUMENT_PIANO)
+	_assert(str(fol1.get("id", "")) == "basics_notes", "get_following_lesson advances to next lesson in unit")
+	var u0_last_id := str((u0["lessons"] as Array)[(u0["lessons"] as Array).size() - 1]["id"])
+	var u1_first_id := str((piano_units[1]["lessons"] as Array)[0]["id"])
+	var fol_boundary: Dictionary = st.get_following_lesson(u0_last_id, MusicTheory.INSTRUMENT_PIANO)
+	_assert(str(fol_boundary.get("id", "")) == u1_first_id, "get_following_lesson crosses unit boundary")
+	_assert(st.get_following_lesson("daily_pitch_mixed", MusicTheory.INSTRUMENT_PIANO).is_empty(), "Daily pitch has no following curriculum lesson")
+
+	# Instrument mastery rank ladder
+	var g_mastery: Dictionary = st.get_instrument_mastery(MusicTheory.INSTRUMENT_GUITAR)
+	_assert(str(g_mastery["rank_title"]) == "Explorer" or str(g_mastery["rank_title"]) == "Apprentice", "Shared basics advance Guitar mastery above Starter")
+	var p_mastery_before: Dictionary = st.get_instrument_mastery(MusicTheory.INSTRUMENT_PIANO)
+	_assert(int(p_mastery_before["completed"]) == 3 and int(p_mastery_before["total"]) >= 18, "Piano mastery tracks completed/total counts")
+	_assert(str(st._rank_from_percent(0.0)["title"]) == "Starter", "0% -> Starter")
+	_assert(str(st._rank_from_percent(10.0)["title"]) == "Explorer", "10% -> Explorer")
+	_assert(str(st._rank_from_percent(25.0)["title"]) == "Apprentice", "25% -> Apprentice")
+	_assert(str(st._rank_from_percent(50.0)["title"]) == "Performer", "50% -> Performer")
+	_assert(str(st._rank_from_percent(75.0)["title"]) == "Virtuoso", "75% -> Virtuoso")
+	_assert(str(st._rank_from_percent(95.0)["title"]) == "Maestro", "95% -> Maestro")
+
+	# Legacy save migration for onboarding_completed
+	st.data = {
+		"version": 1,
+		"active_profile_id": "legacy_vet",
+		"profiles": [
+			{"id": "legacy_vet", "name": "Veteran", "xp": 120, "completed_lessons": {"basics_high_low": {"stars": 3}}},
+			{"id": "legacy_new", "name": "Newbie", "xp": 0, "completed_lessons": {}},
+		],
+	}
+	st._migrate_profiles()
+	_assert(bool(st.data["profiles"][0]["onboarding_completed"]), "Legacy experienced profile migrates onboarding_completed=true")
+	_assert(not bool(st.data["profiles"][1]["onboarding_completed"]), "Legacy 0-XP profile migrates onboarding_completed=false")
+	_assert(int(st.data["profiles"][1]["daily_xp_goal"]) == AppState.DEFAULT_DAILY_XP_GOAL, "Legacy profile migrates default daily_xp_goal")
+
+	if FileAccess.file_exists(st.save_path):
+		DirAccess.remove_absolute(abs_test_save)
+	st.free()
+
+	# CloudSync merge for progression fields (daily_xp_by_date, daily_xp_goal, onboarding_completed, free_explore_mode, companion)
+	var loc_prog := {
+		"version": 1,
+		"active_profile_id": "px",
+		"profiles": [{
+			"id": "px",
+			"name": "Maya",
+			"xp": 120,
+			"gems": 30,
+			"streak": 2,
+			"best_streak": 2,
+			"last_active_date": "2026-12-26",
+			"daily_xp_goal": 50,
+			"daily_xp_by_date": {"2026-12-25": 40, "2026-12-26": 60},
+			"onboarding_completed": false,
+			"free_explore_mode": false,
+			"companion": "pip",
+			"badges": [],
+			"daily_pitch_dates": [],
+			"instruments_played": ["piano"],
+			"completed_lessons": {},
+		}],
+	}
+	var rem_prog := {
+		"version": 1,
+		"active_profile_id": "px",
+		"profiles": [{
+			"id": "px",
+			"name": "Maya",
+			"xp": 180,
+			"gems": 45,
+			"streak": 3,
+			"best_streak": 3,
+			"last_active_date": "2026-12-27",
+			"daily_xp_goal": 100,
+			"daily_xp_by_date": {"2026-12-25": 75, "2026-12-27": 85},
+			"onboarding_completed": true,
+			"free_explore_mode": true,
+			"companion": "bramble",
+			"badges": [],
+			"daily_pitch_dates": [],
+			"instruments_played": ["violin"],
+			"completed_lessons": {},
+		}],
+	}
+	var merged_prog := CloudSync.merge_save_data(loc_prog, rem_prog)
+	var mp: Dictionary = (merged_prog["profiles"] as Array)[0]
+	var merged_daily: Dictionary = mp["daily_xp_by_date"]
+	_assert(int(merged_daily["2026-12-25"]) == 75 and int(merged_daily["2026-12-26"]) == 60 and int(merged_daily["2026-12-27"]) == 85, "CloudSync merges daily_xp_by_date taking per-date max")
+	_assert(int(mp["daily_xp_goal"]) == 100, "CloudSync preserves non-default daily_xp_goal")
+	_assert(bool(mp["onboarding_completed"]), "CloudSync merges onboarding_completed via logical OR")
+	_assert(bool(mp["free_explore_mode"]), "CloudSync merges free_explore_mode from newer active date")
+	_assert(str(mp["companion"]) == "bramble", "CloudSync merges companion from newer active date")
+
+	# OnboardingOverlay step transitions, skip, and complete
+	var saved_data: Dictionary = AppState.data.duplicate(true)
+	var saved_muted := AudioEngine.is_muted()
+	AudioEngine.set_muted(true)
+
+	var ob := OnboardingOverlay.new()
+	add_child(ob)
+	var got_completed := {"inst": ""}
+	var got_skipped := {"flag": false}
+	ob.completed.connect(func(inst_id: String): got_completed["inst"] = inst_id)
+	ob.skipped.connect(func(): got_skipped["flag"] = true)
+
+	AppState.set_onboarding_completed(false)
+	ob.open()
+	_assert(ob.visible and ob.get_current_step() == 1, "OnboardingOverlay opens on Step 1")
+	ob._on_instrument_picked(MusicTheory.INSTRUMENT_VIOLIN)
+	_assert(ob.get_selected_instrument() == MusicTheory.INSTRUMENT_VIOLIN, "Onboarding selects Violin")
+	ob._on_primary_pressed()
+	_assert(ob.get_current_step() == 2, "Primary button advances Step 1 -> Step 2")
+	ob._on_companion_picked("bramble")
+	ob._on_goal_picked(100)
+	ob._name_input.text = "Aoi"
+	_assert(ob.get_selected_companion() == "bramble" and ob.get_selected_daily_goal() == 100, "Step 2 stores Bramble & 100 XP goal")
+	ob._on_primary_pressed()
+	_assert(not ob.visible and str(got_completed["inst"]) == MusicTheory.INSTRUMENT_VIOLIN, "Completing Step 2 closes modal and emits completed")
+	_assert(AppState.is_onboarding_completed() and AppState.get_active_instrument() == MusicTheory.INSTRUMENT_VIOLIN, "Completion persists instrument & onboarding flag")
+	_assert(AppState.get_companion_id() == "bramble" and AppState.get_daily_xp_goal() == 100, "Completion persists companion & daily goal")
+	_assert(str(AppState.get_active_profile().get("name", "")) == "Aoi", "Completion persists optional learner name")
+
+	# Test skip flow
+	AppState.set_onboarding_completed(false)
+	ob.open()
+	ob._on_skip_pressed()
+	_assert(not ob.visible and bool(got_skipped["flag"]) and AppState.is_onboarding_completed(), "Skip closes modal, emits skipped, and marks onboarded")
+
+	remove_child(ob)
+	ob.free()
+	AudioEngine.set_muted(saved_muted)
+	AppState.data = saved_data
+	AppState.save_state()
+
+
+func _synth_pcm(
+	sr: float,
+	n: int,
+	freq: float,
+	h1_amp: float,
+	h2_amp: float = 0.0,
+	h3_amp: float = 0.0,
+	noise_amp: float = 0.0,
+	clip_gain: float = 1.0
+) -> PackedFloat32Array:
+	var buf := PackedFloat32Array()
+	buf.resize(n)
+	var seed_val: int = 1234567
+	for i in range(n):
+		var t: float = float(i) / sr
+		var val: float = h1_amp * sin(TAU * freq * t)
+		if h2_amp != 0.0:
+			val += h2_amp * sin(TAU * freq * 2.0 * t)
+		if h3_amp != 0.0:
+			val += h3_amp * sin(TAU * freq * 3.0 * t)
+		if noise_amp > 0.0:
+			seed_val = int((seed_val * 1103515245 + 12345) & 0x7fffffff)
+			var rnd: float = (float(seed_val) / 1073741824.0) - 1.0
+			val += noise_amp * rnd
+		buf[i] = clampf(val * clip_gain, -1.0, 1.0)
+	return buf
+
+
+func _build_pitch_info_from_pcm(buf: PackedFloat32Array, sr: float) -> Dictionary:
+	var yin: Dictionary = YinDetector.detect(buf, sr, 75.0, 1100.0, 0.16, 0.012)
+	var features: Dictionary = AcousticCoach.analyze_frame(buf, sr, yin)
+	var info: Dictionary = {
+		"active": true,
+		"detected": bool(yin["detected"]),
+		"frequency": float(yin["frequency"]),
+		"midi_float": -1.0,
+		"midi_nearest": -1,
+		"note_name": "",
+		"full_name": "",
+		"solfege": "",
+		"cents": 0.0,
+		"confidence": float(yin["confidence"]),
+		"rms": float(features["rms"]),
+		"acoustic": features,
+		"tone_features": features,
+		"acoustic_history": [],
+	}
+	if bool(yin["detected"]):
+		var ni: Dictionary = MusicTheory.freq_to_note_info(float(yin["frequency"]))
+		info["midi_float"] = float(ni["midi_float"])
+		info["midi_nearest"] = int(ni["midi_nearest"])
+		info["note_name"] = str(ni["note_name"])
+		info["full_name"] = str(ni["full_name"])
+		info["solfege"] = str(ni["solfege"])
+		info["cents"] = float(ni["cents"])
+	return info
+
+
+func _test_acoustic_coach() -> void:
+	print("-- Testing AcousticCoach DSP Waveforms, MicPitchEngine Sim, PitchMeter & ToneCoachPill --")
+	var sr := 44100.0
+	var n := 2048
+
+	# 1. Clean Violin A4 -> good
+	var clean_vln := _synth_pcm(sr, n, 440.0, 0.22, 0.06, 0.02, 0.0)
+	var clean_info := _build_pitch_info_from_pcm(clean_vln, sr)
+	var adv_clean := AcousticCoach.evaluate_technique(MusicTheory.INSTRUMENT_VIOLIN, 69, clean_info)
+	_assert(bool(clean_info["detected"]) and str(adv_clean["issue"]) == "good" and str(adv_clean["badge"]) == "CLEAR TONE", "Clean Violin A4 PCM evaluates as good / CLEAR TONE")
+
+	# 2. Scratchy Violin bow -> bow_too_hard
+	var scratch_vln := _synth_pcm(sr, n, 440.0, 0.35, 0.10, 0.05, 0.55)
+	var scratch_info := _build_pitch_info_from_pcm(scratch_vln, sr)
+	var adv_scratch := AcousticCoach.evaluate_technique(MusicTheory.INSTRUMENT_VIOLIN, 69, scratch_info)
+	_assert(str(adv_scratch["issue"]) == "bow_too_hard" and str(adv_scratch["severity"]) == "warn" and str(adv_scratch["badge"]) == "LIGHTER BOW", "Scratchy Violin PCM triggers bow_too_hard")
+
+	# 3. Overblown Flute/Dizi -> overblow_octave (target D4=62, played D5=74 @ 587.33Hz; target A4=69, played A5=81 @ 880Hz)
+	var overblow_fl := _synth_pcm(sr, n, MusicTheory.midi_to_freq(74.0), 0.18, 0.04, 0.01)
+	var ob_fl_info := _build_pitch_info_from_pcm(overblow_fl, sr)
+	var adv_ob_fl := AcousticCoach.evaluate_technique(MusicTheory.INSTRUMENT_FLUTE, 62, ob_fl_info)
+	_assert(str(adv_ob_fl["issue"]) == "overblow_octave" and str(adv_ob_fl["badge"]) == "SOFTER AIR", "Overblown Flute PCM triggers overblow_octave")
+
+	var overblow_dz := _synth_pcm(sr, n, MusicTheory.midi_to_freq(81.0), 0.18, 0.05, 0.01)
+	var ob_dz_info := _build_pitch_info_from_pcm(overblow_dz, sr)
+	var adv_ob_dz := AcousticCoach.evaluate_technique(MusicTheory.INSTRUMENT_DIZI, 69, ob_dz_info)
+	_assert(str(adv_ob_dz["issue"]) == "overblow_octave", "Overblown Dizi PCM triggers overblow_octave")
+
+	# 4. Breathy wind -> breathy_air
+	var breathy_pcm := _synth_pcm(sr, n, MusicTheory.midi_to_freq(74.0), 0.05, 0.01, 0.0, 0.12)
+	var breathy_info := _build_pitch_info_from_pcm(breathy_pcm, sr)
+	var adv_breathy := AcousticCoach.evaluate_technique(MusicTheory.INSTRUMENT_FLUTE, 74, breathy_info)
+	_assert(str(adv_breathy["issue"]) == "breathy_air" and str(adv_breathy["badge"]) == "FOCUS AIR", "Breathy wind PCM triggers breathy_air")
+
+	# 5. Guitar fret buzz -> fret_buzz
+	var buzz_pcm := _synth_pcm(sr, n, 110.0, 0.10, 0.04, 0.02, 0.16)
+	var buzz_info := _build_pitch_info_from_pcm(buzz_pcm, sr)
+	var adv_buzz := AcousticCoach.evaluate_technique(MusicTheory.INSTRUMENT_GUITAR, 45, buzz_info)
+	_assert(str(adv_buzz["issue"]) == "fret_buzz" and str(adv_buzz["badge"]) == "FRET BUZZ", "Guitar fret buzz PCM triggers fret_buzz")
+
+	# 6. Guitar pressing sharp -> pressing_too_hard (target E3=52, played +28 cents sharp)
+	var sharp_gtr := _synth_pcm(sr, n, MusicTheory.midi_to_freq(52.28), 0.18, 0.05, 0.01)
+	var sharp_info := _build_pitch_info_from_pcm(sharp_gtr, sr)
+	var adv_sharp := AcousticCoach.evaluate_technique(MusicTheory.INSTRUMENT_GUITAR, 52, sharp_info)
+	_assert(str(adv_sharp["issue"]) == "pressing_too_hard" and str(adv_sharp["badge"]) == "LIGHTER FINGER", "Guitar bent sharp PCM triggers pressing_too_hard")
+
+	# 7. Trumpet high partial -> high_partial (target Bb3=58, played F4=65)
+	var partial_tpt := _synth_pcm(sr, n, MusicTheory.midi_to_freq(65.0), 0.18, 0.08, 0.04)
+	var partial_info := _build_pitch_info_from_pcm(partial_tpt, sr)
+	var adv_partial := AcousticCoach.evaluate_technique(MusicTheory.INSTRUMENT_TRUMPET, 58, partial_info)
+	_assert(str(adv_partial["issue"]) == "high_partial" and str(adv_partial["badge"]) == "RELAX LIPS", "Trumpet high partial PCM triggers high_partial")
+
+	# 8. Singing clipping -> pushing_voice
+	var clip_vox := _synth_pcm(sr, n, 261.63, 1.0, 0.25, 0.1, 0.0, 1.65)
+	var clip_info := _build_pitch_info_from_pcm(clip_vox, sr)
+	var adv_clip := AcousticCoach.evaluate_technique(MusicTheory.INSTRUMENT_VOICE, 60, clip_info)
+	_assert(str(adv_clip["issue"]) == "pushing_voice" and str(adv_clip["badge"]) == "EASY BREATH", "Clipped Singing PCM triggers pushing_voice")
+
+	# 9. MicPitchEngine.inject_simulated_acoustic(...)
+	MicPitchEngine.start_listening()
+	MicPitchEngine.inject_simulated_acoustic(69.0, {"rms": 0.30, "aperiodicity": 0.25, "noise_ratio": 2.6}, 0.5)
+	MicPitchEngine._process(0.06)
+	var sim_latest: Dictionary = MicPitchEngine.latest_info
+	_assert(bool(sim_latest["detected"]) and sim_latest.has("acoustic") and sim_latest.has("tone_features"), "inject_simulated_acoustic populates acoustic & tone_features")
+	_assert(absf(float((sim_latest["acoustic"] as Dictionary)["rms"]) - 0.30) < 0.001, "Simulated acoustic RMS preserved")
+	_assert((sim_latest["acoustic_history"] as Array).size() >= 1, "Simulated acoustic populates acoustic_history")
+	MicPitchEngine.inject_simulated_acoustic(-1.0, {"rms": 0.28, "aperiodicity": 0.9, "noise_ratio": 3.0}, 0.5)
+	MicPitchEngine._process(0.06)
+	_assert(not bool(MicPitchEngine.latest_info["detected"]) and float(MicPitchEngine.latest_info["rms"]) >= 0.25, "Unpitched simulated acoustic preserves RMS for scratch/breath tips")
+	MicPitchEngine.stop_listening()
+
+	# 10. PitchMeterWidget thin & full tone badges
+	var pm_thin := PitchMeterWidget.new()
+	pm_thin.set_thin_mode(true)
+	pm_thin.set_target_midi(69, MusicTheory.INSTRUMENT_VIOLIN)
+	pm_thin.feed_pitch(scratch_info)
+	var ta_thin: Dictionary = pm_thin.get_tone_advice()
+	_assert(bool(ta_thin["active"]) and str(ta_thin["badge"]) == "LIGHTER BOW", "Thin PitchMeter activates LIGHTER BOW badge on bow_too_hard")
+	pm_thin.feed_pitch(clean_info)
+	pm_thin.feed_pitch(clean_info)
+	_assert(not bool(pm_thin.get_tone_advice()["active"]), "Thin PitchMeter clears badge after 2 clean frames")
+	pm_thin.free()
+
+	var pm_full := PitchMeterWidget.new()
+	pm_full.set_thin_mode(false)
+	pm_full.set_target_midi(60, MusicTheory.INSTRUMENT_VOICE)
+	pm_full.feed_pitch(clip_info)
+	var ta_full: Dictionary = pm_full.get_tone_advice()
+	_assert(bool(ta_full["active"]) and str(ta_full["badge"]) == "EASY BREATH", "Full PitchMeter activates EASY BREATH badge on pushing_voice")
+	pm_full.free()
+
+	# 11. ToneCoachPill (auto_hide_when_good = true & false)
+	var pill_auto := ToneCoachPill.new()
+	pill_auto.auto_hide_when_good = true
+	pill_auto.set_idle()
+	_assert(not pill_auto.visible, "ToneCoachPill with auto_hide_when_good stays hidden when idle")
+	pill_auto.feed_pitch(MusicTheory.INSTRUMENT_FLUTE, 62, ob_fl_info)
+	_assert(pill_auto.visible and pill_auto.is_issue_active() and pill_auto.get_badge_text() == "SOFTER AIR", "ToneCoachPill appears immediately on strong warning")
+	for _i in range(3):
+		pill_auto.feed_pitch(MusicTheory.INSTRUMENT_VIOLIN, 69, clean_info)
+	_assert(not pill_auto.visible and not pill_auto.is_issue_active(), "ToneCoachPill auto-hides after 3 clean frames")
+	pill_auto.free()
+
+	var pill_always := ToneCoachPill.new()
+	pill_always.auto_hide_when_good = false
+	pill_always.set_idle()
+	_assert(pill_always.visible and pill_always.get_badge_text() == "TONE COACH", "Persistent ToneCoachPill shows TONE COACH on idle")
+	pill_always.feed_pitch(MusicTheory.INSTRUMENT_VIOLIN, 69, clean_info)
+	_assert(pill_always.visible and pill_always.get_badge_text() == "CLEAR TONE", "Persistent ToneCoachPill shows CLEAR TONE on good sound")
+	pill_always.feed_pitch(MusicTheory.INSTRUMENT_TRUMPET, 58, partial_info)
+	_assert(pill_always.get_badge_text() == "RELAX LIPS", "Persistent ToneCoachPill shows RELAX LIPS on Trumpet high partial")
+	pill_always.free()
+
+
+func _test_responsive_5tab_shell() -> void:
+	print("-- Testing Responsive 5-Tab Shell, Hubs, ToneCoachPill Wiring & Narrow Mobile Sheet Music --")
+	var packed := load("res://scenes/main.tscn") as PackedScene
+	_assert(packed != null, "Main scene loads for 5-tab shell tests")
+	if packed == null:
+		return
+
+	var main_node := packed.instantiate()
+	add_child(main_node)
+
+	# 1. Canonical 5 destinations
+	var canon_tabs: Array[String] = ["learn", "songs", "practice", "create", "progress"]
+	_assert(main_node._nav_btns.size() == 5, "Main shell exposes exactly 5 top-level destinations")
+	for tid in canon_tabs:
+		main_node._select_nav(tid)
+		_assert(main_node._active_nav == tid, "Canonical nav selects %s" % tid)
+	main_node._select_nav("learn")
+	_assert(main_node._learn_screen.visible and not main_node._songs_hub.visible, "Learn screen visible exclusively on 'learn'")
+	main_node._select_nav("songs")
+	_assert(main_node._songs_hub.visible and not main_node._learn_screen.visible, "SongsHub visible exclusively on 'songs'")
+	main_node._select_nav("practice")
+	_assert(main_node._practice_hub.visible and not main_node._songs_hub.visible, "PracticeHub visible exclusively on 'practice'")
+	main_node._select_nav("create")
+	_assert(main_node._theory_screen.visible and not main_node._practice_hub.visible, "TheoryScreen visible exclusively on 'create'")
+	main_node._select_nav("progress")
+	_assert(main_node._badges_screen.visible and not main_node._theory_screen.visible, "BadgesScreen visible exclusively on 'progress'")
+
+	# 2. Legacy aliases map cleanly into the 5 hubs & submodes
+	main_node._select_nav("pop")
+	_assert(main_node._active_nav == "songs", "Legacy 'pop' maps to 'songs'")
+	main_node._select_nav("karaoke")
+	_assert(main_node._active_nav == "songs" and main_node._songs_hub.get_active_mode() == "karaoke", "Legacy 'karaoke' maps to songs->karaoke")
+	main_node._select_nav("duet")
+	_assert(main_node._active_nav == "songs" and main_node._songs_hub.get_active_mode() == "duet", "Legacy 'duet' maps to songs->duet")
+	main_node._select_nav("daily")
+	_assert(main_node._active_nav == "practice" and main_node._practice_hub.get_active_mode() == "daily", "Legacy 'daily' maps to practice->daily")
+	main_node._select_nav("studio")
+	_assert(main_node._active_nav == "practice" and main_node._practice_hub.get_active_mode() == "studio", "Legacy 'studio' maps to practice->studio")
+	main_node._select_nav("theory")
+	_assert(main_node._active_nav == "create", "Legacy 'theory' maps to 'create'")
+	main_node._select_nav("badges")
+	_assert(main_node._active_nav == "progress", "Legacy 'badges' maps to 'progress'")
+
+	# 3. SongsHubScreen 4 modes & PracticeHubScreen 2 modes
+	main_node._select_nav("songs")
+	for smode in ["songbook", "pop", "karaoke", "duet"]:
+		var sm: String = str(smode)
+		main_node._songs_hub.select_mode(sm)
+		_assert(main_node._songs_hub.get_active_mode() == sm, "SongsHub switches cleanly to %s" % sm)
+	_assert(main_node._songs_hub.duet_screen.visible and not main_node._songs_hub.songbook_screen.visible, "SongsHub shows only selected sub-screen")
+
+	main_node._select_nav("practice")
+	for pmode in ["daily", "studio"]:
+		var pm_id: String = str(pmode)
+		main_node._practice_hub.select_mode(pm_id)
+		_assert(main_node._practice_hub.get_active_mode() == pm_id, "PracticeHub switches cleanly to %s" % pm_id)
+
+	# 4. ToneCoachPill live wiring in SongbookScreen, PracticeStudioScreen & LessonSessionScreen (strictly NO pitch bar on set-pitch!)
+	main_node._select_nav("songs")
+	main_node._songs_hub.select_mode("songbook")
+	AppState.set_active_instrument(MusicTheory.INSTRUMENT_FLUTE)
+	main_node._songbook_screen.refresh()
+	_assert(main_node._songbook_screen._meter == null, "Songbook keeps _meter == null for set-pitch Flute")
+	_assert(main_node._songbook_screen._tone_pill != null and not main_node._songbook_screen._tone_pill.visible, "Songbook ToneCoachPill exists and stays hidden at rest")
+	main_node._songbook_screen.start_song()
+	var sb_target: int = int(main_node._songbook_screen._events[0]["midi"])
+	var ob_sim := {
+		"active": true,
+		"detected": true,
+		"midi_float": float(sb_target + 12),
+		"full_name": MusicTheory.midi_to_full_name(sb_target + 12),
+		"rms": 0.16,
+		"confidence": 0.96,
+		"acoustic": {"rms": 0.16, "aperiodicity": 0.04, "noise_ratio": 1.0, "clip_ratio": 0.0, "harmonic_brightness": 0.4, "valid": true},
+		"acoustic_history": [],
+	}
+	main_node._songbook_screen._on_mic_pitch(ob_sim)
+	_assert(main_node._songbook_screen._tone_pill.visible and main_node._songbook_screen._tone_pill.get_badge_text() == "SOFTER AIR", "Songbook ToneCoachPill activates on Flute overblow")
+	main_node._songbook_screen.stop_song()
+	_assert(not main_node._songbook_screen._tone_pill.visible, "Songbook ToneCoachPill hides again on stop_song")
+
+	# PracticeStudioScreen Wind & Trumpet ToneCoachPill wiring
+	main_node._select_nav("practice")
+	main_node._practice_hub.select_mode("studio")
+	main_node._studio_screen.select_studio_tab(MusicTheory.INSTRUMENT_FLUTE)
+	_assert(main_node._studio_screen._wind_tone_pill != null and not main_node._studio_screen._wind_tone_pill.visible, "Studio Wind ToneCoachPill hidden before mic starts")
+	main_node._studio_screen._toggle_wind_mic()
+	_assert(main_node._studio_screen._wind_tone_pill.visible and main_node._studio_screen._wind_tone_pill.get_badge_text() == "TONE COACH", "Studio Wind ToneCoachPill shows ready banner when mic starts")
+	main_node._studio_screen.stop_all_mics()
+	_assert(not main_node._studio_screen._wind_tone_pill.visible, "Studio Wind ToneCoachPill hides when mic stops")
+
+	main_node._studio_screen.select_studio_tab(MusicTheory.INSTRUMENT_TRUMPET)
+	main_node._studio_screen._toggle_trumpet_mic()
+	_assert(main_node._studio_screen._trumpet_tone_pill.visible, "Studio Trumpet ToneCoachPill shows when mic starts")
+	main_node._studio_screen.stop_all_mics()
+
+	# LessonSessionScreen wind/brass ToneCoachPill wiring (still _wb_meter == null!)
+	AppState.set_active_instrument(MusicTheory.INSTRUMENT_FLUTE)
+	var fl_lesson := Curriculum.find_lesson("flute_first_notes", MusicTheory.INSTRUMENT_FLUTE)
+	main_node._launch_lesson(fl_lesson)
+	var found_wb := false
+	for _step in range(main_node._lesson_overlay._exercises.size()):
+		if main_node._lesson_overlay._wb_active:
+			found_wb = true
+			break
+		main_node._lesson_overlay._on_continue()
+	_assert(found_wb and main_node._lesson_overlay._wb_meter == null, "Wind/brass lesson preserves _wb_meter == null")
+	_assert(main_node._lesson_overlay._active_tone_pill != null and not main_node._lesson_overlay._active_tone_pill.visible, "Wind/brass lesson attaches auto-hiding ToneCoachPill")
+	main_node._lesson_overlay._exit_session()
+	AppState.set_active_instrument(MusicTheory.INSTRUMENT_PIANO)
+
+	# 5. SongPlayAlongWidget narrow-mobile vs wide-tablet spacing layout check
+	var lane := SongPlayAlongWidget.new()
+	lane.set_instrument(MusicTheory.INSTRUMENT_PIANO)
+	lane.events = SongbookCatalog.build_playable_events("mo_li_hua", MusicTheory.INSTRUMENT_PIANO)
+	lane.size = Vector2(356.0, 166.0) # Typical 412px phone stage inner width
+	var m_mob := lane.get_layout_metrics()
+	_assert(lane.is_narrow_layout() and bool(m_mob["is_narrow"]), "356px SongPlayAlongWidget uses narrow layout")
+	_assert(float(m_mob["left_w"]) == 0.0 and float(m_mob["top_strip_h"]) >= 20.0, "Narrow layout collapses left sidebar into compact top strip")
+	_assert(float(m_mob["track_w"]) >= 260.0, "Narrow layout unlocks wide scrolling staff track (>= 260px)")
+	_assert(float(m_mob["future_beats"]) <= 3.5, "Narrow layout scales down future_beats lookahead cleanly")
+	_assert(float(m_mob["px_per_beat"]) * 0.5 >= 34.0, "Narrow layout guarantees >= 34px spacing between consecutive eighth notes")
+
+	lane.size = Vector2(1040.0, 166.0) # Tablet landscape
+	var m_tab := lane.get_layout_metrics()
+	_assert(not lane.is_narrow_layout() and float(m_tab["left_w"]) == 146.0 and absf(float(m_tab["visible_beats"]) - 7.5) < 0.01, "Wide layout preserves left info sidebar and 7.5-beat lookahead")
+
+	lane.set_instrument(MusicTheory.INSTRUMENT_VOICE)
+	lane.size = Vector2(356.0, 176.0)
+	var m_vox_mob := lane.get_layout_metrics()
+	_assert(bool(m_vox_mob["is_narrow"]) and float(m_vox_mob["left_w"]) == 0.0 and float(m_vox_mob["top_strip_h"]) >= 24.0, "Vocal pitch bar collapses left sidebar into compact top note strip on mobile")
+	lane.free()
+
+	remove_child(main_node)
+	main_node.free()
