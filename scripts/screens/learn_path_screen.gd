@@ -1,91 +1,500 @@
 class_name LearnPathScreen
 extends VBoxContainer
 
-# Duolingo-style progressive learning map!
-# Instrument switching lives compactly in the top HUD bar (just like Duolingo's language flag chooser),
-# keeping maximum vertical space for the Daily Pitch banner and winding lesson path.
+# Progression-first Koriko storybook Learn Path home screen!
+# Features:
+#  - Calm "Up Next / Continue Journey" Hero Card with companion mascot, rank pill,
+#    Daily XP Goal bar, 7-day practice dots, primary Continue CTA, and Daily Pitch CTA.
+#  - Guided Path header strip with earned stars & 1-tap Free Explore mode toggle.
+#  - Unit progress cards + sequential lesson states (current / completed / unlocked / locked).
+#  - Responsive tablet/desktop winding path that collapses cleanly to 0-overflow mobile cards.
 
 signal start_lesson(lesson: Dictionary)
 signal start_daily_pitch
 
+const NARROW_BREAKPOINT := 680.0
+
+# Hero Card controls
+var _hero_box: BoxContainer
+var _hero_mascot: MascotWidget
+var _hero_rank_pill: PanelContainer
+var _hero_rank_lbl: Label
+var _hero_goal_badge: PanelContainer
+var _hero_title_lbl: Label
+var _hero_unit_lbl: Label
+var _daily_goal_box: BoxContainer
+var _daily_goal_icon: NavIconWidget
+var _daily_goal_lbl: Label
+var _daily_goal_bar: ProgressBar
+var _seven_day_row: HBoxContainer
+var _hero_cta_col: VBoxContainer
+var _continue_btn: Button
 var _daily_btn: Button
-var _daily_desc: Label
+var _daily_btn_icon: NavIconWidget
+var _daily_btn_lbl: Label
+var _recommended_lesson: Dictionary = {}
+
+# Path header strip controls
+var _path_hdr_box: BoxContainer
+var _path_stars_pill: PanelContainer
+var _path_stars_lbl: Label
+var _free_explore_btn: Button
+
+# Dynamic units container + responsive tracking
 var _units_container: VBoxContainer
+var _winding_spacers: Array[Control] = []
+var _lesson_cta_btns: Array[Button] = []
+var _unit_hdr_boxes: Array[BoxContainer] = []
+var _last_narrow_state: int = -1 # -1 uninitialized, 0 wide, 1 narrow
 
 
 func _ready() -> void:
-	add_theme_constant_override("separation", 18)
+	add_theme_constant_override("separation", 16)
+	_build_hero_card()
+	_build_path_header()
 
-	# Daily Pitch Quick-Launch Banner
-	var daily_card := PanelContainer.new()
-	daily_card.add_theme_stylebox_override("panel", UITheme.make_panel_style(Color("#EEF4F6"), UITheme.BLUE, 18, 2, 4))
-	add_child(daily_card)
-
-	var dhb := HBoxContainer.new()
-	dhb.add_theme_constant_override("separation", 12)
-	daily_card.add_child(dhb)
-
-	var dv := VBoxContainer.new()
-	dv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	dv.add_theme_constant_override("separation", 4)
-	dhb.add_child(dv)
-	dv.add_child(UITheme.make_label("Daily Pitch Training", 20, UITheme.TEXT_DARK))
-	_daily_desc = UITheme.make_label("Quick 2-minute ear & mic pitch workout!", 14, UITheme.TEXT_MUTED)
-	dv.add_child(_daily_desc)
-
-	_daily_btn = Button.new()
-	_daily_btn.text = "PLAY DAILY"
-	_daily_btn.custom_minimum_size = Vector2(150, 48)
-	UITheme.style_button(_daily_btn, UITheme.BLUE, UITheme.BLUE_SHADOW, Color.WHITE, 16)
-	_daily_btn.pressed.connect(func(): start_daily_pitch.emit())
-	dhb.add_child(_daily_btn)
-
-	# Winding Curriculum Units
 	_units_container = VBoxContainer.new()
-	_units_container.add_theme_constant_override("separation", 20)
+	_units_container.add_theme_constant_override("separation", 14)
 	add_child(_units_container)
 
+	resized.connect(_on_resized)
 	refresh()
+
+
+func _is_narrow() -> bool:
+	var w := size.x
+	if w <= 10.0:
+		var vp := get_viewport()
+		if vp != null:
+			w = vp.get_visible_rect().size.x
+	return w < NARROW_BREAKPOINT
+
+
+func _build_hero_card() -> void:
+	var hero_card := PanelContainer.new()
+	hero_card.add_theme_stylebox_override("panel", UITheme.make_card_style(UITheme.BG_SURFACE, UITheme.BORDER_HAIRLINE, 22, true))
+	add_child(hero_card)
+
+	_hero_box = BoxContainer.new()
+	_hero_box.vertical = false
+	_hero_box.add_theme_constant_override("separation", 18)
+	hero_card.add_child(_hero_box)
+
+	# Left column: companion + up-next lesson + daily goal bar + 7-day dots
+	var left_v := VBoxContainer.new()
+	left_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	left_v.add_theme_constant_override("separation", 12)
+	_hero_box.add_child(left_v)
+
+	var id_row := HBoxContainer.new()
+	id_row.add_theme_constant_override("separation", 14)
+	left_v.add_child(id_row)
+
+	_hero_mascot = MascotWidget.new()
+	_hero_mascot.custom_minimum_size = Vector2(76, 76)
+	_hero_mascot.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	id_row.add_child(_hero_mascot)
+
+	var info_v := VBoxContainer.new()
+	info_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	info_v.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	info_v.add_theme_constant_override("separation", 4)
+	id_row.add_child(info_v)
+
+	var pills_row := HFlowContainer.new()
+	pills_row.add_theme_constant_override("h_separation", 8)
+	pills_row.add_theme_constant_override("v_separation", 6)
+	info_v.add_child(pills_row)
+
+	_hero_rank_pill = UITheme.make_pill("Piano · Starter · 0%", UITheme.SKY_TINT, UITheme.BLUE_SHADOW, 12)
+	_hero_rank_lbl = _hero_rank_pill.get_child(0) as Label
+	pills_row.add_child(_hero_rank_pill)
+
+	_hero_goal_badge = UITheme.make_pill("Daily Goal Met", UITheme.SAGE_TINT, UITheme.GREEN_SHADOW, 12)
+	_hero_goal_badge.visible = false
+	pills_row.add_child(_hero_goal_badge)
+
+	_hero_title_lbl = UITheme.make_heading("Up Next: High vs. Low", 21, UITheme.TEXT_DARK)
+	info_v.add_child(_hero_title_lbl)
+
+	_hero_unit_lbl = UITheme.make_label("Unit 1: Sound & Pitch Explorer", 13, UITheme.TEXT_MUTED)
+	info_v.add_child(_hero_unit_lbl)
+
+	# Daily Goal + 7-Day Rhythm Strip
+	var goal_wrap := VBoxContainer.new()
+	goal_wrap.add_theme_constant_override("separation", 6)
+	left_v.add_child(goal_wrap)
+
+	_daily_goal_box = BoxContainer.new()
+	_daily_goal_box.vertical = false
+	_daily_goal_box.add_theme_constant_override("separation", 10)
+	goal_wrap.add_child(_daily_goal_box)
+
+	var goal_lbl_hb := HBoxContainer.new()
+	goal_lbl_hb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	goal_lbl_hb.add_theme_constant_override("separation", 6)
+	_daily_goal_box.add_child(goal_lbl_hb)
+
+	_daily_goal_icon = NavIconWidget.new()
+	_daily_goal_icon.set_icon("xp", UITheme.YELLOW_SHADOW, 16.0)
+	_daily_goal_icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	goal_lbl_hb.add_child(_daily_goal_icon)
+
+	_daily_goal_lbl = UITheme.make_label("Today: 0 / 50 XP", 13, UITheme.TEXT_DARK)
+	_daily_goal_lbl.add_theme_font_override("font", UITheme.get_body_bold_font())
+	_daily_goal_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	goal_lbl_hb.add_child(_daily_goal_lbl)
+
+	_seven_day_row = HBoxContainer.new()
+	_seven_day_row.add_theme_constant_override("separation", 6)
+	_seven_day_row.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_daily_goal_box.add_child(_seven_day_row)
+
+	_daily_goal_bar = ProgressBar.new()
+	_daily_goal_bar.max_value = 50.0
+	_daily_goal_bar.value = 0.0
+	_daily_goal_bar.show_percentage = false
+	_daily_goal_bar.custom_minimum_size = Vector2(0, 12)
+	UITheme.style_progress_bar(_daily_goal_bar, UITheme.YELLOW)
+	goal_wrap.add_child(_daily_goal_bar)
+
+	# Right column: primary Continue CTA + calm Daily Pitch CTA
+	_hero_cta_col = VBoxContainer.new()
+	_hero_cta_col.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_hero_cta_col.custom_minimum_size = Vector2(226, 0)
+	_hero_cta_col.add_theme_constant_override("separation", 10)
+	_hero_box.add_child(_hero_cta_col)
+
+	_continue_btn = Button.new()
+	_continue_btn.text = "CONTINUE →"
+	_continue_btn.custom_minimum_size = Vector2(0, 50)
+	_continue_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	UITheme.style_button(_continue_btn, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, 16, 16)
+	_continue_btn.pressed.connect(func():
+		if not _recommended_lesson.is_empty():
+			start_lesson.emit(_recommended_lesson.duplicate(true))
+	)
+	_hero_cta_col.add_child(_continue_btn)
+
+	_daily_btn = Button.new()
+	_daily_btn.custom_minimum_size = Vector2(0, 44)
+	_daily_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	UITheme.style_soft_button(_daily_btn, UITheme.SKY_TINT, UITheme.BLUE_SHADOW, 14, 14)
+	_daily_btn.pressed.connect(func(): start_daily_pitch.emit())
+	_hero_cta_col.add_child(_daily_btn)
+
+	var db_hb := HBoxContainer.new()
+	db_hb.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	db_hb.alignment = BoxContainer.ALIGNMENT_CENTER
+	db_hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	db_hb.add_theme_constant_override("separation", 7)
+	_daily_btn.add_child(db_hb)
+
+	_daily_btn_icon = NavIconWidget.new()
+	_daily_btn_icon.set_icon("practice", UITheme.BLUE_SHADOW, 16.0)
+	_daily_btn_icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	db_hb.add_child(_daily_btn_icon)
+
+	_daily_btn_lbl = UITheme.make_label("Daily Pitch · 2m", 14, UITheme.BLUE_SHADOW)
+	_daily_btn_lbl.add_theme_font_override("font", UITheme.get_display_font())
+	_daily_btn_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_daily_btn_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_daily_btn_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	db_hb.add_child(_daily_btn_lbl)
+
+
+func _build_path_header() -> void:
+	_path_hdr_box = BoxContainer.new()
+	_path_hdr_box.vertical = false
+	_path_hdr_box.add_theme_constant_override("separation", 10)
+	add_child(_path_hdr_box)
+
+	var left_hb := HBoxContainer.new()
+	left_hb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	left_hb.add_theme_constant_override("separation", 10)
+	_path_hdr_box.add_child(left_hb)
+
+	var path_title := UITheme.make_heading("Guided Path", 19, UITheme.TEXT_DARK)
+	path_title.autowrap_mode = TextServer.AUTOWRAP_OFF
+	path_title.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	left_hb.add_child(path_title)
+
+	_path_stars_pill = UITheme.make_pill("★ 0 / 0", UITheme.GOLD_TINT, UITheme.YELLOW_SHADOW, 13)
+	_path_stars_pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_path_stars_lbl = _path_stars_pill.get_child(0) as Label
+	left_hb.add_child(_path_stars_pill)
+
+	_free_explore_btn = Button.new()
+	_free_explore_btn.text = "Free Explore: OFF"
+	_free_explore_btn.custom_minimum_size = Vector2(0, 38)
+	_free_explore_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_free_explore_btn.pressed.connect(func():
+		AppState.set_free_explore_mode(not AppState.get_free_explore_mode())
+	)
+	_path_hdr_box.add_child(_free_explore_btn)
+
+
+func _on_resized() -> void:
+	_apply_responsive_layout()
+
+
+func _apply_responsive_layout() -> void:
+	var narrow := _is_narrow()
+	var w := size.x
+	if w <= 10.0:
+		var vp := get_viewport()
+		if vp != null:
+			w = vp.get_visible_rect().size.x
+
+	if _hero_box != null:
+		_hero_box.vertical = narrow
+	if _hero_mascot != null:
+		_hero_mascot.custom_minimum_size = Vector2(54, 54) if narrow else Vector2(76, 76)
+	if _hero_title_lbl != null:
+		_hero_title_lbl.add_theme_font_size_override("font_size", 18 if narrow else 21)
+	if _hero_cta_col != null:
+		_hero_cta_col.custom_minimum_size = Vector2(0, 0) if narrow else Vector2(226, 0)
+		_hero_cta_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL if narrow else Control.SIZE_SHRINK_END
+	if _daily_goal_box != null:
+		_daily_goal_box.vertical = (w < 540.0)
+	if _path_hdr_box != null:
+		_path_hdr_box.vertical = (w < 460.0)
+
+	for sp in _winding_spacers:
+		if is_instance_valid(sp):
+			sp.visible = not narrow
+
+	for ubox in _unit_hdr_boxes:
+		if is_instance_valid(ubox):
+			ubox.vertical = narrow
+
+	for btn in _lesson_cta_btns:
+		if is_instance_valid(btn):
+			btn.custom_minimum_size = Vector2(76, 42) if narrow else Vector2(96, 44)
+
+	_last_narrow_state = 1 if narrow else 0
 
 
 func refresh() -> void:
 	var active_inst := AppState.get_active_instrument()
+	var inst_info: Dictionary = MusicTheory.INSTRUMENTS.get(active_inst, MusicTheory.INSTRUMENTS[MusicTheory.INSTRUMENT_PIANO])
+	var inst_name := str(inst_info.get("name", "Piano"))
+	var inst_col: Color = inst_info.get("color", UITheme.BLUE)
 
-	if AppState.is_daily_pitch_done_today():
-		_daily_desc.text = "Done for today! Great streak — play a bonus pitch round anytime."
-		_daily_btn.text = "BONUS ROUND"
-		UITheme.style_button(_daily_btn, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, 15)
+	var mastery := AppState.get_instrument_mastery(active_inst)
+	var next_lesson: Dictionary = AppState.get_next_recommended_lesson(active_inst)
+	_recommended_lesson = next_lesson
+
+	var today_xp := AppState.get_today_xp()
+	var daily_goal := AppState.get_daily_xp_goal()
+	var goal_done := AppState.is_daily_goal_complete()
+	var daily_pitch_done := AppState.is_daily_pitch_done_today()
+
+	# Hero mascot & identity
+	_hero_mascot.set_character(AppState.get_companion_id())
+	_hero_mascot.set_mood("excited" if goal_done else "idle")
+
+	var rank_pct := int(round(float(mastery.get("percent", 0.0))))
+	_hero_rank_lbl.text = "%s · %s · %d%%" % [inst_name, str(mastery.get("rank_title", "Starter")), rank_pct]
+	var rsb := _hero_rank_pill.get_theme_stylebox("panel") as StyleBoxFlat
+	if rsb != null:
+		rsb.bg_color = inst_col.lerp(UITheme.BG_SURFACE, 0.85)
+	_hero_rank_lbl.add_theme_color_override("font_color", inst_col.darkened(0.24))
+
+	_hero_goal_badge.visible = goal_done
+
+	if not next_lesson.is_empty():
+		var is_all_done := int(mastery.get("completed", 0)) >= int(mastery.get("total", 1)) and int(mastery.get("total", 0)) > 0
+		_hero_title_lbl.text = ("Practice Again: %s" if is_all_done else "Up Next: %s") % str(next_lesson.get("title", "Start Learning"))
+		_hero_unit_lbl.text = str(next_lesson.get("unit_title", ""))
 	else:
-		_daily_desc.text = "Keep your streak glowing! Mix of ear training & mic pitch matching (+50 XP)."
-		_daily_btn.text = "PLAY DAILY"
-		UITheme.style_button(_daily_btn, UITheme.BLUE, UITheme.BLUE_SHADOW, Color.WHITE, 16)
+		_hero_title_lbl.text = "Ready to Play!"
+		_hero_unit_lbl.text = str(inst_info.get("tagline", ""))
 
-	for c in _units_container.get_children():
+	# Daily Goal Bar
+	_daily_goal_bar.max_value = float(maxi(1, daily_goal))
+	_daily_goal_bar.value = float(mini(today_xp, daily_goal))
+	if goal_done:
+		_daily_goal_icon.set_icon("check", UITheme.GREEN, 16.0)
+		_daily_goal_lbl.text = "Today: %d / %d XP · Goal Met!" % [today_xp, daily_goal]
+		_daily_goal_lbl.add_theme_color_override("font_color", UITheme.GREEN_SHADOW)
+		UITheme.style_progress_bar(_daily_goal_bar, UITheme.GREEN)
+	else:
+		_daily_goal_icon.set_icon("xp", UITheme.YELLOW_SHADOW, 16.0)
+		_daily_goal_lbl.text = "Today: %d / %d XP" % [today_xp, daily_goal]
+		_daily_goal_lbl.add_theme_color_override("font_color", UITheme.TEXT_DARK)
+		UITheme.style_progress_bar(_daily_goal_bar, UITheme.YELLOW)
+
+	# 7-day compact practice dots
+	_rebuild_seven_day_dots()
+
+	# Primary & Secondary Hero CTAs
+	var completed_count := int(mastery.get("completed", 0))
+	_continue_btn.text = "START FIRST LESSON →" if completed_count == 0 else "CONTINUE →"
+
+	if daily_pitch_done:
+		UITheme.style_soft_button(_daily_btn, UITheme.SAGE_TINT, UITheme.GREEN_SHADOW, 14, 14)
+		_daily_btn_icon.set_icon("check", UITheme.GREEN, 16.0)
+		_daily_btn_lbl.text = "Daily Pitch · Done"
+		_daily_btn_lbl.add_theme_color_override("font_color", UITheme.GREEN_SHADOW)
+	else:
+		UITheme.style_soft_button(_daily_btn, UITheme.SKY_TINT, UITheme.BLUE_SHADOW, 14, 14)
+		_daily_btn_icon.set_icon("practice", UITheme.BLUE_SHADOW, 16.0)
+		_daily_btn_lbl.text = "Daily Pitch · 2m"
+		_daily_btn_lbl.add_theme_color_override("font_color", UITheme.BLUE_SHADOW)
+
+	# Path Header Strip
+	_path_stars_lbl.text = "★ %d / %d" % [int(mastery.get("stars", 0)), int(mastery.get("max_stars", 0))]
+	var free_explore := AppState.get_free_explore_mode()
+	_free_explore_btn.text = "Free Explore: ON" if free_explore else "Free Explore: OFF"
+	if free_explore:
+		UITheme.style_soft_button(_free_explore_btn, UITheme.SAGE_TINT, UITheme.GREEN_SHADOW, 13, 999)
+	else:
+		UITheme.style_soft_button(_free_explore_btn, UITheme.BG_SUBTLE, UITheme.TEXT_MUTED, 13, 999)
+
+	# Rebuild Guided Curriculum Units
+	_rebuild_units(active_inst)
+	_apply_responsive_layout()
+
+
+func _rebuild_seven_day_dots() -> void:
+	for c in _seven_day_row.get_children():
 		c.queue_free()
 
+	var days := AppState.get_recent_7_days()
+	for raw_d in days:
+		var d: Dictionary = raw_d
+		var col_v := VBoxContainer.new()
+		col_v.alignment = BoxContainer.ALIGNMENT_CENTER
+		col_v.add_theme_constant_override("separation", 3)
+		col_v.custom_minimum_size = Vector2(18, 0)
+		_seven_day_row.add_child(col_v)
+
+		var met := bool(d.get("met_goal", false))
+		var practiced := bool(d.get("practiced", false))
+		var is_today := bool(d.get("is_today", false))
+
+		var dot := PanelContainer.new()
+		dot.custom_minimum_size = Vector2(11, 11)
+		dot.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		var dsb := StyleBoxFlat.new()
+		dsb.set_corner_radius_all(999)
+		dsb.anti_aliasing = true
+		if met:
+			dsb.bg_color = UITheme.GREEN
+		elif practiced:
+			dsb.bg_color = UITheme.YELLOW
+		else:
+			dsb.bg_color = UITheme.BG_SURFACE if is_today else Color("#E5DAC7")
+		if is_today:
+			dsb.set_border_width_all(2)
+			dsb.border_color = UITheme.GREEN_SHADOW if met else (UITheme.ORANGE if practiced else UITheme.BLUE)
+		dot.add_theme_stylebox_override("panel", dsb)
+		col_v.add_child(dot)
+
+		var day_letter := str(d.get("day_short", "M")).substr(0, 1)
+		var dlbl := Label.new()
+		dlbl.text = day_letter
+		dlbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		dlbl.autowrap_mode = TextServer.AUTOWRAP_OFF
+		dlbl.add_theme_font_override("font", UITheme.get_body_bold_font() if is_today else UITheme.get_body_font())
+		dlbl.add_theme_font_size_override("font_size", 10)
+		dlbl.add_theme_color_override("font_color", UITheme.TEXT_DARK if is_today else UITheme.TEXT_MUTED)
+		col_v.add_child(dlbl)
+
+
+func _rebuild_units(active_inst: String) -> void:
+	for c in _units_container.get_children():
+		c.queue_free()
+	_winding_spacers.clear()
+	_lesson_cta_btns.clear()
+	_unit_hdr_boxes.clear()
+
 	var units := Curriculum.get_units_for_instrument(active_inst)
-	var offset_pattern := [0, 1, 2, 1]
+	var offset_pattern: Array[int] = [0, 1, 2, 1]
 
 	for u_idx in range(units.size()):
 		var unit: Dictionary = units[u_idx]
-		var ucol: Color = unit["color"]
+		var ucol: Color = unit.get("color", UITheme.GREEN)
+		var uprog := AppState.get_unit_progress(unit)
+		var u_mastered := bool(uprog.get("mastered", false))
 
-		# Colorful Unit Banner
-		var banner := PanelContainer.new()
-		banner.add_theme_stylebox_override("panel", UITheme.make_panel_style(ucol, ucol.darkened(0.18), 18, 2, 4))
-		_units_container.add_child(banner)
+		# Calm tinted Unit Header Card with crisp left color accent bar + Unit Progress Bar
+		var unit_card := PanelContainer.new()
+		var u_bg := ucol.lerp(UITheme.BG_SURFACE, 0.90)
+		var u_border := ucol.lerp(UITheme.BORDER_HAIRLINE, 0.45)
+		var u_style := UITheme.make_card_style(u_bg, u_border, 18, false)
+		u_style.content_margin_left = 14
+		u_style.content_margin_right = 16
+		u_style.content_margin_top = 12
+		u_style.content_margin_bottom = 12
+		unit_card.add_theme_stylebox_override("panel", u_style)
+		_units_container.add_child(unit_card)
 
-		var bv := VBoxContainer.new()
-		bv.add_theme_constant_override("separation", 4)
-		banner.add_child(bv)
-		bv.add_child(UITheme.make_label(str(unit["title"]), 21, Color.WHITE))
-		bv.add_child(UITheme.make_label(str(unit["subtitle"]), 14, Color(1, 1, 1, 0.92)))
+		var u_outer := HBoxContainer.new()
+		u_outer.add_theme_constant_override("separation", 12)
+		unit_card.add_child(u_outer)
 
-		# Winding Lesson Cards
-		var lessons: Array = unit["lessons"]
+		var accent_bar := PanelContainer.new()
+		accent_bar.custom_minimum_size = Vector2(5, 0)
+		accent_bar.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		var asb := StyleBoxFlat.new()
+		asb.bg_color = ucol
+		asb.set_corner_radius_all(4)
+		accent_bar.add_theme_stylebox_override("panel", asb)
+		u_outer.add_child(accent_bar)
+
+		var uv := VBoxContainer.new()
+		uv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		uv.add_theme_constant_override("separation", 8)
+		u_outer.add_child(uv)
+
+		var uhdr := BoxContainer.new()
+		uhdr.vertical = false
+		uhdr.add_theme_constant_override("separation", 10)
+		uv.add_child(uhdr)
+		_unit_hdr_boxes.append(uhdr)
+
+		var utitle_v := VBoxContainer.new()
+		utitle_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		utitle_v.add_theme_constant_override("separation", 2)
+		uhdr.add_child(utitle_v)
+
+		utitle_v.add_child(UITheme.make_heading(str(unit.get("title", "")), 18, UITheme.TEXT_DARK))
+		utitle_v.add_child(UITheme.make_label(str(unit.get("subtitle", "")), 13, UITheme.TEXT_MUTED))
+
+		if u_mastered:
+			var m_pill := UITheme.make_pill("UNIT MASTERED ★", UITheme.GOLD_TINT, UITheme.YELLOW_SHADOW, 12)
+			m_pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			m_pill.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+			uhdr.add_child(m_pill)
+		else:
+			var p_txt := "%d / %d lessons · %d / %d ★" % [
+				int(uprog.get("completed", 0)),
+				int(uprog.get("total", 0)),
+				int(uprog.get("stars", 0)),
+				int(uprog.get("max_stars", 0)),
+			]
+			var p_pill := UITheme.make_pill(p_txt, UITheme.BG_SURFACE, ucol.darkened(0.22), 12)
+			p_pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			p_pill.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+			uhdr.add_child(p_pill)
+
+		var ubar := ProgressBar.new()
+		ubar.max_value = 100.0
+		ubar.value = float(uprog.get("percent", 0.0))
+		ubar.show_percentage = false
+		ubar.custom_minimum_size = Vector2(0, 8)
+		UITheme.style_progress_bar(ubar, UITheme.YELLOW if u_mastered else ucol, Color("#E7DEC8"), 6)
+		uv.add_child(ubar)
+
+		# Lesson cards for this unit
+		var lessons: Array = unit.get("lessons", [])
 		for l_idx in range(lessons.size()):
 			var lesson: Dictionary = lessons[l_idx]
-			var stars := AppState.get_lesson_stars(str(lesson["id"]))
+			var lid := str(lesson.get("id", ""))
+			var stars := AppState.get_lesson_stars(lid)
+			var pstate := AppState.get_lesson_progression_state(lid, active_inst)
 			var lane_slot: int = offset_pattern[(u_idx + l_idx) % offset_pattern.size()]
 
 			var row := HBoxContainer.new()
@@ -94,59 +503,164 @@ func refresh() -> void:
 
 			var left_sp := Control.new()
 			left_sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			left_sp.size_flags_stretch_ratio = 0.08 if lane_slot == 0 else (0.28 if lane_slot == 1 else 0.45)
+			left_sp.size_flags_stretch_ratio = 0.06 if lane_slot == 0 else (0.20 if lane_slot == 1 else 0.34)
 			row.add_child(left_sp)
+			_winding_spacers.append(left_sp)
 
 			var lcard := PanelContainer.new()
 			lcard.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			lcard.size_flags_stretch_ratio = 2.4
-			var card_border := UITheme.YELLOW if stars >= 3 else (ucol if stars > 0 else UITheme.BORDER_SOFT)
-			lcard.add_theme_stylebox_override("panel", UITheme.make_panel_style(UITheme.BG_CARD, card_border, 18, 2, 4))
+			lcard.size_flags_stretch_ratio = 2.6
+			lcard.add_theme_stylebox_override("panel", _make_lesson_card_style(pstate, ucol))
 			row.add_child(lcard)
 
 			var right_sp := Control.new()
 			right_sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			right_sp.size_flags_stretch_ratio = 0.45 if lane_slot == 0 else (0.28 if lane_slot == 1 else 0.08)
+			right_sp.size_flags_stretch_ratio = 0.34 if lane_slot == 0 else (0.20 if lane_slot == 1 else 0.06)
 			row.add_child(right_sp)
+			_winding_spacers.append(right_sp)
 
 			var lhb := HBoxContainer.new()
 			lhb.add_theme_constant_override("separation", 12)
 			lcard.add_child(lhb)
 
-			var icon_pill := UITheme.make_pill(str(lesson["icon"]), ucol if stars == 0 else UITheme.YELLOW, Color.WHITE, 16)
-			icon_pill.custom_minimum_size = Vector2(64, 48)
-			icon_pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-			lhb.add_child(icon_pill)
+			# Clean step badge (check / play / step number / lock)
+			lhb.add_child(_make_step_badge(pstate, l_idx + 1, ucol))
 
+			# Lesson title, status pill / stars, subtitle
 			var lv := VBoxContainer.new()
 			lv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			lv.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 			lv.add_theme_constant_override("separation", 3)
 			lhb.add_child(lv)
 
-			var star_str := ""
-			for s in range(3):
-				star_str += "★" if s < stars else "☆"
-			var top_line := HBoxContainer.new()
-			top_line.add_theme_constant_override("separation", 8)
-			lv.add_child(top_line)
-			var ltitle := UITheme.make_label(str(lesson["title"]), 18, UITheme.TEXT_DARK)
-			ltitle.autowrap_mode = TextServer.AUTOWRAP_OFF
-			top_line.add_child(ltitle)
-			var lstars := UITheme.make_label(star_str, 16, UITheme.YELLOW_SHADOW if stars > 0 else Color("#CBD5E4"))
-			lstars.autowrap_mode = TextServer.AUTOWRAP_OFF
-			top_line.add_child(lstars)
+			var title_col := UITheme.TEXT_DARK if pstate != "locked" else UITheme.TEXT_MUTED.darkened(0.15)
+			var ltitle := UITheme.make_heading(str(lesson.get("title", "")), 16, title_col)
+			ltitle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			lv.add_child(ltitle)
 
-			lv.add_child(UITheme.make_label(str(lesson["subtitle"]), 13, UITheme.TEXT_MUTED))
+			# Meta strip: UP NEXT badge / stars / XP
+			var meta_flow := HFlowContainer.new()
+			meta_flow.add_theme_constant_override("h_separation", 8)
+			meta_flow.add_theme_constant_override("v_separation", 4)
+			lv.add_child(meta_flow)
 
+			if pstate == "current":
+				var up_pill := UITheme.make_pill("UP NEXT", ucol, Color.WHITE, 11)
+				meta_flow.add_child(up_pill)
+			elif pstate == "completed":
+				var star_str := ""
+				for s in range(3):
+					star_str += "★" if s < stars else "☆"
+				var slbl := UITheme.make_label(star_str, 14, UITheme.YELLOW_SHADOW)
+				slbl.autowrap_mode = TextServer.AUTOWRAP_OFF
+				meta_flow.add_child(slbl)
+			elif pstate == "locked":
+				var lock_lbl := UITheme.make_label("Coming up", 12, UITheme.TEXT_MUTED)
+				lock_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
+				meta_flow.add_child(lock_lbl)
+
+			var xp_lbl := UITheme.make_label("+%d XP" % int(lesson.get("xp", 35)), 12, UITheme.TEXT_MUTED)
+			xp_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
+			meta_flow.add_child(xp_lbl)
+
+			var sub_lbl := UITheme.make_label(str(lesson.get("subtitle", "")), 12, UITheme.TEXT_MUTED)
+			lv.add_child(sub_lbl)
+
+			# Action CTA button
 			var play_btn := Button.new()
-			play_btn.text = "REPLAY" if stars > 0 else "START"
-			play_btn.custom_minimum_size = Vector2(104, 46)
+			play_btn.custom_minimum_size = Vector2(96, 44)
 			play_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-			if stars > 0:
-				UITheme.style_outline_button(play_btn, ucol, ucol.darkened(0.15), 15)
-			else:
-				UITheme.style_button(play_btn, ucol, ucol.darkened(0.2), Color.WHITE, 15)
+			match pstate:
+				"current":
+					play_btn.text = "PLAY"
+					UITheme.style_button(play_btn, ucol, ucol.darkened(0.22), Color.WHITE, 15, 14)
+				"completed":
+					play_btn.text = "Practice"
+					UITheme.style_soft_button(play_btn, UITheme.BG_SURFACE, ucol.darkened(0.20), 14, 14)
+				"unlocked":
+					play_btn.text = "Start"
+					UITheme.style_outline_button(play_btn, ucol.lerp(UITheme.BORDER_SOFT, 0.35), ucol.darkened(0.20), 14)
+				_:
+					play_btn.text = "Jump"
+					UITheme.style_soft_button(play_btn, UITheme.BG_SURFACE, UITheme.TEXT_MUTED, 13, 14)
+
 			var lesson_copy := lesson.duplicate(true)
 			play_btn.pressed.connect(func(): start_lesson.emit(lesson_copy))
 			lhb.add_child(play_btn)
+			_lesson_cta_btns.append(play_btn)
+
+
+func _make_lesson_card_style(pstate: String, ucol: Color) -> StyleBoxFlat:
+	var sb: StyleBoxFlat
+	match pstate:
+		"current":
+			sb = UITheme.make_card_style(UITheme.BG_SURFACE, ucol, 18, true)
+			sb.set_border_width_all(2)
+			sb.border_width_bottom = 3
+		"completed":
+			sb = UITheme.make_card_style(UITheme.GOLD_TINT, UITheme.YELLOW.lerp(UITheme.BORDER_HAIRLINE, 0.45), 18, true)
+		"unlocked":
+			sb = UITheme.make_card_style(UITheme.BG_SURFACE, UITheme.BORDER_HAIRLINE, 18, true)
+		_:
+			sb = UITheme.make_card_style(UITheme.BG_SUBTLE, UITheme.BORDER_HAIRLINE, 18, false)
+	sb.content_margin_left = 14
+	sb.content_margin_right = 14
+	sb.content_margin_top = 12
+	sb.content_margin_bottom = 12
+	return sb
+
+
+func _make_step_badge(pstate: String, step_num: int, ucol: Color) -> PanelContainer:
+	var badge := PanelContainer.new()
+	badge.custom_minimum_size = Vector2(42, 42)
+	badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+
+	var sb := StyleBoxFlat.new()
+	sb.set_corner_radius_all(999)
+	sb.anti_aliasing = true
+	sb.content_margin_left = 0
+	sb.content_margin_right = 0
+	sb.content_margin_top = 0
+	sb.content_margin_bottom = 0
+
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	badge.add_child(center)
+
+	match pstate:
+		"completed":
+			sb.bg_color = UITheme.SAGE_TINT
+			sb.border_color = UITheme.GREEN.lerp(UITheme.BORDER_HAIRLINE, 0.4)
+			sb.set_border_width_all(1)
+			var ic := NavIconWidget.new()
+			ic.set_icon("check", UITheme.GREEN, 22.0)
+			center.add_child(ic)
+		"current":
+			sb.bg_color = ucol
+			var ic := NavIconWidget.new()
+			ic.set_icon("play", Color.WHITE, 19.0)
+			center.add_child(ic)
+		"unlocked":
+			sb.bg_color = ucol.lerp(UITheme.BG_SURFACE, 0.84)
+			sb.border_color = ucol.lerp(UITheme.BORDER_HAIRLINE, 0.45)
+			sb.set_border_width_all(1)
+			var num_lbl := Label.new()
+			num_lbl.text = str(step_num)
+			num_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			num_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+			num_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
+			num_lbl.add_theme_font_override("font", UITheme.get_display_font())
+			num_lbl.add_theme_font_size_override("font_size", 16)
+			num_lbl.add_theme_color_override("font_color", ucol.darkened(0.22))
+			center.add_child(num_lbl)
+		_:
+			sb.bg_color = UITheme.BG_SURFACE
+			sb.border_color = UITheme.BORDER_HAIRLINE
+			sb.set_border_width_all(1)
+			var ic := NavIconWidget.new()
+			ic.set_icon("lock", UITheme.TEXT_MUTED, 18.0)
+			center.add_child(ic)
+
+	badge.add_theme_stylebox_override("panel", sb)
+	return badge
