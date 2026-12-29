@@ -4,7 +4,7 @@ extends Control
 # - Responsive 5-destination navigation shell:
 #     * Tablet (>= 880px) & Desktop (>= 1240px): Left Navigation Rail + Slim Top HUD Bar
 #     * Mobile (< 880px): Compact Top HUD Bar + 5-tab Bottom Navigation Bar
-# - Consolidated Hubs: Learn, Songs (Songbook/Pop/Karaoke/Duet), Practice (Daily Pitch/Studio),
+# - Consolidated Hubs: Learn, Songs (Songbook/Pop/Karaoke/Duet), Practice (Daily Pitch/Sight-Read/Studio),
 #   Create (Theory/Composer/World Scales), Progress (Badges & Mastery)
 # - Responsive Instrument Switcher Popover, Onboarding, Lesson, Profile, Song Picker & OMR Modals
 # - Desktop keyboard shortcuts (1-5 to switch destinations, Esc to dismiss instrument popover)
@@ -40,6 +40,9 @@ var _inst_popover_card: PanelContainer
 var _inst_popover_scroll: ScrollContainer
 var _inst_popover_list: GridContainer
 
+var _midi_pill: PanelContainer
+var _midi_lbl: Label
+
 var _xp_pill: PanelContainer
 var _xp_icon: NavIconWidget
 var _xp_lbl: Label
@@ -68,6 +71,7 @@ var _karaoke_screen: KaraokeScreen
 var _duet_screen: DuetScreen
 var _practice_hub: PracticeHubScreen
 var _daily_screen: DailyPitchScreen
+var _sprint_screen: SightReadingSprintScreen
 var _studio_screen: PracticeStudioScreen
 var _theory_screen: TheoryScreen
 var _badges_screen: BadgesScreen
@@ -89,6 +93,8 @@ func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_build_shell()
 	AppState.state_changed.connect(_refresh_hud_and_screens)
+	if not MidiInputEngine.devices_changed.is_connected(_on_midi_devices_changed):
+		MidiInputEngine.devices_changed.connect(_on_midi_devices_changed)
 	resized.connect(_update_responsive_layout)
 	_update_responsive_layout()
 	_select_nav("learn")
@@ -99,6 +105,13 @@ func _ready() -> void:
 		and DisplayServer.get_name() != "headless" \
 		and not OS.get_cmdline_user_args().has("--no-onboarding"):
 		_onboarding_overlay.open()
+
+
+func _exit_tree() -> void:
+	if AppState.state_changed.is_connected(_refresh_hud_and_screens):
+		AppState.state_changed.disconnect(_refresh_hud_and_screens)
+	if MidiInputEngine.devices_changed.is_connected(_on_midi_devices_changed):
+		MidiInputEngine.devices_changed.disconnect(_on_midi_devices_changed)
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -409,6 +422,50 @@ func _build_top_bar(parent: Control) -> void:
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_top_hb.add_child(spacer)
 
+	# Sleek compact MIDI Connected pill (warm sage tint, green dot + "MIDI", visible only when a device is connected)
+	_midi_pill = PanelContainer.new()
+	_midi_pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var midi_sb := StyleBoxFlat.new()
+	midi_sb.bg_color = Color("#EAF5EB")
+	midi_sb.border_color = Color(UITheme.GREEN.r, UITheme.GREEN.g, UITheme.GREEN.b, 0.35)
+	midi_sb.set_border_width_all(1)
+	midi_sb.set_corner_radius_all(999)
+	midi_sb.anti_aliasing = true
+	midi_sb.content_margin_left = 9
+	midi_sb.content_margin_right = 9
+	midi_sb.content_margin_top = 5
+	midi_sb.content_margin_bottom = 5
+	_midi_pill.add_theme_stylebox_override("panel", midi_sb)
+
+	var midi_hb := HBoxContainer.new()
+	midi_hb.alignment = BoxContainer.ALIGNMENT_CENTER
+	midi_hb.add_theme_constant_override("separation", 5)
+	_midi_pill.add_child(midi_hb)
+
+	var midi_dot := PanelContainer.new()
+	midi_dot.custom_minimum_size = Vector2(8, 8)
+	midi_dot.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	midi_dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var dot_sb := StyleBoxFlat.new()
+	dot_sb.bg_color = UITheme.GREEN
+	dot_sb.set_corner_radius_all(4)
+	dot_sb.anti_aliasing = true
+	midi_dot.add_theme_stylebox_override("panel", dot_sb)
+	midi_hb.add_child(midi_dot)
+
+	_midi_lbl = Label.new()
+	_midi_lbl.text = "MIDI"
+	_midi_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_midi_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_midi_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_midi_lbl.add_theme_font_override("font", UITheme.get_display_font())
+	_midi_lbl.add_theme_font_size_override("font_size", 12)
+	_midi_lbl.add_theme_color_override("font_color", UITheme.GREEN_SHADOW)
+	midi_hb.add_child(_midi_lbl)
+
+	_midi_pill.visible = MidiInputEngine.has_connected_device()
+	_top_hb.add_child(_midi_pill)
+
 	# Daily Goal XP pill
 	var xp_pack := _make_hud_pill("xp", UITheme.YELLOW_SHADOW, "0/50 XP", UITheme.GOLD_TINT, UITheme.TEXT_DARK)
 	_xp_pill = xp_pack["pill"] as PanelContainer
@@ -530,6 +587,7 @@ func _build_content_area(parent: Control) -> void:
 	_learn_screen.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_learn_screen.start_lesson.connect(_launch_lesson)
 	_learn_screen.start_daily_pitch.connect(func(): _launch_daily_pitch("mixed"))
+	_learn_screen.open_song_milestone.connect(_on_open_song_milestone)
 	screens_box.add_child(_learn_screen)
 
 	# 2. Songs Hub (Songbook + Pop Band + Karaoke + Duet)
@@ -559,12 +617,14 @@ func _build_content_area(parent: Control) -> void:
 		_song_picker_dialog.open_for_duet(cur_id)
 	)
 
-	# 3. Practice Hub (Daily Pitch + Free Studio)
+	# 3. Practice Hub (Daily Pitch + Sight-Read Sprint + Free Studio)
 	_practice_hub = PracticeHubScreen.new()
 	_practice_hub.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_practice_hub.launch_daily_pitch.connect(_launch_daily_pitch)
+	_practice_hub.celebration_requested.connect(func(): _confetti.burst())
 	screens_box.add_child(_practice_hub)
 	_daily_screen = _practice_hub.daily_screen
+	_sprint_screen = _practice_hub.sprint_screen
 	_studio_screen = _practice_hub.studio_screen
 
 	# 4. Create (Theory Track + World Cultural Scales + Melody Composer)
@@ -801,6 +861,7 @@ func _update_responsive_layout() -> void:
 	if _mute_btn != null:
 		_mute_btn.custom_minimum_size = Vector2(38, 38) if is_mobile else Vector2(40, 40)
 
+	_apply_pill_density(_midi_pill, _midi_lbl, is_mobile)
 	_apply_pill_density(_xp_pill, _xp_lbl, is_mobile)
 	_apply_pill_density(_streak_pill, _streak_lbl, is_mobile)
 	_apply_pill_density(_gems_pill, _gems_lbl, is_mobile)
@@ -1017,6 +1078,9 @@ func _select_nav(nav_id: String) -> void:
 		"practice", "daily":
 			dest = "practice"
 			practice_submode = "daily"
+		"sprint":
+			dest = "practice"
+			practice_submode = "sprint"
 		"studio":
 			dest = "practice"
 			practice_submode = "studio"
@@ -1152,6 +1216,7 @@ func _refresh_hud_text_only() -> void:
 	if _gems_lbl != null:
 		_gems_lbl.text = "%d" % int(p.get("gems", 0))
 
+	_refresh_midi_pill()
 	_refresh_mute_icon()
 
 
@@ -1209,6 +1274,36 @@ func _on_practice_instrument_requested(instrument_id: String) -> void:
 	if MusicTheory.INSTRUMENTS.has(instrument_id):
 		AppState.set_active_instrument(instrument_id)
 	_select_nav("learn")
+
+
+func _on_open_song_milestone(mode: String, song_id: String) -> void:
+	_select_nav("songs")
+	if mode == "pop":
+		_songs_hub.select_mode("pop")
+		if _pop_screen != null:
+			_pop_screen._select_song(song_id)
+	else:
+		_songs_hub.select_mode("songbook")
+		if _songbook_screen != null:
+			_songbook_screen._select_song(song_id)
+
+
+func _on_midi_devices_changed(devices: PackedStringArray) -> void:
+	if _midi_pill == null:
+		return
+	var connected: bool = not devices.is_empty()
+	_midi_pill.visible = connected
+	if connected:
+		var names: Array[String] = []
+		for i in range(devices.size()):
+			names.append(str(devices[i]))
+		_midi_pill.tooltip_text = "MIDI Connected: %s" % ", ".join(names)
+	else:
+		_midi_pill.tooltip_text = "MIDI Keyboard"
+
+
+func _refresh_midi_pill() -> void:
+	_on_midi_devices_changed(MidiInputEngine.get_device_names())
 
 
 func _open_profile_screen() -> void:

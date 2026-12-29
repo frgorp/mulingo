@@ -38,7 +38,7 @@ func open_for_songbook(current_song_id: String) -> void:
 	_mode = "songbook"
 	_current_id = current_song_id
 	_title_lbl.text = "Choose a Song (%d Songs)" % SongbookCatalog.get_all_songs().size()
-	_sub_lbl.text = "Filter by skill level or world culture — or import your own sheet music photo!"
+	_sub_lbl.text = "Filter by skill level or culture — or import MusicXML, MIDI & sheet photos!"
 	_import_btn.visible = true
 	_filter_box.visible = true
 	_update_responsive_layout()
@@ -131,7 +131,7 @@ func _build_ui() -> void:
 	_hdr_box.add_child(act_row)
 
 	_import_btn = Button.new()
-	_import_btn.text = "+ Import Sheet Photo"
+	_import_btn.text = "+ Import Sheet"
 	_import_btn.custom_minimum_size = Vector2(0, 38)
 	UITheme.style_button(_import_btn, UITheme.PURPLE, UITheme.PURPLE_SHADOW, Color.WHITE, 13, 12)
 	_import_btn.pressed.connect(func():
@@ -181,7 +181,7 @@ func _build_ui() -> void:
 		var reg: Dictionary = raw_reg
 		var rid: String = str(reg["id"])
 		var rb := Button.new()
-		rb.text = str(reg["label"])
+		rb.text = "My Sheets & Files" if rid == "imported" else str(reg["label"])
 		rb.custom_minimum_size = Vector2(0, 34)
 		rb.pressed.connect(func():
 			_region_filter = rid
@@ -254,7 +254,7 @@ func _rebuild_cards() -> void:
 	if _mode == "songbook":
 		var songs := SongbookCatalog.filter_songs(_level_filter, _region_filter)
 		if songs.is_empty():
-			_cards_grid.add_child(UITheme.make_label("No songs match this filter yet — try 'All Cultures' or click '+ Import Sheet Photo'!", 14, UITheme.TEXT_MUTED))
+			_cards_grid.add_child(UITheme.make_label("No songs match this filter yet — try 'All Cultures' or click '+ Import Sheet'!", 14, UITheme.TEXT_MUTED))
 			return
 		for raw_s in songs:
 			var s: Dictionary = raw_s
@@ -265,10 +265,23 @@ func _rebuild_cards() -> void:
 			for i in range(3):
 				st_str += "★" if i < stars else "☆"
 			var col := UITheme.GREEN if lv == 1 else (UITheme.BLUE if lv == 2 else (UITheme.ORANGE if lv == 3 else UITheme.RED))
+			var key_sig: String = str(s.get("key_signature", "C")).strip_edges()
+			var time_sig: String = str(s.get("time_signature", "")).strip_edges()
+			var has_lh: bool = s.has("lh_notes") and typeof(s["lh_notes"]) == TYPE_ARRAY and not (s["lh_notes"] as Array).is_empty()
+			var sub_txt: String = "%s  ·  %s" % [str(s["culture"]), str(s["scale_tag"])]
+			if has_lh or (not key_sig.is_empty() and key_sig != "C"):
+				var meta_parts: Array[String] = []
+				if not key_sig.is_empty():
+					meta_parts.append("Key %s" % key_sig)
+				if not time_sig.is_empty():
+					meta_parts.append(time_sig)
+				if has_lh:
+					meta_parts.append("2-Hand")
+				sub_txt = "%s  ·  %s" % [" · ".join(meta_parts), str(s["culture"])]
 			_add_picker_card(
 				sid,
 				str(s["title"]),
-				"%s  ·  %s" % [str(s["culture"]), str(s["scale_tag"])],
+				sub_txt,
 				"Lv %d" % lv,
 				col,
 				st_str if stars > 0 else ""
