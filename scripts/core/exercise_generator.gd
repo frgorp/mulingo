@@ -8,7 +8,9 @@ extends RefCounted
 #     "guitar_chord_build", "rhythm_tap", "mic_pitch_match", "mic_melody_sing",
 #     "bowed_play_along" (Violin/Cello teacher intonation + optional metronome!),
 #     "chord_progression" (Piano/Guitar chord combinations trainer!),
-#     "scale_play" (Major & Minor scales adapted to active instrument!)
+#     "scale_play" (Major & Minor scales adapted to active instrument!),
+#     "echo_play" (Call-and-Response "Play Back What You Hear" — see generate_echo_play_exercise),
+#   + Smart Daily Review spaced-repetition sessions (generate_smart_review_session).
 
 
 static func generate_for_lesson(
@@ -2203,3 +2205,564 @@ static func _gen_compose_festive_spooky() -> Array[Dictionary]:
 			"hint": CompositionEvaluator.CHALLENGES["free"]["theory_tip"],
 		},
 	]
+
+
+# ==============================================================================
+# SMART DAILY REVIEW (Spaced Repetition) + CALL-AND-RESPONSE "ECHO PLAY" CARDS
+# ==============================================================================
+# skill_concept schema (maps 1:1 onto AppState.record_skill_attempt):
+#   {"concept_id": String, "kind": "note"|"chord"|"interval"|"rhythm"|"vocal"|"echo",
+#    "label": String, "meta": Dictionary}
+# Concept id conventions: note_<midi>, chord_<symbol>, interval_<semis>, rhythm_<id>,
+#   vocal_<midi>, echo_<m1>_<m2>_...
+
+const REVIEW_RHYTHM_PATTERNS := [
+	{"id": "steady_quarters", "prompt": "Tap 4 steady Quarter Beats in time!", "hint": "Tap on beats 1, 2, 3, 4 — nice and even.", "bpm": 84, "beats": [0.0, 1.0, 2.0, 3.0]},
+	{"id": "half_notes", "prompt": "Tap two Half Notes (Beat 1 and Beat 3)!", "hint": "Tap on 1, rest on 2, tap on 3, rest on 4.", "bpm": 88, "beats": [0.0, 2.0]},
+	{"id": "quarter_quarter_half", "prompt": "Tap Quarter – Quarter – Half (Beats 1, 2, 3)!", "hint": "Tap, tap, hold!", "bpm": 88, "beats": [0.0, 1.0, 2.0]},
+	{"id": "double_beat", "prompt": "Tap the Double-Beat Groove: 1, 2, 3-and, 4!", "hint": "Quick double-tap on beat 3!", "bpm": 86, "beats": [0.0, 1.0, 2.0, 2.5, 3.0]},
+	{"id": "pop_clap", "prompt": "Pop Clap Pattern: 1, 2-and, 3, 4!", "hint": "Feel the bounce right after beat 2!", "bpm": 88, "beats": [0.0, 1.0, 1.5, 2.0, 3.0]},
+]
+
+
+# Comfortable playing/singing window for an instrument (Singing honors the personal calibrated range).
+static func get_comfort_range(instrument_id: String, vocal_range_id: String = "") -> Vector2i:
+	var mod: InstrumentModule = InstrumentRegistry.get_module(instrument_id)
+	if mod.get_notation_mode() == MusicTheory.NOTATION_PITCH_BAR_ONLY:
+		var rid: String = vocal_range_id
+		if rid.is_empty():
+			rid = AppState.get_vocal_range_id()
+		var vr: Dictionary = MusicTheory.get_vocal_range(rid)
+		var v_lo: int = int(vr.get("min_midi", 60))
+		var v_hi: int = int(vr.get("max_midi", 72))
+		var pr: Dictionary = AppState.get_personal_vocal_range()
+		if bool(pr.get("calibrated", false)):
+			v_lo = int(pr.get("low", v_lo))
+			v_hi = int(pr.get("high", v_hi))
+		var lo_v: int = mini(v_lo, v_hi)
+		var hi_v: int = maxi(maxi(v_lo, v_hi), lo_v + 7)
+		return Vector2i(lo_v, hi_v)
+	var sr: Vector2i = mod.get_sprint_range()
+	var s_lo: int = mini(sr.x, sr.y)
+	var s_hi: int = maxi(sr.x, sr.y)
+	if s_hi - s_lo < 7:
+		s_hi = s_lo + 12
+	return Vector2i(s_lo, s_hi)
+
+
+static func _fit_midi_into_range(m: int, rng: Vector2i) -> int:
+	var out: int = m
+	var guard: int = 0
+	while out < rng.x and guard < 10:
+		out += 12
+		guard += 1
+	while out > rng.y and guard < 20:
+		out -= 12
+		guard += 1
+	return clampi(out, rng.x, rng.y)
+
+
+# Shifts a whole phrase by octaves (preserving its contour) into the comfortable window.
+static func _fit_phrase_into_range(midis: Array[int], rng: Vector2i) -> Array[int]:
+	var out: Array[int] = []
+	if midis.is_empty():
+		return out
+	var lo: int = midis[0]
+	var hi: int = midis[0]
+	for m in midis:
+		lo = mini(lo, m)
+		hi = maxi(hi, m)
+	var shift: int = 0
+	var guard: int = 0
+	while lo + shift < rng.x and guard < 10:
+		shift += 12
+		guard += 1
+	while hi + shift > rng.y and lo + shift - 12 >= rng.x and guard < 20:
+		shift -= 12
+		guard += 1
+	for m in midis:
+		var shifted: int = m + shift
+		if shifted < rng.x or shifted > rng.y:
+			shifted = _fit_midi_into_range(shifted, rng)
+		out.append(shifted)
+	return out
+
+
+static func _diatonic_step_below(m: int) -> int:
+	var pc: int = posmod(m, 12)
+	if pc == 0 or pc == 5 or pc in [1, 3, 6, 8, 10]:
+		return m - 1
+	return m - 2
+
+
+static func _diatonic_step_above(m: int) -> int:
+	var pc: int = posmod(m, 12)
+	if pc == 4 or pc == 11 or pc in [1, 3, 6, 8, 10]:
+		return m + 1
+	return m + 2
+
+
+static func _review_root(instrument_id: String, vocal_range_id: String, rng: Vector2i) -> int:
+	var mod: InstrumentModule = InstrumentRegistry.get_module(instrument_id)
+	var hi_root: int = maxi(rng.x, rng.y - 7)
+	if mod.get_notation_mode() == MusicTheory.NOTATION_PITCH_BAR_ONLY:
+		var vr: Dictionary = MusicTheory.get_vocal_range(vocal_range_id)
+		var home_v: int = int(vr.get("home_midi", rng.x))
+		var pr: Dictionary = AppState.get_personal_vocal_range()
+		if bool(pr.get("calibrated", false)):
+			home_v = int(pr.get("low", rng.x)) + 2
+		return clampi(home_v, rng.x, hi_root)
+	return clampi(_get_first_octave_root(instrument_id, 60), rng.x, hi_root)
+
+
+static func _make_skill_concept(concept_id: String, kind: String, label: String, meta: Dictionary = {}) -> Dictionary:
+	return {
+		"concept_id": concept_id,
+		"kind": kind,
+		"label": label,
+		"meta": meta.duplicate(true),
+	}
+
+
+# Builds a clean Call-and-Response "Play Back What You Hear" card (2–4 notes, comfortable range).
+static func generate_echo_play_exercise(instrument_id: String, midis: Array[int], prompt: String = "", hint: String = "") -> Dictionary:
+	return _build_echo_play_ex(instrument_id, midis, prompt, hint, get_comfort_range(instrument_id))
+
+
+static func _build_echo_play_ex(instrument_id: String, midis: Array[int], prompt: String, hint: String, rng: Vector2i) -> Dictionary:
+	var mod: InstrumentModule = InstrumentRegistry.get_module(instrument_id)
+	var timbre: String = mod.get_timbre()
+	var is_voice: bool = (mod.get_notation_mode() == MusicTheory.NOTATION_PITCH_BAR_ONLY)
+
+	var src: Array[int] = []
+	for raw_m in midis:
+		var mv: int = int(raw_m)
+		if mv >= 24 and mv <= 108:
+			src.append(mv)
+		if src.size() >= 4:
+			break
+	if src.is_empty():
+		src.append(_review_root(instrument_id, AppState.get_vocal_range_id(), rng))
+	while src.size() < 2:
+		src.append(src[src.size() - 1] + 2)
+	var notes: Array[int] = _fit_phrase_into_range(src, rng)
+
+	var id_parts := PackedStringArray()
+	var names := PackedStringArray()
+	for nm in notes:
+		id_parts.append(str(nm))
+		names.append(MusicTheory.midi_to_full_name(nm))
+
+	var final_prompt: String = prompt
+	if final_prompt.is_empty():
+		if is_voice:
+			final_prompt = "Echo Back! Listen to this %d-note phrase, then sing it right back!" % notes.size()
+		else:
+			final_prompt = "Echo Back! Listen to this %d-note phrase, then play it back on your %s!" % [notes.size(), mod.get_display_name()]
+	var final_hint: String = hint
+	if final_hint.is_empty():
+		final_hint = "Hum it once in your head first, then match each note in order. Tap Replay Melody any time!"
+
+	return {
+		"type": "echo_play",
+		"prompt": final_prompt,
+		"hint": final_hint,
+		"target_midis": notes,
+		"audio_melody": notes.duplicate(),
+		"instrument_id": instrument_id,
+		"timbre": timbre,
+		"clef": mod.get_default_clef(),
+		"skill_concept": _make_skill_concept(
+			"echo_" + "_".join(id_parts),
+			"echo",
+			"Echo: " + " – ".join(names),
+			{"midis": notes.duplicate()}
+		),
+	}
+
+
+# Smart Daily Review: due/rusty SRS concepts first, then weak notes + ear/echo fundamentals
+# so the session is ALWAYS full & playable (even on Day 1). Always contains >= 1 "echo_play" card.
+static func generate_smart_review_session(instrument_id: String, vocal_range_id: String = "soprano", count: int = 5) -> Array[Dictionary]:
+	var target_count: int = maxi(1, count)
+	var mod: InstrumentModule = InstrumentRegistry.get_module(instrument_id)
+	var timbre: String = mod.get_timbre()
+	var rng: Vector2i = get_comfort_range(instrument_id, vocal_range_id)
+	var root: int = _review_root(instrument_id, vocal_range_id, rng)
+	var out: Array[Dictionary] = []
+	var used_ids: Dictionary = {}
+	var has_echo: bool = false
+	var echo_seed: int = -1
+
+	# 1. Due / rusty concepts from per-instrument skill memory (most urgent first)
+	var due: Array[Dictionary] = AppState.get_due_review_skills(target_count, instrument_id)
+	for skill in due:
+		if out.size() >= target_count:
+			break
+		var ex: Dictionary = _make_review_ex_for_skill(skill, instrument_id, timbre, rng, root, out.size())
+		if ex.is_empty():
+			continue
+		var sc: Dictionary = ex.get("skill_concept", {})
+		used_ids[str(sc.get("concept_id", ""))] = true
+		if str(ex.get("type", "")) == "echo_play":
+			has_echo = true
+		if echo_seed < 0 and str(sc.get("kind", "")) == "note":
+			echo_seed = _concept_midi(str(sc.get("concept_id", "")), sc.get("meta", {}) as Dictionary, -1)
+		out.append(ex)
+
+	var weak: Array[int] = AppState.get_weak_notes(instrument_id, 4)
+	if echo_seed < 0 and not weak.is_empty():
+		echo_seed = weak[0]
+
+	# 2. Guarantee at least 1 Call-and-Response Echo card (placed early as a musical warm-up)
+	if not has_echo:
+		var echo_notes: Array[int] = []
+		if echo_seed >= 0:
+			var s: int = _fit_midi_into_range(echo_seed, rng)
+			echo_notes.append(s)
+			if s - 4 >= rng.x:
+				var s_dn: int = _diatonic_step_below(s)
+				echo_notes.append(s_dn)
+				echo_notes.append(_diatonic_step_below(s_dn))
+			else:
+				var s_up: int = _diatonic_step_above(s)
+				echo_notes.append(s_up)
+				echo_notes.append(_diatonic_step_above(s_up))
+		else:
+			echo_notes.append(root)
+			echo_notes.append(root + 2)
+			echo_notes.append(root + 4)
+		var echo_ex: Dictionary = _build_echo_play_ex(instrument_id, echo_notes, "", "", rng)
+		_finalize_review_ex(echo_ex, instrument_id, "Call & Response warm-up")
+		used_ids[str((echo_ex["skill_concept"] as Dictionary).get("concept_id", ""))] = true
+		if out.size() >= target_count:
+			out.remove_at(out.size() - 1)
+		out.insert(mini(1, out.size()), echo_ex)
+		has_echo = true
+
+	# 3. Day-1 friendly fill: weakest notes from note_mastery (capped so ear/echo variety remains)
+	var weak_cap: int = maxi(1, int(ceil(float(target_count - out.size()) / 2.0)))
+	var weak_added: int = 0
+	for wm in weak:
+		if out.size() >= target_count or weak_added >= weak_cap:
+			break
+		var w_cid: String = "note_%d" % wm
+		if used_ids.has(w_cid):
+			continue
+		var w_ex: Dictionary = _make_review_ex_for_skill(
+			{"concept_id": w_cid, "kind": "note", "label": MusicTheory.midi_to_full_name(wm), "meta": {"midi": wm}},
+			instrument_id, timbre, rng, root, out.size()
+		)
+		if w_ex.is_empty():
+			continue
+		used_ids[w_cid] = true
+		out.append(w_ex)
+		weak_added += 1
+
+	# 4. Musical ear & echo fundamentals (cycled safely until the session is full)
+	var fundamentals: Array[Dictionary] = [
+		{"concept_id": "interval_7", "kind": "interval", "label": "Perfect 5th", "meta": {"semitones": 7, "root": root}},
+		{"concept_id": "rhythm_steady_quarters", "kind": "rhythm", "label": "Steady Quarter Beats", "meta": {"pattern_id": "steady_quarters"}},
+		{"concept_id": "echo_fund_arp", "kind": "echo", "label": "Echo: Major Arpeggio", "meta": {"midis": [root, root + 4, root + 7]}},
+		{"concept_id": "note_%d" % (root + 4), "kind": "note", "label": MusicTheory.midi_to_full_name(root + 4), "meta": {"midi": root + 4}},
+		{"concept_id": "interval_4", "kind": "interval", "label": "Major 3rd", "meta": {"semitones": 4, "root": root}},
+		{"concept_id": "echo_fund_down", "kind": "echo", "label": "Echo: Mi – Re – Do", "meta": {"midis": [root + 4, root + 2, root]}},
+		{"concept_id": "note_%d" % (root + 7), "kind": "note", "label": MusicTheory.midi_to_full_name(root + 7), "meta": {"midi": root + 7}},
+		{"concept_id": "interval_12", "kind": "interval", "label": "Octave", "meta": {"semitones": 12, "root": root}},
+	]
+	var guard: int = 0
+	var f_idx: int = 0
+	while out.size() < target_count and guard < target_count * 4 + fundamentals.size():
+		guard += 1
+		var fund: Dictionary = fundamentals[f_idx % fundamentals.size()]
+		f_idx += 1
+		var f_cid: String = str(fund.get("concept_id", ""))
+		if used_ids.has(f_cid) and f_idx <= fundamentals.size():
+			continue
+		# Fundamentals intervals stay ear quizzes (even slot) — dedicated Echo cards already cover call & response
+		var f_slot: int = 0 if str(fund.get("kind", "")) == "interval" else out.size()
+		var f_ex: Dictionary = _make_review_ex_for_skill(fund, instrument_id, timbre, rng, root, f_slot)
+		if f_ex.is_empty():
+			continue
+		used_ids[f_cid] = true
+		out.append(f_ex)
+	return out
+
+
+static func _concept_midi(concept_id: String, meta: Dictionary, fallback: int) -> int:
+	for key in ["midi", "target_midi", "note"]:
+		if meta.has(key):
+			var mv: int = int(meta[key])
+			if mv >= 24 and mv <= 108:
+				return mv
+	var parts: PackedStringArray = concept_id.split("_")
+	if parts.size() >= 2:
+		var tail: String = parts[parts.size() - 1]
+		if tail.is_valid_int():
+			var tv: int = int(tail)
+			if tv >= 24 and tv <= 108:
+				return tv
+	return fallback
+
+
+static func _concept_semitones(concept_id: String, meta: Dictionary) -> int:
+	for key in ["semitones", "semis", "interval"]:
+		if meta.has(key) and str(meta[key]).is_valid_int():
+			return clampi(int(meta[key]), 1, 12)
+	if concept_id.begins_with("interval_"):
+		var tail: String = concept_id.substr(9)
+		if tail.is_valid_int():
+			return clampi(int(tail), 1, 12)
+	return 7
+
+
+static func _concept_midis(concept_id: String, meta: Dictionary) -> Array[int]:
+	var out: Array[int] = []
+	if meta.has("midis") and typeof(meta["midis"]) == TYPE_ARRAY:
+		for raw_m in (meta["midis"] as Array):
+			var mv: int = int(raw_m)
+			if mv >= 24 and mv <= 108:
+				out.append(mv)
+	if out.is_empty() and concept_id.begins_with("echo_"):
+		for part in concept_id.substr(5).split("_"):
+			if part.is_valid_int():
+				var pv: int = int(part)
+				if pv >= 24 and pv <= 108:
+					out.append(pv)
+	return out
+
+
+static func _finalize_review_ex(ex: Dictionary, instrument_id: String, reason: String) -> void:
+	ex["is_smart_review"] = true
+	ex["review_reason"] = reason
+	# 3-Tier Notation Policy: Singing NEVER shows a sheet music staff — pitch bar only!
+	if InstrumentRegistry.get_module(instrument_id).get_notation_mode() == MusicTheory.NOTATION_PITCH_BAR_ONLY:
+		ex.erase("staff_clef")
+		ex.erase("staff_midis")
+
+
+static func _make_review_ex_for_skill(
+	skill: Dictionary,
+	instrument_id: String,
+	timbre: String,
+	rng: Vector2i,
+	root: int,
+	slot: int
+) -> Dictionary:
+	var mod: InstrumentModule = InstrumentRegistry.get_module(instrument_id)
+	var is_voice: bool = (mod.get_notation_mode() == MusicTheory.NOTATION_PITCH_BAR_ONLY)
+	var kind: String = str(skill.get("kind", "note")).strip_edges().to_lower()
+	var cid: String = str(skill.get("concept_id", "")).strip_edges()
+	var label: String = str(skill.get("label", cid))
+	var meta: Dictionary = {}
+	if typeof(skill.get("meta")) == TYPE_DICTIONARY:
+		meta = (skill["meta"] as Dictionary).duplicate(true)
+	var struggling: bool = int(skill.get("misses", 0)) > int(skill.get("hits", 0))
+	var ex: Dictionary = {}
+	var reason: String = "Rusty — time for a quick refresh!"
+
+	match kind:
+		"note":
+			var m: int = _concept_midi(cid, meta, -1)
+			if m < 0:
+				return {}
+			if is_voice or m < rng.x - 7 or m > rng.y + 7:
+				m = _fit_midi_into_range(m, rng)
+			if cid.is_empty():
+				cid = "note_%d" % m
+			label = MusicTheory.midi_to_full_name(m)
+			meta["midi"] = m
+			ex = _make_note_review_ex(instrument_id, timbre, m, slot)
+		"vocal":
+			var vm: int = _fit_midi_into_range(_concept_midi(cid, meta, root), rng)
+			if is_voice and meta.has("peak_midi"):
+				var g_start: int = _fit_midi_into_range(int(meta.get("start_midi", vm)), rng)
+				var g_peak: int = _fit_midi_into_range(int(meta.get("peak_midi", vm + 7)), rng)
+				var g_end: int = _fit_midi_into_range(int(meta.get("end_midi", g_start)), rng)
+				ex = {
+					"type": "mic_vocal_glide",
+					"prompt": "Smart Review: Siren Glide %s → %s → %s!" % [MusicTheory.midi_to_full_name(g_start), MusicTheory.midi_to_full_name(g_peak), MusicTheory.midi_to_full_name(g_end)],
+					"hint": "Slide smoothly like a siren — no steps, just one curved line of sound!",
+					"start_midi": g_start,
+					"peak_midi": g_peak,
+					"end_midi": g_end,
+					"timbre": "voice",
+				}
+			else:
+				ex = _make_note_review_ex(instrument_id, timbre, vm, slot)
+			if cid.is_empty():
+				cid = "vocal_%d" % vm
+		"chord":
+			var sym: String = str(meta.get("chord_symbol", meta.get("symbol", "")))
+			if sym.is_empty() and cid.begins_with("chord_"):
+				sym = cid.substr(6)
+			if sym.is_empty():
+				return {}
+			if cid.is_empty():
+				cid = "chord_" + sym
+			ex = _make_chord_review_ex(instrument_id, timbre, sym, rng, struggling)
+		"interval":
+			var semis: int = _concept_semitones(cid, meta)
+			var i_root: int = _fit_midi_into_range(int(meta.get("root", root)), Vector2i(rng.x, maxi(rng.x, rng.y - semis)))
+			if cid.is_empty():
+				cid = "interval_%d" % semis
+			if slot % 2 == 1:
+				var jump: Array[int] = []
+				jump.append(i_root)
+				jump.append(i_root + semis)
+				ex = _build_echo_play_ex(
+					instrument_id,
+					jump,
+					"Echo the Jump! Listen to this %s, then %s it back!" % [MusicTheory.interval_name(semis), "sing" if is_voice else "play"],
+					str(MusicTheory.INTERVALS.get(semis, {}).get("kid_hint", "Feel how far the second note leaps from the first!")),
+					rng
+				)
+			else:
+				ex = _make_interval_ex(i_root, semis, "voice" if is_voice else timbre)
+		"rhythm":
+			ex = _make_rhythm_review_ex(cid, meta)
+			if cid.is_empty():
+				cid = "rhythm_%s" % str(ex.get("pattern_id", "steady_quarters"))
+		"echo":
+			var e_midis: Array[int] = _concept_midis(cid, meta)
+			if e_midis.size() < 2:
+				e_midis.clear()
+				e_midis.append(root)
+				e_midis.append(root + 2)
+				e_midis.append(root + 4)
+			ex = _build_echo_play_ex(instrument_id, e_midis, "", "", rng)
+			reason = "Call & Response ear training"
+		_:
+			var fm: int = _concept_midi(cid, meta, -1)
+			if fm < 0:
+				return {}
+			kind = "note"
+			cid = "note_%d" % fm
+			ex = _make_note_review_ex(instrument_id, timbre, _fit_midi_into_range(fm, Vector2i(rng.x - 7, rng.y + 7)), slot)
+
+	if ex.is_empty():
+		return {}
+	if struggling:
+		reason = "You missed this recently — let's lock it in!"
+	ex["skill_concept"] = _make_skill_concept(cid, kind, label, meta)
+	_finalize_review_ex(ex, instrument_id, reason)
+	return ex
+
+
+static func _make_note_review_ex(instrument_id: String, timbre: String, m: int, slot: int) -> Dictionary:
+	var mod: InstrumentModule = InstrumentRegistry.get_module(instrument_id)
+	var full_name: String = MusicTheory.midi_to_full_name(m)
+	var solf: String = MusicTheory.midi_to_solfege(m)
+	if mod.get_notation_mode() == MusicTheory.NOTATION_PITCH_BAR_ONLY:
+		var v_ex: Dictionary = _make_mic_note_ex(m, "Smart Review: Sing %s (%s) and hold it steady!" % [full_name, solf], "voice" if instrument_id == MusicTheory.INSTRUMENT_VOICE else timbre)
+		v_ex["hint"] = "Hear the target first, then glide your voice dot into the glowing %s bar." % full_name
+		return v_ex
+
+	var clef: String = mod.get_default_clef()
+	if clef == "grand" or (mod.supports_two_hand() and clef == "treble" and m < 57):
+		clef = "bass" if m < 60 else "treble"
+
+	if slot % 2 == 1:
+		# Identify the exact note from black-ink staff notation
+		var correct: String = MusicTheory.midi_to_note_name(m)
+		var choices: Array[String] = [correct]
+		for raw_c in ["C", "D", "E", "F", "G", "A", "B"]:
+			var c_str: String = str(raw_c)
+			if c_str != correct and choices.size() < 4:
+				choices.append(c_str)
+		var shift: int = (slot + m) % choices.size()
+		var rotated: Array[String] = []
+		for k in range(choices.size()):
+			rotated.append(choices[(k + shift) % choices.size()])
+		return {
+			"type": "multiple_choice",
+			"prompt": "Smart Review: Which note is this on the %s staff?" % clef.capitalize(),
+			"hint": "Treble spaces spell F-A-C-E; lines are E-G-B-D-F." if clef == "treble" else "Bass lines are G-B-D-F-A; spaces are A-C-E-G.",
+			"staff_clef": clef,
+			"staff_midis": [m],
+			"key_signature": "C",
+			"force_black_ink": true,
+			"audio_note": m,
+			"timbre": timbre,
+			"choices": rotated,
+			"correct_index": rotated.find(correct),
+		}
+
+	# Play the exact rusty note inside a tiny read-from-staff phrase
+	var below: int = _diatonic_step_below(m)
+	return _make_staff_play_phrase_ex(
+		instrument_id,
+		timbre,
+		clef,
+		"C",
+		"4/4",
+		[m, below, m],
+		[1.0, 1.0, 2.0],
+		"Smart Review: Read & play this short phrase from the staff!",
+		"The phrase starts and ends on your review note %s (%s) — find it first!" % [full_name, solf]
+	)
+
+
+static func _make_chord_review_ex(instrument_id: String, timbre: String, sym: String, rng: Vector2i, show_guide: bool) -> Dictionary:
+	if instrument_id == MusicTheory.INSTRUMENT_PIANO and MusicTheory.PIANO_CHORDS.has(sym):
+		var pc: Dictionary = MusicTheory.PIANO_CHORDS[sym]
+		return {
+			"type": "piano_chord_build",
+			"prompt": "Smart Review: Build %s (%s) on the piano!" % [str(pc["name"]), sym],
+			"hint": str(pc["hint"]),
+			"chord_symbol": sym,
+			"target_midis": pc["midis"],
+			"show_guide": show_guide,
+			"timbre": "piano",
+		}
+	if instrument_id == MusicTheory.INSTRUMENT_GUITAR and MusicTheory.GUITAR_CHORDS.has(sym):
+		var g_ex: Dictionary = _make_guitar_chord_ex(sym, show_guide)
+		g_ex["prompt"] = "Smart Review: " + str(g_ex["prompt"])
+		return g_ex
+	if instrument_id == MusicTheory.INSTRUMENT_UKULELE and MusicTheory.UKULELE_CHORDS.has(sym):
+		var u_ex: Dictionary = _make_ukulele_chord_ex(sym, show_guide)
+		u_ex["prompt"] = "Smart Review: " + str(u_ex["prompt"])
+		return u_ex
+
+	var raw_ch: Array[int] = MusicTheory.chord_symbol_to_midis(sym, 4)
+	if raw_ch.is_empty():
+		return {}
+	var arp: Array[int] = _fit_phrase_into_range(raw_ch, rng)
+	var mod: InstrumentModule = InstrumentRegistry.get_module(instrument_id)
+	var a_prompt: String = "Smart Review: Play the %s chord as a rising arpeggio!" % sym
+	if mod.get_notation_mode() == MusicTheory.NOTATION_PITCH_BAR_ONLY:
+		return _make_mic_melody_ex(arp, "Smart Review: Sing the %s chord arpeggio, note by note!" % sym, "voice" if instrument_id == MusicTheory.INSTRUMENT_VOICE else timbre)
+	if instrument_id == MusicTheory.INSTRUMENT_VIOLIN or instrument_id == MusicTheory.INSTRUMENT_CELLO:
+		return _make_bowed_ex(instrument_id, arp, a_prompt, false, 72)
+	if instrument_id in [MusicTheory.INSTRUMENT_FLUTE, MusicTheory.INSTRUMENT_DIZI, MusicTheory.INSTRUMENT_TRUMPET]:
+		return _make_wind_brass_ex(instrument_id, arp, a_prompt)
+	var is_minor: bool = sym.length() >= 2 and sym.substr(1).begins_with("m") and not sym.substr(1).begins_with("maj")
+	return _make_major_minor_ex(arp[0], "minor" if is_minor else "major", timbre)
+
+
+static func _make_rhythm_review_ex(concept_id: String, meta: Dictionary) -> Dictionary:
+	var pat: Dictionary = REVIEW_RHYTHM_PATTERNS[0]
+	var wanted: String = str(meta.get("pattern_id", ""))
+	if wanted.is_empty() and concept_id.begins_with("rhythm_"):
+		wanted = concept_id.substr(7)
+	var found: bool = false
+	for raw_p in REVIEW_RHYTHM_PATTERNS:
+		var p: Dictionary = raw_p
+		if str(p["id"]) == wanted:
+			pat = p
+			found = true
+			break
+	if not found and not concept_id.is_empty():
+		pat = REVIEW_RHYTHM_PATTERNS[absi(hash(concept_id)) % REVIEW_RHYTHM_PATTERNS.size()]
+	var beats: Array = pat["beats"]
+	if meta.has("beats") and typeof(meta["beats"]) == TYPE_ARRAY and not (meta["beats"] as Array).is_empty():
+		beats = meta["beats"]
+	return {
+		"type": "rhythm_tap",
+		"prompt": "Smart Review: " + str(pat["prompt"]),
+		"hint": str(pat["hint"]),
+		"bpm": int(meta.get("bpm", pat["bpm"])),
+		"beats": beats.duplicate(),
+		"total_beats": float(meta.get("total_beats", 4.0)),
+		"pattern_id": str(pat["id"]),
+	}

@@ -12,7 +12,9 @@ extends VBoxContainer
 signal start_lesson(lesson: Dictionary)
 signal start_daily_pitch
 signal open_song_milestone(mode: String, song_id: String)
+signal smart_review_requested
 
+const PRACTICE_MODE_ORDER := ["touch", "mic", "midi"]
 const NARROW_BREAKPOINT := 680.0
 const SMALL_MOBILE_BREAKPOINT := 560.0
 const VOCAL_RANGE_ORDER := ["soprano", "alto", "low"]
@@ -40,6 +42,9 @@ var _continue_btn: Button
 var _daily_btn: Button
 var _daily_btn_icon: NavIconWidget
 var _daily_btn_lbl: Label
+var _hero_actions_box: BoxContainer
+var _review_btn: Button
+var _review_due_count: int = 0
 var _recommended_lesson: Dictionary = {}
 
 # Path header strip controls
@@ -50,6 +55,7 @@ var _path_stars_pill: PanelContainer
 var _path_stars_lbl: Label
 var _vocal_range_btn: Button
 var _reading_mode_btn: Button
+var _practice_mode_btn: Button
 var _free_explore_btn: Button
 
 # Dynamic units container + responsive tracking
@@ -203,12 +209,19 @@ func _build_hero_card() -> void:
 	)
 	_hero_cta_col.add_child(_continue_btn)
 
+	# Secondary hero actions row: Daily Pitch + Smart Review (side-by-side on mid widths, stacked on phones)
+	_hero_actions_box = BoxContainer.new()
+	_hero_actions_box.vertical = true
+	_hero_actions_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_hero_actions_box.add_theme_constant_override("separation", 10)
+	_hero_cta_col.add_child(_hero_actions_box)
+
 	_daily_btn = Button.new()
 	_daily_btn.custom_minimum_size = Vector2(0, 48)
 	_daily_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	UITheme.style_soft_button(_daily_btn, UITheme.SKY_TINT, UITheme.BLUE_SHADOW, 15, 14)
 	_daily_btn.pressed.connect(func(): start_daily_pitch.emit())
-	_hero_cta_col.add_child(_daily_btn)
+	_hero_actions_box.add_child(_daily_btn)
 
 	var db_hb := HBoxContainer.new()
 	db_hb.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -229,6 +242,66 @@ func _build_hero_card() -> void:
 	_daily_btn_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	db_hb.add_child(_daily_btn_lbl)
 
+	# Smart Daily Review (spaced repetition of due / rusty concepts + Call-and-Response Echo cards)
+	_review_btn = Button.new()
+	_review_btn.text = "Smart Review · 2m"
+	_review_btn.custom_minimum_size = Vector2(0, 48)
+	_review_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_review_btn.clip_text = false
+	_review_btn.tooltip_text = "Spaced-repetition review of your rusty notes, chords, intervals & rhythms"
+	_review_btn.pressed.connect(func():
+		AudioEngine.play_sfx_tap()
+		smart_review_requested.emit()
+	)
+	_hero_actions_box.add_child(_review_btn)
+	_refresh_review_btn()
+
+
+func get_smart_review_due_count() -> int:
+	return _review_due_count
+
+
+func _refresh_review_btn() -> void:
+	if _review_btn == null:
+		return
+	var small_mob: bool = (_effective_width() < SMALL_MOBILE_BREAKPOINT)
+	var fs: int = 15
+	if _review_due_count > 0:
+		_review_btn.text = "Smart Review · %d due" % _review_due_count
+		UITheme.style_soft_button(_review_btn, UITheme.GOLD_TINT, UITheme.YELLOW_SHADOW.darkened(0.12), fs, 14)
+	else:
+		_review_btn.text = "Smart Review · 2m"
+		UITheme.style_soft_button(_review_btn, UITheme.PURPLE.lerp(UITheme.BG_SURFACE, 0.86), UITheme.PURPLE_SHADOW, fs, 14)
+	_review_btn.custom_minimum_size = Vector2(0, 48 if small_mob else 46)
+
+
+func _cycle_practice_mode() -> void:
+	var cur: String = AppState.get_practice_input_mode()
+	var idx: int = PRACTICE_MODE_ORDER.find(cur)
+	var next_mode: String = str(PRACTICE_MODE_ORDER[(idx + 1) % PRACTICE_MODE_ORDER.size()])
+	AppState.set_practice_input_mode(next_mode)
+	AudioEngine.play_sfx_tap()
+	_refresh_practice_mode_btn()
+	_apply_responsive_layout()
+
+
+func _refresh_practice_mode_btn() -> void:
+	if _practice_mode_btn == null:
+		return
+	var small_mob: bool = (_effective_width() < SMALL_MOBILE_BREAKPOINT)
+	var fs: int = 14 if small_mob else 13
+	var mode: String = AppState.get_practice_input_mode()
+	_practice_mode_btn.custom_minimum_size = Vector2(0, 44 if small_mob else 38)
+	if mode == AppState.PRACTICE_MODE_MIC:
+		_practice_mode_btn.text = "Mode: Mic ▾"
+		UITheme.style_soft_button(_practice_mode_btn, Color("#F9EEF2"), UITheme.ROSE_SHADOW, fs, 999)
+	elif mode == AppState.PRACTICE_MODE_MIDI:
+		_practice_mode_btn.text = "Mode: MIDI ▾"
+		UITheme.style_soft_button(_practice_mode_btn, UITheme.SAGE_TINT, UITheme.GREEN_SHADOW, fs, 999)
+	else:
+		_practice_mode_btn.text = "Mode: Touch ▾"
+		UITheme.style_soft_button(_practice_mode_btn, UITheme.TEAL.lerp(UITheme.BG_SURFACE, 0.86), UITheme.TEAL_SHADOW, fs, 999)
+	_practice_mode_btn.tooltip_text = "Practice Setup: %s (tap to cycle On-Screen Touch → Real Instrument Mic → MIDI Keyboard)" % AppState.get_practice_input_mode_label(mode)
 
 func _build_path_header() -> void:
 	_path_hdr_box = BoxContainer.new()
@@ -278,6 +351,13 @@ func _build_path_header() -> void:
 		_apply_responsive_layout()
 	)
 	_path_actions_box.add_child(_reading_mode_btn)
+
+	_practice_mode_btn = Button.new()
+	_practice_mode_btn.text = "Mode: Touch ▾"
+	_practice_mode_btn.custom_minimum_size = Vector2(0, 44)
+	_practice_mode_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_practice_mode_btn.pressed.connect(_cycle_practice_mode)
+	_path_actions_box.add_child(_practice_mode_btn)
 
 	_free_explore_btn = Button.new()
 	_free_explore_btn.text = "Free Explore: OFF"
@@ -354,6 +434,23 @@ func _sync_flow_min_width(flow: HFlowContainer, single_row: bool) -> void:
 	flow.size_flags_horizontal = Control.SIZE_SHRINK_END
 
 
+func _path_header_single_row_width() -> float:
+	if _path_hdr_box == null or _path_actions_box == null:
+		return 0.0
+	var total: float = 0.0
+	if _path_title_lbl != null:
+		total += _path_title_lbl.get_combined_minimum_size().x
+	if _path_stars_pill != null:
+		total += 10.0 + _path_stars_pill.get_combined_minimum_size().x
+	var h_sep: float = float(_path_actions_box.get_theme_constant("h_separation"))
+	var count: int = 0
+	for child in _path_actions_box.get_children():
+		if child is Control and (child as Control).visible:
+			total += (child as Control).get_combined_minimum_size().x + (h_sep if count > 0 else 0.0)
+			count += 1
+	return total + 10.0
+
+
 func _on_resized() -> void:
 	_apply_responsive_layout()
 
@@ -402,6 +499,11 @@ func _apply_responsive_layout() -> void:
 		_continue_btn.add_theme_font_size_override("font_size", 17)
 	if _daily_btn != null:
 		_daily_btn.custom_minimum_size = Vector2(0, 48 if small_mob else 46)
+	if _hero_actions_box != null:
+		# Wide: stacked inside the 246px CTA column. Mid (560-680): side-by-side full-width row. Phone: stacked.
+		_hero_actions_box.vertical = small_mob or (not narrow)
+		_hero_actions_box.add_theme_constant_override("separation", 10)
+	_refresh_review_btn()
 	if _daily_btn_lbl != null:
 		_daily_btn_lbl.add_theme_font_size_override("font_size", 15)
 	if _daily_goal_box != null:
@@ -416,15 +518,17 @@ func _apply_responsive_layout() -> void:
 		if is_instance_valid(dcol):
 			dcol.custom_minimum_size = Vector2(14, 0) if hide_day_letters else Vector2(18, 0)
 
-	var stack_path_hdr: bool = (w < 840.0) if (AppState.get_active_instrument() == MusicTheory.INSTRUMENT_VOICE) else (w < 720.0)
+	_refresh_vocal_range_btn()
+	_refresh_reading_mode_btn()
+	_refresh_practice_mode_btn()
+	_refresh_free_explore_btn()
+	var base_stack: bool = (w < 840.0) if (AppState.get_active_instrument() == MusicTheory.INSTRUMENT_VOICE) else (w < 720.0)
+	var stack_path_hdr: bool = base_stack or (_path_header_single_row_width() > w - 8.0)
 	if _path_hdr_box != null:
 		_path_hdr_box.vertical = stack_path_hdr
 		_path_hdr_box.add_theme_constant_override("separation", 8 if small_mob else 10)
 	if _path_title_lbl != null:
 		_path_title_lbl.add_theme_font_size_override("font_size", 21 if small_mob else 20)
-	_refresh_vocal_range_btn()
-	_refresh_reading_mode_btn()
-	_refresh_free_explore_btn()
 	_sync_flow_min_width(_path_actions_box, not stack_path_hdr)
 
 	for sp in _winding_spacers:
@@ -559,10 +663,15 @@ func refresh() -> void:
 		_daily_btn_lbl.text = "Daily Pitch · 2m"
 		_daily_btn_lbl.add_theme_color_override("font_color", UITheme.BLUE_SHADOW)
 
+	# Smart Daily Review due badge (spaced repetition)
+	_review_due_count = AppState.get_due_review_count(active_inst)
+	_refresh_review_btn()
+
 	# Path Header Strip
 	_path_stars_lbl.text = "★ %d / %d" % [int(mastery.get("stars", 0)), int(mastery.get("max_stars", 0))]
 	_refresh_vocal_range_btn()
 	_refresh_reading_mode_btn()
+	_refresh_practice_mode_btn()
 	_refresh_free_explore_btn()
 
 	# Rebuild Guided Curriculum Units

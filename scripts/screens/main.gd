@@ -49,6 +49,10 @@ var _lesson_safe_bg: ColorRect
 
 var _midi_pill: PanelContainer
 var _midi_lbl: Label
+var _midi_was_connected: bool = false
+var _midi_auto_mode_allowed: bool = true
+var _midi_auto_switched: bool = false
+var _last_seen_practice_mode: String = ""
 
 var _xp_pill: PanelContainer
 var _xp_icon: NavIconWidget
@@ -102,8 +106,8 @@ func _ready() -> void:
 	_apply_display_scale_and_safe_area()
 	_build_shell()
 	AppState.state_changed.connect(_refresh_hud_and_screens)
-	if not MidiInputEngine.devices_changed.is_connected(_on_midi_devices_changed):
-		MidiInputEngine.devices_changed.connect(_on_midi_devices_changed)
+	if not MidiInputEngine.devices_changed.is_connected(_on_midi_devices_signal):
+		MidiInputEngine.devices_changed.connect(_on_midi_devices_signal)
 	if _connected_window != null and not _connected_window.size_changed.is_connected(_on_window_size_changed):
 		_connected_window.size_changed.connect(_on_window_size_changed)
 	resized.connect(_update_responsive_layout)
@@ -123,8 +127,8 @@ func _ready() -> void:
 func _exit_tree() -> void:
 	if AppState.state_changed.is_connected(_refresh_hud_and_screens):
 		AppState.state_changed.disconnect(_refresh_hud_and_screens)
-	if MidiInputEngine.devices_changed.is_connected(_on_midi_devices_changed):
-		MidiInputEngine.devices_changed.disconnect(_on_midi_devices_changed)
+	if MidiInputEngine.devices_changed.is_connected(_on_midi_devices_signal):
+		MidiInputEngine.devices_changed.disconnect(_on_midi_devices_signal)
 	if _connected_window != null and is_instance_valid(_connected_window) and _connected_window.size_changed.is_connected(_on_window_size_changed):
 		_connected_window.size_changed.disconnect(_on_window_size_changed)
 	_connected_window = null
@@ -703,6 +707,7 @@ func _build_content_area(parent: Control) -> void:
 	_learn_screen.start_lesson.connect(_launch_lesson)
 	_learn_screen.start_daily_pitch.connect(func(): _launch_daily_pitch("mixed"))
 	_learn_screen.open_song_milestone.connect(_on_open_song_milestone)
+	_learn_screen.smart_review_requested.connect(_launch_smart_review)
 	screens_box.add_child(_learn_screen)
 
 	# 2. Songs Hub (Songbook + Pop Band + Karaoke + Duet)
@@ -1532,21 +1537,52 @@ func _on_open_song_milestone(mode: String, song_id: String) -> void:
 			_songbook_screen._select_song(song_id)
 
 
+func _on_midi_devices_signal(devices: PackedStringArray) -> void:
+	var connected: bool = not devices.is_empty()
+	var newly_plugged: bool = connected and not _midi_was_connected
+	_midi_was_connected = connected
+	# Fresh USB/Bluetooth MIDI keyboard plug-in: switch Practice Setup to MIDI automatically,
+	# unless the learner explicitly chose Mic or switched away from MIDI earlier this session.
+	if newly_plugged and _midi_auto_mode_allowed and AppState.get_practice_input_mode() == AppState.PRACTICE_MODE_TOUCH:
+		_last_seen_practice_mode = AppState.PRACTICE_MODE_MIDI
+		_midi_auto_switched = true
+		AppState.set_practice_input_mode(AppState.PRACTICE_MODE_MIDI)
+	elif not connected and _midi_auto_switched:
+		# Keyboard unplugged: gracefully fall back to On-Screen Touch if we switched automatically.
+		_midi_auto_switched = false
+		if AppState.get_practice_input_mode() == AppState.PRACTICE_MODE_MIDI:
+			_last_seen_practice_mode = AppState.PRACTICE_MODE_TOUCH
+			AppState.set_practice_input_mode(AppState.PRACTICE_MODE_TOUCH)
+	_on_midi_devices_changed(devices)
+
+
+func _track_practice_mode_opt_out() -> void:
+	var mode: String = AppState.get_practice_input_mode()
+	if _last_seen_practice_mode == AppState.PRACTICE_MODE_MIDI and mode != AppState.PRACTICE_MODE_MIDI and MidiInputEngine.has_connected_device():
+		_midi_auto_mode_allowed = false
+		_midi_auto_switched = false
+	_last_seen_practice_mode = mode
+
+
 func _on_midi_devices_changed(devices: PackedStringArray) -> void:
 	if _midi_pill == null:
 		return
 	var connected: bool = not devices.is_empty()
 	_midi_pill.visible = connected
+	var midi_mode: bool = (AppState.get_practice_input_mode() == AppState.PRACTICE_MODE_MIDI)
+	if _midi_lbl != null:
+		_midi_lbl.text = "MIDI ✓" if (connected and midi_mode) else "MIDI"
 	if connected:
 		var names: Array[String] = []
 		for i in range(devices.size()):
 			names.append(str(devices[i]))
-		_midi_pill.tooltip_text = "MIDI Connected: %s" % ", ".join(names)
+		_midi_pill.tooltip_text = "MIDI Connected: %s · Practice Setup: %s" % [", ".join(names), AppState.get_practice_input_mode_label()]
 	else:
 		_midi_pill.tooltip_text = "MIDI Keyboard"
 
 
 func _refresh_midi_pill() -> void:
+	_track_practice_mode_opt_out()
 	_on_midi_devices_changed(MidiInputEngine.get_device_names())
 
 
@@ -1598,6 +1634,22 @@ func _launch_daily_pitch(mode: String) -> void:
 		true,
 		xp,
 		20,
+		inst_id
+	)
+
+
+func _launch_smart_review() -> void:
+	_stop_all_screens()
+	var inst_id := AppState.get_active_instrument()
+	var exs := ExerciseGenerator.generate_smart_review_session(inst_id, AppState.get_vocal_range_id(), 5)
+	_lesson_overlay.visible = true
+	_lesson_overlay.start_session(
+		"smart_review_" + inst_id,
+		"Smart Review",
+		exs,
+		false,
+		35,
+		15,
 		inst_id
 	)
 
