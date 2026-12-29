@@ -76,45 +76,51 @@ func refresh() -> void:
 
 
 func _build_ui() -> void:
-	# --- CLEAN 2-ROW CONTROL DECK (Pop Song Picker opens in a modal dialog!) ---
-	var top_card := PanelContainer.new()
+	# --- UNIFIED SINGLE-CARD STORYBOOK POP WORKSHOP (matches Global Songbook!) ---
+	var stage_card := PanelContainer.new()
 	var top_sb := UITheme.make_panel_style(UITheme.BG_CARD, UITheme.BORDER_SOFT, 18, 2, 4)
-	top_sb.content_margin_top = 10
-	top_sb.content_margin_bottom = 10
-	top_card.add_theme_stylebox_override("panel", top_sb)
-	add_child(top_card)
+	top_sb.content_margin_top = 12
+	top_sb.content_margin_bottom = 12
+	stage_card.add_theme_stylebox_override("panel", top_sb)
+	add_child(stage_card)
 
 	var tv := VBoxContainer.new()
-	tv.add_theme_constant_override("separation", 8)
-	top_card.add_child(tv)
+	tv.add_theme_constant_override("separation", 10)
+	stage_card.add_child(tv)
 
-	# Row 1: Current Song + Choose Song Dialog + PLAY WITH BAND!
+	# Row 1: Current Song + Subtitle | Choose Pop Song Dialog + PLAY WITH BAND!
 	var r1 := HBoxContainer.new()
 	r1.add_theme_constant_override("separation", 8)
 	tv.add_child(r1)
 
+	var title_v := VBoxContainer.new()
+	title_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title_v.add_theme_constant_override("separation", 2)
+	r1.add_child(title_v)
+
 	_song_title_lbl = UITheme.make_label("Starlight Anthem", 20, UITheme.TEXT_DARK)
 	_song_title_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
-	_song_title_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_song_title_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	r1.add_child(_song_title_lbl)
+	title_v.add_child(_song_title_lbl)
+
+	_groove_tip_lbl = UITheme.make_label("", 13, UITheme.TEXT_MUTED)
+	title_v.add_child(_groove_tip_lbl)
 
 	_choose_song_btn = Button.new()
-	_choose_song_btn.text = "Choose Pop Song ▾"
+	_choose_song_btn.text = "Choose Pop Song (%d) ▾" % PopSongCatalog.SONGS.size()
 	_choose_song_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	UITheme.style_button(_choose_song_btn, UITheme.BLUE, UITheme.BLUE_SHADOW, Color.WHITE, 13)
+	UITheme.style_button(_choose_song_btn, UITheme.BLUE, UITheme.BLUE_SHADOW, Color.WHITE, 14)
 	_choose_song_btn.pressed.connect(func(): choose_song_requested.emit(_song_id))
 	r1.add_child(_choose_song_btn)
 
 	_play_btn = Button.new()
 	_play_btn.text = "▶ PLAY WITH BAND"
-	_play_btn.custom_minimum_size = Vector2(168, 38)
+	_play_btn.custom_minimum_size = Vector2(170, 40)
 	_play_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	UITheme.style_button(_play_btn, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, 14)
 	_play_btn.pressed.connect(_toggle_play)
 	r1.add_child(_play_btn)
 
-	# Row 2: Compact Dropdowns (Section, Key) + Capo Pill + Tempo + Band + Hide Cues
+	# Row 2: Slim Controls (Section, Key, Capo hint, Tempo, Band, Hide Cues)
 	var r2 := HFlowContainer.new()
 	r2.add_theme_constant_override("h_separation", 8)
 	r2.add_theme_constant_override("v_separation", 6)
@@ -142,7 +148,7 @@ func _build_ui() -> void:
 	)
 	r2.add_child(_key_opt)
 
-	var capo_pill := UITheme.make_pill("No Capo needed — easy Key of C shapes!", Color("#EEF4F6"), UITheme.BLUE_SHADOW, 12)
+	var capo_pill := UITheme.make_pill("No Capo needed — easy Key of C shapes!", Color("#F1ECE0"), UITheme.BLUE_SHADOW, 12)
 	_capo_lbl = capo_pill.get_child(0) as Label
 	r2.add_child(capo_pill)
 
@@ -181,33 +187,23 @@ func _build_ui() -> void:
 	r2.add_child(_cue_btn)
 	_refresh_cue_btn()
 
-	# --- LIVE CHORD CHART & GROOVE STRIP ---
+	# --- WARM PARCHMENT POP LEAD SHEET & GROOVE STRIP ---
 	_stage_widget = PopBandStageWidget.new()
-	add_child(_stage_widget)
-
-	_groove_tip_lbl = UITheme.make_label("", 13, UITheme.TEXT_MUTED, HORIZONTAL_ALIGNMENT_CENTER)
-	add_child(_groove_tip_lbl)
+	tv.add_child(_stage_widget)
 
 	# --- END-OF-SONG CELEBRATION CARD ---
 	_result_card = PanelContainer.new()
 	_result_card.visible = false
-	_result_card.add_theme_stylebox_override("panel", UITheme.make_panel_style(Color("#FFF9EA"), UITheme.YELLOW, 18, 3, 4))
-	add_child(_result_card)
+	_result_card.add_theme_stylebox_override("panel", UITheme.make_panel_style(Color("#FFF9EA"), UITheme.YELLOW, 16, 3, 4))
+	tv.add_child(_result_card)
 	_result_inner = VBoxContainer.new()
-	_result_inner.add_theme_constant_override("separation", 8)
+	_result_inner.add_theme_constant_override("separation", 6)
 	_result_card.add_child(_result_inner)
 
-	# --- INSTRUMENT-TAILORED PLAY-ALONG CARD ---
-	var inst_card := PanelContainer.new()
-	var inst_sb := UITheme.make_panel_style(UITheme.BG_CARD, UITheme.BORDER_SOFT, 16, 2, 3)
-	inst_sb.content_margin_top = 8
-	inst_sb.content_margin_bottom = 8
-	inst_card.add_theme_stylebox_override("panel", inst_sb)
-	add_child(inst_card)
-
+	# --- INSTRUMENT-TAILORED PLAY-ALONG STAGE (seamlessly inside same card!) ---
 	_inst_stage = VBoxContainer.new()
 	_inst_stage.add_theme_constant_override("separation", 8)
-	inst_card.add_child(_inst_stage)
+	tv.add_child(_inst_stage)
 
 	_rebuild_instrument_stage()
 
@@ -370,32 +366,42 @@ func _rebuild_instrument_stage() -> void:
 			_piano = PianoWidget.new()
 			_piano.set_range(48, 72) # Full 2-octave C3 -> C5 for Bass + Right-Hand Pop Chords!
 			_piano.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			_piano.custom_minimum_size = Vector2(460, 175)
+			_piano.custom_minimum_size = Vector2(460, 178)
 			_piano.color_keys = AppState.get_color_keys_enabled()
 			_piano.keyboard_input_enabled = true
 			_piano.note_pressed.connect(func(_m: int): _trigger_player_groove_hit("C"))
 			hb.add_child(_piano)
 
 			var pv := VBoxContainer.new()
-			pv.custom_minimum_size = Vector2(215, 0)
+			pv.custom_minimum_size = Vector2(275, 0)
 			pv.add_theme_constant_override("separation", 8)
 			hb.add_child(pv)
 
+			# Real Grand Staff chord voicing notation right alongside the Piano!
+			_staff = StaffWidget.new()
+			_staff.custom_minimum_size = Vector2(265, 118)
+			_staff.color_notes = AppState.get_color_keys_enabled()
+			pv.add_child(_staff)
+
+			var pbtn_row := HBoxContainer.new()
+			pbtn_row.add_theme_constant_override("separation", 8)
+			pv.add_child(pbtn_row)
+
 			_strum_down_btn = Button.new()
-			_strum_down_btn.text = "PLAY BASS + CHORD\n(Spacebar)"
-			_strum_down_btn.custom_minimum_size = Vector2(0, 72)
-			UITheme.style_button(_strum_down_btn, UITheme.BLUE, UITheme.BLUE_SHADOW, Color.WHITE, 15)
+			_strum_down_btn.text = "LH Bass + Chord"
+			_strum_down_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			_strum_down_btn.custom_minimum_size = Vector2(0, 44)
+			UITheme.style_button(_strum_down_btn, UITheme.BLUE, UITheme.BLUE_SHADOW, Color.WHITE, 13)
 			_strum_down_btn.pressed.connect(func(): _trigger_player_groove_hit("B"))
-			pv.add_child(_strum_down_btn)
+			pbtn_row.add_child(_strum_down_btn)
 
 			_strum_up_btn = Button.new()
-			_strum_up_btn.text = "CHORD COMP HIT"
-			_strum_up_btn.custom_minimum_size = Vector2(0, 52)
-			UITheme.style_button(_strum_up_btn, UITheme.TEAL, UITheme.TEAL_SHADOW, Color.WHITE, 14)
+			_strum_up_btn.text = "RH Comp Hit"
+			_strum_up_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			_strum_up_btn.custom_minimum_size = Vector2(0, 44)
+			UITheme.style_button(_strum_up_btn, UITheme.TEAL, UITheme.TEAL_SHADOW, Color.WHITE, 13)
 			_strum_up_btn.pressed.connect(func(): _trigger_player_groove_hit("C"))
-			pv.add_child(_strum_up_btn)
-
-			pv.add_child(UITheme.make_label("Tip: Follow the BASS / CHORD groove blocks above with the drums!", 12, UITheme.TEXT_MUTED))
+			pbtn_row.add_child(_strum_up_btn)
 
 		MusicTheory.INSTRUMENT_GUITAR:
 			var hb := HBoxContainer.new()
@@ -404,35 +410,38 @@ func _rebuild_instrument_stage() -> void:
 
 			_guitar = GuitarFretboardWidget.new()
 			_guitar.mode = "diagram_view"
-			_guitar.custom_minimum_size = Vector2(280, 200)
+			_guitar.custom_minimum_size = Vector2(280, 196)
 			hb.add_child(_guitar)
 
 			var gv := VBoxContainer.new()
 			gv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			gv.add_theme_constant_override("separation", 10)
+			gv.add_theme_constant_override("separation", 8)
 			hb.add_child(gv)
 
+			_staff = StaffWidget.new()
+			_staff.custom_minimum_size = Vector2(280, 108)
+			_staff.color_notes = AppState.get_color_keys_enabled()
+			gv.add_child(_staff)
+
 			var brow := HBoxContainer.new()
-			brow.add_theme_constant_override("separation", 12)
+			brow.add_theme_constant_override("separation", 10)
 			gv.add_child(brow)
 
 			_strum_down_btn = Button.new()
-			_strum_down_btn.text = "↓ DOWN STRUM\n(Spacebar)"
+			_strum_down_btn.text = "↓ DOWN STRUM (Space)"
 			_strum_down_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			_strum_down_btn.custom_minimum_size = Vector2(0, 74)
-			UITheme.style_button(_strum_down_btn, UITheme.ORANGE, UITheme.ORANGE_SHADOW, Color.WHITE, 16)
+			_strum_down_btn.custom_minimum_size = Vector2(0, 50)
+			UITheme.style_button(_strum_down_btn, UITheme.ORANGE, UITheme.ORANGE_SHADOW, Color.WHITE, 15)
 			_strum_down_btn.pressed.connect(func(): _trigger_player_groove_hit("D"))
 			brow.add_child(_strum_down_btn)
 
 			_strum_up_btn = Button.new()
-			_strum_up_btn.text = "↑ UP STRUM\n(Up Arrow)"
+			_strum_up_btn.text = "↑ UP STRUM (Up Arrow)"
 			_strum_up_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			_strum_up_btn.custom_minimum_size = Vector2(0, 74)
-			UITheme.style_button(_strum_up_btn, UITheme.BLUE, UITheme.BLUE_SHADOW, Color.WHITE, 16)
+			_strum_up_btn.custom_minimum_size = Vector2(0, 50)
+			UITheme.style_button(_strum_up_btn, UITheme.BLUE, UITheme.BLUE_SHADOW, Color.WHITE, 15)
 			_strum_up_btn.pressed.connect(func(): _trigger_player_groove_hit("U"))
 			brow.add_child(_strum_up_btn)
-
-			gv.add_child(UITheme.make_label("Match the ↓ DOWN and ↑ UP arrows in the groove bar above! Use the Capo suggestion to play ANY pop key with easy open chords!", 13, UITheme.TEXT_MUTED))
 
 		MusicTheory.INSTRUMENT_UKULELE:
 			var hb := HBoxContainer.new()
@@ -441,35 +450,38 @@ func _rebuild_instrument_stage() -> void:
 
 			_ukulele = UkuleleFretboardWidget.new()
 			_ukulele.mode = "diagram_view"
-			_ukulele.custom_minimum_size = Vector2(260, 200)
+			_ukulele.custom_minimum_size = Vector2(260, 196)
 			hb.add_child(_ukulele)
 
 			var uv := VBoxContainer.new()
 			uv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			uv.add_theme_constant_override("separation", 10)
+			uv.add_theme_constant_override("separation", 8)
 			hb.add_child(uv)
 
+			_staff = StaffWidget.new()
+			_staff.custom_minimum_size = Vector2(280, 108)
+			_staff.color_notes = AppState.get_color_keys_enabled()
+			uv.add_child(_staff)
+
 			var brow := HBoxContainer.new()
-			brow.add_theme_constant_override("separation", 12)
+			brow.add_theme_constant_override("separation", 10)
 			uv.add_child(brow)
 
 			_strum_down_btn = Button.new()
-			_strum_down_btn.text = "↓ DOWN STRUM\n(Spacebar)"
+			_strum_down_btn.text = "↓ DOWN STRUM (Space)"
 			_strum_down_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			_strum_down_btn.custom_minimum_size = Vector2(0, 74)
-			UITheme.style_button(_strum_down_btn, UITheme.TEAL, UITheme.TEAL_SHADOW, Color.WHITE, 16)
+			_strum_down_btn.custom_minimum_size = Vector2(0, 50)
+			UITheme.style_button(_strum_down_btn, UITheme.TEAL, UITheme.TEAL_SHADOW, Color.WHITE, 15)
 			_strum_down_btn.pressed.connect(func(): _trigger_player_groove_hit("D"))
 			brow.add_child(_strum_down_btn)
 
 			_strum_up_btn = Button.new()
-			_strum_up_btn.text = "↑ UP STRUM\n(Up Arrow)"
+			_strum_up_btn.text = "↑ UP STRUM (Up Arrow)"
 			_strum_up_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			_strum_up_btn.custom_minimum_size = Vector2(0, 74)
-			UITheme.style_button(_strum_up_btn, UITheme.BLUE, UITheme.BLUE_SHADOW, Color.WHITE, 16)
+			_strum_up_btn.custom_minimum_size = Vector2(0, 50)
+			UITheme.style_button(_strum_up_btn, UITheme.BLUE, UITheme.BLUE_SHADOW, Color.WHITE, 15)
 			_strum_up_btn.pressed.connect(func(): _trigger_player_groove_hit("U"))
 			brow.add_child(_strum_up_btn)
-
-			uv.add_child(UITheme.make_label("Island Strum tip: Keep your hand swinging gently down-up in steady eighth notes (D – D U – U D U)!", 13, UITheme.TEXT_MUTED))
 
 		MusicTheory.INSTRUMENT_VIOLIN, MusicTheory.INSTRUMENT_CELLO:
 			# Variable string instruments: Staff notation + THIN pitch bar + fingerboard!
