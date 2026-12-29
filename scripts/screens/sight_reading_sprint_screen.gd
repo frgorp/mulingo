@@ -36,6 +36,8 @@ const LETTER_TO_PC := {
 # Header controls
 var _hdr_card: PanelContainer
 var _header_top: BoxContainer
+var _title_lbl: Label
+var _mode_tray: PanelContainer
 var _mode_btns: Dictionary = {} # "sprint" | "weak" -> {btn, color}
 var _start_btn: Button
 var _mastered_pill: PanelContainer
@@ -90,6 +92,10 @@ var _bowed: BowedStringWidget = null
 var _wind: WindFingeringWidget = null
 var _trumpet: TrumpetValveWidget = null
 var _wind_breath_btn: Button = null
+var _wind_clear_btn: Button = null
+var _wind_blow_btn: Button = null
+var _trumpet_clear_btn: Button = null
+var _trumpet_blow_btn: Button = null
 var _active_instrument_widget: Control = null
 
 # End-of-sprint summary banner
@@ -98,6 +104,8 @@ var _summary_title_lbl: Label
 var _summary_new_best_pill: PanelContainer
 var _summary_stats_flow: HFlowContainer
 var _summary_weak_lbl: Label
+var _summary_weak_btn: Button
+var _summary_again_btn: Button
 
 # Session state
 var _mode: String = "sprint" # "sprint" or "weak"
@@ -182,14 +190,14 @@ func _build_ui() -> void:
 	title_row.add_theme_constant_override("v_separation", 6)
 	title_v.add_child(title_row)
 
-	var h_lbl := UITheme.make_heading("Sight-Reading Sprint", 21, UITheme.TEXT_DARK)
-	h_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
-	h_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	title_row.add_child(h_lbl)
+	_title_lbl = UITheme.make_heading("Sight-Reading Sprint", 21, UITheme.TEXT_DARK)
+	_title_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_title_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	title_row.add_child(_title_lbl)
 
 	# Compact segmented mode toggle: 60s Sprint | Weak Notes Focus
-	var mode_tray := PanelContainer.new()
-	mode_tray.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_mode_tray = PanelContainer.new()
+	_mode_tray.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	var mt_sb := StyleBoxFlat.new()
 	mt_sb.bg_color = Color("#EDE4D5")
 	mt_sb.border_color = UITheme.BORDER_HAIRLINE
@@ -200,12 +208,13 @@ func _build_ui() -> void:
 	mt_sb.content_margin_right = 4
 	mt_sb.content_margin_top = 4
 	mt_sb.content_margin_bottom = 4
-	mode_tray.add_theme_stylebox_override("panel", mt_sb)
-	title_row.add_child(mode_tray)
+	_mode_tray.add_theme_stylebox_override("panel", mt_sb)
+	title_row.add_child(_mode_tray)
 
 	var mode_hb := HBoxContainer.new()
+	mode_hb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	mode_hb.add_theme_constant_override("separation", 4)
-	mode_tray.add_child(mode_hb)
+	_mode_tray.add_child(mode_hb)
 
 	var mode_defs := [
 		{"id": "sprint", "label": "60s Sprint", "color": UITheme.ORANGE},
@@ -462,19 +471,19 @@ func _build_summary_card(parent: Control) -> void:
 	cta_flow.add_theme_constant_override("v_separation", 8)
 	sv.add_child(cta_flow)
 
-	var weak_btn := Button.new()
-	weak_btn.text = "Drill Weak Notes"
-	weak_btn.custom_minimum_size = Vector2(150, 44)
-	UITheme.style_button(weak_btn, UITheme.TEAL, UITheme.TEAL_SHADOW, Color.WHITE, 14)
-	weak_btn.pressed.connect(func(): start_sprint("weak"))
-	cta_flow.add_child(weak_btn)
+	_summary_weak_btn = Button.new()
+	_summary_weak_btn.text = "Drill Weak Notes"
+	_summary_weak_btn.custom_minimum_size = Vector2(150, 44)
+	UITheme.style_button(_summary_weak_btn, UITheme.TEAL, UITheme.TEAL_SHADOW, Color.WHITE, 14)
+	_summary_weak_btn.pressed.connect(func(): start_sprint("weak"))
+	cta_flow.add_child(_summary_weak_btn)
 
-	var again_btn := Button.new()
-	again_btn.text = "Play Again"
-	again_btn.custom_minimum_size = Vector2(138, 44)
-	UITheme.style_button(again_btn, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, 14)
-	again_btn.pressed.connect(func(): start_sprint("sprint"))
-	cta_flow.add_child(again_btn)
+	_summary_again_btn = Button.new()
+	_summary_again_btn.text = "Play Again"
+	_summary_again_btn.custom_minimum_size = Vector2(138, 44)
+	UITheme.style_button(_summary_again_btn, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, 14)
+	_summary_again_btn.pressed.connect(func(): start_sprint("sprint"))
+	cta_flow.add_child(_summary_again_btn)
 
 
 # ==============================================================================
@@ -583,8 +592,7 @@ func start_sprint(mode: String = "sprint") -> void:
 
 	_summary_card.visible = false
 	_input_box.visible = true
-	_start_btn.text = "STOP"
-	UITheme.style_button(_start_btn, UITheme.RED, UITheme.RED_SHADOW, Color.WHITE, 15)
+	_style_start_btn()
 	_stage_card.add_theme_stylebox_override("panel", _make_stage_card_style())
 
 	_display_current_card()
@@ -618,8 +626,7 @@ func stop_sprint() -> void:
 		MicPitchEngine.stop_listening()
 		_refresh_mic_button()
 	if _start_btn != null:
-		_start_btn.text = "START SPRINT" if _mode == "sprint" else "START DRILL"
-		UITheme.style_button(_start_btn, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, 15)
+		_style_start_btn()
 	if _stage_card != null:
 		_stage_card.add_theme_stylebox_override("panel", _make_stage_card_style())
 	_refresh_hud_pills()
@@ -675,8 +682,8 @@ func _rebuild_notation_for_instrument(inst: String) -> void:
 		v_row.add_child(_voice_heard_lbl)
 
 		_vocal_lane = VocalPitchLaneWidget.new()
-		var small_mob_v: bool = (_effective_width() < SMALL_MOBILE_BREAKPOINT)
-		_vocal_lane.custom_minimum_size = Vector2(220, 152 if small_mob_v else 168)
+		var small_mob_v: bool = _is_small_mobile()
+		_vocal_lane.custom_minimum_size = Vector2(220, 200 if small_mob_v else 168)
 		_vocal_lane.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		_vocal_lane.allow_octave_equiv = true
 		_vocal_lane.all_targets_completed.connect(_on_vocal_lane_locked)
@@ -768,6 +775,10 @@ func _rebuild_instrument_input(inst: String) -> void:
 	_wind = null
 	_trumpet = null
 	_wind_breath_btn = null
+	_wind_clear_btn = null
+	_wind_blow_btn = null
+	_trumpet_clear_btn = null
+	_trumpet_blow_btn = null
 	_active_instrument_widget = null
 
 	if not _supports_instrument_underneath(inst):
@@ -823,33 +834,33 @@ func _rebuild_instrument_input(inst: String) -> void:
 
 		if inst == MusicTheory.INSTRUMENT_DIZI:
 			_wind_breath_btn = Button.new()
-			_wind_breath_btn.custom_minimum_size = Vector2(168, 40)
+			_wind_breath_btn.custom_minimum_size = Vector2(168, 46 if _is_small_mobile() else 40)
 			_wind_breath_btn.pressed.connect(_on_toggle_dizi_breath)
 			_refresh_dizi_breath_btn()
 			ctrl_flow.add_child(_wind_breath_btn)
 
-		var clear_w := Button.new()
-		clear_w.text = "Clear Holes" if inst == MusicTheory.INSTRUMENT_DIZI else "Clear Keys"
-		clear_w.custom_minimum_size = Vector2(118, 40)
-		UITheme.style_soft_button(clear_w, UITheme.BG_SUBTLE, UITheme.TEXT_DARK, 13, 12)
-		clear_w.pressed.connect(func():
+		_wind_clear_btn = Button.new()
+		_wind_clear_btn.text = "Clear Holes" if inst == MusicTheory.INSTRUMENT_DIZI else "Clear Keys"
+		_wind_clear_btn.custom_minimum_size = Vector2(118, 46 if _is_small_mobile() else 40)
+		UITheme.style_soft_button(_wind_clear_btn, UITheme.BG_SUBTLE, UITheme.TEXT_DARK, 15 if _is_small_mobile() else 13, 12)
+		_wind_clear_btn.pressed.connect(func():
 			if _wind != null:
 				_wind.clear_user_fingering()
 				_refresh_dizi_breath_btn()
 		)
-		ctrl_flow.add_child(clear_w)
+		ctrl_flow.add_child(_wind_clear_btn)
 
-		var blow_w := Button.new()
-		blow_w.text = "BLOW & CHECK"
-		blow_w.custom_minimum_size = Vector2(168, 42)
-		UITheme.style_button(blow_w, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, 14)
-		blow_w.pressed.connect(func():
+		_wind_blow_btn = Button.new()
+		_wind_blow_btn.text = "BLOW & CHECK"
+		_wind_blow_btn.custom_minimum_size = Vector2(168, 48 if _is_small_mobile() else 42)
+		UITheme.style_button(_wind_blow_btn, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, 15 if _is_small_mobile() else 14)
+		_wind_blow_btn.pressed.connect(func():
 			if not _is_running:
 				start_sprint(_mode)
 			if _wind != null:
 				_wind.blow_and_check()
 		)
-		ctrl_flow.add_child(blow_w)
+		ctrl_flow.add_child(_wind_blow_btn)
 	elif inst == MusicTheory.INSTRUMENT_TRUMPET:
 		_trumpet = TrumpetValveWidget.new()
 		_trumpet.mode = "interactive"
@@ -868,27 +879,27 @@ func _rebuild_instrument_input(inst: String) -> void:
 		t_flow.add_theme_constant_override("v_separation", 6)
 		_instrument_box.add_child(t_flow)
 
-		var clear_t := Button.new()
-		clear_t.text = "Release Valves"
-		clear_t.custom_minimum_size = Vector2(130, 40)
-		UITheme.style_soft_button(clear_t, UITheme.BG_SUBTLE, UITheme.TEXT_DARK, 13, 12)
-		clear_t.pressed.connect(func():
+		_trumpet_clear_btn = Button.new()
+		_trumpet_clear_btn.text = "Release Valves"
+		_trumpet_clear_btn.custom_minimum_size = Vector2(130, 46 if _is_small_mobile() else 40)
+		UITheme.style_soft_button(_trumpet_clear_btn, UITheme.BG_SUBTLE, UITheme.TEXT_DARK, 15 if _is_small_mobile() else 13, 12)
+		_trumpet_clear_btn.pressed.connect(func():
 			if _trumpet != null:
 				_trumpet.clear_valves()
 		)
-		t_flow.add_child(clear_t)
+		t_flow.add_child(_trumpet_clear_btn)
 
-		var blow_t := Button.new()
-		blow_t.text = "BLOW TRUMPET & CHECK"
-		blow_t.custom_minimum_size = Vector2(204, 42)
-		UITheme.style_button(blow_t, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, 14)
-		blow_t.pressed.connect(func():
+		_trumpet_blow_btn = Button.new()
+		_trumpet_blow_btn.text = "BLOW TRUMPET & CHECK"
+		_trumpet_blow_btn.custom_minimum_size = Vector2(204, 48 if _is_small_mobile() else 42)
+		UITheme.style_button(_trumpet_blow_btn, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, 15 if _is_small_mobile() else 14)
+		_trumpet_blow_btn.pressed.connect(func():
 			if not _is_running:
 				start_sprint(_mode)
 			if _trumpet != null:
 				_trumpet.blow_current()
 		)
-		t_flow.add_child(blow_t)
+		t_flow.add_child(_trumpet_blow_btn)
 	else:
 		_piano = PianoWidget.new()
 		_piano.custom_minimum_size = Vector2(0, 136)
@@ -930,12 +941,15 @@ func _on_toggle_dizi_breath() -> void:
 func _refresh_dizi_breath_btn() -> void:
 	if _wind_breath_btn == null or _wind == null:
 		return
+	var small_mob: bool = _is_small_mobile()
+	var fs: int = 15 if small_mob else 13
+	_wind_breath_btn.custom_minimum_size = Vector2(168, 46 if small_mob else 40)
 	if _wind.user_overblow:
 		_wind_breath_btn.text = "Breath: Overblow (High)"
-		UITheme.style_button(_wind_breath_btn, UITheme.ORANGE, UITheme.ORANGE_SHADOW, Color.WHITE, 13, 12)
+		UITheme.style_button(_wind_breath_btn, UITheme.ORANGE, UITheme.ORANGE_SHADOW, Color.WHITE, fs, 12)
 	else:
 		_wind_breath_btn.text = "Breath: Gentle (Mid)"
-		UITheme.style_soft_button(_wind_breath_btn, UITheme.SKY_TINT, UITheme.BLUE_SHADOW, 13, 12)
+		UITheme.style_soft_button(_wind_breath_btn, UITheme.SKY_TINT, UITheme.BLUE_SHADOW, fs, 12)
 
 
 func _on_fretboard_note_tapped(_s: int, _f: int, midi: int) -> void:
@@ -1000,6 +1014,27 @@ func _effective_width() -> float:
 	return vp_w
 
 
+func _is_small_mobile() -> bool:
+	return _effective_width() < SMALL_MOBILE_BREAKPOINT
+
+
+func _style_start_btn() -> void:
+	if _start_btn == null:
+		return
+	var w: float = _effective_width()
+	var narrow: bool = (w < 640.0)
+	var small_mob: bool = (w < SMALL_MOBILE_BREAKPOINT)
+	var fs: int = 17 if small_mob else 15
+	_start_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL if narrow else Control.SIZE_SHRINK_END
+	_start_btn.custom_minimum_size = Vector2(0 if narrow else 158, 54 if small_mob else 46)
+	if _is_running:
+		_start_btn.text = "STOP"
+		UITheme.style_button(_start_btn, UITheme.RED, UITheme.RED_SHADOW, Color.WHITE, fs)
+	else:
+		_start_btn.text = "START SPRINT" if _mode == "sprint" else "START DRILL"
+		UITheme.style_button(_start_btn, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, fs)
+
+
 func _make_stage_card_style(bg_col: Color = UITheme.BG_SURFACE, border_col: Color = UITheme.BORDER_HAIRLINE) -> StyleBoxFlat:
 	var small_mob: bool = (_effective_width() < SMALL_MOBILE_BREAKPOINT)
 	var ssb := UITheme.make_card_style(bg_col, border_col, 18 if small_mob else 20, true)
@@ -1035,7 +1070,6 @@ func _update_responsive_layout() -> void:
 	var w: float = _effective_width()
 	var narrow: bool = (w < 640.0)
 	var small_mob: bool = (w < SMALL_MOBILE_BREAKPOINT)
-	var ultra_narrow: bool = (w < 440.0)
 
 	add_theme_constant_override("separation", 8 if small_mob else 12)
 	if _hdr_card != null:
@@ -1049,19 +1083,45 @@ func _update_responsive_layout() -> void:
 	if _stage_card != null and _flash_timer <= 0.0:
 		_stage_card.add_theme_stylebox_override("panel", _make_stage_card_style())
 
+	if _title_lbl != null:
+		_title_lbl.add_theme_font_size_override("font_size", 21)
+
+	if _mode_tray != null:
+		_mode_tray.size_flags_horizontal = Control.SIZE_EXPAND_FILL if small_mob else Control.SIZE_SHRINK_BEGIN
 	if _mode_btns.has("weak"):
 		var weak_btn: Button = (_mode_btns["weak"] as Dictionary)["btn"] as Button
 		if weak_btn != null:
-			weak_btn.text = "Weak Notes" if ultra_narrow else "Weak Notes Focus"
+			weak_btn.text = "Weak Notes" if small_mob else "Weak Notes Focus"
+	_refresh_mode_styles()
 
 	if _header_top != null:
 		_header_top.vertical = narrow
-	if _start_btn != null:
-		_start_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL if narrow else Control.SIZE_SHRINK_END
-		_start_btn.custom_minimum_size = Vector2(0 if narrow else 158, 42 if small_mob else 46)
+	_style_start_btn()
+
+	# Header & Sprint stat pills
+	var hdr_pill_fs: int = 13 if small_mob else 12
+	for h_lbl in [_mastered_lbl, _best_lbl, _weak_lbl, _midi_lbl]:
+		if h_lbl != null:
+			h_lbl.add_theme_font_size_override("font_size", hdr_pill_fs)
+
+	var stat_pill_fs: int = 15 if small_mob else 13
+	if _timer_lbl != null:
+		_timer_lbl.add_theme_font_size_override("font_size", 15 if small_mob else 14)
+	for s_lbl in [_score_lbl, _speed_lbl, _streak_lbl]:
+		if s_lbl != null:
+			s_lbl.add_theme_font_size_override("font_size", stat_pill_fs)
+
 	if _hud_box != null:
 		_hud_box.vertical = narrow
+	if _hear_btn != null:
+		_hear_btn.custom_minimum_size = Vector2(0, 46 if small_mob else 36)
+		UITheme.style_soft_button(_hear_btn, UITheme.SKY_TINT, UITheme.BLUE_SHADOW, 15 if small_mob else 13, 12)
+		if small_mob:
+			_set_btn_h_pad(_hear_btn, 10)
+	_refresh_mic_button()
+	_refresh_input_mode()
 	_sync_flow_min_width(_tools_flow, not narrow)
+
 	if _voice_note_panel != null:
 		var vsb := StyleBoxFlat.new()
 		vsb.bg_color = Color("#F9EEF2")
@@ -1071,20 +1131,20 @@ func _update_responsive_layout() -> void:
 		vsb.anti_aliasing = true
 		vsb.content_margin_left = 10 if small_mob else 14
 		vsb.content_margin_right = 10 if small_mob else 14
-		vsb.content_margin_top = 6 if small_mob else 8
-		vsb.content_margin_bottom = 6 if small_mob else 8
+		vsb.content_margin_top = 8
+		vsb.content_margin_bottom = 8
 		_voice_note_panel.add_theme_stylebox_override("panel", vsb)
 	if _voice_target_lbl != null:
-		_voice_target_lbl.add_theme_font_size_override("font_size", 15 if small_mob else 17)
+		_voice_target_lbl.add_theme_font_size_override("font_size", 17)
 	if _voice_heard_lbl != null:
-		_voice_heard_lbl.add_theme_font_size_override("font_size", 13 if small_mob else 15)
+		_voice_heard_lbl.add_theme_font_size_override("font_size", 15)
 	if _vocal_lane != null:
-		_vocal_lane.custom_minimum_size = Vector2(220, 152 if small_mob else 168)
+		_vocal_lane.custom_minimum_size = Vector2(220, 200 if small_mob else 168)
 
-	for raw_ak in _acc_btns.keys():
-		var ab: Button = _acc_btns[raw_ak] as Button
-		if ab != null:
-			ab.custom_minimum_size = Vector2(74 if ultra_narrow else 86, 36)
+	if _feedback_lbl != null:
+		_feedback_lbl.add_theme_font_size_override("font_size", 15 if small_mob else 14)
+
+	_refresh_accidental_styles()
 	if _note_grid != null:
 		_note_grid.columns = 7 if w >= 500.0 else 4
 		_note_grid.add_theme_constant_override("h_separation", 6 if small_mob else 8)
@@ -1092,7 +1152,31 @@ func _update_responsive_layout() -> void:
 	for raw_nl in _note_btns.keys():
 		var nb: Button = _note_btns[raw_nl] as Button
 		if nb != null:
-			nb.custom_minimum_size = Vector2(0, 46 if small_mob else 52)
+			nb.custom_minimum_size = Vector2(0, 54 if small_mob else 52)
+			UITheme.style_outline_button(nb, UITheme.BORDER_SOFT, UITheme.TEXT_DARK, 18 if small_mob else 19)
+			nb.add_theme_font_override("font", UITheme.get_display_font())
+
+	if _wind_breath_btn != null:
+		_refresh_dizi_breath_btn()
+	if _wind_clear_btn != null:
+		_wind_clear_btn.custom_minimum_size = Vector2(118, 46 if small_mob else 40)
+		UITheme.style_soft_button(_wind_clear_btn, UITheme.BG_SUBTLE, UITheme.TEXT_DARK, 15 if small_mob else 13, 12)
+	if _wind_blow_btn != null:
+		_wind_blow_btn.custom_minimum_size = Vector2(168, 48 if small_mob else 42)
+		UITheme.style_button(_wind_blow_btn, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, 15 if small_mob else 14)
+	if _trumpet_clear_btn != null:
+		_trumpet_clear_btn.custom_minimum_size = Vector2(130, 46 if small_mob else 40)
+		UITheme.style_soft_button(_trumpet_clear_btn, UITheme.BG_SUBTLE, UITheme.TEXT_DARK, 15 if small_mob else 13, 12)
+	if _trumpet_blow_btn != null:
+		_trumpet_blow_btn.custom_minimum_size = Vector2(204, 48 if small_mob else 42)
+		UITheme.style_button(_trumpet_blow_btn, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, 15 if small_mob else 14)
+	if _summary_weak_btn != null:
+		_summary_weak_btn.custom_minimum_size = Vector2(150, 48 if small_mob else 44)
+		UITheme.style_button(_summary_weak_btn, UITheme.TEAL, UITheme.TEAL_SHADOW, Color.WHITE, 15 if small_mob else 14)
+	if _summary_again_btn != null:
+		_summary_again_btn.custom_minimum_size = Vector2(138, 48 if small_mob else 44)
+		UITheme.style_button(_summary_again_btn, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, 15 if small_mob else 14)
+
 	_update_piano_range_for_target(_current_target_midi)
 
 
@@ -1366,8 +1450,7 @@ func _finish_sprint() -> void:
 		MicPitchEngine.stop_listening()
 		_refresh_mic_button()
 
-	_start_btn.text = "START SPRINT" if _mode == "sprint" else "START DRILL"
-	UITheme.style_button(_start_btn, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, 15)
+	_style_start_btn()
 	_stage_card.add_theme_stylebox_override("panel", _make_stage_card_style())
 
 	_summary_title_lbl.text = "60s Sprint Complete!" if _mode == "sprint" else "Weak Notes Drill Complete!"
@@ -1423,7 +1506,7 @@ func _select_sprint_mode(mode_id: String) -> void:
 	_mode = "weak" if mode_id == "weak" else "sprint"
 	_summary_card.visible = false
 	_input_box.visible = true
-	_start_btn.text = "START SPRINT" if _mode == "sprint" else "START DRILL"
+	_style_start_btn()
 	_refresh_mode_styles()
 	_refresh_hud_pills()
 	AudioEngine.play_sfx_tap()
@@ -1453,15 +1536,28 @@ func _toggle_mic_listen() -> void:
 	_refresh_mic_button()
 
 
+func _set_btn_h_pad(btn: Button, pad_x: int) -> void:
+	for st_name in ["normal", "hover", "pressed", "focus", "disabled"]:
+		var sb := btn.get_theme_stylebox(st_name) as StyleBoxFlat
+		if sb != null:
+			sb.content_margin_left = pad_x
+			sb.content_margin_right = pad_x
+
+
 func _refresh_mic_button() -> void:
 	if _mic_btn == null:
 		return
+	var small_mob: bool = _is_small_mobile()
+	var fs: int = 15 if small_mob else 13
+	_mic_btn.custom_minimum_size = Vector2(0, 46 if small_mob else 36)
 	if _mic_enabled:
 		_mic_btn.text = "Mic: ON"
-		UITheme.style_button(_mic_btn, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, 13, 12)
+		UITheme.style_button(_mic_btn, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, fs, 12)
 	else:
 		_mic_btn.text = "Mic: OFF"
-		UITheme.style_soft_button(_mic_btn, UITheme.BG_SUBTLE, UITheme.TEXT_MUTED, 13, 12)
+		UITheme.style_soft_button(_mic_btn, UITheme.BG_SUBTLE, UITheme.TEXT_MUTED, fs, 12)
+	if small_mob:
+		_set_btn_h_pad(_mic_btn, 10)
 
 
 func _toggle_piano_input() -> void:
@@ -1474,17 +1570,22 @@ func _refresh_input_mode() -> void:
 	var inst: String = AppState.get_active_instrument()
 	var can_use_inst: bool = _supports_instrument_underneath(inst)
 	var show_inst: bool = can_use_inst and _use_piano_input
+	var small_mob: bool = _is_small_mobile()
+	var fs: int = 15 if small_mob else 13
 	if _note_pad_box != null:
 		_note_pad_box.visible = not show_inst
 	if _instrument_box != null:
 		_instrument_box.visible = show_inst
 	if _piano_toggle_btn != null:
 		_piano_toggle_btn.visible = can_use_inst
+		_piano_toggle_btn.custom_minimum_size = Vector2(0, 46 if small_mob else 36)
 		_piano_toggle_btn.text = "Note Pad" if show_inst else _instrument_toggle_label(inst)
 		if show_inst:
-			UITheme.style_segmented_button(_piano_toggle_btn, true, UITheme.PURPLE, 13)
+			UITheme.style_segmented_button(_piano_toggle_btn, true, UITheme.PURPLE, fs)
 		else:
-			UITheme.style_soft_button(_piano_toggle_btn, Color("#F1ECF7"), UITheme.PURPLE_SHADOW, 13, 12)
+			UITheme.style_soft_button(_piano_toggle_btn, Color("#F1ECF7"), UITheme.PURPLE_SHADOW, fs, 12)
+		if small_mob:
+			_set_btn_h_pad(_piano_toggle_btn, 10)
 
 
 func _set_accidental_mod(val: int) -> void:
@@ -1494,11 +1595,23 @@ func _set_accidental_mod(val: int) -> void:
 
 
 func _refresh_accidental_styles() -> void:
+	var small_mob: bool = _is_small_mobile()
+	var acc_fs: int = 15 if small_mob else 13
+	var acc_h: float = 46.0 if small_mob else 36.0
+	var acc_w: float = 86.0 if small_mob else 86.0
 	for raw_k in _acc_btns.keys():
 		var k: int = int(raw_k)
 		var btn: Button = _acc_btns[k] as Button
 		var accent: Color = UITheme.BLUE if k < 0 else (UITheme.RED if k > 0 else UITheme.GREEN)
-		UITheme.style_segmented_button(btn, k == _accidental_mod, accent, 13)
+		btn.custom_minimum_size = Vector2(acc_w, acc_h)
+		UITheme.style_segmented_button(btn, k == _accidental_mod, accent, acc_fs)
+		if small_mob:
+			btn.add_theme_font_override("font", UITheme.get_display_font())
+			for st_name in ["normal", "hover", "pressed", "focus", "disabled"]:
+				var sb := btn.get_theme_stylebox(st_name) as StyleBoxFlat
+				if sb != null:
+					sb.content_margin_left = 10
+					sb.content_margin_right = 10
 
 	var suffix: String = "♯" if _accidental_mod > 0 else ("♭" if _accidental_mod < 0 else "")
 	for raw_l in NOTE_LETTERS:
@@ -1509,18 +1622,29 @@ func _refresh_accidental_styles() -> void:
 
 
 func _refresh_mode_styles() -> void:
+	var small_mob: bool = _is_small_mobile()
+	var fs: int = 15 if small_mob else 13
+	var btn_h: float = 46.0 if small_mob else 34.0
+	var pad_x: int = 10 if small_mob else 14
 	for raw_k in _mode_btns.keys():
 		var mid: String = str(raw_k)
 		var entry: Dictionary = _mode_btns[mid]
 		var btn: Button = entry["btn"] as Button
 		var col: Color = entry["color"] as Color
 		var active: bool = (mid == _mode)
-		UITheme.style_segmented_button(btn, active, col, 13)
-		if not active:
-			var nsb := btn.get_theme_stylebox("normal") as StyleBoxFlat
-			if nsb != null:
-				nsb.bg_color = Color(0.0, 0.0, 0.0, 0.0)
-				nsb.set_border_width_all(0)
+		btn.custom_minimum_size = Vector2(0, btn_h)
+		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL if small_mob else Control.SIZE_SHRINK_BEGIN
+		UITheme.style_segmented_button(btn, active, col, fs)
+		if small_mob:
+			btn.add_theme_font_override("font", UITheme.get_display_font())
+		for st_name in ["normal", "hover", "pressed", "focus", "disabled"]:
+			var sb := btn.get_theme_stylebox(st_name) as StyleBoxFlat
+			if sb != null:
+				sb.content_margin_left = pad_x
+				sb.content_margin_right = pad_x
+				if not active and st_name == "normal":
+					sb.bg_color = Color(0.0, 0.0, 0.0, 0.0)
+					sb.set_border_width_all(0)
 
 
 func _refresh_header_stats(inst: String) -> void:

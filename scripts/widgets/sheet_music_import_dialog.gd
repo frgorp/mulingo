@@ -17,6 +17,7 @@ const REC_RECORDING := 2
 const REC_MAX_SECONDS := 60.0
 const REC_BPM_OPTIONS := [72, 96, 112, 128]
 const REC_TS_OPTIONS := ["4/4", "3/4"]
+const SMALL_MOBILE_BREAKPOINT := 560.0
 
 var _active_tab: String = "photo" # "photo", "file", or "record"
 
@@ -72,6 +73,9 @@ var _rec_preview_done: Dictionary = {}
 # --- Shared Dialog Chrome ---
 var _card: PanelContainer
 var _hdr_box: BoxContainer
+var _title_lbl: Label
+var _sub_lbl: Label
+var _close_btn: Button
 var _tab_hb: HBoxContainer
 var _tab_omr_btn: Button
 var _tab_file_btn: Button
@@ -84,7 +88,12 @@ var _pick_btn: Button
 var _sample_btn: Button
 var _ai_scan_btn: Button
 var _opt_row: HFlowContainer
+var _clef_hb: HBoxContainer
+var _key_hb: HBoxContainer
 var _name_row: BoxContainer
+var _bpm_dn_btn: Button
+var _bpm_up_btn: Button
+var _edit_btns: Array[Button] = []
 var _foot_row: BoxContainer
 var _listen_btn: Button
 var _notes_scroll: ScrollContainer
@@ -343,16 +352,18 @@ func _build_ui() -> void:
 	tv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	tv.add_theme_constant_override("separation", 2)
 	_hdr_box.add_child(tv)
-	tv.add_child(UITheme.make_heading("Import Sheet Music", 20, UITheme.TEXT_DARK))
-	tv.add_child(UITheme.make_label("Scan a photo, open a MusicXML / MIDI file, or record a melody to generate playable sheet music!", 13, UITheme.TEXT_MUTED))
+	_title_lbl = UITheme.make_heading("Import Sheet Music", 21, UITheme.TEXT_DARK)
+	tv.add_child(_title_lbl)
+	_sub_lbl = UITheme.make_label("Scan a photo, open a MusicXML / MIDI file, or record a melody to generate playable sheet music!", 13, UITheme.TEXT_MUTED)
+	tv.add_child(_sub_lbl)
 
-	var close_btn := Button.new()
-	close_btn.text = "Close"
-	close_btn.custom_minimum_size = Vector2(72, 38)
-	close_btn.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
-	UITheme.style_soft_button(close_btn, UITheme.BG_SUBTLE, UITheme.TEXT_DARK, 13, 12)
-	close_btn.pressed.connect(_close_dialog)
-	_hdr_box.add_child(close_btn)
+	_close_btn = Button.new()
+	_close_btn.text = "Close"
+	_close_btn.custom_minimum_size = Vector2(78, 42)
+	_close_btn.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	UITheme.style_soft_button(_close_btn, UITheme.BG_SUBTLE, UITheme.TEXT_DARK, 14, 12)
+	_close_btn.pressed.connect(_close_dialog)
+	_hdr_box.add_child(_close_btn)
 
 	# 3-Tab Segmented Switcher Tray: Photo Scanner (OMR) | MusicXML / MIDI File | Record Melody (Mic)
 	var tab_tray := PanelContainer.new()
@@ -485,53 +496,56 @@ func _build_omr_pane(body_parent: Control, root_v: Control) -> void:
 
 	# Scan Settings Row (Clef + Key Signature)
 	_opt_row = HFlowContainer.new()
+	_opt_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_opt_row.add_theme_constant_override("h_separation", 8)
 	_opt_row.add_theme_constant_override("v_separation", 6)
 	left_v.add_child(_opt_row)
 
-	var clef_hb := HBoxContainer.new()
-	clef_hb.add_theme_constant_override("separation", 6)
-	_opt_row.add_child(clef_hb)
+	_clef_hb = HBoxContainer.new()
+	_clef_hb.add_theme_constant_override("separation", 6)
+	_opt_row.add_child(_clef_hb)
 
-	var cl_lbl := UITheme.make_label("Clef:", 13, UITheme.TEXT_MUTED)
+	var cl_lbl := UITheme.make_label("Clef:", 14, UITheme.TEXT_MUTED)
 	cl_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
 	cl_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	clef_hb.add_child(cl_lbl)
+	_clef_hb.add_child(cl_lbl)
 
 	_clef_opt = OptionButton.new()
-	_clef_opt.custom_minimum_size = Vector2(0, 36)
+	_clef_opt.custom_minimum_size = Vector2(138, 40)
 	_clef_opt.add_item("Treble Clef", 0)
 	_clef_opt.add_item("Bass Clef", 1)
-	UITheme.style_option_button(_clef_opt, UITheme.BORDER_SOFT, UITheme.TEXT_DARK, 13)
+	UITheme.style_option_button(_clef_opt, UITheme.BORDER_SOFT, UITheme.TEXT_DARK, 14)
 	_clef_opt.item_selected.connect(func(idx: int):
 		_clef = "bass" if idx == 1 else "treble"
 		_rescan_current_image()
 	)
-	clef_hb.add_child(_clef_opt)
+	_clef_hb.add_child(_clef_opt)
 
-	var key_hb := HBoxContainer.new()
-	key_hb.add_theme_constant_override("separation", 6)
-	_opt_row.add_child(key_hb)
+	_key_hb = HBoxContainer.new()
+	_key_hb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_key_hb.add_theme_constant_override("separation", 6)
+	_opt_row.add_child(_key_hb)
 
-	var ks_lbl := UITheme.make_label("Key:", 13, UITheme.TEXT_MUTED)
+	var ks_lbl := UITheme.make_label("Key:", 14, UITheme.TEXT_MUTED)
 	ks_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
 	ks_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	key_hb.add_child(ks_lbl)
+	_key_hb.add_child(ks_lbl)
 
 	_key_opt = OptionButton.new()
-	_key_opt.custom_minimum_size = Vector2(150, 36)
+	_key_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_key_opt.custom_minimum_size = Vector2(210, 40)
 	_key_opt.clip_text = true
 	_key_opt.fit_to_longest_item = false
 	var key_order: Array[String] = ["C", "G", "D", "F", "Bb"]
 	for i in range(key_order.size()):
 		var k: String = key_order[i]
 		_key_opt.add_item(str(SheetMusicScanner.KEY_SIGNATURES[k]["label"]), i)
-	UITheme.style_option_button(_key_opt, UITheme.BORDER_SOFT, UITheme.TEXT_DARK, 13)
+	UITheme.style_option_button(_key_opt, UITheme.BORDER_SOFT, UITheme.TEXT_DARK, 14)
 	_key_opt.item_selected.connect(func(idx: int):
 		_key_sig = key_order[clampi(idx, 0, key_order.size() - 1)]
 		_rescan_current_image()
 	)
-	key_hb.add_child(_key_opt)
+	_key_hb.add_child(_key_opt)
 
 	# Scanned Photo Preview Panel
 	var prev_card := PanelContainer.new()
@@ -575,24 +589,24 @@ func _build_omr_pane(body_parent: Control, root_v: Control) -> void:
 	bpm_hb.add_theme_constant_override("separation", 6)
 	_name_row.add_child(bpm_hb)
 
-	var bpm_dn := Button.new()
-	bpm_dn.text = "-"
-	bpm_dn.custom_minimum_size = Vector2(36, 36)
-	UITheme.style_soft_button(bpm_dn, UITheme.BG_SUBTLE, UITheme.TEXT_DARK, 14, 10)
-	bpm_dn.pressed.connect(func(): _bpm = maxi(56, _bpm - 8); _bpm_lbl.text = "%d BPM" % _bpm)
-	bpm_hb.add_child(bpm_dn)
+	_bpm_dn_btn = Button.new()
+	_bpm_dn_btn.text = "-"
+	_bpm_dn_btn.custom_minimum_size = Vector2(40, 40)
+	UITheme.style_soft_button(_bpm_dn_btn, UITheme.BG_SUBTLE, UITheme.TEXT_DARK, 16, 10)
+	_bpm_dn_btn.pressed.connect(func(): _bpm = maxi(56, _bpm - 8); _bpm_lbl.text = "%d BPM" % _bpm)
+	bpm_hb.add_child(_bpm_dn_btn)
 
-	var bp := UITheme.make_pill("96 BPM", UITheme.BG_SUBTLE, UITheme.TEXT_DARK, 12)
+	var bp := UITheme.make_pill("96 BPM", UITheme.BG_SUBTLE, UITheme.TEXT_DARK, 13)
 	bp.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_bpm_lbl = bp.get_child(0) as Label
 	bpm_hb.add_child(bp)
 
-	var bpm_up := Button.new()
-	bpm_up.text = "+"
-	bpm_up.custom_minimum_size = Vector2(36, 36)
-	UITheme.style_soft_button(bpm_up, UITheme.BG_SUBTLE, UITheme.TEXT_DARK, 14, 10)
-	bpm_up.pressed.connect(func(): _bpm = mini(140, _bpm + 8); _bpm_lbl.text = "%d BPM" % _bpm)
-	bpm_hb.add_child(bpm_up)
+	_bpm_up_btn = Button.new()
+	_bpm_up_btn.text = "+"
+	_bpm_up_btn.custom_minimum_size = Vector2(40, 40)
+	UITheme.style_soft_button(_bpm_up_btn, UITheme.BG_SUBTLE, UITheme.TEXT_DARK, 16, 10)
+	_bpm_up_btn.pressed.connect(func(): _bpm = mini(140, _bpm + 8); _bpm_lbl.text = "%d BPM" % _bpm)
+	bpm_hb.add_child(_bpm_up_btn)
 
 	_staff_preview = StaffWidget.new()
 	_staff_preview.custom_minimum_size = Vector2(0, 120)
@@ -605,40 +619,46 @@ func _build_omr_pane(body_parent: Control, root_v: Control) -> void:
 	edit_row.add_theme_constant_override("v_separation", 6)
 	right_v.add_child(edit_row)
 
+	_edit_btns.clear()
 	var up_btn := Button.new()
 	up_btn.text = "▲ Note +1"
-	up_btn.custom_minimum_size = Vector2(0, 34)
-	UITheme.style_soft_button(up_btn, UITheme.SKY_TINT, UITheme.BLUE_SHADOW, 12, 10)
+	up_btn.custom_minimum_size = Vector2(0, 38)
+	UITheme.style_soft_button(up_btn, UITheme.SKY_TINT, UITheme.BLUE_SHADOW, 13, 10)
 	up_btn.pressed.connect(func(): _nudge_selected(1))
 	edit_row.add_child(up_btn)
+	_edit_btns.append(up_btn)
 
 	var dn_btn := Button.new()
 	dn_btn.text = "▼ Note -1"
-	dn_btn.custom_minimum_size = Vector2(0, 34)
-	UITheme.style_soft_button(dn_btn, UITheme.SKY_TINT, UITheme.BLUE_SHADOW, 12, 10)
+	dn_btn.custom_minimum_size = Vector2(0, 38)
+	UITheme.style_soft_button(dn_btn, UITheme.SKY_TINT, UITheme.BLUE_SHADOW, 13, 10)
 	dn_btn.pressed.connect(func(): _nudge_selected(-1))
 	edit_row.add_child(dn_btn)
+	_edit_btns.append(dn_btn)
 
 	var dur_btn := Button.new()
 	dur_btn.text = "1b / 2b"
-	dur_btn.custom_minimum_size = Vector2(0, 34)
-	UITheme.style_soft_button(dur_btn, Color("#FDF1E8"), UITheme.ORANGE_SHADOW, 12, 10)
+	dur_btn.custom_minimum_size = Vector2(0, 38)
+	UITheme.style_soft_button(dur_btn, Color("#FDF1E8"), UITheme.ORANGE_SHADOW, 13, 10)
 	dur_btn.pressed.connect(_toggle_selected_dur)
 	edit_row.add_child(dur_btn)
+	_edit_btns.append(dur_btn)
 
 	var add_btn := Button.new()
 	add_btn.text = "+ Add Note"
-	add_btn.custom_minimum_size = Vector2(0, 34)
-	UITheme.style_soft_button(add_btn, UITheme.SAGE_TINT, UITheme.GREEN_SHADOW, 12, 10)
+	add_btn.custom_minimum_size = Vector2(0, 38)
+	UITheme.style_soft_button(add_btn, UITheme.SAGE_TINT, UITheme.GREEN_SHADOW, 13, 10)
 	add_btn.pressed.connect(_add_note)
 	edit_row.add_child(add_btn)
+	_edit_btns.append(add_btn)
 
 	var del_btn := Button.new()
 	del_btn.text = "Delete"
-	del_btn.custom_minimum_size = Vector2(0, 34)
-	UITheme.style_soft_button(del_btn, Color("#FCEEEA"), UITheme.RED_SHADOW, 12, 10)
+	del_btn.custom_minimum_size = Vector2(0, 38)
+	UITheme.style_soft_button(del_btn, Color("#FCEEEA"), UITheme.RED_SHADOW, 13, 10)
 	del_btn.pressed.connect(_delete_selected)
 	edit_row.add_child(del_btn)
+	_edit_btns.append(del_btn)
 
 	# Scrollable Detected Note Chips
 	_notes_scroll = ScrollContainer.new()
@@ -959,21 +979,22 @@ func _style_tab_buttons() -> void:
 	var is_file: bool = (_active_tab == "file")
 	var is_record: bool = (_active_tab == "record")
 	var vp_w: float = _effective_viewport_size().x
-	var narrow: bool = vp_w < 580.0
-	var compact_mobile: bool = vp_w < 440.0
-	_tab_omr_btn.text = "Photo OMR" if narrow else "Photo Scanner (OMR)"
-	_tab_file_btn.text = "File / MIDI" if narrow else "MusicXML / MIDI File"
-	_tab_record_btn.text = "Record Mic" if narrow else "Record Melody (Mic)"
-	var fs: int = 11 if compact_mobile else (12 if narrow else 14)
+	var small_mob: bool = vp_w < SMALL_MOBILE_BREAKPOINT
+	var ultra_narrow: bool = vp_w < 410.0
+	_tab_omr_btn.text = "Photo OMR" if small_mob else "Photo Scanner (OMR)"
+	_tab_file_btn.text = "File / MIDI" if small_mob else "MusicXML / MIDI File"
+	_tab_record_btn.text = "Record Mic" if small_mob else "Record Melody (Mic)"
+	var fs: int = 14 if ultra_narrow else (15 if small_mob else 14)
+	var tab_h: float = 46.0 if small_mob else 40.0
 
 	if _tab_hb != null:
-		_tab_hb.add_theme_constant_override("separation", 4 if compact_mobile else 6)
+		_tab_hb.add_theme_constant_override("separation", 4 if small_mob else 6)
 
 	UITheme.style_segmented_button(_tab_omr_btn, is_photo, UITheme.PURPLE, fs)
 	UITheme.style_segmented_button(_tab_file_btn, is_file, UITheme.TEAL, fs)
 	UITheme.style_segmented_button(_tab_record_btn, is_record, UITheme.RED, fs)
 
-	var pad_h: int = 6 if compact_mobile else (10 if narrow else 14)
+	var pad_h: int = 4 if ultra_narrow else (8 if small_mob else 14)
 	var tabs: Array[Array] = [
 		[_tab_omr_btn, is_photo],
 		[_tab_file_btn, is_file],
@@ -982,6 +1003,9 @@ func _style_tab_buttons() -> void:
 	for pair in tabs:
 		var btn: Button = pair[0] as Button
 		var active: bool = bool(pair[1])
+		btn.custom_minimum_size = Vector2(0, tab_h)
+		if small_mob:
+			btn.add_theme_font_override("font", UITheme.get_display_font())
 		for state_name in ["normal", "hover", "pressed", "focus", "disabled"]:
 			var sb := btn.get_theme_stylebox(state_name) as StyleBoxFlat
 			if sb != null:
@@ -1001,73 +1025,166 @@ func _effective_viewport_size() -> Vector2:
 	return vp
 
 
+func _is_small_mobile() -> bool:
+	return _effective_viewport_size().x < SMALL_MOBILE_BREAKPOINT
+
+
 func _update_responsive_layout() -> void:
 	if _card == null:
 		return
 	var vp: Vector2 = _effective_viewport_size()
 	var is_stacked: bool = vp.x < 760.0
-	var is_narrow: bool = vp.x < 520.0
+	var small_mob: bool = vp.x < SMALL_MOBILE_BREAKPOINT
 	var compact_mobile: bool = vp.x < 440.0
-	var card_margin: float = 14.0 if compact_mobile else 24.0
-	var card_w: float = minf(maxf(280.0, vp.x - card_margin), 960.0)
-	var max_h: float = 840.0 if is_stacked else 720.0
-	var card_h: float = minf(maxf(380.0, vp.y - card_margin), max_h)
+	var card_w: float = maxf(280.0, vp.x - 16.0) if small_mob else minf(maxf(280.0, vp.x - 24.0), 960.0)
+	var card_h: float = maxf(360.0, vp.y - 24.0) if small_mob else minf(maxf(380.0, vp.y - 24.0), 720.0)
 	_card.custom_minimum_size = Vector2(card_w, card_h)
 	var card_sb := _card.get_theme_stylebox("panel") as StyleBoxFlat
 	if card_sb != null:
-		var c_pad: int = 12 if compact_mobile else 18
+		var c_pad: int = 12 if small_mob else 18
 		card_sb.content_margin_left = c_pad
 		card_sb.content_margin_right = c_pad
-		card_sb.content_margin_top = 12 if compact_mobile else 16
-		card_sb.content_margin_bottom = 12 if compact_mobile else 16
+		card_sb.content_margin_top = 12 if small_mob else 16
+		card_sb.content_margin_bottom = 12 if small_mob else 16
 
 	if _hdr_box != null:
 		_hdr_box.vertical = (vp.x < 340.0)
+	if _title_lbl != null:
+		_title_lbl.add_theme_font_size_override("font_size", 21)
+	if _sub_lbl != null:
+		_sub_lbl.add_theme_font_size_override("font_size", 14 if small_mob else 13)
+	if _close_btn != null:
+		_close_btn.custom_minimum_size = Vector2(82 if small_mob else 76, 46 if small_mob else 40)
+		UITheme.style_soft_button(_close_btn, UITheme.BG_SUBTLE, UITheme.TEXT_DARK, 15 if small_mob else 13, 12)
+
+	var act_h: float = 48.0 if small_mob else 40.0
+	var act_fs: int = 15 if small_mob else 13
+	var hear_h: float = 50.0 if small_mob else 44.0
+	var hear_fs: int = 15 if small_mob else 14
+	var save_h: float = 54.0 if small_mob else 44.0
+	var save_fs: int = 16 if small_mob else 14
+
 	if _split != null:
 		_split.vertical = is_stacked
 	if _pick_btn != null:
 		_pick_btn.text = "Choose Image..." if compact_mobile else "Choose Sheet Image..."
+		_pick_btn.custom_minimum_size = Vector2(0, act_h)
+		UITheme.style_button(_pick_btn, UITheme.BLUE, UITheme.BLUE_SHADOW, Color.WHITE, act_fs, 12)
 	if _sample_btn != null:
 		_sample_btn.text = "Sample Sheet" if compact_mobile else "Scan Sample Sheet"
+		_sample_btn.custom_minimum_size = Vector2(0, act_h)
+		UITheme.style_soft_button(_sample_btn, Color("#EAF4F3"), UITheme.TEAL_SHADOW, act_fs, 12)
+	if _ai_scan_btn != null:
+		_ai_scan_btn.custom_minimum_size = Vector2(0, act_h)
+		UITheme.style_button(_ai_scan_btn, UITheme.PURPLE, UITheme.PURPLE_SHADOW, Color.WHITE, act_fs, 12)
+	if _clef_opt != null:
+		_clef_opt.custom_minimum_size = Vector2(146 if small_mob else 132, 46 if small_mob else 38)
+		UITheme.style_option_button(_clef_opt, UITheme.BORDER_SOFT, UITheme.TEXT_DARK, 15 if small_mob else 13)
+	if _key_hb != null:
+		_key_hb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	if _key_opt != null:
-		_key_opt.custom_minimum_size = Vector2(184 if compact_mobile else 210, 36)
+		_key_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_key_opt.custom_minimum_size = Vector2(216 if small_mob else 210, 46 if small_mob else 38)
+		UITheme.style_option_button(_key_opt, UITheme.BORDER_SOFT, UITheme.TEXT_DARK, 14 if compact_mobile else (15 if small_mob else 13))
+	if _title_input != null:
+		_title_input.custom_minimum_size = Vector2(0, 46 if small_mob else 38)
+		_title_input.add_theme_font_size_override("font_size", 15 if small_mob else 14)
+	if _bpm_dn_btn != null:
+		_bpm_dn_btn.custom_minimum_size = Vector2(44 if small_mob else 38, 44 if small_mob else 38)
+	if _bpm_up_btn != null:
+		_bpm_up_btn.custom_minimum_size = Vector2(44 if small_mob else 38, 44 if small_mob else 38)
+	if _bpm_lbl != null:
+		_bpm_lbl.add_theme_font_size_override("font_size", 14 if small_mob else 12)
+	for eb in _edit_btns:
+		if eb != null:
+			eb.custom_minimum_size = Vector2(0, 44 if small_mob else 36)
+			eb.add_theme_font_size_override("font_size", 14 if small_mob else 12)
+	if _status_lbl != null:
+		_status_lbl.add_theme_font_size_override("font_size", 14 if small_mob else 12)
 	if _name_row != null:
-		_name_row.vertical = is_narrow
+		_name_row.vertical = small_mob
 	if _foot_row != null:
-		_foot_row.vertical = is_narrow
+		_foot_row.vertical = small_mob
 	if _listen_btn != null:
-		_listen_btn.custom_minimum_size = Vector2(0 if is_narrow else 180, 44)
+		_listen_btn.text = "▶ Hear Song" if compact_mobile else "▶ Hear Scanned Song"
+		_listen_btn.custom_minimum_size = Vector2(0 if small_mob else 180, hear_h)
+		UITheme.style_button(_listen_btn, UITheme.BLUE, UITheme.BLUE_SHADOW, Color.WHITE, hear_fs)
+	if _save_btn != null:
+		_save_btn.custom_minimum_size = Vector2(0, save_h)
+		UITheme.style_button(_save_btn, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, save_fs)
+
 	if _choose_file_btn != null:
 		_choose_file_btn.text = "Choose XML / MIDI..." if compact_mobile else "Choose .musicxml / .mxl / .mid..."
+		_choose_file_btn.custom_minimum_size = Vector2(0, act_h)
+		UITheme.style_button(_choose_file_btn, UITheme.BLUE, UITheme.BLUE_SHADOW, Color.WHITE, act_fs, 12)
 	if _sample_mxl_btn != null:
 		_sample_mxl_btn.text = "Sample MusicXML" if compact_mobile else "Sample MusicXML (2-Hand Waltz)"
+		_sample_mxl_btn.custom_minimum_size = Vector2(0, act_h)
+		UITheme.style_soft_button(_sample_mxl_btn, Color("#EAF4F3"), UITheme.TEAL_SHADOW, act_fs, 12)
 	if _sample_mid_btn != null:
 		_sample_mid_btn.text = "Sample MIDI" if compact_mobile else "Sample MIDI (2-Hand Etude)"
+		_sample_mid_btn.custom_minimum_size = Vector2(0, act_h)
+		UITheme.style_soft_button(_sample_mid_btn, UITheme.GOLD_TINT, UITheme.ORANGE_SHADOW, act_fs, 12)
+	if _file_title_input != null:
+		_file_title_input.custom_minimum_size = Vector2(180, 46 if small_mob else 38)
+		_file_title_input.add_theme_font_size_override("font_size", 15 if small_mob else 14)
+	if _file_status_lbl != null:
+		_file_status_lbl.add_theme_font_size_override("font_size", 14 if small_mob else 12)
 	if _file_title_meta_row != null:
 		_file_title_meta_row.vertical = is_stacked
 	if _file_foot_row != null:
-		_file_foot_row.vertical = (vp.x < 340.0)
+		_file_foot_row.vertical = small_mob
 	if _file_preview_btn != null:
-		_file_preview_btn.custom_minimum_size = Vector2(104 if compact_mobile else (118 if is_narrow else 156), 44)
+		_file_preview_btn.custom_minimum_size = Vector2(0 if small_mob else 156, hear_h)
 		if not _file_preview_playing:
-			_file_preview_btn.text = "▶ Preview" if is_narrow else "▶ Preview Audio"
+			_file_preview_btn.text = "▶ Hear Preview" if small_mob else "▶ Preview Audio"
+			UITheme.style_button(_file_preview_btn, UITheme.BLUE, UITheme.BLUE_SHADOW, Color.WHITE, hear_fs)
+		else:
+			UITheme.style_button(_file_preview_btn, UITheme.RED, UITheme.RED_SHADOW, Color.WHITE, hear_fs)
 	if _file_save_btn != null:
-		_file_save_btn.text = "Save & Play →" if is_narrow else "Save & Play in Songbook →"
+		_file_save_btn.text = "SAVE & PLAY IN SONGBOOK!" if small_mob else "Save & Play in Songbook →"
+		_file_save_btn.custom_minimum_size = Vector2(0, save_h)
+		UITheme.style_button(_file_save_btn, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, save_fs)
+
 	if _rec_title_input != null:
-		_rec_title_input.custom_minimum_size = Vector2(144 if is_narrow else 185, 36)
+		_rec_title_input.custom_minimum_size = Vector2(200 if small_mob else 185, 46 if small_mob else 38)
+		_rec_title_input.add_theme_font_size_override("font_size", 15 if small_mob else 13)
+	if _rec_bpm_opt != null:
+		_rec_bpm_opt.custom_minimum_size = Vector2(0, 44 if small_mob else 36)
+		UITheme.style_option_button(_rec_bpm_opt, UITheme.BORDER_SOFT, UITheme.TEXT_DARK, 14 if small_mob else 12)
+	if _rec_ts_opt != null:
+		_rec_ts_opt.custom_minimum_size = Vector2(0, 44 if small_mob else 36)
+		UITheme.style_option_button(_rec_ts_opt, UITheme.BORDER_SOFT, UITheme.TEXT_DARK, 14 if small_mob else 12)
+	_refresh_rec_toggle_buttons()
+	if _rec_sample_btn != null:
+		_rec_sample_btn.custom_minimum_size = Vector2(0, act_h)
+		UITheme.style_soft_button(_rec_sample_btn, Color("#EAF4F3"), UITheme.TEAL_SHADOW, act_fs, 12)
+	if _rec_status_pill_lbl != null:
+		_rec_status_pill_lbl.add_theme_font_size_override("font_size", 14 if small_mob else 12)
+	if _rec_status_lbl != null:
+		_rec_status_lbl.add_theme_font_size_override("font_size", 14 if small_mob else 12)
+	if _rec_pitch_lane != null:
+		_rec_pitch_lane.custom_minimum_size = Vector2(0, 124 if small_mob else 108)
 	if _rec_foot_row != null:
-		_rec_foot_row.vertical = is_narrow
+		_rec_foot_row.vertical = small_mob
 	if _rec_hear_btn != null:
-		_rec_hear_btn.custom_minimum_size = Vector2(100 if compact_mobile else (114 if is_narrow else 142), 44)
-		_rec_hear_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL if is_narrow else Control.SIZE_SHRINK_BEGIN
+		_rec_hear_btn.custom_minimum_size = Vector2(118 if small_mob else 142, hear_h)
+		_rec_hear_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL if small_mob else Control.SIZE_SHRINK_BEGIN
 		if not _rec_preview_playing:
-			_rec_hear_btn.text = "▶ Hear" if is_narrow else "▶ Hear Melody"
+			_rec_hear_btn.text = "▶ Hear" if small_mob else "▶ Hear Melody"
+			UITheme.style_button(_rec_hear_btn, UITheme.BLUE, UITheme.BLUE_SHADOW, Color.WHITE, hear_fs, 12)
+		else:
+			UITheme.style_button(_rec_hear_btn, UITheme.RED, UITheme.RED_SHADOW, Color.WHITE, hear_fs, 12)
 	if _rec_oct_down_btn != null:
-		_rec_oct_down_btn.custom_minimum_size = Vector2(58 if compact_mobile else (62 if is_narrow else 72), 44)
+		_rec_oct_down_btn.custom_minimum_size = Vector2(78 if small_mob else 72, hear_h)
+		UITheme.style_soft_button(_rec_oct_down_btn, UITheme.BG_SUBTLE, UITheme.TEXT_DARK, 15 if small_mob else 13, 12)
 	if _rec_oct_up_btn != null:
-		_rec_oct_up_btn.custom_minimum_size = Vector2(58 if compact_mobile else (62 if is_narrow else 72), 44)
+		_rec_oct_up_btn.custom_minimum_size = Vector2(78 if small_mob else 72, hear_h)
+		UITheme.style_soft_button(_rec_oct_up_btn, UITheme.BG_SUBTLE, UITheme.TEXT_DARK, 15 if small_mob else 13, 12)
 	if _rec_save_btn != null:
-		_rec_save_btn.text = "Save & Learn!" if compact_mobile else "Save & Learn in Songbook!"
+		_rec_save_btn.text = "SAVE & PLAY IN SONGBOOK!" if small_mob else "Save & Learn in Songbook!"
+		_rec_save_btn.custom_minimum_size = Vector2(0, save_h)
+		UITheme.style_button(_rec_save_btn, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, save_fs, 12)
 	if _rec_record_btn != null:
 		_refresh_rec_record_btn()
 	if _rec_page_preview != null:
@@ -1218,9 +1335,9 @@ func _toggle_file_preview_audio() -> void:
 	_file_preview_rh_done.clear()
 	_file_preview_lh_done.clear()
 	if _file_preview_btn != null:
-		var is_narrow: bool = _effective_viewport_size().x < 520.0
-		_file_preview_btn.text = "■ Stop" if is_narrow else "■ Stop Preview"
-		UITheme.style_button(_file_preview_btn, UITheme.RED, UITheme.RED_SHADOW, Color.WHITE, 14)
+		var small_mob: bool = _is_small_mobile()
+		_file_preview_btn.text = "■ Stop" if small_mob else "■ Stop Preview"
+		UITheme.style_button(_file_preview_btn, UITheme.RED, UITheme.RED_SHADOW, Color.WHITE, 15 if small_mob else 14)
 	if _file_page_preview != null:
 		_file_page_preview.is_running = true
 		_file_page_preview.current_beat = 0.0
@@ -1232,9 +1349,9 @@ func _stop_file_preview() -> void:
 		AudioEngine.stop_all()
 	_file_preview_playing = false
 	if _file_preview_btn != null:
-		var is_narrow: bool = _effective_viewport_size().x < 520.0
-		_file_preview_btn.text = "▶ Preview" if is_narrow else "▶ Preview Audio"
-		UITheme.style_button(_file_preview_btn, UITheme.BLUE, UITheme.BLUE_SHADOW, Color.WHITE, 14)
+		var small_mob: bool = _is_small_mobile()
+		_file_preview_btn.text = "▶ Hear Preview" if small_mob else "▶ Preview Audio"
+		UITheme.style_button(_file_preview_btn, UITheme.BLUE, UITheme.BLUE_SHADOW, Color.WHITE, 15 if small_mob else 14)
 	if _file_page_preview != null:
 		_file_page_preview.is_running = false
 		_file_page_preview.current_beat = 0.0
@@ -1527,6 +1644,7 @@ func _refresh_notes_ui() -> void:
 	for c in _notes_flow.get_children():
 		c.queue_free()
 
+	var small_mob_n: bool = _is_small_mobile()
 	var pitched_count: int = 0
 	for i in range(_notes.size()):
 		var n: Dictionary = _notes[i]
@@ -1538,9 +1656,9 @@ func _refresh_notes_ui() -> void:
 		var dur_tag: String = _format_beats_tag(float(n.get("beats", 1.0)))
 		var name_tag: String = "Rest" if is_rest else MusicTheory.midi_to_full_name(m)
 		b.text = "%d. %s (%s)" % [i + 1, name_tag, dur_tag]
-		b.custom_minimum_size = Vector2(0, 34)
+		b.custom_minimum_size = Vector2(0, 42 if small_mob_n else 34)
 		var idx: int = i
-		UITheme.style_segmented_button(b, i == _selected_note_idx, UITheme.PURPLE, 12)
+		UITheme.style_segmented_button(b, i == _selected_note_idx, UITheme.PURPLE, 14 if small_mob_n else 12)
 		b.pressed.connect(func():
 			_selected_note_idx = idx
 			var sel_n: Dictionary = _notes[idx]
@@ -1691,23 +1809,28 @@ func _on_save() -> void:
 # ==============================================================================
 
 func _refresh_rec_toggle_buttons() -> void:
+	var small_mob: bool = _is_small_mobile()
+	var fs: int = 14 if small_mob else 12
+	var btn_h: float = 44.0 if small_mob else 36.0
 	if _rec_quant_btn != null:
 		var is_eighth: bool = _rec_quantize_step < 0.75
 		_rec_quant_btn.text = "Grid: 1/8" if is_eighth else "Grid: 1/4"
+		_rec_quant_btn.custom_minimum_size = Vector2(0, btn_h)
 		UITheme.style_soft_button(
 			_rec_quant_btn,
 			UITheme.SKY_TINT if is_eighth else UITheme.GOLD_TINT,
 			UITheme.BLUE_SHADOW if is_eighth else UITheme.ORANGE_SHADOW,
-			12,
+			fs,
 			10
 		)
 	if _rec_metro_btn != null:
 		_rec_metro_btn.text = "Click: ON" if _rec_metronome_on else "Click: OFF"
+		_rec_metro_btn.custom_minimum_size = Vector2(0, btn_h)
 		UITheme.style_soft_button(
 			_rec_metro_btn,
 			UITheme.SAGE_TINT if _rec_metronome_on else UITheme.BG_SUBTLE,
 			UITheme.GREEN_SHADOW if _rec_metronome_on else UITheme.TEXT_MUTED,
-			12,
+			fs,
 			10
 		)
 
@@ -1715,16 +1838,18 @@ func _refresh_rec_toggle_buttons() -> void:
 func _refresh_rec_record_btn() -> void:
 	if _rec_record_btn == null:
 		return
-	var is_narrow: bool = _effective_viewport_size().x < 520.0
+	var small_mob: bool = _is_small_mobile()
+	var fs: int = 15 if small_mob else 14
+	_rec_record_btn.custom_minimum_size = Vector2(0, 48 if small_mob else 40)
 	if _rec_state == REC_IDLE:
-		_rec_record_btn.text = "● Record" if is_narrow else "● Record Melody"
-		UITheme.style_button(_rec_record_btn, UITheme.RED, UITheme.RED_SHADOW, Color.WHITE, 14, 12)
+		_rec_record_btn.text = "● Record" if small_mob else "● Record Melody"
+		UITheme.style_button(_rec_record_btn, UITheme.RED, UITheme.RED_SHADOW, Color.WHITE, fs, 12)
 	elif _rec_state == REC_COUNT_IN:
 		_rec_record_btn.text = "■ Cancel Count-In"
-		UITheme.style_button(_rec_record_btn, UITheme.ORANGE, UITheme.ORANGE_SHADOW, Color.WHITE, 14, 12)
+		UITheme.style_button(_rec_record_btn, UITheme.ORANGE, UITheme.ORANGE_SHADOW, Color.WHITE, fs, 12)
 	else:
-		_rec_record_btn.text = "■ Stop & Make Sheet" if is_narrow else "■ Stop & Make Sheet Music"
-		UITheme.style_button(_rec_record_btn, UITheme.RED_SHADOW, Color("#6E1E1E"), Color.WHITE, 14, 12)
+		_rec_record_btn.text = "■ Stop & Make Sheet" if small_mob else "■ Stop & Make Sheet Music"
+		UITheme.style_button(_rec_record_btn, UITheme.RED_SHADOW, Color("#6E1E1E"), Color.WHITE, fs, 12)
 
 
 func _set_rec_status_pill(text: String, bg: Color, fg: Color) -> void:
@@ -2025,9 +2150,9 @@ func _toggle_rec_preview_audio() -> void:
 	_rec_preview_end_beat = maxf(1.0, max_end + 0.35)
 	_rec_preview_done.clear()
 	if _rec_hear_btn != null:
-		var is_narrow: bool = _effective_viewport_size().x < 520.0
-		_rec_hear_btn.text = "■ Stop" if is_narrow else "■ Stop Audio"
-		UITheme.style_button(_rec_hear_btn, UITheme.RED, UITheme.RED_SHADOW, Color.WHITE, 13, 12)
+		var small_mob: bool = _is_small_mobile()
+		_rec_hear_btn.text = "■ Stop" if small_mob else "■ Stop Audio"
+		UITheme.style_button(_rec_hear_btn, UITheme.RED, UITheme.RED_SHADOW, Color.WHITE, 15 if small_mob else 13, 12)
 	if _rec_page_preview != null:
 		_rec_page_preview.is_running = true
 		_rec_page_preview.current_beat = 0.0
@@ -2040,9 +2165,9 @@ func _stop_rec_preview() -> void:
 	_rec_preview_playing = false
 	_rec_preview_done.clear()
 	if _rec_hear_btn != null:
-		var is_narrow: bool = _effective_viewport_size().x < 520.0
-		_rec_hear_btn.text = "▶ Hear" if is_narrow else "▶ Hear Melody"
-		UITheme.style_button(_rec_hear_btn, UITheme.BLUE, UITheme.BLUE_SHADOW, Color.WHITE, 13, 12)
+		var small_mob: bool = _is_small_mobile()
+		_rec_hear_btn.text = "▶ Hear" if small_mob else "▶ Hear Melody"
+		UITheme.style_button(_rec_hear_btn, UITheme.BLUE, UITheme.BLUE_SHADOW, Color.WHITE, 15 if small_mob else 13, 12)
 	if _rec_page_preview != null:
 		_rec_page_preview.is_running = false
 		_rec_page_preview.current_beat = 0.0
