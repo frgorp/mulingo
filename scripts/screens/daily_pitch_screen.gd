@@ -9,6 +9,8 @@ extends VBoxContainer
 # - 2-step Personal Range Calibration (comfortable LOW hum -> comfortable HIGH hum, or a smart 10-note
 #   estimate if the singer stops early) saved via AppState.set_personal_vocal_range(lo, hi)
 # - 1-tap Key Anchor (Do-Mi-Sol-Do) + live VocalCoachAnalyzer stability / scoop / drift tips
+# - 3-Step Guided Vocal Warm-Up (2 min): Siren Glide -> Do-Re-Mi-Re-Do Wake-Up -> Steady Sol Hold, placed
+#   inside AppState.get_personal_vocal_range() with a Quiet Room "Simulate Step" fallback (+25 XP)
 
 signal launch_daily_pitch(mode: String)
 
@@ -20,6 +22,12 @@ const CALIB_STEP2_TIMEOUT_SEC := 7.0
 const CALIB_EARLY_STOP_SILENCE_SEC := 2.6
 const CALIB_EST_SPAN := 10
 const NARROW_MOBILE_BREAKPOINT := 560.0
+const WARMUP_STAGE_COUNT := 3
+const WARMUP_XP := 25
+const WARMUP_GEMS := 5
+const WARMUP_HOLD_SEC := 1.5
+const WARMUP_STAGE_GAP_SEC := 0.9
+const WARMUP_SESSION_ID := "vocal_warmup_3step"
 
 var _hero_card: PanelContainer
 var _hero_box: BoxContainer
@@ -37,6 +45,10 @@ var _mode_tag_lbls: Array[Label] = []
 var _mode_cta_entries: Array[Dictionary] = [] # [{btn, color, shadow}]
 var _mic_card: PanelContainer
 var _mic_heading: Label
+var _mic_head_row: BoxContainer
+var _warmup_btn_row: HBoxContainer
+var _guided_warmup_btn: Button
+var _warmup_sim_btn: Button
 var _rng_grid: GridContainer
 var _test_grid: GridContainer
 var _range_btns: Dictionary = {}
@@ -66,6 +78,13 @@ var _calib_low_midi: float = -1.0
 var _coach: VocalCoachAnalyzer = VocalCoachAnalyzer.new()
 var _coach_tick: float = 0.0
 var _last_pitch_usec: int = 0
+# 3-Step Guided Vocal Warm-Up state
+var _warmup_stage: int = 0 # 0 idle, 1 Siren Glide, 2 Solfège Wake-Up, 3 Resonance Hold
+var _warmup_home: int = 60
+var _warmup_next_delay: float = 0.0
+var _warmup_elapsed: float = 0.0
+var _warmup_stages_sung: int = 0
+var _warmup_last_xp: int = 0
 
 
 func _ready() -> void:
@@ -224,8 +243,37 @@ func _ready() -> void:
 	mv.add_theme_constant_override("separation", 10)
 	_mic_card.add_child(mv)
 
+	_mic_head_row = BoxContainer.new()
+	_mic_head_row.vertical = false
+	_mic_head_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_mic_head_row.add_theme_constant_override("separation", 10)
+	mv.add_child(_mic_head_row)
+
 	_mic_heading = UITheme.make_heading("Voice Range & Microphone Check", 19, UITheme.TEXT_DARK)
-	mv.add_child(_mic_heading)
+	_mic_heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_mic_heading.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_mic_head_row.add_child(_mic_heading)
+
+	# 3-Step Guided Vocal Warm-Up starter (+ Quiet Room "Simulate Step" while active)
+	_warmup_btn_row = HBoxContainer.new()
+	_warmup_btn_row.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_warmup_btn_row.add_theme_constant_override("separation", 8)
+	_mic_head_row.add_child(_warmup_btn_row)
+
+	_warmup_sim_btn = Button.new()
+	_warmup_sim_btn.text = "Simulate Step"
+	_warmup_sim_btn.tooltip_text = "Quiet room? Advance to the next warm-up step without singing"
+	_warmup_sim_btn.custom_minimum_size = Vector2(0, 44)
+	_warmup_sim_btn.visible = false
+	_warmup_sim_btn.pressed.connect(advance_warmup_stage_for_test)
+	_warmup_btn_row.add_child(_warmup_sim_btn)
+
+	_guided_warmup_btn = Button.new()
+	_guided_warmup_btn.text = "3-Step Vocal Warm-Up"
+	_guided_warmup_btn.tooltip_text = "2-minute routine: Siren Glide, Do–Re–Mi–Re–Do, then a steady Sol hold (+25 XP)"
+	_guided_warmup_btn.custom_minimum_size = Vector2(0, 44)
+	_guided_warmup_btn.pressed.connect(_toggle_guided_warmup)
+	_warmup_btn_row.add_child(_guided_warmup_btn)
 
 	_range_lbl = UITheme.make_label("", 15, UITheme.PURPLE_SHADOW)
 	_range_lbl.add_theme_font_override("font", UITheme.get_display_font())
@@ -256,6 +304,9 @@ func _ready() -> void:
 			refresh()
 			if _mic_mode == "siren_warmup":
 				_configure_next_siren_glide()
+			elif _mic_mode == "guided_warmup":
+				_warmup_home = compute_warmup_home()
+				_configure_warmup_stage()
 		)
 		_range_btns[rid] = rb
 		_rng_grid.add_child(rb)
@@ -372,6 +423,11 @@ func _update_responsive_layout() -> void:
 		_status_lbl.add_theme_font_size_override("font_size", 15)
 	if _mic_heading != null:
 		_mic_heading.add_theme_font_size_override("font_size", 21 if narrow_mob else 19)
+	if _mic_head_row != null:
+		_mic_head_row.vertical = narrow_mob
+		_mic_head_row.add_theme_constant_override("separation", 8 if narrow_mob else 10)
+	if _warmup_btn_row != null:
+		_warmup_btn_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL if narrow_mob else Control.SIZE_SHRINK_END
 	if _mic_status_lbl != null:
 		_mic_status_lbl.add_theme_font_size_override("font_size", 15 if narrow_mob else 14)
 	if _mascot != null:
@@ -452,6 +508,7 @@ func refresh() -> void:
 		_siren_warmup_btn.custom_minimum_size = Vector2(0, btn_h)
 		_siren_warmup_btn.text = "60s Siren Warm-Up"
 		UITheme.style_button(_siren_warmup_btn, UITheme.ROSE, UITheme.ROSE_SHADOW, Color.WHITE, btn_fs)
+	_refresh_warmup_buttons()
 	if _mic_test_btn != null and _mic_mode != "tuner":
 		_mic_test_btn.custom_minimum_size = Vector2(0, btn_h)
 		_mic_test_btn.text = "Test My Microphone"
@@ -466,7 +523,7 @@ func refresh() -> void:
 		UITheme.style_soft_button(_anchor_btn, UITheme.GOLD_TINT, UITheme.YELLOW_SHADOW, btn_fs)
 	_refresh_range_label()
 
-	if _mic_mode != "siren_warmup" and _mic_mode != "detect_range" and _mic_mode != "tuner":
+	if _mic_mode != "siren_warmup" and _mic_mode != "detect_range" and _mic_mode != "tuner" and _mic_mode != "guided_warmup":
 		var vr := MusicTheory.get_vocal_range(active_range)
 		_tuner_lane.configure_targets([int(vr["min_midi"]), int(vr["max_midi"])], 0.5, true)
 
@@ -515,6 +572,7 @@ func _reset_mic_buttons() -> void:
 		_siren_warmup_btn.custom_minimum_size = Vector2(0, btn_h)
 		_siren_warmup_btn.text = "60s Siren Warm-Up"
 		UITheme.style_button(_siren_warmup_btn, UITheme.ROSE, UITheme.ROSE_SHADOW, Color.WHITE, btn_fs)
+	_refresh_warmup_buttons()
 
 
 func stop_mic_test() -> void:
@@ -533,6 +591,9 @@ func stop_mic_test() -> void:
 		_tuner_lane.clear_coach_hint()
 	_siren_remaining = 0.0
 	_siren_next_delay = 0.0
+	_warmup_stage = 0
+	_warmup_next_delay = 0.0
+	_warmup_elapsed = 0.0
 	if was_active:
 		MicPitchEngine.stop_listening()
 	if _tuner_lane != null:
@@ -730,6 +791,9 @@ func _configure_next_siren_glide() -> void:
 
 
 func _on_siren_glide_completed() -> void:
+	if _mic_mode == "guided_warmup":
+		_on_warmup_stage_completed()
+		return
 	if _mic_mode != "siren_warmup":
 		return
 	_siren_cycles_done += 1
@@ -739,9 +803,199 @@ func _on_siren_glide_completed() -> void:
 	_mic_status_lbl.visible = true
 
 
+# ------------------------------------------------------------------------------
+# 3-Step Guided Vocal Warm-Up (2 min): Siren Glide -> Do-Re-Mi-Re-Do -> Steady Sol Hold
+# ------------------------------------------------------------------------------
+
+# Pure helper (exposed for tests): home "Do" keeping the whole routine (home .. home+7) inside [lo, hi].
+# Prefers a nearby C (so the lane's solfège reads Do-Re-Mi), else the nearest natural note to the center.
+static func compute_warmup_home_for_range(lo: int, hi: int) -> int:
+	var max_home: int = maxi(lo, hi - 7)
+	var ideal: int = clampi(int(round(0.5 * float(lo + hi) - 3.5)), lo, max_home)
+	var best: int = ideal
+	var best_c_dist: int = 99
+	for m in range(lo, max_home + 1):
+		if posmod(m, 12) == 0 and absi(m - ideal) <= 3 and absi(m - ideal) < best_c_dist:
+			best = m
+			best_c_dist = absi(m - ideal)
+	if best_c_dist == 99 and MusicTheory.is_black_key(best):
+		if best - 1 >= lo:
+			best -= 1
+		elif best + 1 <= max_home:
+			best += 1
+	return clampi(best, 36, 89)
+
+
+func compute_warmup_home() -> int:
+	var pr: Dictionary = AppState.get_personal_vocal_range()
+	return compute_warmup_home_for_range(int(pr.get("low", 60)), int(pr.get("high", 72)))
+
+
+static func get_warmup_stage_targets(stage: int, home: int) -> Array[int]:
+	var out: Array[int] = []
+	if stage == 1:
+		out.append_array([home, home + 5, home])
+	elif stage == 2:
+		out.append_array([home, home + 2, home + 4, home + 2, home])
+	elif stage == 3:
+		out.append(home + 7)
+	return out
+
+
+func start_guided_warmup() -> void:
+	stop_mic_test()
+	_mic_mode = "guided_warmup"
+	_testing_mic = true
+	_warmup_home = compute_warmup_home()
+	_warmup_elapsed = 0.0
+	_warmup_next_delay = 0.0
+	_warmup_stages_sung = 0
+	_warmup_last_xp = 0
+	_last_pitch_usec = 0
+	_tuner_lane.visible = true
+	_warmup_stage = 1
+	_configure_warmup_stage()
+	_refresh_warmup_buttons()
+	MicPitchEngine.start_listening()
+
+
+func _toggle_guided_warmup() -> void:
+	if _mic_mode == "guided_warmup":
+		stop_mic_test()
+		_mic_status_lbl.visible = false
+		return
+	start_guided_warmup()
+
+
+func is_guided_warmup_active() -> bool:
+	return _mic_mode == "guided_warmup" and _warmup_stage > 0
+
+
+func get_warmup_stage() -> int:
+	return _warmup_stage
+
+
+func get_warmup_home() -> int:
+	return _warmup_home
+
+
+func get_last_warmup_xp() -> int:
+	return _warmup_last_xp
+
+
+# Quiet Room fallback ("Simulate Step"): completes the current stage instantly and moves on.
+func advance_warmup_stage_for_test() -> void:
+	if not is_guided_warmup_active():
+		return
+	if _warmup_next_delay > 0.0:
+		# Stage already sung — just skip the short breather
+		_warmup_next_delay = 0.0
+		_begin_next_warmup_stage()
+		return
+	AudioEngine.play_sfx_tap()
+	if _warmup_stage >= WARMUP_STAGE_COUNT:
+		_finish_guided_warmup()
+	else:
+		_begin_next_warmup_stage()
+
+
+func _begin_next_warmup_stage() -> void:
+	_warmup_stage = mini(WARMUP_STAGE_COUNT, _warmup_stage + 1)
+	_configure_warmup_stage()
+	_refresh_warmup_buttons()
+
+
+func _configure_warmup_stage() -> void:
+	if _tuner_lane == null or _warmup_stage <= 0:
+		return
+	var h: int = _warmup_home
+	var targets: Array[int] = get_warmup_stage_targets(_warmup_stage, h)
+	var col: Color = UITheme.ROSE_SHADOW
+	var txt: String = ""
+	if _warmup_stage == 1:
+		_tuner_lane.configure_glide(h, h + 5, h)
+		AudioEngine.play_melody(targets, 0.28, "voice", 0.26)
+		txt = "1/3: Siren Glide — slide a smooth 'Woo' %s → %s → %s" % [
+			MusicTheory.midi_to_full_name(h), MusicTheory.midi_to_full_name(h + 5), MusicTheory.midi_to_full_name(h)]
+	elif _warmup_stage == 2:
+		_tuner_lane.configure_targets(targets, 0.45, false)
+		AudioEngine.play_melody(targets, 0.36, "voice", 0.32)
+		txt = "2/3: 5-Note Solfège Wake-Up — sing Do–Re–Mi–Re–Do (%s → %s → %s)" % [
+			MusicTheory.midi_to_full_name(h), MusicTheory.midi_to_full_name(h + 4), MusicTheory.midi_to_full_name(h)]
+		col = UITheme.PURPLE_SHADOW
+	else:
+		_tuner_lane.configure_targets(targets, WARMUP_HOLD_SEC, false)
+		AudioEngine.play_note(h + 7, 1.1, "voice", 0.7)
+		txt = "3/3: Steady Resonance Hold — hold Sol (%s) in the green zone for 1.5s" % MusicTheory.midi_to_full_name(h + 7)
+		col = UITheme.GREEN_SHADOW
+	_mic_status_lbl.text = txt
+	_mic_status_lbl.add_theme_color_override("font_color", col)
+	_mic_status_lbl.visible = true
+
+
+func _on_warmup_stage_completed() -> void:
+	if not is_guided_warmup_active() or _warmup_next_delay > 0.0:
+		return
+	_warmup_stages_sung += 1
+	if _warmup_stage >= WARMUP_STAGE_COUNT:
+		_finish_guided_warmup()
+		return
+	_warmup_next_delay = WARMUP_STAGE_GAP_SEC
+	var next_names: Array[String] = ["", "Siren Glide", "Do–Re–Mi–Re–Do", "Steady Sol Hold"]
+	_mic_status_lbl.text = "Step %d/3 done — lovely! Next: %s..." % [_warmup_stage, next_names[_warmup_stage + 1]]
+	_mic_status_lbl.add_theme_color_override("font_color", UITheme.GREEN_SHADOW)
+	_mic_status_lbl.visible = true
+
+
+func _process_guided_warmup(delta: float) -> void:
+	_warmup_elapsed += delta
+	if _warmup_next_delay > 0.0:
+		_warmup_next_delay = maxf(0.0, _warmup_next_delay - delta)
+		if _warmup_next_delay <= 0.0:
+			_begin_next_warmup_stage()
+
+
+func _finish_guided_warmup() -> void:
+	var acc: float = clampf(float(_warmup_stages_sung) / float(WARMUP_STAGE_COUNT), 0.5, 1.0)
+	stop_mic_test()
+	AppState.record_session_complete(WARMUP_SESSION_ID, false, acc, WARMUP_XP, WARMUP_GEMS, MusicTheory.INSTRUMENT_VOICE)
+	_warmup_last_xp = WARMUP_XP
+	AudioEngine.play_sfx_fanfare()
+	refresh()
+	if _mascot != null:
+		_mascot.set_mood("excited")
+	_mic_status_lbl.text = "3-Step Vocal Warm-Up complete! +%d XP — your voice is warmed up & ready to sing!" % WARMUP_XP
+	_mic_status_lbl.add_theme_color_override("font_color", UITheme.GREEN_SHADOW)
+	_mic_status_lbl.visible = true
+
+
+func _refresh_warmup_buttons() -> void:
+	if _guided_warmup_btn == null or _warmup_sim_btn == null:
+		return
+	var narrow_mob := _effective_width() < NARROW_MOBILE_BREAKPOINT
+	var btn_h: float = 48.0 if narrow_mob else 44.0
+	var fs: int = 15 if narrow_mob else 14
+	var active: bool = is_guided_warmup_active()
+	_guided_warmup_btn.custom_minimum_size = Vector2(0, btn_h)
+	_guided_warmup_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL if narrow_mob else Control.SIZE_SHRINK_END
+	if active:
+		_guided_warmup_btn.text = "Stop Warm-Up (%d/3)" % _warmup_stage
+		UITheme.style_button(_guided_warmup_btn, UITheme.RED, UITheme.RED_SHADOW, Color.WHITE, fs)
+	else:
+		_guided_warmup_btn.text = "3-Step Vocal Warm-Up"
+		UITheme.style_button(_guided_warmup_btn, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, fs)
+	_warmup_sim_btn.visible = active
+	_warmup_sim_btn.custom_minimum_size = Vector2(0, btn_h)
+	_warmup_sim_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL if narrow_mob else Control.SIZE_SHRINK_END
+	UITheme.style_soft_button(_warmup_sim_btn, UITheme.BG_SUBTLE, UITheme.TEXT_MUTED, fs)
+
+
 func _process(delta: float) -> void:
 	if _mic_mode == "detect_range":
 		_process_calibration_timers(delta)
+		return
+	if _mic_mode == "guided_warmup":
+		_process_guided_warmup(delta)
 		return
 	if _mic_mode != "siren_warmup":
 		return
