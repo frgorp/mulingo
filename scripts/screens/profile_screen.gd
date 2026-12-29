@@ -7,6 +7,27 @@ extends Control
 signal closed
 signal quick_setup_requested
 
+const UI_SCALE_CHOICES := [
+	{
+		"mode": "auto",
+		"label": "Auto",
+		"desc": "Recommended crisp size matched to your screen density.",
+		"color": UITheme.GREEN,
+	},
+	{
+		"mode": "large",
+		"label": "Large",
+		"desc": "Larger text and buttons (+12%) for easier reading.",
+		"color": UITheme.BLUE,
+	},
+	{
+		"mode": "xlarge",
+		"label": "XL",
+		"desc": "Extra-large display (+22%) for maximum comfort.",
+		"color": UITheme.PURPLE,
+	},
+]
+
 const GOAL_CHOICES := [
 	{"xp": 30, "label": "30 XP · 5m", "color": UITheme.TEAL},
 	{"xp": 50, "label": "50 XP · 10m", "color": UITheme.GREEN},
@@ -56,10 +77,24 @@ var _col: VBoxContainer
 var _profiles_box: VBoxContainer
 var _name_input: LineEdit
 var _pref_hdr: BoxContainer
+var _safe_insets: Dictionary = {"top": 0.0, "bottom": 0.0, "left": 0.0, "right": 0.0}
+
+# Responsive typography & touch-target registries (upgraded on < 640dp mobile)
+var _page_title_lbl: Label
+var _card_heading_lbls: Array[Label] = []
+var _sub_heading_lbls: Array[Label] = []
+var _body_lbls: Array[Label] = []
+var _close_btn: Button
+var _setup_btn: Button
+var _add_profile_btn: Button
 
 var _selected_avatar: String = "pip"
 var _selected_instrument: String = MusicTheory.INSTRUMENT_PIANO
 var _selected_range: String = "soprano"
+
+var _scale_mode_grid: GridContainer
+var _scale_mode_btns: Dictionary = {}
+var _scale_mode_desc_lbl: Label
 
 var _goal_grid: GridContainer
 var _goal_btns: Dictionary = {}
@@ -73,7 +108,7 @@ var _cue_stage_desc_lbl: Label
 var _free_explore_btn: Button
 
 var _mix_grid: GridContainer
-var _mix_controls: Dictionary = {} # "melody" | "backing" | "metronome" -> {bar, pct_lbl, color}
+var _mix_controls: Dictionary = {} # "melody" | "backing" | "metronome" -> {bar, pct_lbl, ch_lbl, minus_btn, plus_btn, color}
 
 var _midi_box: BoxContainer
 var _midi_title_lbl: Label
@@ -121,6 +156,25 @@ func _exit_tree() -> void:
 		MidiInputEngine.devices_changed.disconnect(_on_midi_devices_changed)
 
 
+func set_safe_insets(insets: Dictionary) -> void:
+	_safe_insets = {
+		"top": float(insets.get("top", 0.0)),
+		"bottom": float(insets.get("bottom", 0.0)),
+		"left": float(insets.get("left", 0.0)),
+		"right": float(insets.get("right", 0.0)),
+	}
+	_update_responsive_layout()
+
+
+func _is_mobile_vp() -> bool:
+	var vp_w := size.x
+	if vp_w <= 1.0:
+		vp_w = get_viewport_rect().size.x
+	if vp_w <= 1.0:
+		vp_w = 1280.0
+	return UITheme.is_mobile(vp_w)
+
+
 func _build_ui() -> void:
 	var bg := ColorRect.new()
 	bg.color = UITheme.BG_MAIN
@@ -153,18 +207,18 @@ func _build_ui() -> void:
 	header.add_theme_constant_override("separation", 10)
 	_col.add_child(header)
 
-	var title := UITheme.make_heading("Profiles & Settings", 24, UITheme.TEXT_DARK)
-	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	title.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	header.add_child(title)
+	_page_title_lbl = UITheme.make_heading("Profiles & Settings", 24, UITheme.TEXT_DARK)
+	_page_title_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_page_title_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	header.add_child(_page_title_lbl)
 
-	var close_btn := Button.new()
-	close_btn.text = "Done"
-	close_btn.custom_minimum_size = Vector2(88, 42)
-	close_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	UITheme.style_button(close_btn, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, 15)
-	close_btn.pressed.connect(func(): closed.emit())
-	header.add_child(close_btn)
+	_close_btn = Button.new()
+	_close_btn.text = "Done"
+	_close_btn.custom_minimum_size = Vector2(92, 48)
+	_close_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	UITheme.style_button(_close_btn, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, 15)
+	_close_btn.pressed.connect(func(): closed.emit())
+	header.add_child(_close_btn)
 
 	# --- CARD 1: SWITCH PLAYER ---
 	var list_card := PanelContainer.new()
@@ -174,7 +228,9 @@ func _build_ui() -> void:
 	var list_inner := VBoxContainer.new()
 	list_inner.add_theme_constant_override("separation", 10)
 	list_card.add_child(list_inner)
-	list_inner.add_child(UITheme.make_heading("Switch Player", 18, UITheme.TEXT_DARK))
+	var switch_hdr := UITheme.make_heading("Switch Player", 18, UITheme.TEXT_DARK)
+	_card_heading_lbls.append(switch_hdr)
+	list_inner.add_child(switch_hdr)
 
 	_profiles_box = VBoxContainer.new()
 	_profiles_box.add_theme_constant_override("separation", 8)
@@ -197,24 +253,82 @@ func _build_ui() -> void:
 	var pref_title := UITheme.make_heading("Active Player Preferences", 18, UITheme.TEXT_DARK)
 	pref_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	pref_title.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_card_heading_lbls.append(pref_title)
 	_pref_hdr.add_child(pref_title)
 
-	var setup_btn := Button.new()
-	setup_btn.text = "Run Quick Setup"
-	setup_btn.custom_minimum_size = Vector2(0, 38)
-	setup_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	UITheme.style_soft_button(setup_btn, UITheme.SKY_TINT, UITheme.BLUE_SHADOW, 13, 12)
-	setup_btn.pressed.connect(func():
+	_setup_btn = Button.new()
+	_setup_btn.text = "Run Quick Setup"
+	_setup_btn.custom_minimum_size = Vector2(0, 42)
+	_setup_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	UITheme.style_soft_button(_setup_btn, UITheme.SKY_TINT, UITheme.BLUE_SHADOW, 14, 12)
+	_setup_btn.pressed.connect(func():
 		AudioEngine.play_sfx_tap()
 		quick_setup_requested.emit()
 	)
-	_pref_hdr.add_child(setup_btn)
+	_pref_hdr.add_child(_setup_btn)
+
+	# Display & Text Size selector (Auto / Large / XL)
+	var scale_panel := PanelContainer.new()
+	scale_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var scale_sb := StyleBoxFlat.new()
+	scale_sb.bg_color = UITheme.BG_SUBTLE
+	scale_sb.border_color = UITheme.BORDER_HAIRLINE
+	scale_sb.set_border_width_all(1)
+	scale_sb.set_corner_radius_all(14)
+	scale_sb.anti_aliasing = true
+	scale_sb.content_margin_left = 12
+	scale_sb.content_margin_right = 12
+	scale_sb.content_margin_top = 10
+	scale_sb.content_margin_bottom = 10
+	scale_panel.add_theme_stylebox_override("panel", scale_sb)
+	set_v.add_child(scale_panel)
+
+	var scale_v := VBoxContainer.new()
+	scale_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scale_v.add_theme_constant_override("separation", 8)
+	scale_panel.add_child(scale_v)
+
+	var scale_hdr := UITheme.make_heading("Display & Text Size", 15, UITheme.TEXT_DARK)
+	_sub_heading_lbls.append(scale_hdr)
+	scale_v.add_child(scale_hdr)
+
+	_scale_mode_desc_lbl = UITheme.make_label("", 13, UITheme.TEXT_MUTED)
+	_body_lbls.append(_scale_mode_desc_lbl)
+	scale_v.add_child(_scale_mode_desc_lbl)
+
+	_scale_mode_grid = GridContainer.new()
+	_scale_mode_grid.columns = 3
+	_scale_mode_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_scale_mode_grid.add_theme_constant_override("h_separation", 8)
+	_scale_mode_grid.add_theme_constant_override("v_separation", 8)
+	scale_v.add_child(_scale_mode_grid)
+
+	for raw_sc in UI_SCALE_CHOICES:
+		var sc: Dictionary = raw_sc
+		var mode_id: String = str(sc["mode"])
+		var b := Button.new()
+		b.text = str(sc["label"])
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.custom_minimum_size = Vector2(0, 46)
+		b.pressed.connect(func():
+			AppState.set_ui_scale_mode(mode_id)
+			AudioEngine.play_sfx_tap()
+			_refresh_pref_controls()
+		)
+		_scale_mode_btns[mode_id] = {
+			"btn": b,
+			"color": sc["color"],
+			"desc": str(sc["desc"]),
+		}
+		_scale_mode_grid.add_child(b)
 
 	# Daily XP Goal selector
 	var goal_v := VBoxContainer.new()
 	goal_v.add_theme_constant_override("separation", 6)
 	set_v.add_child(goal_v)
-	goal_v.add_child(UITheme.make_label("Daily Practice Goal", 14, UITheme.TEXT_MUTED))
+	var goal_lbl := UITheme.make_label("Daily Practice Goal", 14, UITheme.TEXT_MUTED)
+	_body_lbls.append(goal_lbl)
+	goal_v.add_child(goal_lbl)
 
 	_goal_grid = GridContainer.new()
 	_goal_grid.columns = 3
@@ -242,7 +356,9 @@ func _build_ui() -> void:
 	var comp_v := VBoxContainer.new()
 	comp_v.add_theme_constant_override("separation", 6)
 	set_v.add_child(comp_v)
-	comp_v.add_child(UITheme.make_label("Musical Companion (6 Storybook Friends)", 14, UITheme.TEXT_MUTED))
+	var comp_lbl := UITheme.make_label("Musical Companion (6 Storybook Friends)", 14, UITheme.TEXT_MUTED)
+	_body_lbls.append(comp_lbl)
+	comp_v.add_child(comp_lbl)
 
 	_companion_box = GridContainer.new()
 	_companion_box.columns = 3
@@ -287,10 +403,11 @@ func _build_ui() -> void:
 		var nm := Label.new()
 		nm.text = "%s · %s" % [str(c["label"]), str(c["sub"])]
 		nm.autowrap_mode = TextServer.AUTOWRAP_OFF
+		nm.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		nm.clip_text = true
 		nm.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		nm.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		nm.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		nm.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		nm.add_theme_font_override("font", UITheme.get_display_font())
 		nm.add_theme_font_size_override("font_size", 13)
@@ -320,8 +437,11 @@ func _build_ui() -> void:
 	cue_v.add_theme_constant_override("separation", 8)
 	cue_panel.add_child(cue_v)
 
-	cue_v.add_child(UITheme.make_heading("Reading Scaffolding (3-Stage Sheet Cues)", 15, UITheme.TEXT_DARK))
+	var cue_hdr := UITheme.make_heading("Reading Scaffolding (3-Stage Sheet Cues)", 15, UITheme.TEXT_DARK)
+	_sub_heading_lbls.append(cue_hdr)
+	cue_v.add_child(cue_hdr)
 	_cue_stage_desc_lbl = UITheme.make_label("", 12, UITheme.TEXT_MUTED)
+	_body_lbls.append(_cue_stage_desc_lbl)
 	cue_v.add_child(_cue_stage_desc_lbl)
 
 	_cue_stage_grid = GridContainer.new()
@@ -392,8 +512,12 @@ func _build_ui() -> void:
 	mix_v.add_theme_constant_override("separation", 8)
 	mix_panel.add_child(mix_v)
 
-	mix_v.add_child(UITheme.make_heading("Audio Balance Mix", 15, UITheme.TEXT_DARK))
-	mix_v.add_child(UITheme.make_label("Fine-tune Guide Melody, Backing Band, and Metronome levels independently.", 12, UITheme.TEXT_MUTED))
+	var mix_hdr := UITheme.make_heading("Audio Balance Mix", 15, UITheme.TEXT_DARK)
+	_sub_heading_lbls.append(mix_hdr)
+	mix_v.add_child(mix_hdr)
+	var mix_desc := UITheme.make_label("Fine-tune Guide Melody, Backing Band, and Metronome levels independently.", 12, UITheme.TEXT_MUTED)
+	_body_lbls.append(mix_desc)
+	mix_v.add_child(mix_desc)
 
 	_mix_grid = GridContainer.new()
 	_mix_grid.columns = 3
@@ -477,6 +601,9 @@ func _build_ui() -> void:
 		_mix_controls[cid] = {
 			"bar": bar,
 			"pct_lbl": pct_lbl,
+			"ch_lbl": ch_lbl,
+			"minus_btn": minus_btn,
+			"plus_btn": plus_btn,
 			"color": ccol,
 		}
 
@@ -515,6 +642,7 @@ func _build_ui() -> void:
 
 	_midi_title_lbl = UITheme.make_heading("USB / Bluetooth MIDI Keyboard", 15, UITheme.TEXT_DARK)
 	_midi_title_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_sub_heading_lbls.append(_midi_title_lbl)
 	midi_hdr.add_child(_midi_title_lbl)
 
 	_midi_badge_pill = UITheme.make_pill("Offline", Color("#E5DCCB"), UITheme.TEXT_MUTED, 11)
@@ -526,6 +654,7 @@ func _build_ui() -> void:
 		12,
 		UITheme.TEXT_MUTED
 	)
+	_body_lbls.append(_midi_status_lbl)
 	midi_tv.add_child(_midi_status_lbl)
 
 	_midi_refresh_btn = Button.new()
@@ -544,8 +673,11 @@ func _build_ui() -> void:
 	var clv := VBoxContainer.new()
 	clv.add_theme_constant_override("separation", 10)
 	cloud_card.add_child(clv)
-	clv.add_child(UITheme.make_heading("Family Cloud Sync (Google via Firebase)", 18, UITheme.TEXT_DARK))
+	var cloud_hdr := UITheme.make_heading("Family Cloud Sync (Google via Firebase)", 18, UITheme.TEXT_DARK)
+	_card_heading_lbls.append(cloud_hdr)
+	clv.add_child(cloud_hdr)
 	_cloud_status_lbl = UITheme.make_label("Offline Only — all learner profiles save locally on this device.", 14, UITheme.TEXT_MUTED)
+	_body_lbls.append(_cloud_status_lbl)
 	clv.add_child(_cloud_status_lbl)
 
 	var cl_row := HFlowContainer.new()
@@ -634,8 +766,12 @@ func _build_ui() -> void:
 	backup_v.add_theme_constant_override("separation", 8)
 	backup_panel.add_child(backup_v)
 
-	backup_v.add_child(UITheme.make_heading("Offline Backup & Restore", 15, UITheme.TEXT_DARK))
-	backup_v.add_child(UITheme.make_label("Copy or merge your save JSON across devices anytime — works 100% offline with zero account setup.", 12, UITheme.TEXT_MUTED))
+	var backup_hdr := UITheme.make_heading("Offline Backup & Restore", 15, UITheme.TEXT_DARK)
+	_sub_heading_lbls.append(backup_hdr)
+	backup_v.add_child(backup_hdr)
+	var backup_desc := UITheme.make_label("Copy or merge your save JSON across devices anytime — works 100% offline with zero account setup.", 12, UITheme.TEXT_MUTED)
+	_body_lbls.append(backup_desc)
+	backup_v.add_child(backup_desc)
 
 	var backup_btn_row := HFlowContainer.new()
 	backup_btn_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -711,11 +847,13 @@ func _build_ui() -> void:
 	var cv := VBoxContainer.new()
 	cv.add_theme_constant_override("separation", 12)
 	create_card.add_child(cv)
-	cv.add_child(UITheme.make_heading("Add a New Learner Profile", 18, UITheme.TEXT_DARK))
+	var create_hdr := UITheme.make_heading("Add a New Learner Profile", 18, UITheme.TEXT_DARK)
+	_card_heading_lbls.append(create_hdr)
+	cv.add_child(create_hdr)
 
 	_name_input = LineEdit.new()
 	_name_input.placeholder_text = "Enter learner's name (e.g., Leo, Maya)..."
-	_name_input.custom_minimum_size = Vector2(0, 44)
+	_name_input.custom_minimum_size = Vector2(0, 48)
 	_name_input.add_theme_font_override("font", UITheme.get_body_font())
 	_name_input.add_theme_font_size_override("font_size", 16)
 	_name_input.add_theme_color_override("font_color", UITheme.TEXT_DARK)
@@ -724,7 +862,9 @@ func _build_ui() -> void:
 	_name_input.add_theme_stylebox_override("focus", UITheme.make_panel_style(UITheme.BG_SURFACE, UITheme.BLUE, 12, 2, 0))
 	cv.add_child(_name_input)
 
-	cv.add_child(UITheme.make_label("Pick an Avatar:", 14, UITheme.TEXT_MUTED))
+	var av_lbl := UITheme.make_label("Pick an Avatar:", 14, UITheme.TEXT_MUTED)
+	_body_lbls.append(av_lbl)
+	cv.add_child(av_lbl)
 	var av_row := HFlowContainer.new()
 	av_row.add_theme_constant_override("h_separation", 8)
 	av_row.add_theme_constant_override("v_separation", 8)
@@ -758,7 +898,8 @@ func _build_ui() -> void:
 		var lbl := Label.new()
 		lbl.text = short_name
 		lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
-		lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		lbl.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		lbl.add_theme_font_override("font", UITheme.get_display_font())
 		lbl.add_theme_font_size_override("font_size", 14)
@@ -767,14 +908,18 @@ func _build_ui() -> void:
 
 		_avatar_btns[aid] = {"btn": b, "lbl": lbl, "color": a["color"]}
 
-	cv.add_child(UITheme.make_label("Starting Instrument (changeable anytime):", 14, UITheme.TEXT_MUTED))
+	var inst_pick_lbl := UITheme.make_label("Starting Instrument (changeable anytime):", 14, UITheme.TEXT_MUTED)
+	_body_lbls.append(inst_pick_lbl)
+	cv.add_child(inst_pick_lbl)
 	_inst_row = HFlowContainer.new()
 	_inst_row.add_theme_constant_override("h_separation", 8)
 	_inst_row.add_theme_constant_override("v_separation", 8)
 	cv.add_child(_inst_row)
 	_rebuild_instrument_picker()
 
-	cv.add_child(UITheme.make_label("Singing Voice Range:", 14, UITheme.TEXT_MUTED))
+	var rng_pick_lbl := UITheme.make_label("Singing Voice Range:", 14, UITheme.TEXT_MUTED)
+	_body_lbls.append(rng_pick_lbl)
+	cv.add_child(rng_pick_lbl)
 	var rng_row := HFlowContainer.new()
 	rng_row.add_theme_constant_override("h_separation", 8)
 	rng_row.add_theme_constant_override("v_separation", 8)
@@ -783,7 +928,7 @@ func _build_ui() -> void:
 		var rinfo: Dictionary = MusicTheory.VOCAL_RANGES[rid]
 		var b := Button.new()
 		b.text = "%s (%s)" % [str(rinfo["name"]), str(rinfo["label"])]
-		b.custom_minimum_size = Vector2(0, 40)
+		b.custom_minimum_size = Vector2(0, 44)
 		var range_id: String = str(rid)
 		b.pressed.connect(func():
 			_selected_range = range_id
@@ -793,12 +938,12 @@ func _build_ui() -> void:
 		_range_btns[range_id] = b
 		rng_row.add_child(b)
 
-	var add_btn := Button.new()
-	add_btn.text = "+ Create Learner Profile"
-	add_btn.custom_minimum_size = Vector2(0, 48)
-	UITheme.style_button(add_btn, UITheme.BLUE, UITheme.BLUE_SHADOW, Color.WHITE, 16)
-	add_btn.pressed.connect(_on_create_profile)
-	cv.add_child(add_btn)
+	_add_profile_btn = Button.new()
+	_add_profile_btn.text = "+ Create Learner Profile"
+	_add_profile_btn.custom_minimum_size = Vector2(0, 48)
+	UITheme.style_button(_add_profile_btn, UITheme.BLUE, UITheme.BLUE_SHADOW, Color.WHITE, 16)
+	_add_profile_btn.pressed.connect(_on_create_profile)
+	cv.add_child(_add_profile_btn)
 
 
 func _add_toggle_row(parent: Control, title_txt: String, desc_txt: String, on_changed: Callable) -> Button:
@@ -828,13 +973,15 @@ func _add_toggle_row(parent: Control, title_txt: String, desc_txt: String, on_ch
 	hb.add_child(tv)
 
 	var t_lbl := UITheme.make_heading(title_txt, 15, UITheme.TEXT_DARK)
+	_sub_heading_lbls.append(t_lbl)
 	tv.add_child(t_lbl)
 	var d_lbl := UITheme.make_label(desc_txt, 12, UITheme.TEXT_MUTED)
+	_body_lbls.append(d_lbl)
 	tv.add_child(d_lbl)
 
 	var pill_btn := Button.new()
 	pill_btn.toggle_mode = true
-	pill_btn.custom_minimum_size = Vector2(78, 44)
+	pill_btn.custom_minimum_size = Vector2(82, 48)
 	pill_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	pill_btn.toggled.connect(on_changed)
 	hb.add_child(pill_btn)
@@ -845,12 +992,14 @@ func _add_toggle_row(parent: Control, title_txt: String, desc_txt: String, on_ch
 func _style_toggle_pill(btn: Button, on: bool) -> void:
 	if btn == null:
 		return
+	var is_mob := _is_mobile_vp()
 	btn.set_pressed_no_signal(on)
 	btn.text = "ON" if on else "OFF"
+	btn.custom_minimum_size = Vector2(84 if is_mob else 78, UITheme.MOBILE_MIN_TOUCH if is_mob else 44)
 	if on:
-		UITheme.style_button(btn, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, 14, 12)
+		UITheme.style_button(btn, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, 15 if is_mob else 14, 12)
 	else:
-		UITheme.style_soft_button(btn, Color("#E5DCCB"), UITheme.TEXT_MUTED, 14, 12)
+		UITheme.style_soft_button(btn, Color("#E5DCCB"), UITheme.TEXT_MUTED, 15 if is_mob else 14, 12)
 
 
 func _update_responsive_layout() -> void:
@@ -864,20 +1013,59 @@ func _update_responsive_layout() -> void:
 
 	var is_mobile := UITheme.is_mobile(vp_w)
 	var is_narrow_mobile := vp_w < 420.0
+	var safe_l: int = int(round(float(_safe_insets.get("left", 0.0))))
+	var safe_r: int = int(round(float(_safe_insets.get("right", 0.0))))
+	var safe_t: int = int(round(float(_safe_insets.get("top", 0.0))))
+	var safe_b: int = int(round(float(_safe_insets.get("bottom", 0.0))))
+
 	var pad := 8 if is_narrow_mobile else (10 if is_mobile else 20)
-	_margin.add_theme_constant_override("margin_left", pad)
-	_margin.add_theme_constant_override("margin_right", pad)
-	var target_w := minf(maxf(296.0, vp_w - (8.0 if is_narrow_mobile else 12.0)), 860.0)
+	_margin.add_theme_constant_override("margin_left", pad + safe_l)
+	_margin.add_theme_constant_override("margin_right", pad + safe_r)
+	_margin.add_theme_constant_override("margin_top", (12 if is_mobile else 16) + safe_t)
+	_margin.add_theme_constant_override("margin_bottom", (24 if is_mobile else 28) + safe_b)
+	var avail_w := maxf(296.0, vp_w - float(safe_l + safe_r))
+	var target_w := minf(maxf(296.0, avail_w - (8.0 if is_narrow_mobile else 12.0)), 860.0)
 	_margin.custom_minimum_size = Vector2(target_w, 0)
+
+	# Responsive typography bump on mobile (< 640dp)
+	var btn_h: int = UITheme.MOBILE_MIN_TOUCH if is_mobile else 42
+	var btn_fs: int = 15 if is_mobile else 14
+	if _page_title_lbl != null:
+		_page_title_lbl.add_theme_font_size_override("font_size", 22 if is_mobile else 24)
+	for h_lbl in _card_heading_lbls:
+		if is_instance_valid(h_lbl):
+			h_lbl.add_theme_font_size_override("font_size", 20 if is_mobile else 18)
+	for sh_lbl in _sub_heading_lbls:
+		if is_instance_valid(sh_lbl):
+			sh_lbl.add_theme_font_size_override("font_size", 16 if is_mobile else 15)
+	for b_lbl in _body_lbls:
+		if is_instance_valid(b_lbl):
+			b_lbl.add_theme_font_size_override("font_size", 15 if is_mobile else 13)
+	if _backup_status_lbl != null:
+		_backup_status_lbl.add_theme_font_size_override("font_size", 15 if is_mobile else 12)
+	if _backup_json_input != null:
+		_backup_json_input.add_theme_font_size_override("font_size", 14 if is_mobile else 12)
+
+	if _close_btn != null:
+		_close_btn.custom_minimum_size = Vector2(92, btn_h)
+		UITheme.style_button(_close_btn, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, 15)
+	if _setup_btn != null:
+		_setup_btn.custom_minimum_size = Vector2(0, btn_h if is_mobile else 38)
+		UITheme.style_soft_button(_setup_btn, UITheme.SKY_TINT, UITheme.BLUE_SHADOW, btn_fs if is_mobile else 13, 12)
+	if _add_profile_btn != null:
+		_add_profile_btn.custom_minimum_size = Vector2(0, UITheme.MOBILE_CTA_HEIGHT if is_mobile else 48)
+		UITheme.style_button(_add_profile_btn, UITheme.BLUE, UITheme.BLUE_SHADOW, Color.WHITE, 16)
 
 	if _pref_hdr != null:
 		_pref_hdr.vertical = is_narrow_mobile
+	if _scale_mode_grid != null:
+		_scale_mode_grid.columns = 3
 	if _goal_grid != null:
-		_goal_grid.columns = 3 if vp_w >= 400.0 else 1
+		_goal_grid.columns = 3 if vp_w >= 480.0 else 1
 	if _companion_box != null:
-		_companion_box.columns = 3 if vp_w >= 720.0 else (2 if vp_w >= 420.0 else 1)
+		_companion_box.columns = 3 if vp_w >= 720.0 else (2 if vp_w >= 460.0 else 1)
 	if _cue_stage_grid != null:
-		_cue_stage_grid.columns = 3 if vp_w >= 580.0 else 1
+		_cue_stage_grid.columns = 3 if vp_w >= 620.0 else 1
 	if _mix_grid != null:
 		_mix_grid.columns = 3 if vp_w >= 680.0 else 1
 	if _midi_box != null:
@@ -887,10 +1075,65 @@ func _update_responsive_layout() -> void:
 		_midi_title_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
 	if _midi_refresh_btn != null:
 		_midi_refresh_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL if vp_w < 540.0 else Control.SIZE_SHRINK_END
+		_midi_refresh_btn.custom_minimum_size = Vector2(126, btn_h if is_mobile else 40)
+		UITheme.style_soft_button(_midi_refresh_btn, UITheme.SKY_TINT, UITheme.BLUE_SHADOW, btn_fs if is_mobile else 13, 12)
 	if _cloud_callback_row != null:
 		_cloud_callback_row.vertical = (vp_w < 560.0)
 	if _cloud_callback_input != null:
-		_cloud_callback_input.custom_minimum_size = Vector2(0 if is_narrow_mobile else 200, 40)
+		_cloud_callback_input.custom_minimum_size = Vector2(0 if is_narrow_mobile else 200, btn_h if is_mobile else 40)
+		_cloud_callback_input.add_theme_font_size_override("font_size", 15 if is_mobile else 13)
+	if _cloud_signin_btn != null:
+		_cloud_signin_btn.custom_minimum_size = Vector2(0, btn_h)
+		UITheme.style_button(_cloud_signin_btn, UITheme.BLUE, UITheme.BLUE_SHADOW, Color.WHITE, btn_fs)
+	if _cloud_cancel_btn != null:
+		_cloud_cancel_btn.custom_minimum_size = Vector2(0, btn_h)
+		UITheme.style_soft_button(_cloud_cancel_btn, UITheme.BG_SURFACE, UITheme.TEXT_MUTED, btn_fs if is_mobile else 13, 12)
+	if _cloud_sync_btn != null:
+		_cloud_sync_btn.custom_minimum_size = Vector2(0, btn_h)
+		UITheme.style_button(_cloud_sync_btn, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, btn_fs)
+	if _cloud_signout_btn != null:
+		_cloud_signout_btn.custom_minimum_size = Vector2(0, btn_h)
+		UITheme.style_outline_button(_cloud_signout_btn, UITheme.RED, UITheme.RED, btn_fs)
+	if _cloud_callback_btn != null:
+		_cloud_callback_btn.custom_minimum_size = Vector2(146, btn_h if is_mobile else 40)
+		UITheme.style_button(_cloud_callback_btn, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, btn_fs if is_mobile else 13)
+	if _backup_copy_btn != null:
+		_backup_copy_btn.custom_minimum_size = Vector2(0, btn_h if is_mobile else 40)
+		UITheme.style_soft_button(_backup_copy_btn, UITheme.SKY_TINT, UITheme.BLUE_SHADOW, btn_fs if is_mobile else 13, 12)
+	if _backup_restore_toggle_btn != null:
+		_backup_restore_toggle_btn.custom_minimum_size = Vector2(0, btn_h if is_mobile else 40)
+		var restore_open := _backup_restore_box != null and _backup_restore_box.visible
+		if restore_open:
+			UITheme.style_segmented_button(_backup_restore_toggle_btn, true, UITheme.PURPLE, btn_fs if is_mobile else 13)
+		else:
+			UITheme.style_soft_button(_backup_restore_toggle_btn, Color("#F1ECF7"), UITheme.PURPLE_SHADOW, btn_fs if is_mobile else 13, 12)
+	if _backup_merge_btn != null:
+		_backup_merge_btn.custom_minimum_size = Vector2(0, btn_h if is_mobile else 40)
+		UITheme.style_button(_backup_merge_btn, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, btn_fs if is_mobile else 13, 12)
+	if _backup_cancel_btn != null:
+		_backup_cancel_btn.custom_minimum_size = Vector2(0, btn_h if is_mobile else 40)
+		UITheme.style_soft_button(_backup_cancel_btn, UITheme.BG_SUBTLE, UITheme.TEXT_MUTED, btn_fs if is_mobile else 13, 12)
+
+	for raw_cid in _mix_controls.keys():
+		var m_entry: Dictionary = _mix_controls[raw_cid]
+		var ch_lbl: Label = m_entry.get("ch_lbl") as Label
+		var pct_lbl: Label = m_entry.get("pct_lbl") as Label
+		var minus_btn: Button = m_entry.get("minus_btn") as Button
+		var plus_btn: Button = m_entry.get("plus_btn") as Button
+		if ch_lbl != null:
+			ch_lbl.add_theme_font_size_override("font_size", 15 if is_mobile else 13)
+		if pct_lbl != null:
+			pct_lbl.add_theme_font_size_override("font_size", 15 if is_mobile else 12)
+		var step_sz := Vector2(UITheme.MOBILE_MIN_TOUCH, UITheme.MOBILE_MIN_TOUCH) if is_mobile else Vector2(36, 36)
+		if minus_btn != null:
+			minus_btn.custom_minimum_size = step_sz
+			UITheme.style_soft_button(minus_btn, UITheme.BG_SUBTLE, UITheme.TEXT_DARK, 20 if is_mobile else 16, 10)
+		if plus_btn != null:
+			plus_btn.custom_minimum_size = step_sz
+			UITheme.style_soft_button(plus_btn, UITheme.BG_SUBTLE, UITheme.TEXT_DARK, 20 if is_mobile else 16, 10)
+
+	_refresh_pref_controls()
+	_refresh_picker_styles()
 
 
 func _rebuild_instrument_picker() -> void:
@@ -924,14 +1167,15 @@ func _rebuild_instrument_picker() -> void:
 
 		var ic := InstrumentIconWidget.new()
 		ic.set_instrument(iid)
-		ic.custom_minimum_size = Vector2(28, 20)
 		ic.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		ihb.add_child(ic)
+		ic.custom_minimum_size = Vector2(26, 20)
 
 		var ilbl := Label.new()
 		ilbl.text = str(info.get("name", mod.get_display_name()))
 		ilbl.autowrap_mode = TextServer.AUTOWRAP_OFF
-		ilbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		ilbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		ilbl.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		ilbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		ilbl.add_theme_font_override("font", UITheme.get_display_font())
 		ilbl.add_theme_font_size_override("font_size", 13)
@@ -1002,10 +1246,11 @@ func refresh() -> void:
 		info_v.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		info_v.add_theme_constant_override("separation", 2)
 		left_hb.add_child(info_v)
-		info_v.add_child(UITheme.make_heading(str(p.get("name", "Learner")), 17, UITheme.TEXT_DARK))
+		var is_mob := UITheme.is_mobile(vp_w)
+		info_v.add_child(UITheme.make_heading(str(p.get("name", "Learner")), 19 if is_mob else 17, UITheme.TEXT_DARK))
 		info_v.add_child(UITheme.make_label("%s  ·  %d XP  ·  %d-day streak" % [
 			str(inst_info["name"]), int(p.get("xp", 0)), int(p.get("streak", 0))
-		], 13, UITheme.TEXT_MUTED))
+		], 15 if is_mob else 13, UITheme.TEXT_MUTED))
 
 		var act_hb := HBoxContainer.new()
 		act_hb.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -1013,12 +1258,12 @@ func refresh() -> void:
 		row_box.add_child(act_hb)
 
 		if is_active:
-			act_hb.add_child(UITheme.make_pill("ACTIVE", UITheme.GREEN, Color.WHITE, 12))
+			act_hb.add_child(UITheme.make_pill("ACTIVE", UITheme.GREEN, Color.WHITE, 13 if is_mob else 12))
 		else:
 			var sel_btn := Button.new()
 			sel_btn.text = "Select"
-			sel_btn.custom_minimum_size = Vector2(78, 38)
-			UITheme.style_button(sel_btn, UITheme.BLUE, UITheme.BLUE_SHADOW, Color.WHITE, 14)
+			sel_btn.custom_minimum_size = Vector2(92 if is_mob else 78, UITheme.MOBILE_MIN_TOUCH if is_mob else 38)
+			UITheme.style_button(sel_btn, UITheme.BLUE, UITheme.BLUE_SHADOW, Color.WHITE, 15 if is_mob else 14)
 			sel_btn.pressed.connect(func():
 				AppState.select_profile(pid)
 				AudioEngine.play_sfx_tap()
@@ -1029,8 +1274,8 @@ func refresh() -> void:
 		if profiles.size() > 1:
 			var del_btn := Button.new()
 			del_btn.text = "Remove"
-			del_btn.custom_minimum_size = Vector2(82, 38)
-			UITheme.style_soft_button(del_btn, Color("#FCEEEA"), UITheme.RED_SHADOW, 13, 12)
+			del_btn.custom_minimum_size = Vector2(96 if is_mob else 82, UITheme.MOBILE_MIN_TOUCH if is_mob else 38)
+			UITheme.style_soft_button(del_btn, Color("#FCEEEA"), UITheme.RED_SHADOW, 15 if is_mob else 13, 12)
 			del_btn.pressed.connect(func():
 				AppState.delete_profile(pid)
 				refresh()
@@ -1043,13 +1288,35 @@ func refresh() -> void:
 
 
 func _refresh_pref_controls() -> void:
+	var is_mob := _is_mobile_vp()
+	var pref_btn_h: int = UITheme.MOBILE_MIN_TOUCH if is_mob else 42
+	var pref_fs: int = 15 if is_mob else 13
+
+	var cur_scale_mode := AppState.get_ui_scale_mode()
+	for raw_m in _scale_mode_btns.keys():
+		var mid: String = str(raw_m)
+		var entry: Dictionary = _scale_mode_btns[mid]
+		var b: Button = entry["btn"] as Button
+		var accent: Color = entry["color"] as Color
+		var selected: bool = (mid == cur_scale_mode)
+		b.custom_minimum_size = Vector2(0, pref_btn_h)
+		UITheme.style_segmented_button(b, selected, accent, 15 if is_mob else 14)
+		if not selected:
+			var nsb := b.get_theme_stylebox("normal") as StyleBoxFlat
+			if nsb != null:
+				nsb.bg_color = UITheme.BG_SURFACE
+				nsb.border_color = UITheme.BORDER_HAIRLINE
+		if selected and _scale_mode_desc_lbl != null:
+			_scale_mode_desc_lbl.text = str(entry["desc"])
+
 	var cur_goal := AppState.get_daily_xp_goal()
 	for key in _goal_btns.keys():
 		var gxp: int = int(key)
 		var entry: Dictionary = _goal_btns[gxp]
 		var b: Button = entry["btn"] as Button
 		var accent: Color = entry["color"] as Color
-		UITheme.style_segmented_button(b, gxp == cur_goal, accent, 13)
+		b.custom_minimum_size = Vector2(0, pref_btn_h)
+		UITheme.style_segmented_button(b, gxp == cur_goal, accent, pref_fs)
 
 	var cur_comp := AppState.get_companion_id()
 	for key in _companion_btns.keys():
@@ -1059,12 +1326,14 @@ func _refresh_pref_controls() -> void:
 		var lbl: Label = entry["lbl"] as Label
 		var accent: Color = entry["color"] as Color
 		var selected := (cid == cur_comp)
+		b.custom_minimum_size = Vector2(0, 52 if is_mob else 48)
+		lbl.add_theme_font_size_override("font_size", 15 if is_mob else 13)
 		if selected:
 			var tint := accent.lerp(UITheme.BG_SURFACE, 0.86)
-			UITheme.style_button(b, tint, accent, UITheme.TEXT_DARK, 14, 14)
+			UITheme.style_button(b, tint, accent, UITheme.TEXT_DARK, 15 if is_mob else 14, 14)
 			lbl.add_theme_color_override("font_color", accent.darkened(0.18))
 		else:
-			UITheme.style_outline_button(b, UITheme.BORDER_HAIRLINE, UITheme.TEXT_DARK, 14)
+			UITheme.style_outline_button(b, UITheme.BORDER_HAIRLINE, UITheme.TEXT_DARK, 15 if is_mob else 14)
 			lbl.add_theme_color_override("font_color", UITheme.TEXT_DARK)
 
 	var cur_stage: int = AppState.get_cue_stage()
@@ -1074,7 +1343,8 @@ func _refresh_pref_controls() -> void:
 		var b: Button = entry["btn"] as Button
 		var accent: Color = entry["color"] as Color
 		var selected: bool = (st_idx == cur_stage)
-		UITheme.style_segmented_button(b, selected, accent, 13)
+		b.custom_minimum_size = Vector2(0, pref_btn_h)
+		UITheme.style_segmented_button(b, selected, accent, pref_fs)
 		if not selected:
 			var nsb := b.get_theme_stylebox("normal") as StyleBoxFlat
 			if nsb != null:
@@ -1197,17 +1467,23 @@ func _refresh_cloud_ui() -> void:
 
 
 func _refresh_picker_styles() -> void:
+	var is_mob := _is_mobile_vp()
+	var pick_h: int = UITheme.MOBILE_MIN_TOUCH if is_mob else 44
+	var pick_fs: int = 15 if is_mob else 14
+
 	for key in _avatar_btns.keys():
 		var aid: String = str(key)
 		var entry: Dictionary = _avatar_btns[aid]
 		var btn: Button = entry["btn"] as Button
 		var lbl: Label = entry["lbl"] as Label
 		var col: Color = entry["color"] as Color
+		btn.custom_minimum_size = Vector2(138 if is_mob else 108, pick_h)
+		lbl.add_theme_font_size_override("font_size", pick_fs)
 		if aid == _selected_avatar:
-			UITheme.style_button(btn, col.lerp(UITheme.BG_SURFACE, 0.84), col, UITheme.TEXT_DARK, 14, 14)
+			UITheme.style_button(btn, col.lerp(UITheme.BG_SURFACE, 0.84), col, UITheme.TEXT_DARK, pick_fs, 14)
 			lbl.add_theme_color_override("font_color", col.darkened(0.20))
 		else:
-			UITheme.style_outline_button(btn, UITheme.BORDER_HAIRLINE, UITheme.TEXT_DARK, 14)
+			UITheme.style_outline_button(btn, UITheme.BORDER_HAIRLINE, UITheme.TEXT_DARK, pick_fs)
 			lbl.add_theme_color_override("font_color", UITheme.TEXT_DARK)
 
 	for key in _inst_btns.keys():
@@ -1216,17 +1492,20 @@ func _refresh_picker_styles() -> void:
 		var btn: Button = entry["btn"] as Button
 		var lbl: Label = entry["lbl"] as Label
 		var col: Color = entry["color"] as Color
+		btn.custom_minimum_size = Vector2(138 if is_mob else 118, pick_h if is_mob else 42)
+		lbl.add_theme_font_size_override("font_size", pick_fs if is_mob else 13)
 		if iid == _selected_instrument:
-			UITheme.style_button(btn, col.lerp(UITheme.BG_SURFACE, 0.84), col, UITheme.TEXT_DARK, 13, 14)
+			UITheme.style_button(btn, col.lerp(UITheme.BG_SURFACE, 0.84), col, UITheme.TEXT_DARK, pick_fs if is_mob else 13, 14)
 			lbl.add_theme_color_override("font_color", col.darkened(0.20))
 		else:
-			UITheme.style_outline_button(btn, UITheme.BORDER_HAIRLINE, UITheme.TEXT_DARK, 13)
+			UITheme.style_outline_button(btn, UITheme.BORDER_HAIRLINE, UITheme.TEXT_DARK, pick_fs if is_mob else 13)
 			lbl.add_theme_color_override("font_color", UITheme.TEXT_DARK)
 
 	for key in _range_btns.keys():
 		var rid: String = str(key)
 		var btn: Button = _range_btns[rid] as Button
-		UITheme.style_segmented_button(btn, rid == _selected_range, UITheme.PURPLE, 13)
+		btn.custom_minimum_size = Vector2(0, pick_h if is_mob else 40)
+		UITheme.style_segmented_button(btn, rid == _selected_range, UITheme.PURPLE, pick_fs if is_mob else 13)
 
 
 func export_backup_json() -> String:
@@ -1283,11 +1562,13 @@ func _set_restore_backup_open(open: bool) -> void:
 	if _backup_restore_box != null:
 		_backup_restore_box.visible = open
 	if _backup_restore_toggle_btn != null:
+		var is_mob := _is_mobile_vp()
+		var fs: int = 15 if is_mob else 13
 		_backup_restore_toggle_btn.set_pressed_no_signal(open)
 		if open:
-			UITheme.style_segmented_button(_backup_restore_toggle_btn, true, UITheme.PURPLE, 13)
+			UITheme.style_segmented_button(_backup_restore_toggle_btn, true, UITheme.PURPLE, fs)
 		else:
-			UITheme.style_soft_button(_backup_restore_toggle_btn, Color("#F1ECF7"), UITheme.PURPLE_SHADOW, 13, 12)
+			UITheme.style_soft_button(_backup_restore_toggle_btn, Color("#F1ECF7"), UITheme.PURPLE_SHADOW, fs, 12)
 
 
 func _on_copy_backup_code() -> void:

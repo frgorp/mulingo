@@ -38,10 +38,12 @@ const GOLD_TINT := Color("#FDF6E3")
 const SAGE_TINT := Color("#EEF5EE")
 const SKY_TINT := Color("#EDF4F8")
 
-# --- Responsive Layout Breakpoints ---
+# --- Responsive Layout Breakpoints & Mobile Touch Ergonomics ---
 const BREAKPOINT_MOBILE := 640.0
 const BREAKPOINT_TABLET := 880.0
 const BREAKPOINT_DESKTOP := 1240.0
+const MOBILE_MIN_TOUCH := 48
+const MOBILE_CTA_HEIGHT := 56
 
 # --- Bundled SIL OFL Font Paths ---
 const FONT_DISPLAY_BOLD_PATH := "res://assets/fonts/Quicksand-Bold.ttf"
@@ -63,6 +65,74 @@ static func is_mobile(width: float) -> bool:
 
 static func is_desktop(width: float) -> bool:
 	return width >= BREAKPOINT_DESKTOP
+
+
+static func compute_auto_scale_factor(
+	physical_size: Vector2i,
+	dpi: int,
+	os_scale: float,
+	is_mobile_os: bool,
+	user_mult: float = 1.0
+) -> float:
+	if physical_size.x <= 0 or physical_size.y <= 0:
+		return 1.0
+
+	var short_px: int = mini(physical_size.x, physical_size.y)
+	var long_px: int = maxi(physical_size.x, physical_size.y)
+	var base: float = 1.0
+
+	if is_mobile_os:
+		if dpi >= 120:
+			var short_in: float = float(short_px) / float(dpi)
+			var long_in: float = float(long_px) / float(dpi)
+			var diag_in: float = sqrt(short_in * short_in + long_in * long_in)
+			if short_in < 4.5 or diag_in < 7.2:
+				base = clampf(
+					maxf(float(dpi) / 146.0, float(short_px) / 385.0),
+					1.0,
+					maxf(1.0, float(short_px) / 360.0)
+				)
+			else:
+				base = clampf(
+					float(dpi) / 160.0,
+					1.0,
+					maxf(1.0, float(long_px) / 960.0)
+				)
+		else:
+			var aspect: float = float(long_px) / maxf(1.0, float(short_px))
+			if aspect >= 1.72:
+				base = maxf(1.0, float(short_px) / 385.0)
+			else:
+				base = maxf(1.0, float(short_px) / 760.0)
+	else:
+		if os_scale >= 1.25 and short_px >= 1200:
+			base = minf(os_scale, float(long_px) / 960.0)
+		else:
+			base = 1.0
+
+	var scaled: float = base * clampf(user_mult, 0.85, 1.35)
+	var max_factor: float = maxf(1.0, float(short_px) / 348.0) if short_px >= 360 else 1.0
+	return clampf(scaled, 1.0, max_factor)
+
+
+static func compute_safe_area_insets(
+	physical_size: Vector2i,
+	safe_rect: Rect2i,
+	scale_factor: float
+) -> Dictionary:
+	if physical_size.x <= 0 or physical_size.y <= 0 or safe_rect.size.x <= 0 or safe_rect.size.y <= 0:
+		return {"top": 0.0, "bottom": 0.0, "left": 0.0, "right": 0.0}
+	var sf: float = scale_factor if scale_factor > 0.01 else 1.0
+	var left_px: float = maxf(0.0, float(safe_rect.position.x))
+	var top_px: float = maxf(0.0, float(safe_rect.position.y))
+	var right_px: float = maxf(0.0, float(physical_size.x - (safe_rect.position.x + safe_rect.size.x)))
+	var bottom_px: float = maxf(0.0, float(physical_size.y - (safe_rect.position.y + safe_rect.size.y)))
+	return {
+		"top": clampf(top_px / sf, 0.0, 96.0),
+		"bottom": clampf(bottom_px / sf, 0.0, 96.0),
+		"left": clampf(left_px / sf, 0.0, 96.0),
+		"right": clampf(right_px / sf, 0.0, 96.0),
+	}
 
 
 static func _make_system_font(names: PackedStringArray) -> SystemFont:

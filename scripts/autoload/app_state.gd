@@ -12,6 +12,11 @@ const CUE_STAGE_GUIDED := 0
 const CUE_STAGE_BRIDGE := 1
 const CUE_STAGE_SIGHT_READ := 2
 const CUE_STAGE_LABELS := ["Guided", "Bridge", "Sight-Read"]
+const UI_SCALE_MODES := {
+	"auto": 1.0,
+	"large": 1.12,
+	"xlarge": 1.22,
+}
 const DEFAULT_DAILY_XP_GOAL := 50
 const DAILY_XP_GOAL_PRESETS := [
 	{"xp": 30, "label": "Casual", "minutes": "5 min"},
@@ -480,6 +485,10 @@ func _migrate_profiles() -> void:
 			p["daily_xp_by_date"] = {}
 		if not p.has("free_explore_mode"):
 			p["free_explore_mode"] = false
+		var scale_mode := str(p.get("ui_scale_mode", "auto")).strip_edges().to_lower()
+		if not UI_SCALE_MODES.has(scale_mode):
+			scale_mode = "auto"
+		p["ui_scale_mode"] = scale_mode
 		if not p.has("onboarding_completed"):
 			var completed_dict: Dictionary = p.get("completed_lessons", {}) as Dictionary
 			p["onboarding_completed"] = int(p.get("xp", 0)) > 0 or completed_dict.size() > 0
@@ -629,6 +638,7 @@ func create_profile(
 		"daily_xp_goal": DEFAULT_DAILY_XP_GOAL,
 		"daily_xp_by_date": {},
 		"free_explore_mode": false,
+		"ui_scale_mode": "auto",
 		"onboarding_completed": mark_onboarded,
 		"xp": 0,
 		"gems": 25,
@@ -771,6 +781,28 @@ func get_cue_stage_label(stage: int = -1) -> String:
 
 func should_use_color_notes() -> bool:
 	return get_color_keys_enabled() and get_cue_stage() == CUE_STAGE_GUIDED
+
+
+func get_ui_scale_mode() -> String:
+	var p := get_active_profile()
+	var mode := str(p.get("ui_scale_mode", "auto")).strip_edges().to_lower()
+	return mode if UI_SCALE_MODES.has(mode) else "auto"
+
+
+func set_ui_scale_mode(mode: String) -> void:
+	var clean := mode.strip_edges().to_lower()
+	if not UI_SCALE_MODES.has(clean):
+		return
+	var p := get_active_profile()
+	if p.is_empty():
+		return
+	p["ui_scale_mode"] = clean
+	save_state()
+	state_changed.emit()
+
+
+func get_ui_scale_multiplier() -> float:
+	return float(UI_SCALE_MODES.get(get_ui_scale_mode(), 1.0))
 
 
 static func _reading_profile_for_instrument(instrument_id: String) -> Dictionary:

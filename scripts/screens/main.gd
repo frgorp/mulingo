@@ -27,6 +27,7 @@ var _rail_profile_lbl: Label
 
 var _top_bar: PanelContainer
 var _top_hb: HBoxContainer
+var _top_spacer: Control
 var _profile_btn: Button
 var _top_avatar: AvatarBadgeWidget
 var _top_profile_lbl: Label
@@ -37,9 +38,14 @@ var _inst_btn_lbl: Label
 
 var _inst_popover: Control
 var _inst_popover_card: PanelContainer
+var _inst_popover_hdr_lbl: Label
 var _inst_popover_count_lbl: Label
 var _inst_popover_scroll: ScrollContainer
 var _inst_popover_list: GridContainer
+
+var _connected_window: Window = null
+var _safe_insets: Dictionary = {"top": 0.0, "bottom": 0.0, "left": 0.0, "right": 0.0}
+var _lesson_safe_bg: ColorRect
 
 var _midi_pill: PanelContainer
 var _midi_lbl: Label
@@ -96,7 +102,11 @@ func _ready() -> void:
 	AppState.state_changed.connect(_refresh_hud_and_screens)
 	if not MidiInputEngine.devices_changed.is_connected(_on_midi_devices_changed):
 		MidiInputEngine.devices_changed.connect(_on_midi_devices_changed)
+	_connected_window = get_window()
+	if _connected_window != null and not _connected_window.size_changed.is_connected(_on_window_size_changed):
+		_connected_window.size_changed.connect(_on_window_size_changed)
 	resized.connect(_update_responsive_layout)
+	_apply_display_scale_and_safe_area()
 	_update_responsive_layout()
 	_select_nav("learn")
 	_refresh_hud_and_screens()
@@ -113,6 +123,73 @@ func _exit_tree() -> void:
 		AppState.state_changed.disconnect(_refresh_hud_and_screens)
 	if MidiInputEngine.devices_changed.is_connected(_on_midi_devices_changed):
 		MidiInputEngine.devices_changed.disconnect(_on_midi_devices_changed)
+	if _connected_window != null and is_instance_valid(_connected_window) and _connected_window.size_changed.is_connected(_on_window_size_changed):
+		_connected_window.size_changed.disconnect(_on_window_size_changed)
+	_connected_window = null
+
+
+func get_safe_insets() -> Dictionary:
+	return _safe_insets.duplicate()
+
+
+func _on_window_size_changed() -> void:
+	_apply_display_scale_and_safe_area()
+	_update_responsive_layout()
+
+
+func _apply_display_scale_and_safe_area() -> void:
+	var is_headless := DisplayServer.get_name() == "headless"
+	var win := get_window()
+	var phys_size: Vector2i = DisplayServer.window_get_size() if not is_headless else (win.size if win != null else Vector2i(1280, 800))
+	if phys_size.x <= 0 or phys_size.y <= 0:
+		phys_size = win.size if win != null else Vector2i(1280, 800)
+	var is_mobile_os := OS.has_feature("mobile") or OS.get_name() in ["Android", "iOS"]
+	var scale_factor: float = win.content_scale_factor if win != null else 1.0
+
+	if not is_headless and win != null:
+		var dpi: int = DisplayServer.screen_get_dpi()
+		var os_scale: float = DisplayServer.screen_get_scale()
+		var target: float = UITheme.compute_auto_scale_factor(
+			phys_size, dpi, os_scale, is_mobile_os, AppState.get_ui_scale_multiplier()
+		)
+		if absf(win.content_scale_factor - target) > 0.02:
+			win.content_scale_factor = target
+		scale_factor = win.content_scale_factor
+
+	var safe_rect := DisplayServer.get_display_safe_area() if (is_mobile_os and not is_headless) else Rect2i()
+	_safe_insets = UITheme.compute_safe_area_insets(phys_size, safe_rect, scale_factor)
+	_apply_safe_area_to_overlays()
+
+
+func _apply_safe_area_to_overlays() -> void:
+	var st: float = float(_safe_insets.get("top", 0.0))
+	var sb: float = float(_safe_insets.get("bottom", 0.0))
+	var sl: float = float(_safe_insets.get("left", 0.0))
+	var sr: float = float(_safe_insets.get("right", 0.0))
+
+	if _profile_overlay != null:
+		if _profile_overlay.has_method("set_safe_insets"):
+			_profile_overlay.call("set_safe_insets", _safe_insets)
+		else:
+			_profile_overlay.offset_left = sl
+			_profile_overlay.offset_top = st
+			_profile_overlay.offset_right = -sr
+			_profile_overlay.offset_bottom = -sb
+
+	if _lesson_overlay != null:
+		_lesson_overlay.offset_left = sl
+		_lesson_overlay.offset_top = st
+		_lesson_overlay.offset_right = -sr
+		_lesson_overlay.offset_bottom = -sb
+
+	if _onboarding_overlay != null:
+		if _onboarding_overlay.has_method("set_safe_insets"):
+			_onboarding_overlay.call("set_safe_insets", _safe_insets)
+		else:
+			_onboarding_overlay.offset_left = sl
+			_onboarding_overlay.offset_top = st
+			_onboarding_overlay.offset_right = -sr
+			_onboarding_overlay.offset_bottom = -sb
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -419,9 +496,9 @@ func _build_top_bar(parent: Control) -> void:
 	_inst_btn_lbl.add_theme_color_override("font_color", UITheme.TEXT_DARK)
 	ib_hb.add_child(_inst_btn_lbl)
 
-	var spacer := Control.new()
-	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_top_hb.add_child(spacer)
+	_top_spacer = Control.new()
+	_top_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_top_hb.add_child(_top_spacer)
 
 	# Sleek compact MIDI Connected pill (warm sage tint, green dot + "MIDI", visible only when a device is connected)
 	_midi_pill = PanelContainer.new()
@@ -508,16 +585,43 @@ func _build_top_bar(parent: Control) -> void:
 	mute_center.add_child(_mute_icon)
 
 
-func _make_top_bar_style(mobile: bool) -> StyleBoxFlat:
+func _make_side_rail_style() -> StyleBoxFlat:
+	var rail_sb := StyleBoxFlat.new()
+	rail_sb.bg_color = UITheme.BG_SURFACE
+	rail_sb.border_color = UITheme.BORDER_HAIRLINE
+	rail_sb.border_width_right = 1
+	rail_sb.content_margin_left = 12 + int(round(float(_safe_insets.get("left", 0.0))))
+	rail_sb.content_margin_right = 12
+	rail_sb.content_margin_top = 16 + int(round(float(_safe_insets.get("top", 0.0))))
+	rail_sb.content_margin_bottom = 14 + int(round(float(_safe_insets.get("bottom", 0.0))))
+	return rail_sb
+
+
+func _make_top_bar_style(mobile: bool, rail_visible: bool = false) -> StyleBoxFlat:
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = UITheme.BG_SURFACE
 	sb.border_color = UITheme.BORDER_HAIRLINE
 	sb.border_width_bottom = 1
-	sb.content_margin_left = 8 if mobile else 14
-	sb.content_margin_right = 8 if mobile else 14
-	sb.content_margin_top = 6 if mobile else 7
+	var safe_l: int = 0 if rail_visible else int(round(float(_safe_insets.get("left", 0.0))))
+	var safe_r: int = int(round(float(_safe_insets.get("right", 0.0))))
+	var safe_t: int = int(round(float(_safe_insets.get("top", 0.0))))
+	sb.content_margin_left = (8 if mobile else 14) + safe_l
+	sb.content_margin_right = (8 if mobile else 14) + safe_r
+	sb.content_margin_top = (6 if mobile else 7) + safe_t
 	sb.content_margin_bottom = 6 if mobile else 7
 	return sb
+
+
+func _make_bottom_bar_style() -> StyleBoxFlat:
+	var bot_sb := StyleBoxFlat.new()
+	bot_sb.bg_color = UITheme.BG_SURFACE
+	bot_sb.border_color = UITheme.BORDER_HAIRLINE
+	bot_sb.border_width_top = 1
+	bot_sb.content_margin_left = 6 + int(round(float(_safe_insets.get("left", 0.0))))
+	bot_sb.content_margin_right = 6 + int(round(float(_safe_insets.get("right", 0.0))))
+	bot_sb.content_margin_top = 6
+	bot_sb.content_margin_bottom = 6 + int(round(float(_safe_insets.get("bottom", 0.0))))
+	return bot_sb
 
 
 func _make_hud_pill(icon_id: String, icon_col: Color, text: String, bg: Color, text_col: Color) -> Dictionary:
@@ -656,15 +760,7 @@ func _build_content_area(parent: Control) -> void:
 func _build_bottom_bar(parent: Control) -> void:
 	_bottom_bar = PanelContainer.new()
 	_bottom_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var bot_sb := StyleBoxFlat.new()
-	bot_sb.bg_color = UITheme.BG_SURFACE
-	bot_sb.border_color = UITheme.BORDER_HAIRLINE
-	bot_sb.border_width_top = 1
-	bot_sb.content_margin_left = 6
-	bot_sb.content_margin_right = 6
-	bot_sb.content_margin_top = 5
-	bot_sb.content_margin_bottom = 5
-	_bottom_bar.add_theme_stylebox_override("panel", bot_sb)
+	_bottom_bar.add_theme_stylebox_override("panel", _make_bottom_bar_style())
 	parent.add_child(_bottom_bar)
 
 	var nav_hb := HBoxContainer.new()
@@ -681,7 +777,7 @@ func _build_bottom_bar(parent: Control) -> void:
 		var b := Button.new()
 		b.text = ""
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		b.custom_minimum_size = Vector2(0, 50)
+		b.custom_minimum_size = Vector2(0, 64)
 		b.pressed.connect(func(): _select_nav(nid))
 		nav_hb.add_child(b)
 
@@ -689,11 +785,11 @@ func _build_bottom_bar(parent: Control) -> void:
 		vb.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		vb.alignment = BoxContainer.ALIGNMENT_CENTER
 		vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		vb.add_theme_constant_override("separation", 2)
+		vb.add_theme_constant_override("separation", 3)
 		b.add_child(vb)
 
 		var ic := NavIconWidget.new()
-		ic.set_icon(icon_id, UITheme.TEXT_MUTED, 18.0)
+		ic.set_icon(icon_id, UITheme.TEXT_MUTED, 24.0)
 		ic.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 		vb.add_child(ic)
 
@@ -702,8 +798,8 @@ func _build_bottom_bar(parent: Control) -> void:
 		lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
 		lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		lbl.add_theme_font_override("font", UITheme.get_display_medium_font())
-		lbl.add_theme_font_size_override("font_size", 11)
+		lbl.add_theme_font_override("font", UITheme.get_display_font())
+		lbl.add_theme_font_size_override("font_size", 12)
 		lbl.add_theme_color_override("font_color", UITheme.TEXT_MUTED)
 		vb.add_child(lbl)
 
@@ -745,11 +841,11 @@ func _build_instrument_popover() -> void:
 	hdr_row.add_theme_constant_override("separation", 8)
 	pop_v.add_child(hdr_row)
 
-	var pop_hdr := UITheme.make_heading("Switch Instrument", 16, UITheme.TEXT_DARK)
-	pop_hdr.autowrap_mode = TextServer.AUTOWRAP_OFF
-	pop_hdr.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	pop_hdr.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	hdr_row.add_child(pop_hdr)
+	_inst_popover_hdr_lbl = UITheme.make_heading("Switch Instrument", 16, UITheme.TEXT_DARK)
+	_inst_popover_hdr_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_inst_popover_hdr_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_inst_popover_hdr_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	hdr_row.add_child(_inst_popover_hdr_lbl)
 
 	var count_pill := UITheme.make_pill("%d Instruments" % InstrumentRegistry.get_all_modules().size(), UITheme.BG_SUBTLE, UITheme.TEXT_MUTED, 11)
 	count_pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -771,8 +867,18 @@ func _build_instrument_popover() -> void:
 
 
 func _build_overlays() -> void:
+	_lesson_safe_bg = ColorRect.new()
+	_lesson_safe_bg.color = UITheme.BG_MAIN
+	_lesson_safe_bg.visible = false
+	_lesson_safe_bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	add_child(_lesson_safe_bg)
+
 	_lesson_overlay = LessonSessionScreen.new()
 	_lesson_overlay.visible = false
+	_lesson_overlay.visibility_changed.connect(func():
+		if _lesson_safe_bg != null:
+			_lesson_safe_bg.visible = _lesson_overlay.visible
+	)
 	_lesson_overlay.session_closed.connect(func(_done: bool):
 		_lesson_overlay.visible = false
 		_refresh_hud_and_screens()
@@ -834,72 +940,101 @@ func _update_responsive_layout() -> void:
 	var is_desktop := UITheme.is_desktop(vp.x)
 	var is_compact := UITheme.is_compact(vp.x)
 	var is_mobile := UITheme.is_mobile(vp.x)
-	var is_small_mobile := vp.x < 500.0
+	var is_phone_top := vp.x < 560.0
 	var is_slim_mobile := vp.x < 520.0
+
+	var safe_l: float = float(_safe_insets.get("left", 0.0))
+	var safe_r: float = float(_safe_insets.get("right", 0.0))
+	var safe_b: float = float(_safe_insets.get("bottom", 0.0))
 
 	# 1. Left Rail vs Bottom Nav Bar
 	var rail_w := 0.0
 	if _side_rail != null:
 		_side_rail.visible = not is_compact
 		if not is_compact:
-			rail_w = 196.0 if is_desktop else 172.0
+			rail_w = (196.0 if is_desktop else 172.0) + safe_l
 			_side_rail.custom_minimum_size = Vector2(rail_w, 0)
+			_side_rail.add_theme_stylebox_override("panel", _make_side_rail_style())
 	if _bottom_bar != null:
 		_bottom_bar.visible = is_compact
+		_bottom_bar.add_theme_stylebox_override("panel", _make_bottom_bar_style())
 
 	# 2. Top Bar density & visibility
 	if _top_bar != null:
-		_top_bar.add_theme_stylebox_override("panel", _make_top_bar_style(is_mobile))
+		_top_bar.add_theme_stylebox_override("panel", _make_top_bar_style(is_mobile, not is_compact))
 	if _top_hb != null:
-		_top_hb.add_theme_constant_override("separation", 4 if is_small_mobile else (5 if is_mobile else 8))
+		_top_hb.add_theme_constant_override("separation", 8)
 	if _profile_btn != null:
 		_profile_btn.visible = is_compact
 		var show_top_name := is_compact and not is_mobile
 		if _top_profile_lbl != null:
 			_top_profile_lbl.visible = show_top_name
-		_profile_btn.custom_minimum_size = Vector2(116 if show_top_name else 38, 38)
+		if is_mobile:
+			_profile_btn.custom_minimum_size = Vector2(46, 46)
+		else:
+			_profile_btn.custom_minimum_size = Vector2(116 if show_top_name else 40, 40)
 	if _inst_btn != null:
-		_inst_btn.custom_minimum_size = Vector2(106 if is_small_mobile else (118 if is_mobile else 142), 38)
+		if is_phone_top:
+			_inst_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			_inst_btn.custom_minimum_size = Vector2(140, 46)
+		elif is_mobile:
+			_inst_btn.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+			_inst_btn.custom_minimum_size = Vector2(160, 46)
+		else:
+			_inst_btn.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+			_inst_btn.custom_minimum_size = Vector2(142, 40)
 	if _inst_btn_icon != null:
-		_inst_btn_icon.custom_minimum_size = Vector2(24, 18) if is_small_mobile else (Vector2(26, 19) if is_mobile else Vector2(32, 22))
+		_inst_btn_icon.custom_minimum_size = Vector2(26, 22) if is_mobile else Vector2(32, 22)
 	if _inst_btn_lbl != null:
-		_inst_btn_lbl.add_theme_font_size_override("font_size", 13 if is_mobile else 14)
+		_inst_btn_lbl.add_theme_font_size_override("font_size", 16 if is_mobile else 14)
+	if _top_spacer != null:
+		_top_spacer.visible = not is_phone_top
+	if _xp_pill != null:
+		_xp_pill.visible = not is_phone_top
 	if _gems_pill != null:
-		_gems_pill.visible = not is_small_mobile
+		_gems_pill.visible = not is_mobile
+	if _streak_pill != null:
+		_streak_pill.custom_minimum_size = Vector2(0, 42) if is_mobile else Vector2(0, 0)
+	if _streak_icon != null:
+		_streak_icon.set_icon("streak", UITheme.ORANGE, 18.0 if is_mobile else 15.0)
 	if _mute_btn != null:
-		_mute_btn.custom_minimum_size = Vector2(38, 38) if is_mobile else Vector2(40, 40)
+		_mute_btn.custom_minimum_size = Vector2(46, 46) if is_mobile else Vector2(40, 40)
 
-	_apply_pill_density(_midi_pill, _midi_lbl, is_mobile)
-	_apply_pill_density(_xp_pill, _xp_lbl, is_mobile)
-	_apply_pill_density(_streak_pill, _streak_lbl, is_mobile)
-	_apply_pill_density(_gems_pill, _gems_lbl, is_mobile)
+	_apply_pill_density(_midi_pill, _midi_lbl, is_mobile, false)
+	_apply_pill_density(_xp_pill, _xp_lbl, is_mobile, false)
+	_apply_pill_density(_streak_pill, _streak_lbl, is_mobile, true)
+	_apply_pill_density(_gems_pill, _gems_lbl, is_mobile, false)
 
-	# 3. Centered Responsive Content Width (leaves safe room for vertical scrollbar!)
+	# 3. Centered Responsive Content Width (leaves safe room for vertical scrollbar & side safe insets!)
 	if _content_margin != null:
-		var avail_w := maxf(300.0, vp.x - rail_w)
+		var safe_content_l: int = int(round(safe_l)) if is_compact else 0
+		var safe_content_r: int = int(round(safe_r))
+		var safe_content_b: int = 0 if is_compact else int(round(safe_b))
+		var avail_w := maxf(300.0, vp.x - rail_w - float(safe_content_l) - float(safe_content_r))
 		if is_slim_mobile:
-			_content_margin.add_theme_constant_override("margin_left", 10)
-			_content_margin.add_theme_constant_override("margin_right", 10)
+			_content_margin.add_theme_constant_override("margin_left", 10 + safe_content_l)
+			_content_margin.add_theme_constant_override("margin_right", 10 + safe_content_r)
 			_content_margin.add_theme_constant_override("margin_top", 8)
-			_content_margin.add_theme_constant_override("margin_bottom", 12)
+			_content_margin.add_theme_constant_override("margin_bottom", 12 + safe_content_b)
 			var mob_w := maxf(296.0, avail_w - 12.0)
 			_content_margin.custom_minimum_size = Vector2(mob_w, 0)
 		elif is_mobile:
-			_content_margin.add_theme_constant_override("margin_left", 10)
-			_content_margin.add_theme_constant_override("margin_right", 10)
+			_content_margin.add_theme_constant_override("margin_left", 10 + safe_content_l)
+			_content_margin.add_theme_constant_override("margin_right", 10 + safe_content_r)
 			_content_margin.add_theme_constant_override("margin_top", 8)
-			_content_margin.add_theme_constant_override("margin_bottom", 12)
+			_content_margin.add_theme_constant_override("margin_bottom", 12 + safe_content_b)
 			var mob_w := maxf(296.0, avail_w - 12.0)
 			_content_margin.custom_minimum_size = Vector2(mob_w, 0)
 		else:
-			_content_margin.add_theme_constant_override("margin_left", 14)
-			_content_margin.add_theme_constant_override("margin_right", 14)
+			_content_margin.add_theme_constant_override("margin_left", 14 + safe_content_l)
+			_content_margin.add_theme_constant_override("margin_right", 14 + safe_content_r)
 			_content_margin.add_theme_constant_override("margin_top", 12)
-			_content_margin.add_theme_constant_override("margin_bottom", 18)
+			_content_margin.add_theme_constant_override("margin_bottom", 18 + safe_content_b)
 			var target_w := minf(maxf(320.0, avail_w - 24.0), 1160.0)
 			_content_margin.custom_minimum_size = Vector2(target_w, 0)
 
-	# 4. Update HUD text formatting (e.g., compact "35/50" vs "35/50 XP", ellipsized rail name)
+	# 4. Update nav button label sizing & HUD text formatting
+	_update_nav_button_styles()
 	_refresh_hud_text_only()
 
 	# 5. Re-fit Instrument Popover if open
@@ -908,16 +1043,25 @@ func _update_responsive_layout() -> void:
 		_position_instrument_popover()
 
 
-func _apply_pill_density(pill: PanelContainer, lbl: Label, is_mobile: bool) -> void:
+func _apply_pill_density(pill: PanelContainer, lbl: Label, is_mobile: bool, chunky_mobile: bool = false) -> void:
 	if pill == null or lbl == null:
 		return
 	var sb := pill.get_theme_stylebox("panel") as StyleBoxFlat
 	if sb != null:
-		sb.content_margin_left = 7 if is_mobile else 10
-		sb.content_margin_right = 7 if is_mobile else 10
-		sb.content_margin_top = 4 if is_mobile else 5
-		sb.content_margin_bottom = 4 if is_mobile else 5
-	lbl.add_theme_font_size_override("font_size", 12 if is_mobile else 13)
+		if is_mobile and chunky_mobile:
+			sb.content_margin_left = 10
+			sb.content_margin_right = 10
+			sb.content_margin_top = 6
+			sb.content_margin_bottom = 6
+		else:
+			sb.content_margin_left = 8 if is_mobile else 10
+			sb.content_margin_right = 8 if is_mobile else 10
+			sb.content_margin_top = 4 if is_mobile else 5
+			sb.content_margin_bottom = 4 if is_mobile else 5
+	if is_mobile and chunky_mobile:
+		lbl.add_theme_font_size_override("font_size", 15)
+	else:
+		lbl.add_theme_font_size_override("font_size", 13 if is_mobile else 13)
 
 
 func _toggle_instrument_popover() -> void:
@@ -936,17 +1080,29 @@ func _position_instrument_popover() -> void:
 	if vp.x <= 1.0 or vp.y <= 1.0:
 		vp = Vector2(1280.0, 800.0)
 
-	var pop_w := minf(maxf(280.0, vp.x - 24.0), 580.0)
-	var cols := 2 if pop_w >= 540.0 else 1
+	var is_mobile := UITheme.is_mobile(vp.x)
+	var safe_l: float = float(_safe_insets.get("left", 0.0))
+	var safe_r: float = float(_safe_insets.get("right", 0.0))
+	var safe_t: float = float(_safe_insets.get("top", 0.0))
+	var safe_b: float = float(_safe_insets.get("bottom", 0.0))
+
+	var pop_w: float
+	if is_mobile:
+		pop_w = maxf(280.0, vp.x - 20.0 - safe_l - safe_r)
+	else:
+		pop_w = minf(maxf(280.0, vp.x - 24.0 - safe_l - safe_r), 580.0)
+	var cols := 2 if pop_w >= 300.0 else 1
 	_inst_popover_list.columns = cols
 
-	var anchor_y := 56.0
-	var anchor_x := 12.0
+	var min_x := 10.0 + safe_l if is_mobile else 12.0 + safe_l
+	var max_x := maxf(min_x, vp.x - pop_w - (10.0 if is_mobile else 12.0) - safe_r)
+	var anchor_y := 56.0 + safe_t
+	var anchor_x := min_x
 	if _inst_btn != null:
-		anchor_y = clampf(_inst_btn.global_position.y + _inst_btn.size.y + 8.0, 48.0, maxf(48.0, vp.y - 260.0))
-		anchor_x = clampf(_inst_btn.global_position.x, 12.0, maxf(12.0, vp.x - pop_w - 12.0))
+		anchor_y = clampf(_inst_btn.global_position.y + _inst_btn.size.y + 8.0, 48.0 + safe_t, maxf(48.0 + safe_t, vp.y - 260.0 - safe_b))
+		anchor_x = min_x if is_mobile else clampf(_inst_btn.global_position.x, min_x, max_x)
 
-	var max_card_h := maxf(240.0, minf(vp.y - anchor_y - 16.0, 440.0))
+	var max_card_h := maxf(240.0, minf(vp.y - anchor_y - 16.0 - safe_b, 460.0))
 	var mod_count: int = maxi(1, InstrumentRegistry.get_all_modules().size())
 	var rows := int(ceil(float(mod_count) / float(cols)))
 	var ideal_list_h := float(rows) * 54.0 + float(maxi(0, rows - 1)) * 8.0 + 4.0
@@ -972,12 +1128,32 @@ func _rebuild_instrument_popover() -> void:
 		vp = get_viewport_rect().size
 	if vp.x <= 1.0:
 		vp = Vector2(1280.0, 800.0)
-	var pop_w := minf(maxf(280.0, vp.x - 24.0), 580.0)
-	var cols := 2 if pop_w >= 540.0 else 1
+	var is_mobile := UITheme.is_mobile(vp.x)
+	var safe_l: float = float(_safe_insets.get("left", 0.0))
+	var safe_r: float = float(_safe_insets.get("right", 0.0))
+
+	if _inst_popover_card != null:
+		var card_sb := UITheme.make_card_style(UITheme.BG_SURFACE, UITheme.BORDER_SOFT, 18, true)
+		if is_mobile:
+			card_sb.content_margin_left = 12
+			card_sb.content_margin_right = 12
+			card_sb.content_margin_top = 12
+			card_sb.content_margin_bottom = 12
+		_inst_popover_card.add_theme_stylebox_override("panel", card_sb)
+	if _inst_popover_hdr_lbl != null:
+		_inst_popover_hdr_lbl.add_theme_font_size_override("font_size", 18 if is_mobile else 16)
+
+	var pop_w: float
+	if is_mobile:
+		pop_w = maxf(280.0, vp.x - 20.0 - safe_l - safe_r)
+	else:
+		pop_w = minf(maxf(280.0, vp.x - 24.0 - safe_l - safe_r), 580.0)
+	var cols := 2 if pop_w >= 300.0 else 1
 	_inst_popover_list.columns = cols
 
-	# Compute exact safe text width per column so taglines truncate cleanly with ellipsis and never clip mid-letter
-	var inner_card_w := pop_w - 36.0 - (12.0 if cols == 1 else 0.0)
+	# Compute exact safe text width per column so desktop taglines truncate cleanly with ellipsis
+	var card_pad_x := 24.0 if is_mobile else 36.0
+	var inner_card_w := pop_w - card_pad_x - (12.0 if cols == 1 else 0.0)
 	var col_w := (inner_card_w - float(cols - 1) * 8.0) / float(cols)
 	var active_inst := AppState.get_active_instrument()
 	var tag_font := UITheme.get_body_font()
@@ -994,61 +1170,84 @@ func _rebuild_instrument_popover() -> void:
 		row_btn.custom_minimum_size = Vector2(0, 54)
 		if is_sel:
 			var sel_bg := inst_col.lerp(UITheme.BG_SURFACE, 0.88)
-			UITheme.style_button(row_btn, sel_bg, inst_col, UITheme.TEXT_DARK, 14, 14)
+			UITheme.style_button(row_btn, sel_bg, inst_col, UITheme.TEXT_DARK, 15 if is_mobile else 14, 14)
 		else:
-			UITheme.style_outline_button(row_btn, UITheme.BORDER_HAIRLINE, UITheme.TEXT_DARK, 14)
+			UITheme.style_outline_button(row_btn, UITheme.BORDER_HAIRLINE, UITheme.TEXT_DARK, 15 if is_mobile else 14)
 
 		var mg := MarginContainer.new()
 		mg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		mg.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		mg.add_theme_constant_override("margin_left", 10)
-		mg.add_theme_constant_override("margin_right", 10)
+		mg.add_theme_constant_override("margin_left", 8 if is_mobile else 10)
+		mg.add_theme_constant_override("margin_right", 8 if is_mobile else 10)
+		mg.add_theme_constant_override("margin_top", 2)
+		mg.add_theme_constant_override("margin_bottom", 4)
 		row_btn.add_child(mg)
 
 		var hb := HBoxContainer.new()
+		hb.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		hb.add_theme_constant_override("separation", 10)
+		hb.add_theme_constant_override("separation", 8 if is_mobile else 10)
 		mg.add_child(hb)
 
 		var ic := InstrumentIconWidget.new()
 		ic.set_instrument(inst_key)
-		ic.custom_minimum_size = Vector2(34, 24)
 		ic.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		hb.add_child(ic)
+		ic.custom_minimum_size = Vector2(28, 22) if is_mobile else Vector2(34, 24)
 
-		var tv := VBoxContainer.new()
-		tv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		tv.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		tv.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		tv.add_theme_constant_override("separation", 1)
-		hb.add_child(tv)
+		if is_mobile:
+			var nm := Label.new()
+			nm.text = str(info.get("name", mod.get_display_name()))
+			nm.autowrap_mode = TextServer.AUTOWRAP_OFF
+			nm.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+			nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			nm.size_flags_vertical = Control.SIZE_EXPAND_FILL
+			nm.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			nm.add_theme_font_override("font", UITheme.get_display_font())
+			nm.add_theme_font_size_override("font_size", 15)
+			nm.add_theme_color_override("font_color", inst_col.darkened(0.22) if is_sel else UITheme.TEXT_DARK)
+			hb.add_child(nm)
 
-		var nm := Label.new()
-		nm.text = str(info.get("name", mod.get_display_name()))
-		nm.autowrap_mode = TextServer.AUTOWRAP_OFF
-		nm.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		nm.add_theme_font_override("font", UITheme.get_display_font())
-		nm.add_theme_font_size_override("font_size", 14)
-		nm.add_theme_color_override("font_color", UITheme.TEXT_DARK)
-		tv.add_child(nm)
+			if is_sel:
+				var chk_ic := NavIconWidget.new()
+				chk_ic.set_icon("check", inst_col, 16.0)
+				chk_ic.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+				chk_ic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				hb.add_child(chk_ic)
+		else:
+			var tv := VBoxContainer.new()
+			tv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			tv.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			tv.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			tv.add_theme_constant_override("separation", 1)
+			hb.add_child(tv)
 
-		var badge_reserve := 66.0 if is_sel else 0.0
-		var max_tag_w := maxf(80.0, col_w - 20.0 - 34.0 - 10.0 - badge_reserve - 6.0)
-		var tag := Label.new()
-		tag.text = _ellipsize(str(info.get("tagline", mod.get_tagline())), tag_font, 11, max_tag_w)
-		tag.autowrap_mode = TextServer.AUTOWRAP_OFF
-		tag.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-		tag.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		tag.add_theme_font_override("font", tag_font)
-		tag.add_theme_font_size_override("font_size", 11)
-		tag.add_theme_color_override("font_color", UITheme.TEXT_MUTED)
-		tv.add_child(tag)
+			var nm := Label.new()
+			nm.text = str(info.get("name", mod.get_display_name()))
+			nm.autowrap_mode = TextServer.AUTOWRAP_OFF
+			nm.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			nm.add_theme_font_override("font", UITheme.get_display_font())
+			nm.add_theme_font_size_override("font_size", 14)
+			nm.add_theme_color_override("font_color", UITheme.TEXT_DARK)
+			tv.add_child(nm)
 
-		if is_sel:
-			var chk := UITheme.make_pill("ACTIVE", inst_col, Color.WHITE, 10)
-			chk.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-			chk.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			hb.add_child(chk)
+			var badge_reserve := 66.0 if is_sel else 0.0
+			var max_tag_w := maxf(80.0, col_w - 20.0 - 34.0 - 10.0 - badge_reserve - 6.0)
+			var tag := Label.new()
+			tag.text = _ellipsize(str(info.get("tagline", mod.get_tagline())), tag_font, 11, max_tag_w)
+			tag.autowrap_mode = TextServer.AUTOWRAP_OFF
+			tag.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+			tag.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			tag.add_theme_font_override("font", tag_font)
+			tag.add_theme_font_size_override("font_size", 11)
+			tag.add_theme_color_override("font_color", UITheme.TEXT_MUTED)
+			tv.add_child(tag)
+
+			if is_sel:
+				var chk := UITheme.make_pill("ACTIVE", inst_col, Color.WHITE, 10)
+				chk.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+				chk.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				hb.add_child(chk)
 
 		var chosen_id: String = inst_key
 		var chosen_timbre: String = str(info.get("timbre", mod.get_timbre()))
@@ -1128,6 +1327,11 @@ func _select_nav(nav_id: String) -> void:
 
 
 func _update_nav_button_styles() -> void:
+	var vp_w := size.x if size.x > 1.0 else get_viewport_rect().size.x
+	if vp_w <= 1.0:
+		vp_w = 1280.0
+	var bot_lbl_size: int = 13 if vp_w >= 400.0 else 12
+
 	for key in _nav_btns.keys():
 		var nid: String = str(key)
 		var entry: Dictionary = _nav_btns[nid]
@@ -1168,10 +1372,11 @@ func _update_nav_button_styles() -> void:
 					if not active and st_name == "normal":
 						sb.set_border_width_all(0)
 		if bot_icon != null:
-			bot_icon.set_icon(icon_id, icon_col, 18.0)
+			bot_icon.set_icon(icon_id, icon_col, 24.0)
 		if bot_lbl != null:
 			bot_lbl.add_theme_color_override("font_color", fg_col)
-			bot_lbl.add_theme_font_override("font", UITheme.get_display_font() if active else UITheme.get_display_medium_font())
+			bot_lbl.add_theme_font_override("font", UITheme.get_display_font())
+			bot_lbl.add_theme_font_size_override("font_size", bot_lbl_size)
 
 
 func _refresh_hud_text_only() -> void:
@@ -1196,7 +1401,7 @@ func _refresh_hud_text_only() -> void:
 		_rail_profile_lbl.text = _ellipsize(player_name, UITheme.get_display_font(), 14, max_rail_name_w)
 
 	if _top_avatar != null:
-		_top_avatar.set_avatar(av_id, 28.0)
+		_top_avatar.set_avatar(av_id, 38.0 if is_mobile else 28.0)
 	if _top_profile_lbl != null:
 		_top_profile_lbl.text = _ellipsize(player_name, UITheme.get_display_font(), 13, 66.0)
 
@@ -1204,8 +1409,9 @@ func _refresh_hud_text_only() -> void:
 		_inst_btn_icon.set_instrument(inst_id)
 	if _inst_btn_lbl != null:
 		_inst_btn_lbl.text = "%s ▾" % str(inst_info["name"])
+		_inst_btn_lbl.add_theme_font_size_override("font_size", 16 if is_mobile else 14)
 	if _inst_btn != null:
-		UITheme.style_outline_button(_inst_btn, inst_col, UITheme.TEXT_DARK, 13 if is_mobile else 14)
+		UITheme.style_outline_button(_inst_btn, inst_col, UITheme.TEXT_DARK, 16 if is_mobile else 14)
 
 	var today_xp := AppState.get_today_xp()
 	var daily_goal := AppState.get_daily_xp_goal()
@@ -1232,6 +1438,7 @@ func _refresh_hud_text_only() -> void:
 
 
 func _refresh_hud_and_screens() -> void:
+	_apply_display_scale_and_safe_area()
 	_refresh_hud_text_only()
 
 	if _learn_screen != null:
@@ -1249,8 +1456,12 @@ func _refresh_hud_and_screens() -> void:
 func _refresh_mute_icon() -> void:
 	if _mute_icon == null or _mute_btn == null:
 		return
+	var vp_w := size.x if size.x > 1.0 else get_viewport_rect().size.x
+	if vp_w <= 1.0:
+		vp_w = 1280.0
+	var is_mobile := UITheme.is_mobile(vp_w)
 	var muted := AudioEngine.is_muted()
-	_mute_icon.set_icon("sound_off" if muted else "sound_on", UITheme.RED if muted else UITheme.TEXT_DARK, 18.0)
+	_mute_icon.set_icon("sound_off" if muted else "sound_on", UITheme.RED if muted else UITheme.TEXT_DARK, 22.0 if is_mobile else 18.0)
 	UITheme.style_soft_button(
 		_mute_btn,
 		Color("#FCEEEA") if muted else UITheme.BG_SUBTLE,
