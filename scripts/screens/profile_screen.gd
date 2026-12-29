@@ -86,7 +86,15 @@ var _inst_btns: Dictionary = {}
 var _range_btns: Dictionary = {}
 
 var _cloud_status_lbl: Label
+var _cloud_auth_box: VBoxContainer
+var _cloud_inputs_box: BoxContainer
+var _cloud_email_input: LineEdit
+var _cloud_pass_input: LineEdit
 var _cloud_signin_btn: Button
+var _cloud_signup_btn: Button
+var _cloud_anon_btn: Button
+var _cloud_reset_btn: Button
+var _cloud_link_btn: Button
 var _cloud_sync_btn: Button
 var _cloud_signout_btn: Button
 
@@ -520,17 +528,53 @@ func _build_ui() -> void:
 	_midi_refresh_btn.pressed.connect(_on_refresh_midi_pressed)
 	_midi_box.add_child(_midi_refresh_btn)
 
-	# --- CARD 3: OFFLINE-FIRST FAMILY CLOUD SYNC ---
+	# --- CARD 3: OFFLINE-FIRST FAMILY CLOUD SYNC (100% PURE FIREBASE AUTH) ---
 	var cloud_card := PanelContainer.new()
 	cloud_card.add_theme_stylebox_override("panel", UITheme.make_card_style(UITheme.SKY_TINT, UITheme.BLUE, 18, true))
 	_col.add_child(cloud_card)
 
 	var clv := VBoxContainer.new()
-	clv.add_theme_constant_override("separation", 8)
+	clv.add_theme_constant_override("separation", 10)
 	cloud_card.add_child(clv)
-	clv.add_child(UITheme.make_heading("Family Cloud Sync", 18, UITheme.TEXT_DARK))
+	clv.add_child(UITheme.make_heading("Family Cloud Sync (Firebase)", 18, UITheme.TEXT_DARK))
 	_cloud_status_lbl = UITheme.make_label("Offline Only — all kid profiles save locally on this device.", 14, UITheme.TEXT_MUTED)
 	clv.add_child(_cloud_status_lbl)
+
+	_cloud_auth_box = VBoxContainer.new()
+	_cloud_auth_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_cloud_auth_box.add_theme_constant_override("separation", 8)
+	clv.add_child(_cloud_auth_box)
+
+	_cloud_inputs_box = BoxContainer.new()
+	_cloud_inputs_box.vertical = false
+	_cloud_inputs_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_cloud_inputs_box.add_theme_constant_override("separation", 8)
+	_cloud_auth_box.add_child(_cloud_inputs_box)
+
+	_cloud_email_input = LineEdit.new()
+	_cloud_email_input.placeholder_text = "Parent email (e.g., family@example.com)"
+	_cloud_email_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_cloud_email_input.custom_minimum_size = Vector2(180, 42)
+	_cloud_email_input.add_theme_font_override("font", UITheme.get_body_font())
+	_cloud_email_input.add_theme_font_size_override("font_size", 14)
+	_cloud_email_input.add_theme_color_override("font_color", UITheme.TEXT_DARK)
+	_cloud_email_input.add_theme_color_override("font_placeholder_color", UITheme.TEXT_MUTED)
+	_cloud_email_input.add_theme_stylebox_override("normal", UITheme.make_panel_style(UITheme.BG_SURFACE, UITheme.BORDER_SOFT, 12, 1, 0))
+	_cloud_email_input.add_theme_stylebox_override("focus", UITheme.make_panel_style(UITheme.BG_SURFACE, UITheme.BLUE, 12, 2, 0))
+	_cloud_inputs_box.add_child(_cloud_email_input)
+
+	_cloud_pass_input = LineEdit.new()
+	_cloud_pass_input.placeholder_text = "Password (6+ chars)"
+	_cloud_pass_input.secret = true
+	_cloud_pass_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_cloud_pass_input.custom_minimum_size = Vector2(150, 42)
+	_cloud_pass_input.add_theme_font_override("font", UITheme.get_body_font())
+	_cloud_pass_input.add_theme_font_size_override("font_size", 14)
+	_cloud_pass_input.add_theme_color_override("font_color", UITheme.TEXT_DARK)
+	_cloud_pass_input.add_theme_color_override("font_placeholder_color", UITheme.TEXT_MUTED)
+	_cloud_pass_input.add_theme_stylebox_override("normal", UITheme.make_panel_style(UITheme.BG_SURFACE, UITheme.BORDER_SOFT, 12, 1, 0))
+	_cloud_pass_input.add_theme_stylebox_override("focus", UITheme.make_panel_style(UITheme.BG_SURFACE, UITheme.BLUE, 12, 2, 0))
+	_cloud_inputs_box.add_child(_cloud_pass_input)
 
 	var cl_row := HFlowContainer.new()
 	cl_row.add_theme_constant_override("h_separation", 8)
@@ -538,11 +582,45 @@ func _build_ui() -> void:
 	clv.add_child(cl_row)
 
 	_cloud_signin_btn = Button.new()
-	_cloud_signin_btn.text = "Sign in with Google"
+	_cloud_signin_btn.text = "Sign In"
 	_cloud_signin_btn.custom_minimum_size = Vector2(0, 40)
 	UITheme.style_button(_cloud_signin_btn, UITheme.BLUE, UITheme.BLUE_SHADOW, Color.WHITE, 14)
-	_cloud_signin_btn.pressed.connect(func(): CloudSync.start_google_sign_in())
+	_cloud_signin_btn.pressed.connect(func():
+		CloudSync.sign_in_with_email(_cloud_email_input.text, _cloud_pass_input.text)
+	)
 	cl_row.add_child(_cloud_signin_btn)
+
+	_cloud_signup_btn = Button.new()
+	_cloud_signup_btn.text = "Create Account"
+	_cloud_signup_btn.custom_minimum_size = Vector2(0, 40)
+	UITheme.style_button(_cloud_signup_btn, UITheme.TEAL, UITheme.TEAL_SHADOW, Color.WHITE, 14)
+	_cloud_signup_btn.pressed.connect(func():
+		CloudSync.sign_up_with_email(_cloud_email_input.text, _cloud_pass_input.text)
+	)
+	cl_row.add_child(_cloud_signup_btn)
+
+	_cloud_anon_btn = Button.new()
+	_cloud_anon_btn.text = "Guest Backup"
+	_cloud_anon_btn.custom_minimum_size = Vector2(0, 40)
+	UITheme.style_soft_button(_cloud_anon_btn, UITheme.BG_SURFACE, UITheme.BLUE_SHADOW, 13, 12)
+	_cloud_anon_btn.pressed.connect(func(): CloudSync.sign_in_anonymously())
+	cl_row.add_child(_cloud_anon_btn)
+
+	_cloud_reset_btn = Button.new()
+	_cloud_reset_btn.text = "Reset Password"
+	_cloud_reset_btn.custom_minimum_size = Vector2(0, 40)
+	UITheme.style_soft_button(_cloud_reset_btn, UITheme.BG_SURFACE, UITheme.TEXT_MUTED, 13, 12)
+	_cloud_reset_btn.pressed.connect(func(): CloudSync.send_password_reset(_cloud_email_input.text))
+	cl_row.add_child(_cloud_reset_btn)
+
+	_cloud_link_btn = Button.new()
+	_cloud_link_btn.text = "Link Email & Password"
+	_cloud_link_btn.custom_minimum_size = Vector2(0, 40)
+	UITheme.style_button(_cloud_link_btn, UITheme.TEAL, UITheme.TEAL_SHADOW, Color.WHITE, 14)
+	_cloud_link_btn.pressed.connect(func():
+		CloudSync.link_anonymous_to_email(_cloud_email_input.text, _cloud_pass_input.text)
+	)
+	cl_row.add_child(_cloud_link_btn)
 
 	_cloud_sync_btn = Button.new()
 	_cloud_sync_btn.text = "Sync Now"
@@ -739,6 +817,8 @@ func _update_responsive_layout() -> void:
 		_midi_box.vertical = (vp_w < 540.0)
 	if _midi_refresh_btn != null:
 		_midi_refresh_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL if vp_w < 540.0 else Control.SIZE_SHRINK_END
+	if _cloud_inputs_box != null:
+		_cloud_inputs_box.vertical = (vp_w < 560.0)
 
 
 func _rebuild_instrument_picker() -> void:
@@ -1028,9 +1108,22 @@ func _refresh_cloud_ui() -> void:
 	var st := CloudSync.get_status()
 	_cloud_status_lbl.text = str(st["message"])
 	var signed := bool(st["signed_in"])
+	var is_anon := bool(st.get("anonymous", false))
+	if _cloud_auth_box != null:
+		_cloud_auth_box.visible = (not signed) or is_anon
 	_cloud_signin_btn.visible = not signed
+	if _cloud_signup_btn != null:
+		_cloud_signup_btn.visible = not signed
+	if _cloud_anon_btn != null:
+		_cloud_anon_btn.visible = not signed
+	if _cloud_reset_btn != null:
+		_cloud_reset_btn.visible = not signed
+	if _cloud_link_btn != null:
+		_cloud_link_btn.visible = signed and is_anon
 	_cloud_sync_btn.visible = signed
 	_cloud_signout_btn.visible = signed
+	if signed and not is_anon and _cloud_pass_input != null:
+		_cloud_pass_input.text = ""
 
 
 func _refresh_picker_styles() -> void:

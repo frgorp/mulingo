@@ -1920,9 +1920,9 @@ func _test_singing_pitch_contour_and_license() -> void:
 
 
 func _test_local_secrets_config() -> void:
-	print("-- Testing Single-File LocalSecrets (secrets.json), .gitignore & Export Packaging --")
+	print("-- Testing Single-File LocalSecrets (secrets.json), Supported Gemini Models & Pure Firebase Auth --")
 
-	# 1. Verify secrets.example.json exists and matches the single-file schema (Gemini + Firebase)
+	# 1. Verify secrets.example.json exists and matches the single-file schema (Active Gemini + Pure Firebase)
 	_assert(FileAccess.file_exists("res://secrets.example.json"), "secrets.example.json template exists")
 	if FileAccess.file_exists("res://secrets.example.json"):
 		var ex_raw: Variant = JSON.parse_string(FileAccess.get_file_as_string("res://secrets.example.json"))
@@ -1930,9 +1930,12 @@ func _test_local_secrets_config() -> void:
 		if typeof(ex_raw) == TYPE_DICTIONARY:
 			var ex: Dictionary = ex_raw as Dictionary
 			_assert(ex.has("gemini_api_key") and ex.has("gemini_model"), "secrets.example.json includes gemini_api_key & gemini_model")
+			_assert(not LocalSecrets.is_deprecated_gemini_model(str(ex["gemini_model"])), "secrets.example.json uses an active non-deprecated Gemini model")
+			_assert(str(ex["gemini_model"]) == LocalSecrets.DEFAULT_GEMINI_MODEL, "secrets.example.json matches LocalSecrets.DEFAULT_GEMINI_MODEL")
 			_assert(ex.has("firebase") and typeof(ex["firebase"]) == TYPE_DICTIONARY, "secrets.example.json includes firebase section")
 			var fb: Dictionary = ex["firebase"] as Dictionary
-			_assert(fb.has("api_key") and fb.has("project_id") and fb.has("google_client_id"), "secrets.example.json firebase section has core keys")
+			_assert(fb.has("api_key") and fb.has("project_id"), "secrets.example.json firebase section has pure Firebase keys (api_key & project_id)")
+			_assert(not fb.has("google_client_id") and not fb.has("google_client_secret"), "secrets.example.json requires zero Google Cloud OAuth client keys")
 
 	# 2. Verify .gitignore ignores secrets.json (so real keys can never be committed)
 	_assert(FileAccess.file_exists("res://.gitignore"), ".gitignore exists")
@@ -1946,26 +1949,61 @@ func _test_local_secrets_config() -> void:
 		var ep: String = FileAccess.get_file_as_string("res://export_presets.cfg")
 		_assert(ep.contains("include_filter=\"secrets.json\""), "export_presets.cfg bundles secrets.json into builds when present")
 
-	# 4. Verify LocalSecrets merge & defaults
+	# 4. Verify LocalSecrets active Gemini model defaults & automatic upgrade of deprecated models
+	_assert(LocalSecrets.DEFAULT_GEMINI_MODEL == "gemini-3.8-flash", "Default Gemini model is active stable gemini-3.8-flash")
+	_assert(not LocalSecrets.is_deprecated_gemini_model("gemini-3.8-flash"), "gemini-3.8-flash is active & supported")
+	_assert(not LocalSecrets.is_deprecated_gemini_model("gemini-3.5-flash-lite"), "gemini-3.5-flash-lite is active & supported")
+	_assert(LocalSecrets.is_deprecated_gemini_model("gemini-2.5-flash"), "gemini-2.5-flash is flagged as deprecated")
+	_assert(LocalSecrets.is_deprecated_gemini_model("gemini-2.5-pro"), "gemini-2.5-pro is flagged as deprecated")
+	_assert(LocalSecrets.is_deprecated_gemini_model("gemini-2.0-flash"), "gemini-2.0-flash is flagged as deprecated")
+	_assert(LocalSecrets.normalize_gemini_model("gemini-2.5-flash") == "gemini-3.5-flash-lite", "Deprecated gemini-2.5-flash auto-upgrades to gemini-3.5-flash-lite")
+	_assert(LocalSecrets.normalize_gemini_model("gemini-2.5-pro") == "gemini-3.8-flash", "Deprecated gemini-2.5-pro auto-upgrades to gemini-3.8-flash")
+
+	# 5. Verify LocalSecrets merge & pure Firebase config
 	var merged: Dictionary = LocalSecrets.merge_secrets_dict({}, {
 		"gemini_api_key": "test-gemini-key",
-		"gemini_model": "gemini-2.5-pro",
+		"gemini_model": "gemini-3.5-flash-lite",
 		"firebase": {
 			"api_key": "test-fb-key",
 			"project_id": "mulingo-test",
-			"google_client_id": "client-123",
 		},
 	})
 	_assert(str(merged["gemini_api_key"]) == "test-gemini-key", "LocalSecrets merges gemini_api_key")
-	_assert(str(merged["gemini_model"]) == "gemini-2.5-pro", "LocalSecrets merges gemini_model")
+	_assert(str(merged["gemini_model"]) == "gemini-3.5-flash-lite", "LocalSecrets merges active gemini_model")
 	var mfb: Dictionary = merged["firebase"] as Dictionary
-	_assert(str(mfb["api_key"]) == "test-fb-key" and str(mfb["project_id"]) == "mulingo-test", "LocalSecrets merges firebase fields")
+	_assert(str(mfb["api_key"]) == "test-fb-key" and str(mfb["project_id"]) == "mulingo-test", "LocalSecrets merges pure firebase fields")
+	var merged_dep: Dictionary = LocalSecrets.merge_secrets_dict({}, {"gemini_model": "gemini-2.5-flash"})
+	_assert(str(merged_dep["gemini_model"]) == "gemini-3.5-flash-lite", "LocalSecrets upgrades deprecated gemini_model on merge")
 
-	# 5. Verify LocalSecrets default model & CloudSync reload work cleanly offline without secrets.json
+	# 6. Verify pure Firebase Auth REST helpers & zero Google Cloud OAuth dependencies in CloudSync
 	LocalSecrets.clear_cache()
 	_assert(not LocalSecrets.get_gemini_model(true).is_empty(), "LocalSecrets returns default gemini_model")
 	CloudSync.load_config()
 	_assert(CloudSync.CONFIG_RES_PATH == "res://secrets.json", "CloudSync points to unified res://secrets.json")
+	_assert(CloudSync.is_valid_email("parent@example.com") and not CloudSync.is_valid_email("not-an-email"), "CloudSync validates email format")
+	var email_pay: Dictionary = CloudSync.build_email_auth_payload(" parent@example.com ", "music123")
+	_assert(str(email_pay.get("email", "")) == "parent@example.com" and bool(email_pay.get("returnSecureToken", false)), "CloudSync builds pure Firebase Email/Password auth payload")
+	var anon_pay: Dictionary = CloudSync.build_anonymous_auth_payload()
+	_assert(bool(anon_pay.get("returnSecureToken", false)) and not anon_pay.has("email"), "CloudSync builds pure Firebase Anonymous auth payload")
+	var link_pay: Dictionary = CloudSync.build_link_email_payload("tok_abc", "parent@example.com", "music123")
+	_assert(str(link_pay.get("idToken", "")) == "tok_abc" and str(link_pay.get("email", "")) == "parent@example.com", "CloudSync builds pure Firebase account-link payload")
+	var reset_pay: Dictionary = CloudSync.build_password_reset_payload("parent@example.com")
+	_assert(str(reset_pay.get("requestType", "")) == "PASSWORD_RESET", "CloudSync builds pure Firebase password-reset payload")
+	_assert(CloudSync.format_firebase_auth_error("EMAIL_EXISTS").contains("Sign In"), "CloudSync formats Firebase EMAIL_EXISTS error clearly")
+	_assert(CloudSync.format_firebase_auth_error("INVALID_LOGIN_CREDENTIALS").contains("Incorrect"), "CloudSync formats Firebase INVALID_LOGIN_CREDENTIALS error clearly")
+	var cs_src: String = FileAccess.get_file_as_string("res://scripts/autoload/cloud_sync.gd")
+	_assert(not cs_src.contains("accounts.google.com") and not cs_src.contains("oauth2.googleapis.com") and not cs_src.contains("google_client_id"), "CloudSync uses 100% pure Firebase Auth with zero Google Cloud OAuth endpoints")
+
+	# 7. Verify ProfileScreen exposes pure Firebase Email/Password + Guest Backup controls (no Google OAuth button)
+	var prof := ProfileScreen.new()
+	add_child(prof)
+	_assert(prof._cloud_email_input != null and prof._cloud_pass_input != null and prof._cloud_pass_input.secret, "ProfileScreen includes email & masked password inputs for pure Firebase Auth")
+	_assert(prof._cloud_signin_btn != null and prof._cloud_signup_btn != null and prof._cloud_anon_btn != null, "ProfileScreen includes Sign In, Create Account & Guest Backup buttons")
+	_assert(not prof._cloud_signin_btn.text.to_lower().contains("google"), "ProfileScreen sign-in button uses pure Firebase Auth (not Google Cloud OAuth)")
+	prof.refresh()
+	_assert(prof._cloud_auth_box.visible and prof._cloud_signin_btn.visible and not prof._cloud_link_btn.visible, "ProfileScreen shows Firebase auth inputs when signed out")
+	remove_child(prof)
+	prof.free()
 
 
 class _TestSaxophoneModule extends InstrumentModule:

@@ -20,7 +20,7 @@ Take beginners — especially kids and self-learners — from zero musical backg
 3. **Playing Real Pop Music, Classical Repertoire & Global Songs:** Break up scale drills with a **22+ song Global Songbook** across 4 skill levels and 8+ cultures (Scroll ↔ Printed Multi-System **Page View**, **Two-Hand Piano `Both / RH / LH`**, **A–B Bar Looper**, Post-Song **Trouble-Bars Coach**), a **Pop Song Workshop** (Verse/Pre-Chorus/Chorus lead sheets, syncopated Pop rhythms, live synthesized backing drums/bass, Island Strum & Piano comping grooves, Key Transposer & Capo calculator), native **USB/Bluetooth MIDI keyboard** input, and an offline **Sheet Music Photo OMR + MusicXML/MIDI (`.musicxml`/`.mxl`/`.mid`)** importer.
 4. **Instrument-Specific Mastery (9 Instruments):** Tailored interactive widgets, fingerings, chord combos, live acoustic tone coaching, and synthesized audio for **Piano, Guitar, Ukulele, Violin, Cello, Concert Flute, Chinese Bamboo Dizi, 3-Valve Bb Trumpet, and Singing (Voice)**.
 5. **Music Theory → Composition & 2-Player Duets:** Guided theory lessons leading to hands-on melody composition (*Happy / Sad / Festive / Spooky*), cultural world scales (9 traditions), Singing Karaoke with live rising/falling pitch contour + trouble-note coaching & YouTube/lyrics import, and standalone split-screen 2-player Duet Mode with independent per-player instrument and difficulty.
-6. **Offline-First & Kid-Safe Gamification:** Works 100% offline by default (`user://mulingo_save.json`) with optional Google Sign-In / Firebase Firestore REST sync (`cloud_sync.gd`) and unified gitignored `secrets.json` (`LocalSecrets`), streaks, XP, gems, 1–3 star ratings, friendly hearts, confetti celebrations, and unlockable badges.
+6. **Offline-First & Kid-Safe Gamification:** Works 100% offline by default (`user://mulingo_save.json`) with optional **100% pure Firebase** Email/Password & Anonymous Auth + Firestore REST sync (`cloud_sync.gd`, zero Google Cloud Console OAuth setup!) and unified gitignored `secrets.json` (`LocalSecrets`, defaulting to active `gemini-3.8-flash`), streaks, XP, gems, 1–3 star ratings, friendly hearts, confetti celebrations, and unlockable badges.
 
 ---
 
@@ -114,7 +114,7 @@ This rule is enforced across `SongbookScreen`, `PopStageScreen`, `DuetScreen`, `
   - `user://imported_songs.json` — songs scanned via built-in offline OMR (`SheetMusicScanner`).
   - `user://compositions/` — user-composed melodies (`CompositionEvaluator`).
   - `user://karaoke_songs/` — imported YouTube/LRC/VTT karaoke charts (`YouTubeImporter`).
-- Optional Google/Firebase sync (`CloudSync`) and any future Gemini API integrations read from **one single gitignored config file**: `secrets.json` (templated by `secrets.example.json`) via `LocalSecrets` (`scripts/core/local_secrets.gd`). Precedence: OS env vars (`GEMINI_API_KEY`, `FIREBASE_*`) → `user://secrets.json` → `res://secrets.json`. `export_presets.cfg` uses `include_filter="secrets.json"` so local `make apk` / `make linux` builds automatically bundle `secrets.json` when present without ever committing credentials to Git. Never require C++ GDExtensions or mandatory online auth.
+- Optional **100% pure Firebase** sync (`CloudSync` using Firebase Auth REST API — Email/Password, Password Reset & optional Anonymous Guest Backup + upgrade-to-email — with **zero Google Cloud Console OAuth clients or redirects**, requiring only `firebase.api_key` and `firebase.project_id`) and any future Gemini API integrations (defaulting to supported `gemini-3.8-flash` with automatic deprecation upgrade from `1.x`/`2.0`/`2.5` model strings) read from **one single gitignored config file**: `secrets.json` (templated by `secrets.example.json`) via `LocalSecrets` (`scripts/core/local_secrets.gd`). Precedence: OS env vars (`GEMINI_API_KEY`, `GEMINI_MODEL`, `FIREBASE_API_KEY`, `FIREBASE_PROJECT_ID`) → `user://secrets.json` → `res://secrets.json`. `export_presets.cfg` uses `include_filter="secrets.json"` so local `make apk` / `make linux` builds automatically bundle `secrets.json` when present without ever committing credentials to Git. Never require C++ GDExtensions, Google Cloud Console OAuth, or mandatory online auth.
 - Built-in Sheet Music Photo OMR (`SheetMusicScanner`) and offline **MusicXML (`.musicxml` / `.mxl`) + Standard MIDI (`.mid`)** parser (`SheetFileImporter`) are 100% pure GDScript with zero external network APIs.
 - Native USB/Bluetooth MIDI keyboard input (`MidiInputEngine` autoload via Godot 4 `InputEventMIDI`) provides zero-latency polyphonic note/chord detection safely guarded for headless environments.
 
@@ -159,7 +159,7 @@ mulingo/
 │   └── import_youtube_song.py            # Desktop CLI helper for YouTube -> Karaoke JSON
 ├── tests/
 │   ├── test_runner.tscn                  # Headless test harness scene
-│   └── run_tests.gd                      # 2,718+ assertion automated test suite
+│   └── run_tests.gd                      # 2,742+ assertion automated test suite
 └── scripts/
     ├── instruments/                      # Pluggable Instrument Modules (1 file per instrument + central registry!)
     │   ├── instrument_module.gd          # Base plugin contract (metadata, DSP, coaching, curriculum, badges, UI stages)

@@ -1,10 +1,13 @@
 extends Node
 
-# Offline-first Firebase Auth (Google Sign-In) + Cloud Firestore Sync autoload.
+# Offline-first 100% Pure Firebase Auth + Cloud Firestore Sync autoload.
 # - Always works 100% offline with local user://mulingo_save.json.
-# - Talks to Firebase Auth & Firestore over pure Godot HTTPRequest (no native C++ plugins!).
-# - Desktop Google Sign-In uses OAuth 2.0 PKCE + localhost TCPServer callback.
-# - Web / Android can also pass a Google ID token directly to sign_in_with_google_id_token().
+# - Talks ONLY to Firebase Auth REST API & Cloud Firestore over pure Godot HTTPRequest
+#   (zero native C++ plugins, ZERO Google Cloud Console / OAuth client setup!).
+# - Works identically on Linux, Windows, macOS, Android, iOS, and Web using just Firebase
+#   api_key + project_id from your Firebase Console Project Settings:
+#     * Firebase Email & Password Sign-In / Sign-Up / Password Reset
+#     * Firebase Anonymous Sign-In (1-tap instant cloud backup, upgradeable to Email/Password!)
 
 signal auth_changed(status: Dictionary)
 signal sync_finished(ok: bool, message: String)
@@ -12,10 +15,13 @@ signal sync_finished(ok: bool, message: String)
 const CONFIG_RES_PATH := "res://secrets.json"
 const CONFIG_USER_PATH := "user://secrets.json"
 const AUTH_CACHE_PATH := "user://mulingo_auth.json"
+const FIREBASE_AUTH_BASE := "https://identitytoolkit.googleapis.com/v1"
+const FIREBASE_TOKEN_URL := "https://securetoken.googleapis.com/v1/token"
 
 var config: Dictionary = {}
 var is_configured: bool = false
 var is_signed_in: bool = false
+var is_anonymous: bool = false
 var user_uid: String = ""
 var user_email: String = ""
 var user_name: String = ""
@@ -24,11 +30,6 @@ var _refresh_token: String = ""
 var _token_expiry_unix: int = 0
 var last_sync_status: String = "Offline (Local Save)"
 
-# Desktop PKCE localhost OAuth state
-var _oauth_server: TCPServer
-var _oauth_port: int = 0
-var _pkce_verifier: String = ""
-var _oauth_pending: bool = false
 var _http: HTTPRequest
 
 
@@ -46,13 +47,16 @@ func load_config() -> void:
 		and not str(config.get("project_id", "")).strip_edges().is_empty()
 	)
 	if not is_configured:
-		last_sync_status = "Offline Only (Add secrets.json to enable Google Sync)"
+		last_sync_status = "Offline Only (Add Firebase api_key & project_id to secrets.json)"
+	elif not is_signed_in:
+		last_sync_status = "Firebase Ready — sign in with Email or Guest Backup to sync across devices."
 
 
 func get_status() -> Dictionary:
 	return {
 		"configured": is_configured,
 		"signed_in": is_signed_in,
+		"anonymous": is_anonymous,
 		"uid": user_uid,
 		"email": user_email,
 		"name": user_name,
@@ -72,10 +76,12 @@ func _load_cached_auth() -> void:
 		user_uid = str(parsed.get("uid", ""))
 		user_email = str(parsed.get("email", ""))
 		user_name = str(parsed.get("name", ""))
+		is_anonymous = bool(parsed.get("anonymous", user_email.is_empty()))
 		_refresh_token = str(parsed.get("refresh_token", ""))
 		is_signed_in = not user_uid.is_empty()
 		if is_signed_in:
-			last_sync_status = "Signed in as %s (Ready to sync)" % (user_email if not user_email.is_empty() else user_uid)
+			var who := ("Firebase Guest (%s)" % user_uid.substr(0, 8)) if is_anonymous else (user_email if not user_email.is_empty() else user_uid)
+			last_sync_status = "Signed in via Firebase as %s (Ready to sync)" % who
 			auth_changed.emit(get_status())
 
 
@@ -87,6 +93,7 @@ func _save_cached_auth() -> void:
 		"uid": user_uid,
 		"email": user_email,
 		"name": user_name,
+		"anonymous": is_anonymous,
 		"refresh_token": _refresh_token,
 	}, "\t"))
 	f.close()
@@ -94,6 +101,7 @@ func _save_cached_auth() -> void:
 
 func sign_out() -> void:
 	is_signed_in = false
+	is_anonymous = false
 	user_uid = ""
 	user_email = ""
 	user_name = ""
@@ -106,161 +114,268 @@ func sign_out() -> void:
 	auth_changed.emit(get_status())
 
 
-# Starts Desktop Google OAuth 2.0 PKCE sign-in flow using the system browser + localhost callback!
-func start_google_sign_in() -> void:
-	if not is_configured:
-		last_sync_status = "Configure secrets.json first (see docs/FIREBASE_SETUP.md)."
-		sync_finished.emit(false, last_sync_status)
-		auth_changed.emit(get_status())
-		return
-
-	var client_id := str(config.get("google_client_id", "")).strip_edges()
-	if client_id.is_empty():
-		last_sync_status = "Missing firebase.google_client_id in secrets.json."
-		sync_finished.emit(false, last_sync_status)
-		auth_changed.emit(get_status())
-		return
-
-	if OS.has_feature("web") or OS.has_feature("android") or OS.has_feature("ios"):
-		last_sync_status = "On Web/Android, pass the Google ID token via CloudSync.sign_in_with_google_id_token()."
-		sync_finished.emit(false, last_sync_status)
-		auth_changed.emit(get_status())
-		return
-
-	# Spin up temporary localhost TCPServer to receive OAuth redirect
-	if _oauth_server != null:
-		_oauth_server.stop()
-	_oauth_server = TCPServer.new()
-	var err := _oauth_server.listen(0, "127.0.0.1")
-	if err != OK:
-		last_sync_status = "Could not open local OAuth callback port."
-		sync_finished.emit(false, last_sync_status)
-		return
-
-	_oauth_port = _oauth_server.get_local_port()
-	_pkce_verifier = _generate_pkce_verifier()
-	var challenge := _pkce_challenge_s256(_pkce_verifier)
-	var redirect_uri := "http://127.0.0.1:%d/callback" % _oauth_port
-	var auth_url := (
-		"https://accounts.google.com/o/oauth2/v2/auth?"
-		+ "client_id=" + client_id.uri_encode()
-		+ "&redirect_uri=" + redirect_uri.uri_encode()
-		+ "&response_type=code"
-		+ "&scope=" + "openid email profile".uri_encode()
-		+ "&code_challenge=" + challenge
-		+ "&code_challenge_method=S256"
-		+ "&access_type=offline"
-		+ "&prompt=select_account"
-	)
-	_oauth_pending = true
-	last_sync_status = "Waiting for Google Sign-In in your browser..."
-	auth_changed.emit(get_status())
-	OS.shell_open(auth_url)
+# Pure validation & Firebase Auth REST payload builders (100% pure Firebase — zero Google Cloud OAuth!)
+static func is_valid_email(email: String) -> bool:
+	var clean := email.strip_edges()
+	var at_idx := clean.find("@")
+	if at_idx <= 0 or at_idx >= clean.length() - 3:
+		return false
+	var domain := clean.substr(at_idx + 1)
+	return domain.contains(".") and not clean.contains(" ")
 
 
-func _process(_delta: float) -> void:
-	if not _oauth_pending or _oauth_server == null:
-		return
-	if _oauth_server.is_connection_available():
-		var peer := _oauth_server.take_connection()
-		if peer != null:
-			_handle_oauth_callback(peer)
-
-
-func _handle_oauth_callback(peer: StreamPeerTCP) -> void:
-	peer.poll()
-	var req := ""
-	var tries := 0
-	while tries < 20 and req.is_empty():
-		var avail := peer.get_available_bytes()
-		if avail > 0:
-			req = peer.get_utf8_string(avail)
-			break
-		OS.delay_msec(15)
-		peer.poll()
-		tries += 1
-
-	var html := "<html><body style='font-family:sans-serif;background:#F7F1E3;color:#3A2D28;text-align:center;padding:48px'><h2>Signed in to Mulingo!</h2><p>You can close this browser tab and return to Mulingo.</p></body></html>"
-	var resp := "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s" % [html.to_utf8_buffer().size(), html]
-	peer.put_data(resp.to_utf8_buffer())
-	peer.disconnect_from_host()
-	_oauth_server.stop()
-	_oauth_pending = false
-
-	var re := RegEx.new()
-	re.compile("GET /callback\\?[^ ]*code=([^& ]+)")
-	var m := re.search(req)
-	if m == null:
-		last_sync_status = "Google Sign-In was cancelled."
-		sync_finished.emit(false, last_sync_status)
-		auth_changed.emit(get_status())
-		return
-
-	var code := m.get_string(1).uri_decode()
-	_exchange_google_code(code)
-
-
-func _exchange_google_code(code: String) -> void:
-	var client_id := str(config.get("google_client_id", ""))
-	var client_secret := str(config.get("google_client_secret", ""))
-	var redirect_uri := "http://127.0.0.1:%d/callback" % _oauth_port
-	var body := (
-		"code=" + code.uri_encode()
-		+ "&client_id=" + client_id.uri_encode()
-		+ "&redirect_uri=" + redirect_uri.uri_encode()
-		+ "&grant_type=authorization_code"
-		+ "&code_verifier=" + _pkce_verifier
-	)
-	if not client_secret.is_empty():
-		body += "&client_secret=" + client_secret.uri_encode()
-
-	var headers := ["Content-Type: application/x-www-form-urlencoded"]
-	_http.request("https://oauth2.googleapis.com/token", headers, HTTPClient.METHOD_POST, body)
-	var resp: Array = await _http.request_completed
-	var code_status: int = int(resp[1])
-	var json_text: String = (resp[3] as PackedByteArray).get_string_from_utf8()
-	var parsed = JSON.parse_string(json_text)
-	if code_status == 200 and typeof(parsed) == TYPE_DICTIONARY and parsed.has("id_token"):
-		await sign_in_with_google_id_token(str(parsed["id_token"]))
-	else:
-		last_sync_status = "Google token exchange failed (HTTP %d)." % code_status
-		sync_finished.emit(false, last_sync_status)
-		auth_changed.emit(get_status())
-
-
-# Signs into Firebase Auth using a Google OIDC ID Token (works on Desktop, Android, and Web!)
-func sign_in_with_google_id_token(google_id_token: String) -> void:
-	if not is_configured:
-		return
-	var api_key := str(config.get("api_key", ""))
-	var url := "https://identitytoolkit.googleapis.com/v1/accounts:signInWithIdp?key=" + api_key.uri_encode()
-	var payload := {
-		"postBody": "id_token=%s&providerId=google.com" % google_id_token.uri_encode(),
-		"requestUri": "http://localhost",
-		"returnIdpCredential": true,
+static func build_email_auth_payload(email: String, password: String) -> Dictionary:
+	return {
+		"email": email.strip_edges(),
+		"password": password,
 		"returnSecureToken": true,
 	}
-	var headers := ["Content-Type: application/json"]
-	_http.request(url, headers, HTTPClient.METHOD_POST, JSON.stringify(payload))
+
+
+static func build_anonymous_auth_payload() -> Dictionary:
+	return {
+		"returnSecureToken": true,
+	}
+
+
+static func build_link_email_payload(id_token: String, email: String, password: String) -> Dictionary:
+	return {
+		"idToken": id_token,
+		"email": email.strip_edges(),
+		"password": password,
+		"returnSecureToken": true,
+	}
+
+
+static func build_password_reset_payload(email: String) -> Dictionary:
+	return {
+		"requestType": "PASSWORD_RESET",
+		"email": email.strip_edges(),
+	}
+
+
+static func format_firebase_auth_error(raw_code: String) -> String:
+	var code := raw_code.strip_edges().to_upper()
+	if code.contains(":"):
+		code = code.split(":")[0].strip_edges()
+	match code:
+		"EMAIL_EXISTS":
+			return "That email already has an account — tap Sign In instead."
+		"EMAIL_NOT_FOUND", "INVALID_PASSWORD", "INVALID_LOGIN_CREDENTIALS":
+			return "Incorrect email or password. Double-check or tap Reset Password."
+		"INVALID_EMAIL":
+			return "Please enter a valid email address."
+		"WEAK_PASSWORD":
+			return "Password must be at least 6 characters."
+		"OPERATION_NOT_ALLOWED":
+			return "Enable this sign-in method in Firebase Console → Authentication → Sign-in method."
+		"USER_DISABLED":
+			return "This Firebase account has been disabled."
+		"TOO_MANY_ATTEMPTS_TRY_LATER":
+			return "Too many attempts — please wait a moment and try again."
+		"CREDENTIAL_TOO_OLD_LOGIN_AGAIN", "TOKEN_EXPIRED":
+			return "Session expired — please sign in again."
+		_:
+			return "Firebase Auth error (%s)." % (code if not code.is_empty() else "UNKNOWN")
+
+
+func _extract_firebase_error_code(parsed: Variant) -> String:
+	if typeof(parsed) == TYPE_DICTIONARY:
+		var err_obj: Variant = (parsed as Dictionary).get("error", {})
+		if typeof(err_obj) == TYPE_DICTIONARY:
+			return str((err_obj as Dictionary).get("message", ""))
+	return ""
+
+
+func _apply_auth_response(parsed: Dictionary, anonymous_flag: bool) -> void:
+	_id_token = str(parsed.get("idToken", ""))
+	_refresh_token = str(parsed.get("refreshToken", _refresh_token))
+	user_uid = str(parsed.get("localId", user_uid))
+	user_email = str(parsed.get("email", ""))
+	user_name = str(parsed.get("displayName", ""))
+	is_anonymous = anonymous_flag or user_email.is_empty()
+	_token_expiry_unix = int(Time.get_unix_time_from_system()) + int(parsed.get("expiresIn", 3500)) - 60
+	is_signed_in = not user_uid.is_empty() and not _id_token.is_empty()
+	_save_cached_auth()
+
+
+# Pure Firebase Email & Password Sign-In (works on Desktop, Android, iOS & Web!)
+func sign_in_with_email(email: String, password: String) -> void:
+	if not is_configured:
+		last_sync_status = "Configure Firebase api_key & project_id in secrets.json first (see docs/FIREBASE_SETUP.md)."
+		sync_finished.emit(false, last_sync_status)
+		auth_changed.emit(get_status())
+		return
+	if not is_valid_email(email):
+		last_sync_status = format_firebase_auth_error("INVALID_EMAIL")
+		sync_finished.emit(false, last_sync_status)
+		auth_changed.emit(get_status())
+		return
+	if password.length() < 6:
+		last_sync_status = format_firebase_auth_error("WEAK_PASSWORD")
+		sync_finished.emit(false, last_sync_status)
+		auth_changed.emit(get_status())
+		return
+
+	var api_key := str(config.get("api_key", "")).strip_edges()
+	var url := "%s/accounts:signInWithPassword?key=%s" % [FIREBASE_AUTH_BASE, api_key.uri_encode()]
+	last_sync_status = "Signing in via Firebase..."
+	auth_changed.emit(get_status())
+
+	_http.request(url, ["Content-Type: application/json"], HTTPClient.METHOD_POST, JSON.stringify(build_email_auth_payload(email, password)))
 	var resp: Array = await _http.request_completed
 	var status: int = int(resp[1])
-	var parsed = JSON.parse_string((resp[3] as PackedByteArray).get_string_from_utf8())
-	if status == 200 and typeof(parsed) == TYPE_DICTIONARY and parsed.has("idToken"):
-		_id_token = str(parsed["idToken"])
-		_refresh_token = str(parsed.get("refreshToken", ""))
-		user_uid = str(parsed.get("localId", ""))
-		user_email = str(parsed.get("email", ""))
-		user_name = str(parsed.get("displayName", ""))
-		_token_expiry_unix = int(Time.get_unix_time_from_system()) + int(parsed.get("expiresIn", 3500)) - 60
-		is_signed_in = true
-		_save_cached_auth()
-		last_sync_status = "Signed in as %s" % user_email
+	var parsed: Variant = JSON.parse_string((resp[3] as PackedByteArray).get_string_from_utf8())
+	if status == 200 and typeof(parsed) == TYPE_DICTIONARY and (parsed as Dictionary).has("idToken"):
+		_apply_auth_response(parsed as Dictionary, false)
+		last_sync_status = "Signed in via Firebase as %s" % user_email
 		auth_changed.emit(get_status())
 		await sync_now()
 	else:
-		last_sync_status = "Firebase sign-in failed (HTTP %d)." % status
+		var code := _extract_firebase_error_code(parsed)
+		last_sync_status = format_firebase_auth_error(code) if not code.is_empty() else ("Firebase sign-in failed (HTTP %d)." % status)
 		sync_finished.emit(false, last_sync_status)
 		auth_changed.emit(get_status())
+
+
+# Pure Firebase Email & Password Account Creation (works on Desktop, Android, iOS & Web!)
+func sign_up_with_email(email: String, password: String) -> void:
+	if not is_configured:
+		last_sync_status = "Configure Firebase api_key & project_id in secrets.json first (see docs/FIREBASE_SETUP.md)."
+		sync_finished.emit(false, last_sync_status)
+		auth_changed.emit(get_status())
+		return
+	if not is_valid_email(email):
+		last_sync_status = format_firebase_auth_error("INVALID_EMAIL")
+		sync_finished.emit(false, last_sync_status)
+		auth_changed.emit(get_status())
+		return
+	if password.length() < 6:
+		last_sync_status = format_firebase_auth_error("WEAK_PASSWORD")
+		sync_finished.emit(false, last_sync_status)
+		auth_changed.emit(get_status())
+		return
+
+	var api_key := str(config.get("api_key", "")).strip_edges()
+	var url := "%s/accounts:signUp?key=%s" % [FIREBASE_AUTH_BASE, api_key.uri_encode()]
+	last_sync_status = "Creating Firebase account..."
+	auth_changed.emit(get_status())
+
+	_http.request(url, ["Content-Type: application/json"], HTTPClient.METHOD_POST, JSON.stringify(build_email_auth_payload(email, password)))
+	var resp: Array = await _http.request_completed
+	var status: int = int(resp[1])
+	var parsed: Variant = JSON.parse_string((resp[3] as PackedByteArray).get_string_from_utf8())
+	if status == 200 and typeof(parsed) == TYPE_DICTIONARY and (parsed as Dictionary).has("idToken"):
+		_apply_auth_response(parsed as Dictionary, false)
+		last_sync_status = "Firebase account created (%s)" % user_email
+		auth_changed.emit(get_status())
+		await sync_now()
+	else:
+		var code := _extract_firebase_error_code(parsed)
+		last_sync_status = format_firebase_auth_error(code) if not code.is_empty() else ("Firebase sign-up failed (HTTP %d)." % status)
+		sync_finished.emit(false, last_sync_status)
+		auth_changed.emit(get_status())
+
+
+# Pure Firebase Anonymous Sign-In (1-tap instant cloud backup — upgradeable to Email/Password anytime!)
+func sign_in_anonymously() -> void:
+	if not is_configured:
+		last_sync_status = "Configure Firebase api_key & project_id in secrets.json first (see docs/FIREBASE_SETUP.md)."
+		sync_finished.emit(false, last_sync_status)
+		auth_changed.emit(get_status())
+		return
+
+	var api_key := str(config.get("api_key", "")).strip_edges()
+	var url := "%s/accounts:signUp?key=%s" % [FIREBASE_AUTH_BASE, api_key.uri_encode()]
+	last_sync_status = "Starting Firebase Guest Backup..."
+	auth_changed.emit(get_status())
+
+	_http.request(url, ["Content-Type: application/json"], HTTPClient.METHOD_POST, JSON.stringify(build_anonymous_auth_payload()))
+	var resp: Array = await _http.request_completed
+	var status: int = int(resp[1])
+	var parsed: Variant = JSON.parse_string((resp[3] as PackedByteArray).get_string_from_utf8())
+	if status == 200 and typeof(parsed) == TYPE_DICTIONARY and (parsed as Dictionary).has("idToken"):
+		_apply_auth_response(parsed as Dictionary, true)
+		last_sync_status = "Firebase Guest Backup active (UID %s)" % user_uid.substr(0, 8)
+		auth_changed.emit(get_status())
+		await sync_now()
+	else:
+		var code := _extract_firebase_error_code(parsed)
+		last_sync_status = format_firebase_auth_error(code) if not code.is_empty() else ("Firebase guest backup failed (HTTP %d)." % status)
+		sync_finished.emit(false, last_sync_status)
+		auth_changed.emit(get_status())
+
+
+# Upgrades an active Firebase Anonymous account to Email & Password while keeping the same UID & save!
+func link_anonymous_to_email(email: String, password: String) -> void:
+	if not is_configured or not is_signed_in:
+		last_sync_status = "Sign in first to link an email address."
+		sync_finished.emit(false, last_sync_status)
+		auth_changed.emit(get_status())
+		return
+	if not is_valid_email(email):
+		last_sync_status = format_firebase_auth_error("INVALID_EMAIL")
+		sync_finished.emit(false, last_sync_status)
+		auth_changed.emit(get_status())
+		return
+	if password.length() < 6:
+		last_sync_status = format_firebase_auth_error("WEAK_PASSWORD")
+		sync_finished.emit(false, last_sync_status)
+		auth_changed.emit(get_status())
+		return
+
+	var ok_tok := await _ensure_fresh_token()
+	if not ok_tok:
+		last_sync_status = "Could not refresh Firebase session."
+		sync_finished.emit(false, last_sync_status)
+		auth_changed.emit(get_status())
+		return
+
+	var api_key := str(config.get("api_key", "")).strip_edges()
+	var url := "%s/accounts:update?key=%s" % [FIREBASE_AUTH_BASE, api_key.uri_encode()]
+	_http.request(url, ["Content-Type: application/json"], HTTPClient.METHOD_POST, JSON.stringify(build_link_email_payload(_id_token, email, password)))
+	var resp: Array = await _http.request_completed
+	var status: int = int(resp[1])
+	var parsed: Variant = JSON.parse_string((resp[3] as PackedByteArray).get_string_from_utf8())
+	if status == 200 and typeof(parsed) == TYPE_DICTIONARY and (parsed as Dictionary).has("idToken"):
+		_apply_auth_response(parsed as Dictionary, false)
+		last_sync_status = "Guest backup linked to %s!" % user_email
+		auth_changed.emit(get_status())
+		await sync_now()
+	else:
+		var code := _extract_firebase_error_code(parsed)
+		last_sync_status = format_firebase_auth_error(code) if not code.is_empty() else ("Could not link email (HTTP %d)." % status)
+		sync_finished.emit(false, last_sync_status)
+		auth_changed.emit(get_status())
+
+
+# Sends a Firebase Password Reset email (pure Firebase Auth REST API!)
+func send_password_reset(email: String) -> void:
+	if not is_configured:
+		last_sync_status = "Configure Firebase api_key & project_id in secrets.json first."
+		sync_finished.emit(false, last_sync_status)
+		auth_changed.emit(get_status())
+		return
+	if not is_valid_email(email):
+		last_sync_status = format_firebase_auth_error("INVALID_EMAIL")
+		sync_finished.emit(false, last_sync_status)
+		auth_changed.emit(get_status())
+		return
+
+	var api_key := str(config.get("api_key", "")).strip_edges()
+	var url := "%s/accounts:sendOobCode?key=%s" % [FIREBASE_AUTH_BASE, api_key.uri_encode()]
+	_http.request(url, ["Content-Type: application/json"], HTTPClient.METHOD_POST, JSON.stringify(build_password_reset_payload(email)))
+	var resp: Array = await _http.request_completed
+	var status: int = int(resp[1])
+	var parsed: Variant = JSON.parse_string((resp[3] as PackedByteArray).get_string_from_utf8())
+	if status == 200:
+		last_sync_status = "Password reset email sent to %s." % email.strip_edges()
+		sync_finished.emit(true, last_sync_status)
+	else:
+		var code := _extract_firebase_error_code(parsed)
+		last_sync_status = format_firebase_auth_error(code) if not code.is_empty() else ("Password reset failed (HTTP %d)." % status)
+		sync_finished.emit(false, last_sync_status)
+	auth_changed.emit(get_status())
 
 
 func _ensure_fresh_token() -> bool:
@@ -270,8 +385,8 @@ func _ensure_fresh_token() -> bool:
 		return true
 	if _refresh_token.is_empty():
 		return false
-	var api_key := str(config.get("api_key", ""))
-	var url := "https://securetoken.googleapis.com/v1/token?key=" + api_key.uri_encode()
+	var api_key := str(config.get("api_key", "")).strip_edges()
+	var url := "%s?key=%s" % [FIREBASE_TOKEN_URL, api_key.uri_encode()]
 	var body := "grant_type=refresh_token&refresh_token=" + _refresh_token.uri_encode()
 	_http.request(url, ["Content-Type: application/x-www-form-urlencoded"], HTTPClient.METHOD_POST, body)
 	var resp: Array = await _http.request_completed
@@ -415,7 +530,7 @@ func sync_now() -> void:
 		return
 	var ok_tok := await _ensure_fresh_token()
 	if not ok_tok:
-		last_sync_status = "Could not refresh Google session (staying offline)."
+		last_sync_status = "Could not refresh Firebase session (staying offline)."
 		sync_finished.emit(false, last_sync_status)
 		return
 
@@ -444,7 +559,8 @@ func sync_now() -> void:
 	_http.request(doc_url, headers, HTTPClient.METHOD_PATCH, JSON.stringify(doc_body))
 	var put_resp: Array = await _http.request_completed
 	if int(put_resp[1]) == 200:
-		last_sync_status = "Synced with Google (%s)" % user_email
+		var who := ("Guest " + user_uid.substr(0, 8)) if is_anonymous else user_email
+		last_sync_status = "Synced with Firebase (%s)" % who
 		sync_finished.emit(true, last_sync_status)
 	else:
 		last_sync_status = "Offline — saved locally (Cloud HTTP %d)" % int(put_resp[1])
@@ -830,22 +946,3 @@ static func _merge_instrument_progress_entry(
 	out["custom_settings"] = merged_cs
 
 	return out
-
-
-static func _generate_pkce_verifier() -> String:
-	var chars := "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
-	var rng := RandomNumberGenerator.new()
-	rng.randomize()
-	var s := ""
-	for _i in range(64):
-		s += chars[rng.randi() % chars.length()]
-	return s
-
-
-static func _pkce_challenge_s256(verifier: String) -> String:
-	var ctx := HashingContext.new()
-	ctx.start(HashingContext.HASH_SHA256)
-	ctx.update(verifier.to_utf8_buffer())
-	var digest := ctx.finish()
-	var b64 := Marshalls.raw_to_base64(digest)
-	return b64.replace("+", "-").replace("/", "_").replace("=", "")
