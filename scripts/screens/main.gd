@@ -102,9 +102,16 @@ var _confetti: CelebrationParticles
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	# Godot 4.3 Android workaround (Issue #58932): low_processor_mode can freeze the EGL/touch
+	# loop after pulling down the notification shade or swiping down on Android. Keep it enabled
+	# on desktop platforms (60x idle CPU savings) and disable it cleanly on Android.
+	if OS.get_name() == "Android":
+		OS.low_processor_usage_mode = false
+		_style_android_system_bars()
 	_connected_window = get_window()
 	_apply_display_scale_and_safe_area()
 	_build_shell()
+	_configure_all_scroll_containers(self)
 	AppState.state_changed.connect(_refresh_hud_and_screens)
 	if not MidiInputEngine.devices_changed.is_connected(_on_midi_devices_signal):
 		MidiInputEngine.devices_changed.connect(_on_midi_devices_signal)
@@ -122,6 +129,85 @@ func _ready() -> void:
 		and DisplayServer.get_name() != "headless" \
 		and not OS.get_cmdline_user_args().has("--no-onboarding"):
 		_onboarding_overlay.open()
+
+
+func _notification(what: int) -> void:
+	match what:
+		NOTIFICATION_APPLICATION_FOCUS_OUT, NOTIFICATION_WM_WINDOW_FOCUS_OUT, NOTIFICATION_APPLICATION_PAUSED:
+			_recover_android_touch_state(false)
+		NOTIFICATION_APPLICATION_FOCUS_IN, NOTIFICATION_WM_WINDOW_FOCUS_IN, NOTIFICATION_APPLICATION_RESUMED:
+			_recover_android_touch_state(true)
+
+
+func _input(event: InputEvent) -> void:
+	# Android ACTION_CANCEL fires when the OS intercepts a downward swipe (notification shade /
+	# system gesture). Immediately reset stuck focus & ScrollContainer drag state so input never locks!
+	if event is InputEventScreenTouch:
+		var tev := event as InputEventScreenTouch
+		if tev.canceled:
+			_recover_android_touch_state(false)
+
+
+func _style_android_system_bars() -> void:
+	if Engine.has_singleton("MulingoAndroidAuth"):
+		var plugin := Engine.get_singleton("MulingoAndroidAuth")
+		if plugin != null and plugin.has_method("style_system_bars"):
+			plugin.call("style_system_bars")
+
+
+func _configure_all_scroll_containers(root_node: Node, inside_scroll: bool = false) -> void:
+	if root_node == null:
+		return
+	var next_inside := inside_scroll
+	if root_node is ScrollContainer:
+		UITheme.configure_touch_scroll(root_node as ScrollContainer)
+		next_inside = true
+	elif inside_scroll and root_node is PanelContainer and root_node.get_script() == null:
+		# Decorative card PanelContainers default to MOUSE_FILTER_STOP in Godot 4, which traps
+		# touch-scroll swipes on Android (Issues #65992 / #95532). PASS lets swipes flow smoothly.
+		var pc := root_node as PanelContainer
+		if pc.mouse_filter == Control.MOUSE_FILTER_STOP:
+			pc.mouse_filter = Control.MOUSE_FILTER_PASS
+	for child in root_node.get_children():
+		_configure_all_scroll_containers(child, next_inside)
+
+
+func _cancel_all_scroll_drags(root_node: Node) -> void:
+	if root_node == null:
+		return
+	if root_node is ScrollContainer:
+		var sc := root_node as ScrollContainer
+		if sc.is_inside_tree():
+			# Synthesize a canceled touch-up directly to ScrollContainer::_gui_input so C++
+			# unconditionally runs _cancel_drag() and clears drag_touching / drag_touching_deaccel.
+			var cancel_ev := InputEventScreenTouch.new()
+			cancel_ev.index = 0
+			cancel_ev.pressed = false
+			cancel_ev.canceled = true
+			cancel_ev.position = Vector2.ZERO
+			sc.notification(Control.NOTIFICATION_MOUSE_EXIT)
+			sc._gui_input(cancel_ev)
+			# Briefly toggle mouse_filter to force Viewport to drop any stale gui.mouse_focus on sc
+			var prev_mf := sc.mouse_filter
+			sc.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			sc.mouse_filter = prev_mf
+	for child in root_node.get_children():
+		_cancel_all_scroll_drags(child)
+
+
+func _recover_android_touch_state(is_resume: bool) -> void:
+	if not is_inside_tree():
+		return
+	var vp := get_viewport()
+	if vp != null:
+		vp.gui_release_focus()
+	Input.flush_buffered_events()
+	_cancel_all_scroll_drags(self)
+	if not is_resume and _inst_popover != null and _inst_popover.visible:
+		_inst_popover.visible = false
+	if is_resume:
+		call_deferred("_on_window_size_changed")
+		queue_redraw()
 
 
 func _exit_tree() -> void:
@@ -149,6 +235,7 @@ func _apply_display_scale_and_safe_area() -> void:
 	var phys_size: Vector2i = DisplayServer.window_get_size() if not is_headless else (win.size if win != null else Vector2i(1280, 800))
 	if phys_size.x <= 0 or phys_size.y <= 0:
 		phys_size = win.size if win != null else Vector2i(1280, 800)
+	var screen_size: Vector2i = DisplayServer.screen_get_size() if not is_headless else Vector2i.ZERO
 	var is_mobile_os := OS.has_feature("mobile") or OS.get_name() in ["Android", "iOS"]
 	var scale_factor: float = win.content_scale_factor if win != null else 1.0
 
@@ -161,8 +248,11 @@ func _apply_display_scale_and_safe_area() -> void:
 		if target <= 0.05:
 			var dpi: int = DisplayServer.screen_get_dpi()
 			var os_scale: float = DisplayServer.screen_get_scale()
+			# Use stable hardware screen_size on mobile so transient status-bar/keyboard resizes
+			# never mutate content_scale_factor mid-touch!
+			var scale_basis: Vector2i = screen_size if (is_mobile_os and screen_size.x > 0 and screen_size.y > 0) else phys_size
 			target = UITheme.compute_auto_scale_factor(
-				phys_size, dpi, os_scale, is_mobile_os, AppState.get_ui_scale_multiplier()
+				scale_basis, dpi, os_scale, is_mobile_os, AppState.get_ui_scale_multiplier()
 			)
 		if win.content_scale_mode != Window.CONTENT_SCALE_MODE_DISABLED:
 			win.content_scale_mode = Window.CONTENT_SCALE_MODE_DISABLED
@@ -170,8 +260,26 @@ func _apply_display_scale_and_safe_area() -> void:
 			win.content_scale_factor = target
 		scale_factor = win.content_scale_factor
 
-	var safe_rect := DisplayServer.get_display_safe_area() if (is_mobile_os and not is_headless) else Rect2i()
-	_safe_insets = UITheme.compute_safe_area_insets(phys_size, safe_rect, scale_factor)
+	if is_mobile_os and not is_headless:
+		var used_native_insets := false
+		if OS.get_name() == "Android" and Engine.has_singleton("MulingoAndroidAuth"):
+			var plugin := Engine.get_singleton("MulingoAndroidAuth")
+			if plugin != null and plugin.has_method("get_window_safe_insets"):
+				var raw_insets: Variant = plugin.call("get_window_safe_insets")
+				if (raw_insets is PackedInt32Array or raw_insets is Array) and raw_insets.size() >= 4:
+					var sf: float = scale_factor if scale_factor > 0.01 else 1.0
+					_safe_insets = {
+						"left": clampf(float(raw_insets[0]) / sf, 0.0, 64.0),
+						"top": clampf(float(raw_insets[1]) / sf, 0.0, 56.0),
+						"right": clampf(float(raw_insets[2]) / sf, 0.0, 64.0),
+						"bottom": clampf(float(raw_insets[3]) / sf, 0.0, 44.0),
+					}
+					used_native_insets = true
+		if not used_native_insets:
+			var safe_rect := DisplayServer.get_display_safe_area()
+			_safe_insets = UITheme.compute_safe_area_insets(phys_size, safe_rect, scale_factor, screen_size)
+	else:
+		_safe_insets = {"top": 0.0, "bottom": 0.0, "left": 0.0, "right": 0.0}
 	_apply_safe_area_to_overlays()
 
 
@@ -684,13 +792,16 @@ func _build_content_area(parent: Control) -> void:
 	_content_scroll.clip_contents = true
 	# SHOW_NEVER prevents a wide child screen from inflating main_v and shoving Top/Bottom bars off-screen on mobile!
 	_content_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
+	UITheme.configure_touch_scroll(_content_scroll)
 	parent.add_child(_content_scroll)
 
 	var center := CenterContainer.new()
 	center.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	center.mouse_filter = Control.MOUSE_FILTER_PASS
 	_content_scroll.add_child(center)
 
 	_content_margin = MarginContainer.new()
+	_content_margin.mouse_filter = Control.MOUSE_FILTER_PASS
 	_content_margin.add_theme_constant_override("margin_left", 14)
 	_content_margin.add_theme_constant_override("margin_right", 14)
 	_content_margin.add_theme_constant_override("margin_top", 12)
@@ -699,6 +810,7 @@ func _build_content_area(parent: Control) -> void:
 
 	var screens_box := VBoxContainer.new()
 	screens_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	screens_box.mouse_filter = Control.MOUSE_FILTER_PASS
 	_content_margin.add_child(screens_box)
 
 	# 1. Learn
@@ -769,6 +881,8 @@ func _build_content_area(parent: Control) -> void:
 		_badges_screen.connect("open_profile_requested", _open_profile_screen)
 	if _badges_screen.has_signal("practice_instrument_requested"):
 		_badges_screen.connect("practice_instrument_requested", _on_practice_instrument_requested)
+	if _badges_screen.has_signal("smart_review_requested"):
+		_badges_screen.connect("smart_review_requested", _launch_smart_review)
 	screens_box.add_child(_badges_screen)
 
 
@@ -834,7 +948,7 @@ func _build_instrument_popover() -> void:
 	backdrop.color = Color(0.14, 0.12, 0.10, 0.30)
 	backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	backdrop.gui_input.connect(func(ev: InputEvent):
-		if ev is InputEventMouseButton and ev.pressed:
+		if (ev is InputEventMouseButton and ev.pressed) or (ev is InputEventScreenTouch and (ev as InputEventScreenTouch).pressed):
 			_inst_popover.visible = false
 	)
 	_inst_popover.add_child(backdrop)
@@ -885,6 +999,7 @@ func _build_overlays() -> void:
 	_lesson_safe_bg = ColorRect.new()
 	_lesson_safe_bg.color = UITheme.BG_MAIN
 	_lesson_safe_bg.visible = false
+	_lesson_safe_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_lesson_safe_bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(_lesson_safe_bg)
 
@@ -1466,6 +1581,7 @@ func _refresh_hud_and_screens() -> void:
 		_theory_screen.refresh_theory_path()
 	if _badges_screen != null:
 		_badges_screen.refresh()
+	_configure_all_scroll_containers(self)
 
 
 func _refresh_mute_icon() -> void:

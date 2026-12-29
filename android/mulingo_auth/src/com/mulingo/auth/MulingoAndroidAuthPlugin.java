@@ -2,9 +2,16 @@ package com.mulingo.auth;
 
 import android.app.Activity;
 import android.content.Context;
+import android.graphics.Insets;
 import android.os.Build;
 import android.os.CancellationSignal;
 import android.util.Log;
+import android.view.DisplayCutout;
+import android.view.View;
+import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.view.WindowManager;
 
 import androidx.annotation.NonNull;
 import androidx.credentials.ClearCredentialStateRequest;
@@ -219,5 +226,146 @@ public class MulingoAndroidAuthPlugin extends GodotPlugin {
             Log.w(TAG, "sign_out fallback", t);
             emitSignal("signed_out");
         }
+    }
+
+    /**
+     * Returns exact [left, top, right, bottom] physical-pixel overlap between Android's system
+     * bars / display cutout and Godot's actual content view. Avoids Godot 4.3's double-counted
+     * DisplayServer.get_display_safe_area() bug (#105462) that created a blank white top band
+     * when screen/immersive_mode=false already positioned the window below the status bar.
+     */
+    @UsedByGodot
+    public int[] get_window_safe_insets() {
+        final int[] zero = new int[]{0, 0, 0, 0};
+        final Activity activity = getActivity();
+        if (activity == null) {
+            return zero;
+        }
+        try {
+            final Window window = activity.getWindow();
+            if (window == null) {
+                return zero;
+            }
+            final View decor = window.getDecorView();
+            final View content = activity.findViewById(android.R.id.content);
+            if (decor == null || content == null) {
+                return zero;
+            }
+            final WindowInsets rootInsets = decor.getRootWindowInsets();
+            if (rootInsets == null) {
+                return zero;
+            }
+
+            int insetL = 0;
+            int insetT = 0;
+            int insetR = 0;
+            int insetB = 0;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                Insets bars = rootInsets.getInsetsIgnoringVisibility(
+                        WindowInsets.Type.statusBars()
+                                | WindowInsets.Type.navigationBars()
+                                | WindowInsets.Type.displayCutout()
+                );
+                insetL = bars.left;
+                insetT = bars.top;
+                insetR = bars.right;
+                insetB = bars.bottom;
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                insetL = rootInsets.getSystemWindowInsetLeft();
+                insetT = rootInsets.getSystemWindowInsetTop();
+                insetR = rootInsets.getSystemWindowInsetRight();
+                insetB = rootInsets.getSystemWindowInsetBottom();
+                DisplayCutout cutout = rootInsets.getDisplayCutout();
+                if (cutout != null) {
+                    insetL = Math.max(insetL, cutout.getSafeInsetLeft());
+                    insetT = Math.max(insetT, cutout.getSafeInsetTop());
+                    insetR = Math.max(insetR, cutout.getSafeInsetRight());
+                    insetB = Math.max(insetB, cutout.getSafeInsetBottom());
+                }
+            } else {
+                insetL = rootInsets.getSystemWindowInsetLeft();
+                insetT = rootInsets.getSystemWindowInsetTop();
+                insetR = rootInsets.getSystemWindowInsetRight();
+                insetB = rootInsets.getSystemWindowInsetBottom();
+            }
+
+            int[] decorLoc = new int[2];
+            int[] contentLoc = new int[2];
+            decor.getLocationOnScreen(decorLoc);
+            content.getLocationOnScreen(contentLoc);
+
+            int contentLeftRel = Math.max(0, contentLoc[0] - decorLoc[0]);
+            int contentTopRel = Math.max(0, contentLoc[1] - decorLoc[1]);
+            int decorW = decor.getWidth();
+            int decorH = decor.getHeight();
+            int contentW = content.getWidth();
+            int contentH = content.getHeight();
+            int contentRightGap = (decorW > 0 && contentW > 0)
+                    ? Math.max(0, decorW - (contentLeftRel + contentW))
+                    : 0;
+            int contentBottomGap = (decorH > 0 && contentH > 0)
+                    ? Math.max(0, decorH - (contentTopRel + contentH))
+                    : 0;
+
+            int overlapL = Math.max(0, insetL - contentLeftRel);
+            int overlapT = Math.max(0, insetT - contentTopRel);
+            int overlapR = Math.max(0, insetR - contentRightGap);
+            int overlapB = Math.max(0, insetB - contentBottomGap);
+            return new int[]{overlapL, overlapT, overlapR, overlapB};
+        } catch (Throwable t) {
+            Log.w(TAG, "get_window_safe_insets fallback", t);
+            return zero;
+        }
+    }
+
+    /**
+     * Tints Android's system bars to Mulingo's warm storybook cream (#FFFDF9) with dark icons so
+     * the status bar blends cleanly with the top HUD instead of flashing white/black.
+     */
+    @UsedByGodot
+    public void style_system_bars() {
+        final Activity activity = getActivity();
+        if (activity == null) {
+            return;
+        }
+        activity.runOnUiThread(() -> {
+            try {
+                final Window window = activity.getWindow();
+                if (window == null) {
+                    return;
+                }
+                window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+                window.setStatusBarColor(0xFFFFFDF9);
+                window.setNavigationBarColor(0xFFFFFDF9);
+                final View decor = window.getDecorView();
+                if (decor == null) {
+                    return;
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    WindowInsetsController ctrl = window.getInsetsController();
+                    if (ctrl != null) {
+                        int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                                | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                        ctrl.setSystemBarsAppearance(mask, mask);
+                    }
+                } else {
+                    @SuppressWarnings("deprecation")
+                    int flags = decor.getSystemUiVisibility();
+                    @SuppressWarnings("deprecation")
+                    int lightStatus = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                    flags |= lightStatus;
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        @SuppressWarnings("deprecation")
+                        int lightNav = View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                        flags |= lightNav;
+                    }
+                    @SuppressWarnings("deprecation")
+                    int finalFlags = flags;
+                    decor.setSystemUiVisibility(finalFlags);
+                }
+            } catch (Throwable t) {
+                Log.w(TAG, "style_system_bars fallback", t);
+            }
+        });
     }
 }

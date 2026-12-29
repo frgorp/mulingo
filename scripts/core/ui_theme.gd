@@ -118,7 +118,8 @@ static func compute_auto_scale_factor(
 static func compute_safe_area_insets(
 	physical_size: Vector2i,
 	safe_rect: Rect2i,
-	scale_factor: float
+	scale_factor: float,
+	screen_size: Vector2i = Vector2i.ZERO
 ) -> Dictionary:
 	if physical_size.x <= 0 or physical_size.y <= 0 or safe_rect.size.x <= 0 or safe_rect.size.y <= 0:
 		return {"top": 0.0, "bottom": 0.0, "left": 0.0, "right": 0.0}
@@ -127,12 +128,32 @@ static func compute_safe_area_insets(
 	var top_px: float = maxf(0.0, float(safe_rect.position.y))
 	var right_px: float = maxf(0.0, float(physical_size.x - (safe_rect.position.x + safe_rect.size.x)))
 	var bottom_px: float = maxf(0.0, float(physical_size.y - (safe_rect.position.y + safe_rect.size.y)))
+
+	# On non-immersive Android (screen/immersive_mode=false, targetSdk <= 34), Android already
+	# positions Godot's window BELOW the status bar and ABOVE the nav bar (window_size < screen_size).
+	# Godot 4.3's get_display_safe_area() still reports display-space insets (Godot #105462), which
+	# would otherwise add a giant blank white gap at the top of the UI! Zero out already-excluded axes.
+	if screen_size.y > 0 and physical_size.y < screen_size.y - 8:
+		top_px = 0.0
+		bottom_px = 0.0
+	if screen_size.x > 0 and physical_size.x < screen_size.x - 8:
+		left_px = 0.0
+		right_px = 0.0
+
 	return {
-		"top": clampf(top_px / sf, 0.0, 96.0),
-		"bottom": clampf(bottom_px / sf, 0.0, 96.0),
-		"left": clampf(left_px / sf, 0.0, 96.0),
-		"right": clampf(right_px / sf, 0.0, 96.0),
+		"top": clampf(top_px / sf, 0.0, 56.0),
+		"bottom": clampf(bottom_px / sf, 0.0, 44.0),
+		"left": clampf(left_px / sf, 0.0, 64.0),
+		"right": clampf(right_px / sf, 0.0, 64.0),
 	}
+
+
+static func configure_touch_scroll(sc: ScrollContainer) -> void:
+	if sc == null:
+		return
+	# Prevents Godot 4.3 Android scroll_deadzone=0 touch-drag vs tap lockups (Issue #95532)
+	if sc.scroll_deadzone < 14:
+		sc.scroll_deadzone = 16
 
 
 static func _make_system_font(names: PackedStringArray) -> SystemFont:
