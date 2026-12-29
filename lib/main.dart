@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'core/bootstrap.dart';
 import 'core/ui_theme.dart';
-import 'services/cloud_sync.dart';
 import 'state/app_state.dart';
 
 Future<void> main() async {
@@ -18,8 +18,7 @@ Future<void> main() async {
       systemNavigationBarContrastEnforced: false,
     ),
   );
-  await AppState.instance.initialize();
-  await CloudSync.instance.initialize();
+  await MulingoBootstrap.initialize();
   runApp(const MulingoApp());
 }
 
