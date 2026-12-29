@@ -1,14 +1,16 @@
 class_name PopStageScreen
 extends VBoxContainer
 
-# Interactive Pop Song Workshop & Backing Band Screen ("Pop Songs" tab)!
+# Interactive Pop Song Workshop & Backing Band Screen ("Pop Band" tab)!
 # Bridges beginners from isolated drills -> playing full multi-section pop songs:
 #  - Verse / Pre-Chorus / Chorus chord charts + Nashville Roman Numerals (I, V, vi, IV)
+#  - Real syncopated Pop melodies (beamed eighths, rests, ties) & transposed key signatures on StaffWidget
 #  - Live procedural Pop Backing Band (Kick, Snare, Hi-Hat + Electric/Synth Bassline!)
 #  - Key & Capo Transposer (play any pop key using easy C or G shapes + Capo fret helper!)
 #  - Section Looper (Full Song / Loop Verse / Loop Chorus) + Tempo Trainer (56-136 BPM)
 #  - Animated Strumming (↓/↑ Island Strum) & Piano Comping (BASS/CHORD) groove coach
-#  - Sight-Reading "Hide Cues (Read Staff)" mode & 3-tier instrument notation policy!
+#  - 3-Stage Reading Scaffolding (Guided / Bridge / Sight-Read), native USB/BT MIDI input,
+#    and strict 3-tier instrument notation policy!
 
 signal celebration_requested
 signal choose_song_requested(current_song_id: String)
@@ -18,6 +20,7 @@ var _transpose_semis: int = 0
 var _section_mode: String = "all" # "all", "verse", "chorus"
 var _bpm: float = 106.0
 var _band_on: bool = true
+var _cue_stage: int = 0
 var _hide_cues: bool = false
 
 var _bars: Array[Dictionary] = []
@@ -68,17 +71,26 @@ var _active_inst_built: String = ""
 func _ready() -> void:
 	size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	add_theme_constant_override("separation", 8)
-	_hide_cues = AppState.get_hide_visual_cues()
+	_cue_stage = AppState.get_cue_stage()
+	_hide_cues = (_cue_stage >= AppState.CUE_STAGE_SIGHT_READ)
 	_build_ui()
 	_select_song(_song_id)
 	MicPitchEngine.pitch_updated.connect(_on_mic_pitch)
+	MidiInputEngine.note_on.connect(_on_midi_note_on)
 	resized.connect(_update_responsive_layout)
 	_update_responsive_layout()
 
 
 func refresh() -> void:
-	var active_inst := AppState.get_active_instrument()
-	if active_inst != _active_inst_built:
+	var active_inst: String = AppState.get_active_instrument()
+	var app_stage: int = AppState.get_cue_stage()
+	var stage_changed: bool = (app_stage != _cue_stage)
+	if stage_changed:
+		_cue_stage = app_stage
+		_hide_cues = (_cue_stage >= AppState.CUE_STAGE_SIGHT_READ)
+		_refresh_cue_btn()
+
+	if active_inst != _active_inst_built or stage_changed:
 		_rebuild_instrument_stage()
 	_refresh_capo_banner()
 	_sync_stage_to_current_bar()
@@ -99,9 +111,9 @@ func _sync_flow_min_width(flow: HFlowContainer, single_row: bool) -> void:
 		flow.custom_minimum_size.x = 0.0
 		flow.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		return
-	var h_sep := flow.get_theme_constant("h_separation")
-	var total_w := 0.0
-	var count := 0
+	var h_sep: int = flow.get_theme_constant("h_separation")
+	var total_w: float = 0.0
+	var count: int = 0
 	for child in flow.get_children():
 		if child is Control and (child as Control).visible:
 			if count > 0:
@@ -113,19 +125,19 @@ func _sync_flow_min_width(flow: HFlowContainer, single_row: bool) -> void:
 
 
 func _update_responsive_layout() -> void:
-	var w := _effective_width()
-	var compact_hdr := (w < 680.0)
+	var w: float = _effective_width()
+	var compact_hdr: bool = (w < 680.0)
 	if _hdr_box != null:
 		_hdr_box.vertical = compact_hdr
 	_sync_flow_min_width(_hdr_actions, not compact_hdr)
 
 	if _capo_pill != null and _capo_lbl != null:
-		var narrow_capo := (w < 540.0)
+		var narrow_capo: bool = (w < 540.0)
 		_capo_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if narrow_capo else TextServer.AUTOWRAP_OFF
 		_capo_pill.size_flags_horizontal = Control.SIZE_EXPAND_FILL if narrow_capo else Control.SIZE_SHRINK_BEGIN
 		_capo_pill.custom_minimum_size.x = maxf(220.0, w - 32.0) if narrow_capo else 0.0
 
-	var stack_stage := (w < 720.0)
+	var stack_stage: bool = (w < 720.0)
 	for sp in _stage_splits:
 		if is_instance_valid(sp):
 			sp.vertical = stack_stage
@@ -134,7 +146,7 @@ func _update_responsive_layout() -> void:
 		if is_instance_valid(ctrl):
 			ctrl.custom_minimum_size.x = 0.0 if stack_stage else float(entry["wide_w"])
 
-	var stack_strum := (w < 500.0)
+	var stack_strum: bool = (w < 500.0)
 	for sr in _strum_rows:
 		if is_instance_valid(sr):
 			sr.vertical = stack_strum
@@ -199,7 +211,7 @@ func _build_ui() -> void:
 	_play_btn.pressed.connect(_toggle_play)
 	_hdr_actions.add_child(_play_btn)
 
-	# Row 2: Calm Secondary Controls (Section, Key, Capo pill, -8/BPM/+8, Band, Hide Cues)
+	# Row 2: Calm Secondary Controls (Section, Key, Capo pill, -8/BPM/+8, Band, 3-Stage Cues)
 	var r2 := HFlowContainer.new()
 	r2.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	r2.add_theme_constant_override("h_separation", 8)
@@ -268,8 +280,12 @@ func _build_ui() -> void:
 
 	_cue_btn = Button.new()
 	_cue_btn.custom_minimum_size = Vector2(0, 38)
+	_cue_btn.tooltip_text = "Cycle Reading Cues: Guided (Colors) -> Bridge (Black Ink) -> Sight-Read (Staff Only)"
 	_cue_btn.pressed.connect(func():
-		_hide_cues = not _hide_cues
+		var next_stage: int = (AppState.get_cue_stage() + 1) % 3
+		AppState.set_cue_stage(next_stage)
+		_cue_stage = next_stage
+		_hide_cues = (_cue_stage >= AppState.CUE_STAGE_SIGHT_READ)
 		_refresh_cue_btn()
 		_rebuild_instrument_stage()
 		_sync_stage_to_current_bar()
@@ -305,18 +321,22 @@ func _build_ui() -> void:
 func _refresh_cue_btn() -> void:
 	if _cue_btn == null:
 		return
-	if _hide_cues:
-		_cue_btn.text = "Staff Only"
+	var stage: int = clampi(_cue_stage, AppState.CUE_STAGE_GUIDED, AppState.CUE_STAGE_SIGHT_READ)
+	if stage == AppState.CUE_STAGE_SIGHT_READ:
+		_cue_btn.text = "Sight-Read"
 		UITheme.style_button(_cue_btn, UITheme.PURPLE, UITheme.PURPLE_SHADOW, Color.WHITE, 13, 12)
+	elif stage == AppState.CUE_STAGE_BRIDGE:
+		_cue_btn.text = "Cues: Bridge"
+		UITheme.style_soft_button(_cue_btn, UITheme.GOLD_TINT, UITheme.ORANGE_SHADOW, 13)
 	else:
-		_cue_btn.text = "Hide Cues"
-		UITheme.style_soft_button(_cue_btn, Color("#F1ECF7"), UITheme.PURPLE_SHADOW, 13)
+		_cue_btn.text = "Cues: Guided"
+		UITheme.style_soft_button(_cue_btn, UITheme.SAGE_TINT, UITheme.GREEN_SHADOW, 13)
 
 
 func _select_song(song_id: String) -> void:
 	stop_pop_jam()
 	_song_id = song_id
-	var song := PopSongCatalog.get_song(song_id)
+	var song: Dictionary = PopSongCatalog.get_song(song_id)
 	_bpm = float(song.get("bpm", 104))
 	_bpm_lbl.text = "%d BPM" % int(_bpm)
 	_result_card.visible = false
@@ -334,7 +354,7 @@ func _select_section_mode(sec_mode: String) -> void:
 	stop_pop_jam()
 	_section_mode = sec_mode
 	if _sec_opt != null:
-		var idx := 0 if sec_mode == "all" else (1 if sec_mode == "verse" else 2)
+		var idx: int = 0 if sec_mode == "all" else (1 if sec_mode == "verse" else 2)
 		_sec_opt.select(idx)
 	_rebuild_chart()
 
@@ -359,12 +379,12 @@ func _adjust_bpm(delta_bpm: float) -> void:
 func _refresh_capo_banner() -> void:
 	if _capo_lbl == null:
 		return
-	var inst := AppState.get_active_instrument()
+	var inst: String = AppState.get_active_instrument()
 	if inst == MusicTheory.INSTRUMENT_GUITAR or inst == MusicTheory.INSTRUMENT_UKULELE:
-		var cap := MusicTheory.capo_suggestion(_transpose_semis, inst)
+		var cap: Dictionary = MusicTheory.capo_suggestion(_transpose_semis, inst)
 		_capo_lbl.text = str(cap["text"]).replace("->", "→")
 	else:
-		var kname := MusicTheory.transpose_chord_symbol("C", _transpose_semis)
+		var kname: String = MusicTheory.transpose_chord_symbol("C", _transpose_semis)
 		_capo_lbl.text = "Key of %s (%+d semitones) — practice any pop key!" % [kname, _transpose_semis]
 
 
@@ -373,7 +393,7 @@ func _rebuild_chart() -> void:
 	_bar_idx = 0
 	_slot_idx = -1
 	_hits = 0
-	var song := PopSongCatalog.get_song(_song_id)
+	var song: Dictionary = PopSongCatalog.get_song(_song_id)
 	_stage_widget.bars = _bars
 	_stage_widget.active_bar_idx = 0
 	_stage_widget.active_slot_idx = -1
@@ -404,14 +424,17 @@ func _rebuild_instrument_stage() -> void:
 	_strum_down_btn = null
 	_strum_up_btn = null
 
-	var inst_id := AppState.get_active_instrument()
+	var inst_id: String = AppState.get_active_instrument()
+	var guided_cues: bool = (_cue_stage == AppState.CUE_STAGE_GUIDED)
+	var staff_colors: bool = guided_cues and AppState.get_color_keys_enabled()
 	_active_inst_built = inst_id
 	_stage_widget.instrument_id = inst_id
 	_stage_widget.hide_cues = _hide_cues
 
-	# SIGHT-READING MODE: Follows 3-tier notation policy (Staff only / Staff + thin pitch / Pitch bar only for Singing)
+	# SIGHT-READING MODE (cue_stage == 2): Strictly follows 3-tier notation policy
+	# (Staff only for set-pitch / Staff + thin pitch for Violin/Cello / Pitch bar only for Singing)
 	if _hide_cues:
-		var nmode := MusicTheory.get_notation_mode(inst_id)
+		var nmode: String = MusicTheory.get_notation_mode(inst_id)
 		var split := BoxContainer.new()
 		split.vertical = false
 		split.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -426,7 +449,7 @@ func _rebuild_instrument_stage() -> void:
 			split.add_child(lv)
 
 			_staff = StaffWidget.new()
-			var cl := "bass" if inst_id == MusicTheory.INSTRUMENT_CELLO else ("grand" if inst_id == MusicTheory.INSTRUMENT_PIANO else "treble")
+			var cl: String = "bass" if inst_id == MusicTheory.INSTRUMENT_CELLO else ("grand" if inst_id == MusicTheory.INSTRUMENT_PIANO else "treble")
 			_staff.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			_staff.color_notes = false
 			lv.add_child(_staff)
@@ -476,7 +499,8 @@ func _rebuild_instrument_stage() -> void:
 			_piano.set_range(48, 72) # Full 2-octave C3 -> C5 for Bass + Right-Hand Pop Chords!
 			_piano.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			_piano.custom_minimum_size = Vector2(0, 174)
-			_piano.color_keys = AppState.get_color_keys_enabled()
+			_piano.color_keys = staff_colors
+			_piano.show_labels = guided_cues
 			_piano.keyboard_input_enabled = true
 			_piano.note_pressed.connect(func(_m: int): _trigger_player_groove_hit("C"))
 			hb.add_child(_piano)
@@ -484,13 +508,13 @@ func _rebuild_instrument_stage() -> void:
 			var pv := VBoxContainer.new()
 			pv.add_theme_constant_override("separation", 8)
 			hb.add_child(pv)
-			_stage_side_cols.append({"ctrl": pv, "wide_w": 275.0})
+			_stage_side_cols.append({"ctrl": pv, "wide_w": 295.0})
 
 			_staff = StaffWidget.new()
 			_staff.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			_staff.color_notes = AppState.get_color_keys_enabled()
+			_staff.color_notes = staff_colors
 			pv.add_child(_staff)
-			_staff.custom_minimum_size = Vector2(0, 118)
+			_staff.custom_minimum_size = Vector2(0, 122)
 
 			var pbtn_row := BoxContainer.new()
 			pbtn_row.vertical = false
@@ -525,6 +549,7 @@ func _rebuild_instrument_stage() -> void:
 
 			_guitar = GuitarFretboardWidget.new()
 			_guitar.mode = "diagram_view"
+			_guitar.show_string_names = guided_cues
 			_guitar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			hb.add_child(_guitar)
 			_guitar.custom_minimum_size = Vector2(0, 196)
@@ -537,9 +562,9 @@ func _rebuild_instrument_stage() -> void:
 
 			_staff = StaffWidget.new()
 			_staff.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			_staff.color_notes = AppState.get_color_keys_enabled()
+			_staff.color_notes = staff_colors
 			gv.add_child(_staff)
-			_staff.custom_minimum_size = Vector2(0, 108)
+			_staff.custom_minimum_size = Vector2(0, 112)
 
 			var brow := BoxContainer.new()
 			brow.vertical = false
@@ -574,6 +599,7 @@ func _rebuild_instrument_stage() -> void:
 
 			_ukulele = UkuleleFretboardWidget.new()
 			_ukulele.mode = "diagram_view"
+			_ukulele.show_string_names = guided_cues
 			_ukulele.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			hb.add_child(_ukulele)
 			_ukulele.custom_minimum_size = Vector2(0, 196)
@@ -586,9 +612,9 @@ func _rebuild_instrument_stage() -> void:
 
 			_staff = StaffWidget.new()
 			_staff.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			_staff.color_notes = AppState.get_color_keys_enabled()
+			_staff.color_notes = staff_colors
 			uv.add_child(_staff)
-			_staff.custom_minimum_size = Vector2(0, 108)
+			_staff.custom_minimum_size = Vector2(0, 112)
 
 			var brow := BoxContainer.new()
 			brow.vertical = false
@@ -629,7 +655,7 @@ func _rebuild_instrument_stage() -> void:
 
 			_staff = StaffWidget.new()
 			_staff.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			_staff.color_notes = AppState.get_color_keys_enabled()
+			_staff.color_notes = staff_colors
 			lv.add_child(_staff)
 			_staff.custom_minimum_size = Vector2(0, 134)
 
@@ -642,6 +668,7 @@ func _rebuild_instrument_stage() -> void:
 
 			_bowed = BowedStringWidget.new()
 			_bowed.set_instrument(inst_id)
+			_bowed.show_finger_tapes = guided_cues
 			_bowed.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			_bowed.note_tapped.connect(func(_m: int): _trigger_player_groove_hit("D"))
 			hb.add_child(_bowed)
@@ -659,6 +686,7 @@ func _rebuild_instrument_stage() -> void:
 
 			_wind = WindFingeringWidget.new()
 			_wind.set_instrument(inst_id)
+			_wind.show_fingering = guided_cues
 			_wind.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			_wind.note_played.connect(func(_m: int): _trigger_player_groove_hit("D"))
 			hb.add_child(_wind)
@@ -666,7 +694,7 @@ func _rebuild_instrument_stage() -> void:
 
 			_staff = StaffWidget.new()
 			_staff.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			_staff.color_notes = AppState.get_color_keys_enabled()
+			_staff.color_notes = staff_colors
 			hb.add_child(_staff)
 			_staff.custom_minimum_size = Vector2(0, 140)
 			_stage_side_cols.append({"ctrl": _staff, "wide_w": 300.0})
@@ -682,6 +710,7 @@ func _rebuild_instrument_stage() -> void:
 
 			_trumpet = TrumpetValveWidget.new()
 			_trumpet.mode = "diagram"
+			_trumpet.show_guide = guided_cues
 			_trumpet.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			_trumpet.note_blown.connect(func(_m: int, _v: Array): _trigger_player_groove_hit("D"))
 			hb.add_child(_trumpet)
@@ -689,7 +718,7 @@ func _rebuild_instrument_stage() -> void:
 
 			_staff = StaffWidget.new()
 			_staff.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			_staff.color_notes = AppState.get_color_keys_enabled()
+			_staff.color_notes = staff_colors
 			hb.add_child(_staff)
 			_staff.custom_minimum_size = Vector2(0, 140)
 			_stage_side_cols.append({"ctrl": _staff, "wide_w": 300.0})
@@ -706,31 +735,53 @@ func _rebuild_instrument_stage() -> void:
 	_sync_stage_to_current_bar()
 
 
+func _active_syncopated_midi(b: Dictionary, inst_id: String) -> int:
+	var mel_events: Array = b.get("melody_events", [])
+	var slot_beat: float = float(maxi(0, _slot_idx)) * 0.5
+	var shift: int = -12 if inst_id == MusicTheory.INSTRUMENT_CELLO else 0
+	if not mel_events.is_empty():
+		var best_midi: int = -1
+		for raw_ev in mel_events:
+			var ev: Dictionary = raw_ev
+			if bool(ev.get("is_rest", false)) or int(ev.get("midi", -1)) < 0:
+				continue
+			var eb: float = float(ev.get("beat", 0.0))
+			if best_midi < 0:
+				best_midi = int(ev["midi"]) + shift
+			if eb <= slot_beat + 0.05:
+				best_midi = int(ev["midi"]) + shift
+		if best_midi >= 0:
+			return best_midi
+	var mel: Array = b.get("melody", [])
+	var beat_in_bar: int = clampi(int(maxf(0.0, float(_slot_idx)) / 2.0), 0, maxi(0, mel.size() - 1))
+	return (int(mel[beat_in_bar]) + shift) if not mel.is_empty() else (60 + shift)
+
+
 func _sync_stage_to_current_bar() -> void:
 	if _bars.is_empty():
 		return
 	var b: Dictionary = _bars[clampi(_bar_idx, 0, _bars.size() - 1)]
-	var inst_id := AppState.get_active_instrument()
+	var inst_id: String = AppState.get_active_instrument()
+	var guided_cues: bool = (_cue_stage == AppState.CUE_STAGE_GUIDED)
 	var chord_sym: String = str(b["chord"])
 	var base_chord: String = str(b["base_chord"])
-	var mel: Array = b["melody"]
-	var beat_in_bar := clampi(int(maxf(0.0, float(_slot_idx)) / 2.0), 0, maxi(0, mel.size() - 1))
-	var cur_mel_midi := int(mel[beat_in_bar]) if not mel.is_empty() else 60
-	if inst_id == MusicTheory.INSTRUMENT_CELLO:
-		cur_mel_midi -= 12
+	var cur_mel_midi: int = _active_syncopated_midi(b, inst_id)
 
 	if _piano != null:
-		var ch_midis := MusicTheory.chord_symbol_to_midis(chord_sym, 4)
-		var bass_m := ch_midis[0] - 12
-		var guides: Array[int] = [bass_m]
-		for cm in ch_midis:
-			guides.append(int(cm))
-		_piano.set_guides(guides)
+		if not guided_cues:
+			_piano.set_guides([])
+		else:
+			var ch_midis: Array[int] = MusicTheory.chord_symbol_to_midis(chord_sym, 4)
+			var bass_m: int = ch_midis[0] - 12
+			var guides: Array[int] = [bass_m]
+			for cm in ch_midis:
+				guides.append(int(cm))
+			_piano.set_guides(guides)
 
 	if _guitar != null:
 		# Show the easiest Capo shape if transposed!
-		var cap := MusicTheory.capo_suggestion(_transpose_semis, MusicTheory.INSTRUMENT_GUITAR)
-		var shape_sym := MusicTheory.transpose_chord_symbol(base_chord, int(cap["shape_offset"]))
+		var cap: Dictionary = MusicTheory.capo_suggestion(_transpose_semis, MusicTheory.INSTRUMENT_GUITAR)
+		var shape_sym: String = MusicTheory.transpose_chord_symbol(base_chord, int(cap["shape_offset"]))
 		if not MusicTheory.GUITAR_CHORDS.has(shape_sym):
 			shape_sym = base_chord
 		if MusicTheory.GUITAR_CHORDS.has(shape_sym):
@@ -738,23 +789,54 @@ func _sync_stage_to_current_bar() -> void:
 			_guitar.chord_title = "%s (Shape: %s)" % [chord_sym, shape_sym] if shape_sym != chord_sym else "%s (%s)" % [MusicTheory.GUITAR_CHORDS[shape_sym]["name"], shape_sym]
 
 	if _ukulele != null:
-		var shape_u := base_chord if MusicTheory.UKULELE_CHORDS.has(base_chord) else "C"
+		var shape_u: String = base_chord if MusicTheory.UKULELE_CHORDS.has(base_chord) else "C"
 		_ukulele.load_chord_diagram(shape_u, false)
 		_ukulele.chord_title = "%s (Capo %d → %s)" % [chord_sym, _transpose_semis, shape_u] if _transpose_semis > 0 else "%s (%s)" % [MusicTheory.UKULELE_CHORDS[shape_u]["name"], shape_u]
 
 	if _staff != null:
-		var cl := "bass" if inst_id == MusicTheory.INSTRUMENT_CELLO else ("grand" if inst_id == MusicTheory.INSTRUMENT_PIANO else "treble")
-		if inst_id == MusicTheory.INSTRUMENT_PIANO:
-			var ch_m := MusicTheory.chord_symbol_to_midis(chord_sym, 4)
-			var disp: Array[int] = [ch_m[0] - 12]
-			for cm in ch_m:
-				disp.append(int(cm))
-			_staff.show_notes(disp, cl)
+		var key_sig: String = str(b.get("transposed_key_signature", "C"))
+		var ks_info: Dictionary = MusicTheory.get_key_signature_info(key_sig)
+		var use_flats: bool = (key_sig in ["F", "Bb", "Eb"]) or bool(ks_info.get("prefer_flats", false))
+		var mel_events: Array = b.get("melody_events", [])
+		var midis: Array[int] = []
+		var durs: Array[float] = []
+		var shift: int = -12 if inst_id == MusicTheory.INSTRUMENT_CELLO else 0
+		var has_low_piano: bool = false
+		var active_ev_idx: int = -1
+		var slot_beat: float = float(maxi(0, _slot_idx)) * 0.5
+
+		if not mel_events.is_empty():
+			for i in range(mel_events.size()):
+				var ev: Dictionary = mel_events[i]
+				var is_rest: bool = bool(ev.get("is_rest", false)) or int(ev.get("midi", -1)) < 0
+				var ev_dur: float = float(ev.get("beats", ev.get("dur", 1.0)))
+				if is_rest:
+					midis.append(-1)
+					durs.append(ev_dur)
+				else:
+					var mv: int = int(ev["midi"]) + shift
+					if mv < 60:
+						has_low_piano = true
+					midis.append(mv)
+					durs.append(ev_dur)
+				if _is_playing and _slot_idx >= 0:
+					var eb: float = float(ev.get("beat", 0.0))
+					if slot_beat >= eb - 0.02 and slot_beat < eb + ev_dur - 0.02:
+						active_ev_idx = i
 		else:
-			var mel_arr: Array[int] = []
+			var mel: Array = b.get("melody", [])
 			for m in mel:
-				mel_arr.append(int(m) - (12 if inst_id == MusicTheory.INSTRUMENT_CELLO else 0))
-			_staff.show_notes(mel_arr, cl)
+				var mv2: int = int(m) + shift
+				if mv2 < 60:
+					has_low_piano = true
+				midis.append(mv2)
+				durs.append(1.0)
+
+		var cl: String = "bass" if inst_id == MusicTheory.INSTRUMENT_CELLO else ("grand" if (inst_id == MusicTheory.INSTRUMENT_PIANO and has_low_piano) else "treble")
+		_staff.color_notes = guided_cues and AppState.get_color_keys_enabled()
+		_staff.show_phrase(midis, durs, cl, key_sig, "4/4", use_flats)
+		if active_ev_idx >= 0:
+			_staff.set_phrase_progress(active_ev_idx, active_ev_idx)
 
 	if _bowed != null:
 		_bowed.set_target_note(cur_mel_midi)
@@ -790,7 +872,7 @@ func start_pop_jam() -> void:
 	_play_btn.text = "■ STOP BAND"
 	UITheme.style_button(_play_btn, UITheme.RED, UITheme.RED_SHADOW, Color.WHITE, 14)
 
-	var inst_id := AppState.get_active_instrument()
+	var inst_id: String = AppState.get_active_instrument()
 	if _hide_cues or inst_id in [
 		MusicTheory.INSTRUMENT_VIOLIN, MusicTheory.INSTRUMENT_CELLO,
 		MusicTheory.INSTRUMENT_FLUTE, MusicTheory.INSTRUMENT_DIZI,
@@ -825,24 +907,43 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 
 
+func _on_midi_note_on(midi: int, velocity: float, _channel: int) -> void:
+	if not is_visible_in_tree():
+		return
+	var inst_id: String = AppState.get_active_instrument()
+	var tim: String = str(MusicTheory.INSTRUMENTS[inst_id]["timbre"])
+	AudioEngine.play_note(midi, 0.78, tim, clampf(velocity, 0.35, 1.0))
+	if _piano != null:
+		_piano.flash_note(midi)
+	if _bars.is_empty():
+		return
+	var b: Dictionary = _bars[clampi(_bar_idx, 0, _bars.size() - 1)]
+	if _is_playing and _count_in_beats <= 0.0:
+		_hits += 1
+		b["hit"] = true
+		_stage_widget.groove_hits = _hits
+		_stage_widget.trigger_hit_flash()
+		AppState.record_note_attempt(midi, true)
+
+
 func _trigger_player_groove_hit(kind: String) -> void:
 	if _bars.is_empty():
 		return
 	var b: Dictionary = _bars[clampi(_bar_idx, 0, _bars.size() - 1)]
-	var chord_sym := str(b["chord"])
-	var inst_id := AppState.get_active_instrument()
-	var midis := MusicTheory.chord_symbol_to_midis(chord_sym, 4)
+	var chord_sym: String = str(b["chord"])
+	var inst_id: String = AppState.get_active_instrument()
+	var midis: Array[int] = MusicTheory.chord_symbol_to_midis(chord_sym, 4)
 
 	if inst_id == MusicTheory.INSTRUMENT_GUITAR:
-		var strum_dir := 0.022 if kind == "D" else 0.016
-		var g_midis := midis.duplicate()
+		var strum_dir: float = 0.022 if kind == "D" else 0.016
+		var g_midis: Array[int] = midis.duplicate()
 		if kind == "U":
 			g_midis.reverse()
 		AudioEngine.play_chord(g_midis, 0.85, "guitar", strum_dir)
 		if _guitar != null:
 			_guitar._strum_anim = 0.0
 	elif inst_id == MusicTheory.INSTRUMENT_UKULELE:
-		var u_midis := midis.duplicate()
+		var u_midis: Array[int] = midis.duplicate()
 		if kind == "U":
 			u_midis.reverse()
 		AudioEngine.play_chord(u_midis, 0.75, "ukulele", 0.018)
@@ -867,7 +968,7 @@ func _process(delta: float) -> void:
 	# 4-beat band count-in
 	if _count_in_beats > 0.0:
 		_count_in_beats -= delta * (_bpm / 60.0)
-		var c_num := maxi(0, int(ceil(_count_in_beats)))
+		var c_num: int = maxi(0, int(ceil(_count_in_beats)))
 		if c_num != _last_count_tick and c_num > 0:
 			_last_count_tick = c_num
 			AudioEngine.play_drum("hihat", 0.75)
@@ -879,7 +980,7 @@ func _process(delta: float) -> void:
 			_slot_accum = 99.0 # Fire Bar 0, Slot 0 immediately!
 		return
 
-	var eighth_sec := (60.0 / maxf(45.0, _bpm)) * 0.5
+	var eighth_sec: float = (60.0 / maxf(45.0, _bpm)) * 0.5
 	_slot_accum += delta
 	if _slot_accum < eighth_sec:
 		return
@@ -907,12 +1008,12 @@ func _process(delta: float) -> void:
 
 
 func _trigger_backing_band_slot(b_idx: int, slot: int, eighth_sec: float) -> void:
-	var song := PopSongCatalog.get_song(_song_id)
-	var groove_id := str(song["groove_id"])
+	var song: Dictionary = PopSongCatalog.get_song(_song_id)
+	var groove_id: String = str(song["groove_id"])
 	var b: Dictionary = _bars[b_idx]
-	var chord_sym := str(b["chord"])
-	var ch_midis := MusicTheory.chord_symbol_to_midis(chord_sym, 4)
-	var bass_root := ch_midis[0] - 24 # Deep pop bass register (C2..B2)
+	var chord_sym: String = str(b["chord"])
+	var ch_midis: Array[int] = MusicTheory.chord_symbol_to_midis(chord_sym, 4)
+	var bass_root: int = ch_midis[0] - 24 # Deep pop bass register (C2..B2)
 	while bass_root < 36:
 		bass_root += 12
 
@@ -946,18 +1047,31 @@ func _trigger_backing_band_slot(b_idx: int, slot: int, eighth_sec: float) -> voi
 	elif slot == 6:
 		AudioEngine.play_note(bass_root + 7, eighth_sec * 1.8, "bass", 0.55)
 
-	# Soft melody guide note for Violin/Cello/Singing players
-	var inst_id := AppState.get_active_instrument()
-	if slot % 2 == 0 and inst_id in [
+	# Soft syncopated melody guide note for Violin/Cello/Winds/Brass/Singing players
+	var inst_id: String = AppState.get_active_instrument()
+	if inst_id in [
 		MusicTheory.INSTRUMENT_VIOLIN, MusicTheory.INSTRUMENT_CELLO,
 		MusicTheory.INSTRUMENT_FLUTE, MusicTheory.INSTRUMENT_DIZI,
 		MusicTheory.INSTRUMENT_TRUMPET, MusicTheory.INSTRUMENT_VOICE
 	]:
-		var mel: Array = b["melody"]
-		var m_idx := int(slot / 2)
-		if m_idx < mel.size():
-			var m_val := int(mel[m_idx]) - (12 if inst_id == MusicTheory.INSTRUMENT_CELLO else 0)
-			AudioEngine.play_note(m_val, eighth_sec * 1.7, "piano", 0.32)
+		var mel_events: Array = b.get("melody_events", [])
+		var slot_beat: float = float(slot) * 0.5
+		if not mel_events.is_empty():
+			for raw_ev in mel_events:
+				var ev: Dictionary = raw_ev
+				if bool(ev.get("is_rest", false)) or int(ev.get("midi", -1)) < 0:
+					continue
+				if absf(float(ev.get("beat", -1.0)) - slot_beat) < 0.05:
+					var m_val: int = int(ev["midi"]) - (12 if inst_id == MusicTheory.INSTRUMENT_CELLO else 0)
+					var dur_slots: float = maxf(1.0, float(ev.get("beats", 1.0)) * 2.0)
+					AudioEngine.play_note(m_val, eighth_sec * dur_slots * 0.9, "piano", 0.32)
+					break
+		elif slot % 2 == 0:
+			var mel: Array = b["melody"]
+			var m_idx: int = int(slot / 2)
+			if m_idx < mel.size():
+				var m_val2: int = int(mel[m_idx]) - (12 if inst_id == MusicTheory.INSTRUMENT_CELLO else 0)
+				AudioEngine.play_note(m_val2, eighth_sec * 1.7, "piano", 0.32)
 
 
 func _on_mic_pitch(info: Dictionary) -> void:
@@ -970,16 +1084,14 @@ func _on_mic_pitch(info: Dictionary) -> void:
 	if not bool(info.get("detected", false)) or _bars.is_empty():
 		return
 	var b: Dictionary = _bars[clampi(_bar_idx, 0, _bars.size() - 1)]
-	var mel: Array = b["melody"]
-	var m_idx := clampi(int(maxf(0.0, float(_slot_idx)) / 2.0), 0, maxi(0, mel.size() - 1))
-	if m_idx < mel.size():
-		var target := int(mel[m_idx])
-		if MusicTheory.pitch_matches_target(float(info.get("midi_float", -1.0)), target, 42.0, true):
-			if not bool(b["hit"]):
-				b["hit"] = true
-				_hits += 1
-				_stage_widget.groove_hits = _hits
-				_stage_widget.trigger_hit_flash()
+	var target: int = _active_syncopated_midi(b, AppState.get_active_instrument())
+	if MusicTheory.pitch_matches_target(float(info.get("midi_float", -1.0)), target, 42.0, true):
+		if not bool(b["hit"]):
+			b["hit"] = true
+			_hits += 1
+			_stage_widget.groove_hits = _hits
+			_stage_widget.trigger_hit_flash()
+			AppState.record_note_attempt(target, true)
 
 
 func _finish_pop_song() -> void:
@@ -987,12 +1099,12 @@ func _finish_pop_song() -> void:
 	AudioEngine.play_sfx_fanfare()
 	celebration_requested.emit()
 
-	var bars_hit := 0
+	var bars_hit: int = 0
 	for b in _bars:
 		if bool(b.get("hit", false)):
 			bars_hit += 1
-	var acc := clampf(float(bars_hit) / maxf(1.0, float(_bars.size())), 0.5, 1.0)
-	var outcome := AppState.record_session_complete(
+	var acc: float = clampf(float(bars_hit) / maxf(1.0, float(_bars.size())), 0.5, 1.0)
+	var outcome: Dictionary = AppState.record_session_complete(
 		"pop_" + _song_id,
 		false,
 		acc,
@@ -1022,10 +1134,10 @@ func _finish_pop_song() -> void:
 	row.add_child(v)
 
 	var stars: int = int(outcome.get("stars", 1))
-	var sstr := ""
+	var sstr: String = ""
 	for i in range(3):
 		sstr += "★ " if i < stars else "☆ "
-	var song := PopSongCatalog.get_song(_song_id)
+	var song: Dictionary = PopSongCatalog.get_song(_song_id)
 	v.add_child(UITheme.make_heading("Pop Song Complete!  %s" % sstr.strip_edges(), 20, UITheme.GREEN_SHADOW))
 	v.add_child(UITheme.make_label("%s (%d Groove Hits, %d/%d Bars)  |  +55 XP  |  +24 Gems" % [
 		str(song["title"]), _hits, bars_hit, _bars.size()
