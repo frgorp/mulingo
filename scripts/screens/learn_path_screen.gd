@@ -311,7 +311,7 @@ func _apply_responsive_layout() -> void:
 
 func refresh() -> void:
 	var active_inst := AppState.get_active_instrument()
-	var inst_info: Dictionary = MusicTheory.INSTRUMENTS.get(active_inst, MusicTheory.INSTRUMENTS[MusicTheory.INSTRUMENT_PIANO])
+	var inst_info: Dictionary = InstrumentRegistry.get_module(active_inst).get_metadata()
 	var inst_name := str(inst_info.get("name", "Piano"))
 	var inst_col: Color = inst_info.get("color", UITheme.BLUE)
 

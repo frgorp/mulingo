@@ -123,6 +123,16 @@ This rule is enforced across `SongbookScreen`, `PopStageScreen`, `DuetScreen`, `
 - Live pitch detection uses the stateless YIN algorithm (`YinDetector`) fed by `MicPitchEngine` via the silent `Record` audio bus (`default_bus_layout.tres`). Every mic exercise must preserve a quiet-room tap/key fallback.
 - **Real-Time Acoustic Tone & Technique Coach (`AcousticCoach`):** Pure-GDScript time-domain + Goertzel harmonic extractor (`< 1 ms` per 2048-sample frame) running inside `MicPitchEngine` alongside YIN. Gives gentle, smoothed coaching hints based on how the student sounds (e.g., Violin/Cello bow pressure crunch or airy bow, Flute/Dizi overblowing octave cracks or breathiness, Trumpet high harmonic partials/blasting, Guitar/Ukulele fret buzz or squeezing sharp, Singing strain/breathiness/pitch wobble). Surfaced inside `PitchMeterWidget` (Singing + Violin/Cello thin bar) and via the calm parchment `ToneCoachPill` widget (never adds a pitch bar to set-pitch instruments).
 
+### E. Modular Instrument Plugin Architecture (`scripts/instruments/`)
+- Every instrument is a self-contained subclass of `InstrumentModule` (`scripts/instruments/instrument_module.gd`) registered in `InstrumentRegistry` (`scripts/instruments/instrument_registry.gd`).
+- Adding a brand-new instrument (e.g., Saxophone, Clarinet, Erhu, Banjo, Harp) takes **1 new file + 1 line in `InstrumentRegistry.BUILTIN_MODULE_PATHS`** (or dynamic `InstrumentRegistry.register_module(mod)` at runtime).
+- Each module encapsulates: identity/metadata, 3-tier notation policy (`get_notation_mode`), default clef/ranges/capo/two-hand capabilities, miniature flag icon (`draw_icon`), procedural DSP synthesis (`init_voice` / `sample_voice`), real-time `AcousticCoach` technique rules (`evaluate_technique`), intonation tips (`get_intonation_tip`), Curriculum spotlight unit + lesson generators, dynamic badges, and polymorphic UI stage builders (`build_studio_pane`, `build_songbook_stage`, `build_pop_stage`, `build_duet_stage`) with clean universal fallbacks on `InstrumentModule`.
+- **Modular Persistence & Firebase Firestore v2 Schema (`SAVE_VERSION := 2`):** `AppState` stores dynamic per-instrument progress (`instrument_progress[instrument_id]` with `xp`, `sessions`, `last_played_date`, `completed_lessons`, per-instrument `note_mastery`, and arbitrary `custom_settings`) alongside backward-compatible v1 fields. `CloudSync` writes structured Firestore metadata (`schema_version: 2`, `registered_instruments`, `instrument_summaries`, and lossless `payload_json`) at `users/{uid}/mulingo/save_v1` and merges `instrument_progress` conflict-free across the union of all local and remote instrument IDs — preserving unknown/future instrument modules with zero data loss.
+
+### F. Offline Record Melody → Auto-Transcribe Sheet Music (`MelodyTranscriber`)
+- Pure-GDScript offline pitch-to-notation engine (`scripts/core/melody_transcriber.gd`) exposed as the 3rd tab (`Record Melody (Mic)`) of `SheetMusicImportDialog` and via the `● Record` button in `SongbookScreen`.
+- Records live `MicPitchEngine` (YIN) frames or `MidiInputEngine` notes with optional metronome count-in and live rising/falling `VocalPitchLaneWidget` feedback, segments notes via pitch hysteresis + RMS re-articulation dips (detecting repeated same-pitch notes), quantizes rhythms & rests, auto-detects key signature, auto-harmonizes diatonic chords (enabling instant Two-Hand Bass-Clef piano accompaniment), previews on `SheetPageWidget`, and saves into `user://imported_songs.json` so learners immediately practice their recorded melody on any instrument.
+
 ---
 
 ## 5. Codebase Map
@@ -140,7 +150,7 @@ mulingo/
 │   ├── fonts/                            # Bundled OFL Quicksand & Lato fonts + LICENSES.txt
 │   └── mascot/                           # 6 original Ghibli-inspired companions x 4 moods (Pip, Bramble, Sootie, Ember, Mochi, Koda)
 ├── docs/
-│   ├── FIREBASE_SETUP.md                 # Single-file secrets.json (Gemini + Firebase) setup & field reference
+│   ├── FIREBASE_SETUP.md                 # Single-file secrets.json + Modular Firestore v2 Schema guide
 │   └── screenshots/                      # Up-to-date 1280x800 & mobile UI screenshots linked in README.md
 ├── tools/
 │   ├── build_apk.sh                      # One-command sideloadable Android APK builder (~/.cache/mulingo-toolchain)
@@ -149,17 +159,30 @@ mulingo/
 │   └── import_youtube_song.py            # Desktop CLI helper for YouTube -> Karaoke JSON
 ├── tests/
 │   ├── test_runner.tscn                  # Headless test harness scene
-│   └── run_tests.gd                      # 2,660+ assertion automated test suite
+│   └── run_tests.gd                      # 2,718+ assertion automated test suite
 └── scripts/
+    ├── instruments/                      # Pluggable Instrument Modules (1 file per instrument + central registry!)
+    │   ├── instrument_module.gd          # Base plugin contract (metadata, DSP, coaching, curriculum, badges, UI stages)
+    │   ├── instrument_registry.gd        # Central registry (get_all_ids, get_module, register_module, timbre lookup)
+    │   ├── piano_module.gd               # Piano module (hammer synth, 2-oct keys, chords, Two-Hand Grand Staff)
+    │   ├── guitar_module.gd              # Guitar module (Karplus-Strong synth, 6-str fretboard, Capo, fret buzz coach)
+    │   ├── ukulele_module.gd             # Ukulele module (Koa Karplus-Strong synth, 4-str fretboard, Capo, fret buzz coach)
+    │   ├── violin_module.gd              # Violin module (bowed synth, Treble + 44px thin pitch, Suzuki tapes, bow coach)
+    │   ├── cello_module.gd               # Cello module (deep bowed synth, Bass + 44px thin pitch, Suzuki tapes, bow coach)
+    │   ├── flute_module.gd               # Concert Flute module (breath-chiff synth, silver keys, overblow coach)
+    │   ├── dizi_module.gd                # Bamboo Dizi module (dimo membrane synth, 6-hole Jianpu, overblow coach)
+    │   ├── trumpet_module.gd             # 3-Valve Trumpet module (brass bloom synth, piston valves, partial coach)
+    │   └── voice_module.gd               # Singing module (vocal synth, pitch-bar-only rising/falling curve & dot)
     ├── autoload/
-    │   ├── app_state.gd                  # Multi-profile persistence, daily goals, 3-stage cues, note mastery
-    │   ├── audio_engine.gd               # Procedural synth for 9 instruments, pop band drums/bass, SFX
+    │   ├── app_state.gd                  # SAVE_VERSION=2 multi-profile persistence, dynamic instrument_progress & badges
+    │   ├── audio_engine.gd               # Polyphonic synth delegating instrument timbres to InstrumentRegistry + drums/bass
     │   ├── mic_pitch_engine.gd           # AudioEffectCapture mic reader + YinDetector + AcousticCoach
     │   ├── midi_input_engine.gd          # Native USB/Bluetooth MIDI keyboard input (InputEventMIDI)
-    │   └── cloud_sync.gd                 # Offline-first Google Sign-In + Firebase Firestore REST sync
+    │   └── cloud_sync.gd                 # Offline-first Google Sign-In + Modular Firebase Firestore v2 REST sync
     ├── core/
     │   ├── local_secrets.gd              # Single-file gitignored secrets.json + env var loader (Gemini + Firebase)
-    │   ├── music_theory.gd               # Notes, 9 instruments, 3-tier policy, key signatures, flat/natural spelling
+    │   ├── melody_transcriber.gd         # Offline mic/MIDI pitch-to-sheet-music transcriber (keys, rhythms, rests, chords)
+    │   ├── music_theory.gd               # Notes, key signatures, flats/naturals, scales, chords & InstrumentRegistry facade
     │   ├── ui_theme.gd                   # Ghibli storybook palette & Control/OptionButton styling helpers
     │   ├── curriculum.gd                 # Literacy-first units (Staff & Rhythm in Units 3-4) + Song Milestones
     │   ├── exercise_generator.gd         # Teach-First cards, Play-From-Staff, Keys/Rests, Sprint & Daily Pitch
@@ -190,7 +213,7 @@ mulingo/
     │   ├── rhythm_pad_widget.gd          # Count-in & tap-the-beat drum pad
     │   ├── melody_composer_widget.gd     # 3-octave rainbow piano-roll + live staff composer
     │   ├── song_picker_dialog.gd         # Full-screen modal picker (Songbook, Pop, Duets, World Scales)
-    │   ├── sheet_music_import_dialog.gd  # Photo picker, OMR green-box overlay & interactive note editor
+    │   ├── sheet_music_import_dialog.gd  # 3-tab importer: Photo OMR + MusicXML/MIDI File + Record Melody (Mic)
     │   ├── instrument_icon_widget.gd     # Miniature Duolingo-flag instrument icons
     │   ├── nav_icon_widget.gd            # Procedural antialiased vector icons (nav, HUD, badges)
     │   ├── avatar_badge_widget.gd        # Circular illustrated mascot portraits & storybook emblems

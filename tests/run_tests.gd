@@ -38,6 +38,8 @@ func _run_all() -> void:
 	_test_shell_milestone_and_picker_wiring()
 	_test_singing_pitch_contour_and_license()
 	_test_local_secrets_config()
+	_test_modular_instrument_plugins_and_firebase_v2()
+	_test_melody_transcriber_and_record_tab()
 
 	print("")
 	print("===================================")
@@ -1964,3 +1966,202 @@ func _test_local_secrets_config() -> void:
 	_assert(not LocalSecrets.get_gemini_model(true).is_empty(), "LocalSecrets returns default gemini_model")
 	CloudSync.load_config()
 	_assert(CloudSync.CONFIG_RES_PATH == "res://secrets.json", "CloudSync points to unified res://secrets.json")
+
+
+class _TestSaxophoneModule extends InstrumentModule:
+	func get_id() -> String:
+		return "saxophone"
+
+	func get_display_name() -> String:
+		return "Alto Sax"
+
+	func get_tagline() -> String:
+		return "Smooth jazz melodies, blues licks & breath control"
+
+	func get_color() -> Color:
+		return Color("#C68B2C")
+
+	func get_accent_color() -> Color:
+		return Color("#8C5E14")
+
+	func get_category() -> String:
+		return "wind"
+
+	func get_notation_mode() -> String:
+		return MusicTheory.NOTATION_STAFF_ONLY
+
+	func get_default_clef() -> String:
+		return "treble"
+
+	func uses_mic_by_default() -> bool:
+		return true
+
+	func get_duet_range() -> Vector2i:
+		return Vector2i(58, 82)
+
+	func get_sprint_range() -> Vector2i:
+		return Vector2i(58, 82)
+
+
+func _test_modular_instrument_plugins_and_firebase_v2() -> void:
+	print("-- Testing Modular Instrument Plugin System (10th Instrument) & Firebase v2 Schema --")
+
+	# 1. All 9 built-in modules registered cleanly in canonical order
+	var ids: Array[String] = InstrumentRegistry.get_all_ids()
+	_assert(ids.size() == 9, "InstrumentRegistry registers all 9 built-in modules")
+	for iid in MusicTheory.INSTRUMENT_ORDER:
+		var mod: InstrumentModule = InstrumentRegistry.get_module_or_null(str(iid))
+		_assert(mod != null and mod.get_id() == str(iid), "Built-in module '%s' resolves from registry" % str(iid))
+		_assert(InstrumentRegistry.get_module_by_timbre(mod.get_timbre()) == mod, "Timbre '%s' resolves to '%s' module" % [mod.get_timbre(), str(iid)])
+
+	# 2. Register a brand-new 10th custom instrument module at runtime!
+	var sax := _TestSaxophoneModule.new()
+	InstrumentRegistry.register_module(sax)
+	_assert(InstrumentRegistry.get_all_ids().size() == 10 and InstrumentRegistry.has_module("saxophone"), "Dynamic 10th module 'saxophone' registers cleanly")
+	_assert(MusicTheory.get_instrument_order().has("saxophone"), "MusicTheory.get_instrument_order() exposes dynamic module")
+	_assert(MusicTheory.get_notation_mode("saxophone") == MusicTheory.NOTATION_STAFF_ONLY, "Dynamic module notation mode delegates through MusicTheory")
+	_assert(InstrumentRegistry.get_module_by_timbre("saxophone") == sax, "AudioEngine timbre lookup finds dynamic module")
+
+	# Verify DSP audio synthesis, AcousticCoach, Curriculum, ExerciseGenerator, Songbook, Duet
+	var v_dict := {"freq": 440.0, "phase": 0.0}
+	var rng := RandomNumberGenerator.new()
+	sax.init_voice(v_dict, 440.0, 22050.0, rng)
+	var smp: float = sax.sample_voice(v_dict, 0.05, 0.5, 1.0 / 22050.0, rng)
+	_assert(not is_nan(smp) and absf(smp) <= 1.5, "Dynamic module synthesizes valid PCM audio sample")
+
+	var ac_res := AcousticCoach.evaluate_technique("saxophone", 69, {"detected": true, "midi_float": 69.0, "rms": 0.14, "confidence": 0.96, "acoustic": {"valid": true, "rms": 0.14, "clip_ratio": 0.0, "noise_ratio": 1.0, "aperiodicity": 0.04, "harmonic_brightness": 0.4}})
+	_assert(str(ac_res.get("issue", "")) == "good", "AcousticCoach evaluates dynamic module cleanly")
+
+	var sax_units := Curriculum.get_units_for_instrument("saxophone")
+	_assert(sax_units.size() >= 8 and str(sax_units[1]["id"]) == "unit_saxophone", "Curriculum builds Spotlight Unit automatically for dynamic module")
+	var sax_sprint := ExerciseGenerator.generate_sight_reading_sprint("saxophone", [], 8)
+	_assert(sax_sprint.size() == 8 and int(sax_sprint[0]["target_midi"]) >= 58, "Sight-Reading Sprint generates cards in dynamic module range")
+	var sax_song := SongbookCatalog.build_playable_events("hot_cross_groove", "saxophone")
+	_assert(not sax_song.is_empty(), "SongbookCatalog builds playable events for dynamic module")
+	var sax_duet := DuetCatalog.build_part_events("koriko_waltz", 1, "easy", "saxophone")
+	_assert(not sax_duet.is_empty(), "DuetCatalog builds duet parts for dynamic module")
+
+	# Verify UI screens accept dynamic 10th module without crashes or 3-tier violations
+	var saved_data: Dictionary = AppState.data.duplicate(true)
+	var saved_muted := AudioEngine.is_muted()
+	AudioEngine.set_muted(true)
+	AppState.set_active_instrument("saxophone")
+	_assert(AppState.get_active_instrument() == "saxophone", "AppState accepts dynamic registered instrument")
+
+	var studio := PracticeStudioScreen.new()
+	add_child(studio)
+	studio.select_studio_tab("saxophone")
+	_assert(studio._active_tab == "saxophone", "PracticeStudioScreen dynamically builds tab for 10th module")
+	remove_child(studio)
+	studio.free()
+
+	var sb := SongbookScreen.new()
+	add_child(sb)
+	sb.refresh()
+	_assert(sb._meter == null, "SongbookScreen obeys STAFF_ONLY (no pitch bar) for dynamic wind module")
+	remove_child(sb)
+	sb.free()
+
+	var pop := PopStageScreen.new()
+	add_child(pop)
+	pop.refresh()
+	_assert(pop._staff != null and pop._meter == null, "PopStageScreen builds staff-only stage for dynamic wind module")
+	remove_child(pop)
+	pop.free()
+
+	var srs := SightReadingSprintScreen.new()
+	add_child(srs)
+	srs.refresh()
+	_assert(srs._staff != null and srs._pitch_meter == null, "SightReadingSprintScreen obeys STAFF_ONLY for dynamic module")
+	remove_child(srs)
+	srs.free()
+
+	# 3. Modular AppState v2 & Firebase Firestore v2 Schema (per-instrument progress, settings, badges & forward-compat merge!)
+	_assert(AppState.SAVE_VERSION == 2, "AppState uses modular SAVE_VERSION 2")
+	_assert(AppState.get_badge_catalog().has("saxophone_explorer"), "AppState.get_badge_catalog() dynamically exposes custom module badge")
+	AppState.set_instrument_setting("saxophone", "transposition", "Eb")
+	_assert(str(AppState.get_instrument_setting("saxophone", "transposition", "C")) == "Eb", "AppState stores arbitrary per-instrument custom_settings")
+	AppState.record_note_attempt(69, true, "saxophone")
+	var outcome := AppState.record_session_complete("saxophone_core_notes", false, 0.96, 40, 15, "saxophone")
+	var sax_prog := AppState.get_instrument_progress("saxophone")
+	_assert(int(sax_prog.get("xp", 0)) >= 40 and int(sax_prog.get("sessions", 0)) >= 1, "AppState tracks per-instrument XP & sessions dynamically")
+	_assert((outcome.get("new_badges", []) as Array).has("saxophone_explorer"), "Completing dynamic module lesson unlocks module badge")
+
+	# Firestore v2 REST document build & parse roundtrip
+	var fs_doc := CloudSync.build_firestore_document(AppState.data)
+	var fields: Dictionary = fs_doc.get("fields", {})
+	_assert(int(fields.get("schema_version", {}).get("integerValue", "0")) == 2, "Firestore doc writes schema_version = 2")
+	_assert(fields.has("registered_instruments") and fields.has("instrument_summaries"), "Firestore doc writes registered_instruments & instrument_summaries")
+	var summaries_fields: Dictionary = fields.get("instrument_summaries", {}).get("mapValue", {}).get("fields", {})
+	_assert(summaries_fields.has("saxophone"), "Firestore instrument_summaries dynamically indexes custom 'saxophone' module")
+	var parsed_back := CloudSync.parse_firestore_document(fs_doc)
+	_assert(not parsed_back.is_empty() and int(parsed_back.get("version", 0)) == 2, "CloudSync.parse_firestore_document roundtrips v2 payload")
+
+	# Forward-compatible merge: device without "erhu" module preserves remote "erhu" instrument_progress untouched!
+	var local_save: Dictionary = AppState.data.duplicate(true)
+	var remote_save: Dictionary = AppState.data.duplicate(true)
+	var remote_p: Dictionary = (remote_save["profiles"] as Array)[0]
+	var remote_ip: Dictionary = remote_p.get("instrument_progress", {})
+	remote_ip["erhu"] = {
+		"xp": 120,
+		"sessions": 4,
+		"last_played_date": "2026-12-29",
+		"completed_lessons": {"erhu_bow_1": {"stars": 3, "best_accuracy": 0.98, "completions": 2}},
+		"note_mastery": {"62": {"hits": 9, "misses": 1}},
+		"custom_settings": {"tuning": "D-A"},
+	}
+	remote_p["instrument_progress"] = remote_ip
+	var merged := CloudSync.merge_save_data(local_save, remote_save)
+	var merged_p: Dictionary = (merged["profiles"] as Array)[0]
+	var merged_ip: Dictionary = merged_p.get("instrument_progress", {})
+	_assert(merged_ip.has("erhu") and int((merged_ip["erhu"] as Dictionary).get("xp", 0)) == 120, "CloudSync merge preserves unknown/future 'erhu' instrument_progress")
+	_assert(str(((merged_ip["erhu"] as Dictionary).get("custom_settings", {}) as Dictionary).get("tuning", "")) == "D-A", "CloudSync merge preserves future instrument custom_settings")
+	_assert(merged_ip.has("saxophone"), "CloudSync merge preserves local dynamic 'saxophone' instrument_progress")
+
+	# Cleanup dynamic test module & restore state
+	InstrumentRegistry.unregister_module("saxophone")
+	_assert(InstrumentRegistry.get_all_ids().size() == 9 and not InstrumentRegistry.has_module("saxophone"), "Dynamic module unregisters cleanly")
+	AudioEngine.set_muted(saved_muted)
+	AppState.data = saved_data
+	AppState.save_state()
+
+
+func _test_melody_transcriber_and_record_tab() -> void:
+	print("-- Testing Offline MelodyTranscriber (Record Melody -> Sheet Music) & 3-Tab Import Dialog --")
+
+	# 1. Sample hummed melody transcription (hysteresis, repeated-note RMS split, rest detection, key + chord harmonization)
+	var sample_frames: Array[Dictionary] = MelodyTranscriber.build_sample_recording_frames(96.0)
+	_assert(sample_frames.size() >= 60, "build_sample_recording_frames produces rich 20Hz pitch trace")
+	var res: Dictionary = MelodyTranscriber.transcribe_frames(sample_frames, 96.0, "4/4", "Morning Hum", 0.5)
+	_assert(bool(res.get("ok", false)), "MelodyTranscriber transcribes sample hummed melody cleanly")
+	_assert(int(res.get("note_count", 0)) >= 8, "Transcribed melody yields >= 8 musical notes")
+	var song: Dictionary = res.get("song", {})
+	_assert(str(song.get("title", "")) == "Morning Hum", "Transcribed song preserves title")
+	_assert(str(song.get("region", "")) == "imported" and str(song.get("source_type", "")) == "recorded", "Transcribed song tagged as imported recorded melody")
+	_assert(not str(song.get("key_signature", "")).is_empty(), "MelodyTranscriber auto-detects key signature")
+	var notes: Array = song.get("notes", [])
+	var has_chord := false
+	for raw_n in notes:
+		if not str((raw_n as Dictionary).get("chord", "")).is_empty():
+			has_chord = true
+			break
+	_assert(has_chord, "MelodyTranscriber auto-harmonizes melody with diatonic chords")
+
+	# 2. Octave transposition helper preserves rests & shifts pitched notes
+	var shifted: Dictionary = MelodyTranscriber.transpose_song_octaves(song, -1)
+	var orig_first_m: int = int((notes[0] as Dictionary).get("midi", 67))
+	var shift_first_m: int = int(((shifted["notes"] as Array)[0] as Dictionary).get("midi", 67))
+	_assert(shift_first_m == clampi(orig_first_m - 12, 36, 86), "transpose_song_octaves shifts pitched notes cleanly by -12")
+
+	# 3. SheetMusicImportDialog 3-tab UI ("photo" | "file" | "record") + Try Sample Hum preview
+	var dlg := SheetMusicImportDialog.new()
+	add_child(dlg)
+	dlg.open_dialog("record")
+	_assert(dlg.visible, "SheetMusicImportDialog opens directly on 'record' tab")
+	dlg.select_import_tab("record")
+	dlg.load_sample_hum()
+	_assert(not dlg._recorded_song.is_empty(), "Try Sample Hum generates playable SheetPageWidget preview song")
+	dlg._close_dialog()
+	_assert(not dlg.visible and not MicPitchEngine.is_listening(), "Closing dialog stops microphone cleanly")
+	remove_child(dlg)
+	dlg.free()

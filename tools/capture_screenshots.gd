@@ -508,6 +508,21 @@ func _capture_all_screens() -> void:
 		if sb_scr != null and sb_scr.has_method("set_view_mode"):
 			sb_scr.call("set_view_mode", "scroll")
 
+	# 23. Import Dialog -> Record Melody (Mic) Tab with transcribed sample hum sheet music!
+	if _should_capture("record_melody_dialog"):
+		_dismiss_all_overlays()
+		AppState.set_active_instrument(MusicTheory.INSTRUMENT_PIANO)
+		_select_main_nav(["songs", "pop"])
+		_select_songs_submode("songbook")
+		var imp_dlg = _main.get("_import_dialog")
+		if imp_dlg != null and imp_dlg.has_method("open_dialog"):
+			imp_dlg.call("open_dialog", "record")
+			if imp_dlg.has_method("load_sample_hum"):
+				imp_dlg.call("load_sample_hum")
+			await _capture("23_record_melody_dialog")
+			if imp_dlg.has_method("_close_dialog"):
+				imp_dlg.call("_close_dialog")
+
 
 func _select_main_nav(candidates: Array[String]) -> void:
 	var nav_btns = _main.get("_nav_btns")

@@ -414,7 +414,7 @@ func _get_world_timbre(ws: Dictionary) -> String:
 	if not _world_timbre_override.is_empty():
 		return _world_timbre_override
 	var sig := str(ws.get("signature_inst", MusicTheory.INSTRUMENT_FLUTE))
-	return str(MusicTheory.INSTRUMENTS.get(sig, MusicTheory.INSTRUMENTS[MusicTheory.INSTRUMENT_FLUTE])["timbre"])
+	return InstrumentRegistry.get_module(sig).get_timbre()
 
 
 func _select_world_scale(scale_id: String) -> void:

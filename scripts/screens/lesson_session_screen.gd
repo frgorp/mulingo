@@ -2116,7 +2116,7 @@ func _mount_mic_pitch(ex: Dictionary, is_melody: bool) -> void:
 		_stage_box.add_child(UITheme.make_label(
 			"Play %s on your %s (Mic listening) or use the Quiet Room keys below!" % [
 				MusicTheory.midi_to_full_name(int(targets[0])),
-				str(MusicTheory.INSTRUMENTS[_instrument_id]["name"])
+				InstrumentRegistry.get_module(_instrument_id).get_display_name()
 			],
 			13, UITheme.TEXT_MUTED, HORIZONTAL_ALIGNMENT_CENTER
 		))
