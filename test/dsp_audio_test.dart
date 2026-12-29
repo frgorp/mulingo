@@ -1,0 +1,653 @@
+import 'dart:io';
+import 'dart:math' as math;
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mulingo/dsp/acoustic_coach.dart';
+import 'package:mulingo/dsp/melody_transcriber.dart';
+import 'package:mulingo/dsp/vocal_coach_analyzer.dart';
+import 'package:mulingo/dsp/yin_detector.dart';
+import 'package:mulingo/services/audio_engine.dart';
+import 'package:mulingo/services/mic_pitch_engine.dart';
+import 'package:mulingo/services/midi_input_engine.dart';
+
+Float64List sine(double freq, {int n = 2048, int sr = 44100, double amp = 0.5, double h2 = 0.0}) {
+  final out = Float64List(n);
+  for (var i = 0; i < n; i++) {
+    final p = 2 * math.pi * freq * i / sr;
+    out[i] = amp * math.sin(p) + h2 * math.sin(2 * p);
+  }
+  return out;
+}
+
+Float64List noise({int n = 2048, double amp = 0.3, int seed = 3}) {
+  final r = math.Random(seed);
+  return Float64List.fromList(List.generate(n, (_) => (r.nextDouble() * 2 - 1) * amp));
+}
+
+double centsBetween(double a, double b) => 1200 * math.log(a / b) / math.ln2;
+
+Map<String, dynamic> pitched(double midiFloat, Map<String, dynamic> acoustic) => {
+      'detected': true,
+      'midi_float': midiFloat,
+      'confidence': 0.95,
+      'rms': acoustic['rms'] ?? 0.12,
+      'acoustic': {...acoustic, 'valid': true},
+    };
+
+void main() {
+  // ===========================================================================
+  group('YinDetector', () {
+    for (final f in [220.0, 440.0, 523.25, 880.0]) {
+      test('detects $f Hz sine within 5 cents', () {
+        final r = YinDetector.detectPitch(sine(f), 44100);
+        expect(r['detected'], isTrue);
+        expect(centsBetween(r['frequency'] as double, f).abs(), lessThan(5.0));
+        expect(r['confidence'] as double, greaterThan(0.85));
+        expect(r['rms'] as double, closeTo(0.5 / math.sqrt2, 0.01));
+        expect(r['clip_ratio'], 0.0);
+      });
+    }
+
+    test('returns note naming keys (A4 = La, C5 = Do)', () {
+      final a4 = YinDetector.detectPitch(sine(440), 44100);
+      expect(a4['midi_nearest'], 69);
+      expect(a4['note_name'], 'A');
+      expect(a4['full_name'], 'A4');
+      expect(a4['solfege'], 'La');
+      expect((a4['cents'] as double).abs(), lessThan(5));
+      expect((a4['midi_float'] as double), closeTo(69.0, 0.05));
+      final c5 = YinDetector.detectPitch(sine(523.25), 44100);
+      expect(c5['full_name'], 'C5');
+      expect(c5['solfege'], 'Do');
+    });
+
+    test('works without decimation at 16 kHz and with harmonics', () {
+      final r = YinDetector.detectPitch(sine(196.0, sr: 16000, h2: 0.3), 16000);
+      expect(r['detected'], isTrue);
+      expect(centsBetween(r['frequency'] as double, 196.0).abs(), lessThan(8.0));
+    });
+
+    test('silence and white noise are not detected; clipping is measured', () {
+      final silent = YinDetector.detectPitch(Float64List(2048), 44100);
+      expect(silent['detected'], isFalse);
+      expect(silent['midi_nearest'], -1);
+      expect(silent['note_name'], '');
+      final nz = YinDetector.detectPitch(noise(), 44100);
+      expect(nz['detected'], isFalse);
+      expect(nz['rms'] as double, greaterThan(0.1));
+      final clipped = Float64List.fromList(sine(440, amp: 1.6).map((s) => s.clamp(-1.0, 1.0).toDouble()).toList());
+      final cr = YinDetector.detectPitch(clipped, 44100);
+      expect(cr['clip_ratio'] as double, greaterThan(0.2));
+      expect(YinDetector.detectPitch(Float64List(100), 44100)['detected'], isFalse);
+    });
+
+    test('benchmark: < 2.0 ms per 2048-sample frame', () {
+      final frames = [for (final f in [110.0, 220.0, 440.0, 523.25, 880.0]) sine(f), noise()];
+      for (var i = 0; i < 60; i++) {
+        for (final fr in frames) {
+          YinDetector.detectPitch(fr, 44100);
+        }
+      }
+      const iters = 100;
+      final sw = Stopwatch()..start();
+      for (var i = 0; i < iters; i++) {
+        for (final fr in frames) {
+          YinDetector.detectPitch(fr, 44100);
+        }
+      }
+      sw.stop();
+      final perFrameMs = sw.elapsedMicroseconds / 1000.0 / (iters * frames.length);
+      debugPrint('YIN avg ${perFrameMs.toStringAsFixed(4)} ms/frame');
+      expect(perFrameMs, lessThan(2.0));
+    });
+  });
+
+  // ===========================================================================
+  group('AcousticCoach', () {
+    test('analyzeFrame extracts harmonic + noise features from a sine', () {
+      final s = sine(440, amp: 0.5, h2: 0.1);
+      final yin = YinDetector.detectPitch(s, 44100);
+      final f = AcousticCoach.analyzeFrame(s, 44100, yin);
+      expect(f['valid'], isTrue);
+      expect(f['h1'] as double, closeTo(0.5, 0.06));
+      expect(f['octave_ratio'] as double, closeTo(0.2, 0.06));
+      expect(f['noise_ratio'] as double, closeTo(1.0, 0.25));
+      expect(f['clip_ratio'], 0.0);
+      expect(f['peak'] as double, greaterThan(0.5));
+      final nf = AcousticCoach.analyzeFrame(noise(), 44100, YinDetector.emptyResult());
+      expect(nf['spectral_flatness'] as double, greaterThan((f['spectral_flatness'] as double) * 5));
+      expect(nf['spectral_flatness'] as double, greaterThan(0.2));
+      expect(AcousticCoach.analyzeFrame(const [0.1], 44100, yin)['valid'], isFalse);
+    });
+
+    test('analyzeFrame runs well under 1 ms', () {
+      final s = sine(330);
+      final yin = YinDetector.detectPitch(s, 44100);
+      for (var i = 0; i < 50; i++) {
+        AcousticCoach.analyzeFrame(s, 44100, yin);
+      }
+      final sw = Stopwatch()..start();
+      for (var i = 0; i < 200; i++) {
+        AcousticCoach.analyzeFrame(s, 44100, yin);
+      }
+      expect(sw.elapsedMicroseconds / 200 / 1000, lessThan(1.0));
+    });
+
+    test('silence -> READY, clean tone -> CLEAR TONE', () {
+      expect(AcousticCoach.evaluate('violin', 69, {'detected': false, 'rms': 0.0})['issue'], 'idle');
+      final good = AcousticCoach.evaluate('voice', 69, {'detected': true, 'midi_float': 69.02, 'rms': 0.12});
+      expect(good['issue'], 'good');
+      expect(good['badge'], 'CLEAR TONE');
+    });
+
+    test('Violin / Cello bow pressure and steadiness', () {
+      expect(AcousticCoach.evaluate('violin', 69, pitched(69, {'rms': 0.3, 'aperiodicity': 0.25}))['issue'],
+          'bow_too_hard');
+      expect(
+          AcousticCoach.evaluate('cello', 48, pitched(48, {'rms': 0.03, 'noise_ratio': 2.5, 'aperiodicity': 0.05}))[
+              'badge'],
+          'SINK BOW');
+      final hist = [
+        for (final m in [69.0, 69.3, 68.7, 69.35, 68.65, 69.2]) {'midi_float': m, 'rms': 0.12}
+      ];
+      final adv = AcousticCoach.evaluate('violin', 69, pitched(69, {'rms': 0.12, 'aperiodicity': 0.05}), hist);
+      expect(adv['issue'], 'unsteady_bow');
+      expect(AcousticCoach.isStrongIssue(adv), isFalse);
+    });
+
+    test('Flute / Dizi overblow, hard breath and breathy air', () {
+      final over = AcousticCoach.evaluate('flute', 72, pitched(84.1, {'rms': 0.12, 'aperiodicity': 0.05}));
+      expect(over['issue'], 'overblow_octave');
+      expect(AcousticCoach.isStrongIssue(over), isTrue);
+      expect(AcousticCoach.evaluate('flute', 72, pitched(72, {'rms': 0.3, 'aperiodicity': 0.05}))['issue'],
+          'blowing_too_hard');
+      expect(AcousticCoach.evaluate('dizi', 74, pitched(74, {'rms': 0.08, 'aperiodicity': 0.25}))['badge'],
+          'FOCUS AIR');
+    });
+
+    test('Voice strain, breathiness and shaky pitch', () {
+      expect(AcousticCoach.evaluate('voice', 64, pitched(64, {'rms': 0.2, 'clip_ratio': 0.03}))['issue'],
+          'pushing_voice');
+      expect(
+          AcousticCoach.evaluate('voice', 64, pitched(64, {'rms': 0.04, 'noise_ratio': 2.6, 'aperiodicity': 0.05}))[
+              'issue'],
+          'breathy_voice');
+      final shaky = [
+        for (final m in [64.0, 64.35, 63.7, 64.3, 63.75]) {'midi_float': m, 'rms': 0.12}
+      ];
+      expect(AcousticCoach.evaluate('voice', 64, pitched(64, {'rms': 0.12, 'aperiodicity': 0.05}), shaky)['badge'],
+          'STEADY TONE');
+    });
+
+    test('Trumpet partials, blasting and weak buzz', () {
+      expect(AcousticCoach.evaluate('trumpet', 60, pitched(67, {'rms': 0.12, 'aperiodicity': 0.05}))['issue'],
+          'high_partial');
+      expect(AcousticCoach.evaluate('trumpet', 60, pitched(60, {'rms': 0.3, 'harmonic_brightness': 2.0}))['badge'],
+          'EASE UP');
+      expect(AcousticCoach.evaluate('trumpet', 60, pitched(60, {'rms': 0.03, 'aperiodicity': 0.2}))['issue'],
+          'weak_buzz');
+    });
+
+    test('Guitar fret buzz and piano clipping', () {
+      expect(
+          AcousticCoach.evaluate('guitar', 52, pitched(52, {'rms': 0.1, 'aperiodicity': 0.2, 'noise_ratio': 2.4}))[
+              'issue'],
+          'fret_buzz');
+      expect(AcousticCoach.evaluate('piano', 60, pitched(60, {'rms': 0.4, 'clip_ratio': 0.05}))['badge'],
+          'SOFTER TOUCH');
+    });
+
+    test('stateful smoother debounces advice and tracks stability', () {
+      final coach = AcousticCoach();
+      final clean = pitched(69, {'rms': 0.12, 'aperiodicity': 0.03});
+      final hard = pitched(69, {'rms': 0.3, 'aperiodicity': 0.3});
+      expect(coach.update('violin', 69, clean)['issue'], 'good');
+      expect(coach.update('violin', 69, hard)['issue'], 'good', reason: 'single warn frame is debounced');
+      expect(coach.update('violin', 69, hard)['issue'], 'bow_too_hard');
+      expect(coach.history.length, 3);
+      for (var i = 0; i < 6; i++) {
+        coach.update('violin', 69, clean);
+      }
+      expect(coach.history.length, AcousticCoach.historyMax);
+      expect(coach.stability, greaterThan(0.9));
+      expect(coach.update('violin', 69, {'detected': false, 'rms': 0.0})['issue'], 'idle');
+      expect(coach.history, isEmpty);
+    });
+  });
+
+  // ===========================================================================
+  group('VocalCoachAnalyzer', () {
+    void feedNote(VocalCoachAnalyzer a, int target, List<double> cents, {double dt = 0.05}) {
+      for (final c in cents) {
+        a.feedSample(target, target + c / 100.0, c, 0.12, dt);
+      }
+    }
+
+    test('detects onset scoops', () {
+      final a = VocalCoachAnalyzer();
+      for (final t in [60, 62, 64, 65]) {
+        feedNote(a, t, [-80, -50, -20, ...List.filled(10, 0.0)]);
+      }
+      a.flush();
+      expect(a.scoopCount, 4);
+      expect(a.lastEvent, 'scoop');
+      expect(a.getLiveHint()['badge'], 'SCOOPED IN ▲');
+      final s = a.summarize();
+      expect(s['valid'], isTrue);
+      expect(s['issue'], 'onset_scoop');
+      expect(s['badge'], 'Clean Onsets');
+      expect(s['note_count'], 4);
+    });
+
+    test('detects flat sustain drift', () {
+      final a = VocalCoachAnalyzer();
+      for (final t in [60, 62]) {
+        feedNote(a, t, [for (var i = 0; i < 20; i++) -40.0 * i / 19]);
+      }
+      a.flush();
+      final s = a.summarize();
+      expect(s['drift_cents'] as double, lessThan(-12));
+      expect(s['issue'], 'flat_drift');
+      expect(s['badge'], 'Breath Support');
+    });
+
+    test('detects leap overshoot', () {
+      final a = VocalCoachAnalyzer();
+      feedNote(a, 60, List.filled(8, 0.0));
+      feedNote(a, 67, [60, 45, 20, ...List.filled(8, 0.0)]);
+      a.flush();
+      expect(a.leapCount, 1);
+      expect(a.overshootCount, 1);
+      expect(a.summarize()['issue'], 'overshoot');
+    });
+
+    test('steady singing earns Rock-Steady Pitch; too little data asks for more', () {
+      final a = VocalCoachAnalyzer();
+      expect(a.summarize()['valid'], isFalse);
+      feedNote(a, 60, List.filled(12, 3.0));
+      feedNote(a, 62, List.filled(12, -2.0));
+      a.flush();
+      final s = a.summarize();
+      expect(s['issue'], 'steady');
+      expect(s['steady_ratio'], 1.0);
+      expect(a.getLiveHint()['badge'], 'STEADY ✓');
+    });
+
+    test('free tuner mode segments held notes', () {
+      final a = VocalCoachAnalyzer();
+      for (var i = 0; i < 12; i++) {
+        a.feedFreeSample(64.1 + 0.2 * math.sin(i.toDouble()), 0.12, 0.05);
+      }
+      for (var i = 0; i < 8; i++) {
+        a.feedFreeSample(-1.0, 0.0, 0.05);
+      }
+      expect(a.noteCount, 1);
+    });
+
+    test('computeOptimalTranspose & buildKeyAnchorNotes', () {
+      expect(VocalCoachAnalyzer.computeOptimalTranspose([60, 62, 64], 55, 70), 0);
+      expect(VocalCoachAnalyzer.computeOptimalTranspose([76, 77, 79], 60, 72), -7);
+      expect(VocalCoachAnalyzer.computeOptimalTranspose([48, 50, 52], 55, 67), 7);
+      expect(VocalCoachAnalyzer.computeOptimalTranspose([], 55, 67), 0);
+      expect(VocalCoachAnalyzer.buildKeyAnchorNotes(60), [60, 64, 67, 72]);
+      expect(VocalCoachAnalyzer.buildKeyAnchorNotes(100), [84, 88, 91, 96]);
+    });
+  });
+
+  // ===========================================================================
+  group('MelodyTranscriber', () {
+    test('transcribes the built-in sample hum (G major, rest, repeated G4 split)', () {
+      final frames = MelodyTranscriber.buildSampleRecordingFrames(96);
+      expect(frames.length, greaterThanOrEqualTo(60));
+      final res = MelodyTranscriber.transcribeFrames(frames, bpm: 96, title: 'Morning Hum');
+      expect(res['ok'], isTrue, reason: res['message'] as String);
+      final song = res['song'] as Map<String, dynamic>;
+      expect(song['title'], 'Morning Hum');
+      expect(song['key_signature'], 'G');
+      expect(song['region'], 'imported');
+      expect(song['source_type'], 'recorded');
+      final notes = (song['notes'] as List).cast<Map<String, dynamic>>();
+      final midis = [for (final n in notes) if (n['is_rest'] != true) n['midi']];
+      expect(midis, [67, 67, 71, 74, 71, 72, 76, 72, 74, 69, 66, 69, 71, 69, 67]);
+      final rests = notes.where((n) => n['is_rest'] == true).toList();
+      expect(rests.length, 1);
+      expect(rests.first['beat'], closeTo(11.0, 0.01));
+      expect(rests.first['beats'], 1.0);
+      expect(notes.last['beats'], 2.0);
+      expect(notes.every((n) => (n['chord'] as String).isNotEmpty), isTrue);
+      expect(notes.first['chord'], 'G');
+      expect(res['note_count'], 15);
+    });
+
+    test('stateful MIDI recorder -> Songbook song with quantized beats & rests', () {
+      final t = MelodyTranscriber()..start(120);
+      expect(t.isRecording, isTrue);
+      void hold(int midi, int frames, {bool onset = false}) {
+        for (var i = 0; i < frames; i++) {
+          t.feedMidiNote(midi, 0.05, onset: onset && i == 0);
+        }
+      }
+
+      hold(60, 10); // C4 1 beat
+      hold(60, 10, onset: true); // repeated C4 1 beat
+      hold(-1, 10); // 1-beat rest
+      hold(64, 10); // E4 1 beat
+      hold(67, 20); // G4 2 beats
+      final res = t.stop();
+      expect(t.isRecording, isFalse);
+      expect(res['ok'], isTrue, reason: res['message'] as String);
+      final song = t.buildSongDict('My Tune', 'guitar');
+      expect(song['title'], 'My Tune');
+      expect(song['recommended_inst'], 'guitar');
+      expect(song['bpm'], 120);
+      expect(song['key_signature'], 'C');
+      final notes = (song['notes'] as List).cast<Map<String, dynamic>>();
+      final seq = [for (final n in notes) [n['midi'], n['beats'], n['beat']]];
+      expect(seq, [
+        [60, 1.0, 0.0],
+        [60, 1.0, 1.0],
+        [-1, 1.0, 2.0],
+        [64, 1.0, 3.0],
+        [67, 2.0, 4.0],
+      ]);
+    });
+
+    test('feedPitch from mic frames + octave transposer', () {
+      final t = MelodyTranscriber()..start(100);
+      for (var i = 0; i < 12; i++) {
+        t.feedPitch({'detected': true, 'midi_float': 69.05, 'rms': 0.2}, 0.05);
+      }
+      for (var i = 0; i < 12; i++) {
+        t.feedPitch({'detected': true, 'midi_float': 71.9, 'rms': 0.2}, 0.05);
+      }
+      final song = t.buildSongDict('Hum', 'voice');
+      final notes = (song['notes'] as List).cast<Map<String, dynamic>>();
+      expect([for (final n in notes) n['midi']], [69, 72]);
+      final down = MelodyTranscriber.transposeSongOctaves(song, -1);
+      expect(((down['notes'] as List).first as Map)['midi'], 57);
+      expect(((song['notes'] as List).first as Map)['midi'], 69, reason: 'original untouched');
+      final rec = MelodyTranscriber.buildImportRecord(song);
+      expect(rec['imported'], isTrue);
+      expect(MelodyTranscriber.transcribeFrames(const [])['ok'], isFalse);
+    });
+
+    test('key detection handles minor & flat keys', () {
+      expect(MelodyTranscriber.detectKeySignature([57, 60, 64, 62, 60, 59, 57])['key_signature'], 'Am');
+      expect(MelodyTranscriber.detectKeySignature([65, 69, 70, 72, 70, 69, 65])['key_signature'], 'F');
+      expect(MelodyTranscriber.getKeyDisplayName('Bb'), 'Bb Major');
+    });
+  });
+
+  // ===========================================================================
+  group('AudioEngine', () {
+    final engine = AudioEngine.instance;
+    setUp(() {
+      engine.setMuted(false);
+      engine.stopAll();
+      engine.clearEventLog();
+    });
+
+    test('auto test mode is headless-safe', () {
+      expect(AudioEngine.testMode, isTrue);
+      expect(engine.isAvailable, isFalse);
+    });
+
+    test('procedural WAV header is valid PCM16 mono', () {
+      final samples = AudioEngine.synthesizeTimbre('kick', 120, 0.16);
+      expect(samples.length, (0.16 * 22050).round());
+      final peak = samples.fold<double>(0, (m, s) => math.max(m, s.abs()));
+      expect(peak, greaterThan(0.1));
+      expect(peak, lessThanOrEqualTo(1.0));
+      final wav = AudioEngine.generateWavBytes(samples);
+      final bd = ByteData.sublistView(wav);
+      expect(String.fromCharCodes(wav.sublist(0, 4)), 'RIFF');
+      expect(String.fromCharCodes(wav.sublist(8, 12)), 'WAVE');
+      expect(String.fromCharCodes(wav.sublist(12, 16)), 'fmt ');
+      expect(String.fromCharCodes(wav.sublist(36, 40)), 'data');
+      expect(bd.getUint32(4, Endian.little), wav.length - 8);
+      expect(bd.getUint16(20, Endian.little), 1);
+      expect(bd.getUint16(22, Endian.little), 1);
+      expect(bd.getUint32(24, Endian.little), 22050);
+      expect(bd.getUint32(28, Endian.little), 44100);
+      expect(bd.getUint16(34, Endian.little), 16);
+      expect(bd.getUint32(40, Endian.little), samples.length * 2);
+      for (final t in ['snare', 'hihat', 'clap', 'click', 'marimba', 'bass', 'flute']) {
+        final s = AudioEngine.synthesizeTimbre(t, 440, 0.1);
+        expect(s.every((x) => x.isFinite && x.abs() <= 1.0), isTrue, reason: t);
+      }
+    });
+
+    test('drone loop is seamless and state toggles with notifications', () {
+      final loop = AudioEngine.synthesizeDroneLoop(48);
+      expect(loop.length, greaterThan(22050 * 3));
+      expect((loop.first - loop.last).abs(), lessThan(0.1));
+      var notified = 0;
+      void l() => notified++;
+      engine.addListener(l);
+      engine.startDrone(48);
+      expect(engine.isDroneActive, isTrue);
+      expect(engine.droneMidi, 48);
+      engine.startDrone(50);
+      expect(engine.droneMidi, 50);
+      engine.stopDrone();
+      expect(engine.isDroneActive, isFalse);
+      expect(engine.droneMidi, -1);
+      expect(notified, 3);
+      engine.setMuted(true);
+      engine.startDrone(60);
+      expect(engine.isDroneActive, isFalse);
+      engine.removeListener(l);
+    });
+
+    test('manifest loading, nearest sample and repitch rate', () {
+      engine.loadManifestJson(File('assets/audio/samples/manifest.json').readAsStringSync());
+      expect(engine.isManifestLoaded, isTrue);
+      expect(engine.loadedSampleCount, greaterThanOrEqualTo(30));
+      expect(engine.usesSampledAudio('piano'), isTrue);
+      final s = engine.findNearestSample('piano', 64)!;
+      expect(s.midi, 60);
+      expect(s.assetPath, 'assets/audio/samples/piano/piano_60.ogg');
+      expect(s.audioCachePath, 'audio/samples/piano/piano_60.ogg');
+      expect(File(s.assetPath).existsSync(), isTrue);
+      expect(AudioEngine.playbackRateFor(72, 60), closeTo(2.0, 1e-9));
+      expect(AudioEngine.playbackRateFor(61, 60), closeTo(math.pow(2, 1 / 12), 1e-9));
+      engine.playNote(61, timbre: 'piano');
+      final ev = engine.eventLog.last;
+      expect(ev['sampled'], isTrue);
+      expect(ev['rate'] as double, closeTo(1.0595, 0.001));
+    });
+
+    test('playback API logs notes, chords, anchors, drums, clicks & sfx', () {
+      engine.playKeyAnchor(60);
+      expect([for (final e in engine.eventLog) e['midi']], [60, 64, 67, 72]);
+      expect([for (final e in engine.eventLog) e['delay']], [0.0, 0.22, 0.44, closeTo(0.66, 1e-9)]);
+      engine.clearEventLog();
+      engine.playChord([60, 64, 67], strumStep: 0.03);
+      expect(engine.eventLog.length, 3);
+      engine.playDrum('clap');
+      engine.playDrum('kick');
+      engine.playClick(accent: true);
+      expect(engine.eventLog[3]['type'], 'drum');
+      expect(engine.eventLog[3]['timbre'], 'clap');
+      expect(engine.eventLog.last['type'], 'click');
+      expect(engine.eventLog.last['accent'], isTrue);
+      engine.clearEventLog();
+      engine.playSfx('correct');
+      expect(engine.eventLog.length, 3);
+      engine.playNote(10);
+      expect(engine.eventLog.length, 3, reason: 'out-of-range midi ignored');
+    });
+
+    test('mute + volume controls', () {
+      expect(engine.toggleMute(), isTrue);
+      engine.playNote(60);
+      expect(engine.eventLog, isEmpty);
+      expect(engine.toggleMute(), isFalse);
+      engine.guideVolume = 0.5;
+      engine.playNote(60, volume: 0.8);
+      expect(engine.eventLog.last['volume'] as double, closeTo(0.4, 1e-9));
+      engine.musicVolume = 0.0;
+      engine.playDrum('snare');
+      expect(engine.eventLog.length, 1, reason: 'zero music volume skips drums');
+      engine.sfxVolume = 2.0;
+      expect(engine.sfxVolume, 1.0);
+      engine.guideVolume = 1.0;
+      engine.musicVolume = 0.85;
+      engine.sfxVolume = 0.85;
+    });
+  });
+
+  // ===========================================================================
+  group('MicPitchEngine', () {
+    final mic = MicPitchEngine.instance;
+    setUp(() {
+      mic.suppressForMs(0);
+      mic.resetSmoothing();
+    });
+
+    test('headless startListening + synchronous PCM processing', () async {
+      expect(MicPitchEngine.testMode, isTrue);
+      final real = await mic.startListening(instrumentId: 'voice');
+      expect(real, isFalse);
+      expect(mic.isListening, isTrue);
+      expect(mic.currentInstrument, 'voice');
+      for (final f in [220.0, 440.0, 523.25]) {
+        mic.resetSmoothing();
+        final info = mic.processPcmSamples(sine(f), 44100);
+        expect(info['detected'], isTrue);
+        expect(centsBetween(info['frequency'] as double, f).abs(), lessThan(5));
+        expect((info['acoustic'] as Map)['valid'], isTrue);
+      }
+      expect(mic.latestPitch.value['full_name'], 'C5');
+      final silent = mic.processPcmSamples(Float64List(2048), 44100);
+      expect(silent['detected'], isFalse);
+      expect(silent['active'], isTrue);
+    });
+
+    test('isolate-safe analyzeDsp matches synchronous path', () {
+      final res = MicPitchEngine.analyzeDsp(sine(330), 44100);
+      expect((res['yin'] as Map)['detected'], isTrue);
+      expect((res['features'] as Map)['valid'], isTrue);
+    });
+
+    test('reusable background isolate analyses frames', () async {
+      final a = await mic.analyzeInBackground(sine(440), 44100);
+      expect((a['yin'] as Map)['detected'], isTrue);
+      expect((a['yin'] as Map)['midi_nearest'], 69);
+      expect(mic.isWorkerRunning, isTrue);
+      final b = await mic.analyzeInBackground(sine(220), 44100);
+      expect((b['yin'] as Map)['midi_nearest'], 57);
+      mic.shutdownWorker();
+      expect(mic.isWorkerRunning, isFalse);
+    });
+
+    test('simulated pitch publishes to ValueNotifier and stream', () async {
+      final got = <Map<String, dynamic>>[];
+      final sub = mic.pitchStream.listen(got.add);
+      final info = mic.injectSimulatedPitch(261.63, rms: 0.1, confidence: 0.9);
+      expect(info['midi_nearest'], 60);
+      expect(info['full_name'], 'C4');
+      expect(info['solfege'], 'Do');
+      expect(info['confidence'], 0.9);
+      expect(mic.latestPitch.value['midi_nearest'], 60);
+      mic.injectSilence();
+      await Future<void>.delayed(Duration.zero);
+      expect(got.length, 2);
+      expect(got.last['detected'], isFalse);
+      await sub.cancel();
+    });
+
+    test('self-listening suppression guard', () async {
+      mic.suppressForMs(200);
+      expect(mic.isSuppressed, isTrue);
+      final s1 = mic.injectSimulatedPitch(440);
+      expect(s1['detected'], isFalse);
+      expect(s1['suppressed'], isTrue);
+      final s2 = mic.processPcmSamples(sine(440), 44100);
+      expect(s2['detected'], isFalse);
+      mic.suppressForMs(0);
+      expect(mic.injectSimulatedPitch(440)['detected'], isTrue);
+      mic.suppressForMs(30);
+      expect(mic.injectSimulatedPitch(440)['detected'], isFalse);
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(mic.isSuppressed, isFalse);
+      expect(mic.injectSimulatedPitch(440)['detected'], isTrue);
+    });
+
+    test('simulated acoustic overrides feed the Tone Coach', () {
+      final info = mic.injectSimulatedAcoustic(69, {'rms': 0.3, 'aperiodicity': 0.3});
+      expect(AcousticCoach.evaluate('violin', 69, info)['issue'], 'bow_too_hard');
+      final scratch = mic.injectSimulatedAcoustic(-1, {'rms': 0.05});
+      expect(scratch['detected'], isFalse);
+      expect((scratch['acoustic'] as Map)['rms'], 0.05);
+    });
+
+    test('stopListening publishes inactive frame', () async {
+      await mic.stopListening();
+      expect(mic.isListening, isFalse);
+      expect(mic.latestPitch.value['active'], isFalse);
+    });
+  });
+
+  // ===========================================================================
+  group('MidiInputEngine', () {
+    final midi = MidiInputEngine.instance;
+    setUp(() {
+      midi.clearAllNotes();
+      midi.setConnectedDevice('');
+    });
+
+    test('note on/off events, active notes and velocity', () async {
+      final events = <MidiNoteEvent>[];
+      final sub = midi.noteStream.listen(events.add);
+      midi.injectNoteOn(60, velocity: 100);
+      midi.injectNoteOn(64);
+      expect(midi.activeNotes, {60, 64});
+      expect(midi.noteVelocity(60), closeTo(100 / 127, 1e-9));
+      midi.injectNoteOff(60);
+      expect(midi.activeNotes, {64});
+      expect(midi.isNoteActive(64), isTrue);
+      await Future<void>.delayed(Duration.zero);
+      expect(events.first, const MidiNoteEvent(60, 100, true, 0));
+      expect(events.last.isNoteOn, isFalse);
+      expect(events.last.midi, 60);
+      midi.injectNoteOn(64, velocity: 0); // velocity 0 == note off
+      expect(midi.activeNotes, isEmpty);
+      await sub.cancel();
+    });
+
+    test('device connection, raw MIDI parsing, sustain & chords', () async {
+      var notified = 0;
+      void l() => notified++;
+      midi.addListener(l);
+      midi.setConnectedDevice('Yamaha P-125');
+      expect(midi.isConnected, isTrue);
+      expect(midi.deviceName, 'Yamaha P-125');
+      midi.handleRawMidiMessage([0x90, 67, 90]);
+      expect(midi.activeNotes, {67});
+      expect(midi.lastEvent, const MidiNoteEvent(67, 90, true, 0));
+      midi.handleRawMidiMessage([0x81, 67, 0]);
+      expect(midi.activeNotes, isEmpty);
+      expect(midi.lastEvent!.channel, 1);
+      midi.handleRawMidiMessage([0xB0, 64, 127]);
+      expect(midi.sustainPedal, isTrue);
+      final chords = <List<int>>[];
+      final sub = midi.chordStream.listen(chords.add);
+      midi.injectChord([67, 60, 64]);
+      midi.injectChord([60, 65, 69]);
+      expect(midi.activeMidis, [60, 65, 69]);
+      await Future<void>.delayed(Duration.zero);
+      expect(chords.last, [60, 65, 69]);
+      midi.handleRawMidiMessage([0xB0, 123, 0]);
+      expect(midi.activeNotes, isEmpty);
+      midi.injectNoteOn(72);
+      midi.setConnectedDevice('');
+      expect(midi.isConnected, isFalse);
+      expect(midi.activeNotes, isEmpty, reason: 'disconnect releases held notes');
+      expect(notified, greaterThan(5));
+      midi.removeListener(l);
+      await sub.cancel();
+    });
+  });
+}
