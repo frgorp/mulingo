@@ -9,6 +9,8 @@ extends VBoxContainer
 # - Key: Auto / Orig pill: VocalCoachAnalyzer.compute_optimal_transpose() fits the melody bars, guide tones
 #   and pitch grading into the singer's personal range (AppState.get_personal_vocal_range())
 # - 1-tap Key Anchor (Do-Mi-Sol-Do in the sung key) + post-song Vocal Stability & Breath Coaching card
+# - Phrase Looper: lyric events auto-grouped into musical phrases (4-6 notes, pauses >= 0.45s or lyric
+#   punctuation); "Loop Phrase" pill + ◀ ▶ stepper rewinds the selected phrase so singers drill a tricky hook
 
 signal celebration_requested
 
@@ -46,8 +48,18 @@ var _hint_tick: float = 0.0
 var _live_hint_txt: String = ""
 var _live_hint_col: Color = Color("#6EEB83")
 var _last_vocal_summary: Dictionary = {}
+# Phrase Looper
+var _phrases: Array[Dictionary] = [] # [{first: int, last: int, start: float, end: float}]
+var _phrase_loop: bool = false
+var _phrase_idx: int = 0
+var _phrase_loops_done: int = 0
 
 const SMALL_MOBILE_BREAKPOINT := 560.0
+const PHRASE_GAP_SEC := 0.45
+const PHRASE_MIN_NOTES := 4
+const PHRASE_MAX_NOTES := 6
+const PHRASE_PREROLL_SEC := 0.6
+const PHRASE_LOOP_TAIL_SEC := 0.2
 
 var _hdr_box: BoxContainer
 var _hdr_left: HBoxContainer
@@ -73,6 +85,10 @@ var _guide_btn: Button
 var _ctrl_key_row: HBoxContainer
 var _key_btn: Button
 var _anchor_btn: Button
+var _ctrl_loop_row: HBoxContainer
+var _loop_btn: Button
+var _loop_prev_btn: Button
+var _loop_next_btn: Button
 var _coach_card: PanelContainer
 var _coach_vbox: VBoxContainer
 var _vocal_coach_title: Label
@@ -340,6 +356,35 @@ func _build_ui() -> void:
 	UITheme.style_soft_button(_anchor_btn, UITheme.GOLD_TINT, UITheme.YELLOW_SHADOW, 14)
 	_anchor_btn.pressed.connect(play_key_anchor)
 	_ctrl_key_row.add_child(_anchor_btn)
+
+	# Phrase Looper: compact Loop pill + ◀ ▶ stepper (stepper only while looping)
+	_ctrl_loop_row = HBoxContainer.new()
+	_ctrl_loop_row.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	_ctrl_loop_row.add_theme_constant_override("separation", 8)
+	_ctrl_box.add_child(_ctrl_loop_row)
+
+	_loop_btn = Button.new()
+	_loop_btn.text = "Loop Phrase: OFF"
+	_loop_btn.custom_minimum_size = Vector2(0, 46)
+	_loop_btn.tooltip_text = "Repeat one lyric phrase over and over until you nail it"
+	_loop_btn.pressed.connect(_toggle_phrase_loop)
+	_ctrl_loop_row.add_child(_loop_btn)
+
+	_loop_prev_btn = Button.new()
+	_loop_prev_btn.text = "◀"
+	_loop_prev_btn.tooltip_text = "Previous phrase"
+	_loop_prev_btn.custom_minimum_size = Vector2(46, 46)
+	_loop_prev_btn.visible = false
+	_loop_prev_btn.pressed.connect(func(): step_phrase(-1))
+	_ctrl_loop_row.add_child(_loop_prev_btn)
+
+	_loop_next_btn = Button.new()
+	_loop_next_btn.text = "▶"
+	_loop_next_btn.tooltip_text = "Next phrase"
+	_loop_next_btn.custom_minimum_size = Vector2(46, 46)
+	_loop_next_btn.visible = false
+	_loop_next_btn.pressed.connect(func(): step_phrase(1))
+	_ctrl_loop_row.add_child(_loop_next_btn)
 
 	# Vocal Coach Trouble-Note Feedback Card
 	_coach_card = PanelContainer.new()
@@ -659,6 +704,19 @@ func _refresh_idle_lyrics(small_mob: bool) -> void:
 	else:
 		_lyric_curr_lbl.text = "%s — Press SING KARAOKE!" % title
 		_lyric_next_lbl.text = "Vocal Coach Drill (slow & steady!)" if _coaching_mode else str(_chart.get("artist", ""))
+	if is_phrase_loop_active():
+		_lyric_next_lbl.text = "Looping %d/%d: “%s”" % [_phrase_idx + 1, _phrases.size(), get_phrase_lyrics(_phrase_idx)]
+
+
+func get_phrase_lyrics(idx: int) -> String:
+	if idx < 0 or idx >= _phrases.size():
+		return ""
+	var ph: Dictionary = _phrases[idx]
+	var parts: PackedStringArray = PackedStringArray()
+	for i in range(int(ph["first"]), mini(_events.size(), int(ph["last"]) + 1)):
+		parts.append(str((_events[i] as Dictionary).get("lyric", "")).strip_edges())
+	# Re-join hyphenated syllables ("lit- tle" -> "little")
+	return " ".join(parts).replace("- ", "").strip_edges()
 
 
 func _update_responsive_layout() -> void:
@@ -773,6 +831,249 @@ func _update_responsive_layout() -> void:
 	_refresh_speed_btn(small_mob)
 	_refresh_guide_btn(small_mob)
 	_refresh_key_btn(small_mob)
+	_refresh_loop_controls(small_mob)
+
+
+# ------------------------------------------------------------------------------
+# Phrase Looper
+# ------------------------------------------------------------------------------
+
+static func _lyric_ends_phrase(lyric: String) -> bool:
+	var clean: String = lyric.strip_edges()
+	if clean.is_empty():
+		return false
+	return ",.!?;:…".contains(clean.right(1))
+
+
+# Pure phrase grouping (exposed for tests):
+#   1. Natural segments split on breaths/pauses >= 0.45s and on lyric punctuation (",", ".", "!", "?", ...)
+#   2. Tiny fragments (< 3 notes, e.g. "Joy-ful,") merge into a neighbouring segment when no breath separates them
+#   3. Long segments split into evenly balanced 4-6 note phrases (7 -> 4+3, 8 -> 4+4, 13 -> 5+4+4)
+static func compute_phrases(events: Array) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var n: int = events.size()
+	if n == 0:
+		return out
+	# 1. Natural segments as [first, last] index pairs
+	var segs: Array[Vector2i] = []
+	var first: int = 0
+	for i in range(n):
+		var split: bool = (i == n - 1)
+		if not split:
+			split = _event_gap(events, i) >= PHRASE_GAP_SEC or _lyric_ends_phrase(str((events[i] as Dictionary).get("lyric", "")))
+		if split:
+			segs.append(Vector2i(first, i))
+			first = i + 1
+	# 2. Merge tiny fragments forward (or backward for a trailing fragment) across breath-free joins
+	var merged: Array[Vector2i] = []
+	for seg in segs:
+		if not merged.is_empty():
+			var prev: Vector2i = merged[merged.size() - 1]
+			var joinable: bool = _event_gap(events, prev.y) < PHRASE_GAP_SEC
+			if joinable and (prev.y - prev.x + 1 < PHRASE_MIN_NOTES - 1):
+				merged[merged.size() - 1] = Vector2i(prev.x, seg.y)
+				continue
+		merged.append(seg)
+	if merged.size() >= 2:
+		var tail: Vector2i = merged[merged.size() - 1]
+		var before: Vector2i = merged[merged.size() - 2]
+		if tail.y - tail.x + 1 < PHRASE_MIN_NOTES - 1 and _event_gap(events, before.y) < PHRASE_GAP_SEC:
+			merged[merged.size() - 2] = Vector2i(before.x, tail.y)
+			merged.remove_at(merged.size() - 1)
+	# 3. Balanced chunking of long segments
+	for seg in merged:
+		var count: int = seg.y - seg.x + 1
+		var chunks: int = maxi(1, int(ceil(float(count) / float(PHRASE_MAX_NOTES))))
+		var base_sz: int = int(count / chunks)
+		var extra: int = count % chunks
+		var cur: int = seg.x
+		for c in range(chunks):
+			var sz: int = base_sz + (1 if c < extra else 0)
+			var fe: Dictionary = events[cur] as Dictionary
+			var le: Dictionary = events[cur + sz - 1] as Dictionary
+			out.append({
+				"first": cur,
+				"last": cur + sz - 1,
+				"start": float(fe.get("start", 0.0)),
+				"end": float(le.get("start", 0.0)) + float(le.get("duration", 0.0)),
+			})
+			cur += sz
+	return out
+
+
+static func _event_gap(events: Array, i: int) -> float:
+	if i < 0 or i + 1 >= events.size():
+		return 999.0
+	var ev: Dictionary = events[i] as Dictionary
+	var nxt: Dictionary = events[i + 1] as Dictionary
+	return float(nxt.get("start", 0.0)) - (float(ev.get("start", 0.0)) + float(ev.get("duration", 0.0)))
+
+
+func get_phrases() -> Array[Dictionary]:
+	return _phrases
+
+
+func get_phrase_count() -> int:
+	return _phrases.size()
+
+
+func is_phrase_loop_active() -> bool:
+	return _phrase_loop and not _phrases.is_empty()
+
+
+func get_active_phrase_index() -> int:
+	return _phrase_idx
+
+
+func get_phrase_loops_done() -> int:
+	return _phrase_loops_done
+
+
+func get_play_time() -> float:
+	return _play_time
+
+
+func set_phrase_loop(enabled: bool, phrase_idx: int = 0) -> void:
+	var on: bool = enabled and not _phrases.is_empty()
+	var new_idx: int = clampi(phrase_idx, 0, maxi(0, _phrases.size() - 1))
+	if on != _phrase_loop or new_idx != _phrase_idx:
+		_phrase_loops_done = 0
+	_phrase_loop = on
+	_phrase_idx = new_idx
+	if _phrase_loop:
+		var ph: Dictionary = _phrases[_phrase_idx]
+		var t0: float = _phrase_loop_start(ph)
+		if not _playing:
+			# Preview the looped phrase right at the NOW playhead
+			_play_time = t0
+			if _pitch_meter != null:
+				var first_ev: Dictionary = _events[int(ph["first"])] as Dictionary
+				_pitch_meter.set_target_midi(int(first_ev.get("midi", 60)), MusicTheory.INSTRUMENT_VOICE)
+		elif _play_time < t0 or _play_time > float(ph["end"]) + PHRASE_LOOP_TAIL_SEC:
+			_rewind_to_phrase(false)
+	elif not _playing:
+		_play_time = 0.0
+	_refresh_loop_controls(_effective_width() < SMALL_MOBILE_BREAKPOINT)
+	_refresh_idle_lyrics(_effective_width() < SMALL_MOBILE_BREAKPOINT)
+	if _canvas != null:
+		_canvas.queue_redraw()
+
+
+func step_phrase(dir: int) -> void:
+	if _phrases.is_empty():
+		return
+	set_phrase_loop(true, posmod(_phrase_idx + dir, _phrases.size()))
+	if _guide_voice and not _playing:
+		var fe: Dictionary = _events[int(_phrases[_phrase_idx]["first"])] as Dictionary
+		AudioEngine.play_note(int(fe.get("midi", 60)), 0.5, "voice", 0.55)
+
+
+func _toggle_phrase_loop() -> void:
+	if _phrase_loop:
+		set_phrase_loop(false, _phrase_idx)
+	else:
+		# Mid-song: loop the phrase being sung right now; idle: keep the last chosen phrase
+		set_phrase_loop(true, _phrase_index_at(_play_time) if _playing else _phrase_idx)
+
+
+func _phrase_index_at(t: float) -> int:
+	var idx: int = 0
+	for i in range(_phrases.size()):
+		if float(_phrases[i]["start"]) <= t + 0.1:
+			idx = i
+	return idx
+
+
+func _phrase_loop_start(ph: Dictionary) -> float:
+	return maxf(0.0, float(ph.get("start", 0.0)) - PHRASE_PREROLL_SEC)
+
+
+# Rewinds playback to the selected phrase's count-in, clearing ONLY that phrase's hit flags & trail.
+func _rewind_to_phrase(count_loop: bool) -> void:
+	if _phrases.is_empty():
+		return
+	var ph: Dictionary = _phrases[clampi(_phrase_idx, 0, _phrases.size() - 1)]
+	var t0: float = _phrase_loop_start(ph)
+	_play_time = t0
+	_last_triggered_idx = -1
+	for i in range(int(ph["first"]), int(ph["last"]) + 1):
+		if i < _event_stats.size():
+			_event_stats[i] = {"hits": 0, "samples": 0, "sum_cents": 0.0}
+	var kept: Array[Dictionary] = []
+	for p in _pitch_trail:
+		if float(p["t"]) < t0:
+			kept.append(p)
+	_pitch_trail = kept
+	if count_loop:
+		_phrase_loops_done += 1
+	if _canvas != null:
+		_canvas.queue_redraw()
+
+
+# Active lyric event, restricted to the looped phrase so the count-in stays silent & ungraded.
+func _active_event_for_time(t: float) -> int:
+	var idx: int = _find_active_event_index(t)
+	if idx >= 0 and is_phrase_loop_active():
+		var ph: Dictionary = _phrases[_phrase_idx]
+		if idx < int(ph["first"]) or idx > int(ph["last"]):
+			return -1
+	return idx
+
+
+static func _fmt_clock(t: float) -> String:
+	var secs: int = maxi(0, int(round(t)))
+	return "%d:%02d" % [int(secs / 60), secs % 60]
+
+
+func get_phrase_loop_label(small_mob: bool = false) -> String:
+	if not is_phrase_loop_active():
+		return "Loop OFF" if small_mob else "Loop Phrase: OFF"
+	var ph: Dictionary = _phrases[_phrase_idx]
+	var span: String = "%s–%s" % [_fmt_clock(floorf(float(ph["start"]))), _fmt_clock(ceilf(float(ph["end"])))]
+	if small_mob:
+		return "Loop %d/%d · %s" % [_phrase_idx + 1, _phrases.size(), span]
+	if _effective_width() >= 1100.0:
+		return "Loop: Phrase %d/%d (%s)" % [_phrase_idx + 1, _phrases.size(), span]
+	return "Loop %d/%d (%s)" % [_phrase_idx + 1, _phrases.size(), span]
+
+
+func _refresh_loop_controls(small_mob: bool) -> void:
+	if _loop_btn == null or _ctrl_loop_row == null:
+		return
+	var fs: int = 15 if small_mob else 14
+	var on: bool = is_phrase_loop_active()
+	_ctrl_loop_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL if small_mob else Control.SIZE_SHRINK_BEGIN
+	_ctrl_loop_row.add_theme_constant_override("separation", 8)
+	_ctrl_loop_row.visible = not _phrases.is_empty()
+	_loop_btn.text = get_phrase_loop_label(small_mob)
+	# Only phones (full-width EXPAND pill) may ellipsize; tablets size the pill to its full label
+	_loop_btn.clip_text = small_mob
+	_loop_btn.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS if small_mob else TextServer.OVERRUN_NO_TRIMMING
+	_loop_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL if small_mob else Control.SIZE_SHRINK_BEGIN
+	_loop_btn.custom_minimum_size = Vector2(0, 46)
+	if on:
+		UITheme.style_soft_button(_loop_btn, UITheme.GOLD_TINT, UITheme.YELLOW_SHADOW, fs)
+	else:
+		UITheme.style_soft_button(_loop_btn, UITheme.BG_SUBTLE, UITheme.TEXT_MUTED, fs)
+	for step_btn in [_loop_prev_btn, _loop_next_btn]:
+		var sbtn: Button = step_btn as Button
+		if sbtn == null:
+			continue
+		sbtn.visible = on
+		sbtn.custom_minimum_size = Vector2(46, 46)
+		sbtn.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+		UITheme.style_soft_button(sbtn, UITheme.GOLD_TINT, UITheme.YELLOW_SHADOW, fs)
+	if small_mob:
+		for st_name in ["normal", "hover", "pressed", "focus", "disabled"]:
+			var sb := _loop_btn.get_theme_stylebox(st_name) as StyleBoxFlat
+			if sb != null:
+				sb.content_margin_left = 8
+				sb.content_margin_right = 8
+			for step_btn2 in [_loop_prev_btn, _loop_next_btn]:
+				var ssb := (step_btn2 as Button).get_theme_stylebox(st_name) as StyleBoxFlat
+				if ssb != null:
+					ssb.content_margin_left = 4
+					ssb.content_margin_right = 4
 
 
 func _rebuild_song_options() -> void:
@@ -843,10 +1144,15 @@ func load_chart(chart: Dictionary, is_coach_drill: bool = false) -> void:
 	_last_voice_name = ""
 	_last_mic_detected = false
 	_reset_stats()
+	_phrases = compute_phrases(_events)
+	_phrase_loop = false
+	_phrase_idx = 0
+	_phrase_loops_done = 0
 	_coach_card.visible = false
 	_live_hint_txt = ""
 	_refresh_idle_lyrics(_effective_width() < SMALL_MOBILE_BREAKPOINT)
 	_refresh_key_btn(_effective_width() < SMALL_MOBILE_BREAKPOINT)
+	_refresh_loop_controls(_effective_width() < SMALL_MOBILE_BREAKPOINT)
 	if not _events.is_empty():
 		_pitch_meter.set_target_midi(int(_events[0]["midi"]), MusicTheory.INSTRUMENT_VOICE)
 	_canvas.queue_redraw()
@@ -886,13 +1192,16 @@ func _toggle_play() -> void:
 		_last_triggered_idx = -1
 		_pitch_trail.clear()
 		_reset_stats()
+		_phrase_loops_done = 0
+		if is_phrase_loop_active():
+			_play_time = _phrase_loop_start(_phrases[_phrase_idx])
 		_coach.reset()
 		_last_mic_usec = 0
 		_hint_tick = 0.0
 		_live_hint_txt = ""
 		_coach_card.visible = false
 		# Quick 1-second tonal anchor (Do-Mi-Sol-Do in the sung key) during the lead-in
-		if _guide_voice and float((_events[0] as Dictionary).get("start", 0.0)) >= 0.95:
+		if _guide_voice and not is_phrase_loop_active() and float((_events[0] as Dictionary).get("start", 0.0)) >= 0.95:
 			VocalCoachAnalyzer.play_tonal_anchor(get_key_anchor_root(), 0.19, 0.34)
 		_refresh_play_btn(_effective_width() < SMALL_MOBILE_BREAKPOINT)
 		MicPitchEngine.start_listening()
@@ -923,7 +1232,13 @@ func _process(delta: float) -> void:
 		return
 	_play_time += delta * _speed
 
-	var active_idx := _find_active_event_index(_play_time)
+	# Phrase Looper: past the selected phrase's last note -> rewind to its count-in
+	if is_phrase_loop_active():
+		var loop_ph: Dictionary = _phrases[_phrase_idx]
+		if _play_time >= float(loop_ph["end"]) + PHRASE_LOOP_TAIL_SEC:
+			_rewind_to_phrase(true)
+
+	var active_idx := _active_event_for_time(_play_time)
 	if active_idx >= 0:
 		var ev: Dictionary = _events[active_idx]
 		var midi := int(ev["midi"])
@@ -933,10 +1248,19 @@ func _process(delta: float) -> void:
 			if _guide_voice:
 				AudioEngine.play_note(midi, minf(1.6, float(ev["duration"]) / _speed), "voice", 0.65)
 		_lyric_curr_lbl.text = "%s   [%s · %s]" % [str(ev["lyric"]), MusicTheory.midi_to_full_name(midi), MusicTheory.midi_to_solfege(midi)]
-		if active_idx + 1 < _events.size():
+		if is_phrase_loop_active() and active_idx == int(_phrases[_phrase_idx]["last"]):
+			_lyric_next_lbl.text = "Loop back: " + str(_events[int(_phrases[_phrase_idx]["first"])]["lyric"])
+		elif active_idx + 1 < _events.size():
 			_lyric_next_lbl.text = "Next: " + str(_events[active_idx + 1]["lyric"])
 		else:
 			_lyric_next_lbl.text = "Finish strong!"
+	elif is_phrase_loop_active() and _play_time < float(_phrases[_phrase_idx]["start"]):
+		var lp: Dictionary = _phrases[_phrase_idx]
+		var loop_tag: String = "Loop %d/%d" % [_phrase_idx + 1, _phrases.size()]
+		if _phrase_loops_done > 0:
+			loop_tag += " · take %d" % (_phrase_loops_done + 1)
+		_lyric_curr_lbl.text = "%s — get ready..." % loop_tag
+		_lyric_next_lbl.text = str(_events[int(lp["first"])]["lyric"])
 	elif _play_time < 1.0:
 		_lyric_curr_lbl.text = "Get ready to sing..."
 		_lyric_next_lbl.text = str(_events[0]["lyric"]) if not _events.is_empty() else ""
@@ -966,7 +1290,7 @@ func _on_mic_pitch(info: Dictionary) -> void:
 	var detected := bool(info.get("detected", false))
 	_last_mic_detected = detected
 	var midi_f := float(info.get("midi_float", -1.0))
-	var active_idx := _find_active_event_index(_play_time)
+	var active_idx := _active_event_for_time(_play_time)
 	var on_target := false
 	var dir := 0
 
@@ -1237,6 +1561,22 @@ func _draw_karaoke_canvas() -> void:
 			last_lbl_y = gy
 			_canvas.draw_string(font, Vector2(6.0, gy + 4.5), MusicTheory.midi_to_full_name(m), HORIZONTAL_ALIGNMENT_LEFT, left_pad - 8.0, axis_fs, Color("#D7E1F7") if is_c else Color("#9EAECE"))
 
+	# Phrase Looper: soft honey band over the looped phrase window (bars outside it are dimmed below)
+	var loop_first: int = -1
+	var loop_last: int = -1
+	if is_phrase_loop_active():
+		var lph: Dictionary = _phrases[_phrase_idx]
+		loop_first = int(lph["first"])
+		loop_last = int(lph["last"])
+		var lx0: float = maxf(plot.position.x, now_x + (float(lph["start"]) - _play_time) * px_per_sec)
+		var lx1: float = minf(plot.end.x, now_x + (float(lph["end"]) - _play_time) * px_per_sec)
+		if lx1 > lx0:
+			_canvas.draw_rect(Rect2(lx0, plot.position.y, lx1 - lx0, plot.size.y), Color(UITheme.YELLOW.r, UITheme.YELLOW.g, UITheme.YELLOW.b, 0.08), true)
+			for edge_x in [lx0, lx1]:
+				var ex: float = float(edge_x)
+				if ex > plot.position.x + 1.0 and ex < plot.end.x - 1.0:
+					_canvas.draw_line(Vector2(ex, plot.position.y), Vector2(ex, plot.end.y), Color(UITheme.YELLOW.r, UITheme.YELLOW.g, UITheme.YELLOW.b, 0.45), 1.5)
+
 	# Draw scrolling melody + lyric bars
 	var bar_h := 30.0 if is_mob_canvas else 22.0
 	var lyric_fs: int = 15 if is_mob_canvas else 12
@@ -1252,17 +1592,20 @@ func _draw_karaoke_canvas() -> void:
 
 		var m := int(ev["midi"])
 		var by := lerpf(plot.end.y, plot.position.y, (float(m) - min_m) / maxf(1.0, max_m - min_m))
-		var is_active := _play_time >= st and _play_time <= st + dur
+		var is_active := _play_time >= st and _play_time <= st + dur and (loop_first < 0 or (i >= loop_first and i <= loop_last))
 		if is_active:
 			active_target_y = by
 		var col := UITheme.PURPLE if is_active else Color("#4F6496")
 		if i < _event_stats.size() and int(_event_stats[i]["hits"]) >= 2:
 			col = UITheme.GREEN
 
+		if loop_first >= 0 and (i < loop_first or i > loop_last):
+			col = Color(col.r, col.g, col.b, 0.38)
+
 		var vis_x := maxf(plot.position.x, bx)
 		var vis_end := minf(plot.end.x, bx + bw)
 		if vis_end > vis_x:
-			_canvas.draw_rect(Rect2(vis_x, by - bar_h * 0.5, vis_end - vis_x, bar_h), Color(col.r, col.g, col.b, 0.50 if is_mob_canvas else 0.42), true)
+			_canvas.draw_rect(Rect2(vis_x, by - bar_h * 0.5, vis_end - vis_x, bar_h), Color(col.r, col.g, col.b, (0.50 if is_mob_canvas else 0.42) * col.a), true)
 			_canvas.draw_rect(Rect2(vis_x, by - bar_h * 0.5, vis_end - vis_x, bar_h), col, false, 2.2 if is_mob_canvas else 2.0)
 			if font != null and vis_end - vis_x > 24.0:
 				var lyr_txt := _fit_text_width(font, str(ev["lyric"]), lyric_fs, vis_end - vis_x - 10.0)
