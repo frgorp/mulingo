@@ -55,6 +55,7 @@ var _margin: MarginContainer
 var _col: VBoxContainer
 var _profiles_box: VBoxContainer
 var _name_input: LineEdit
+var _pref_hdr: BoxContainer
 
 var _selected_avatar: String = "pip"
 var _selected_instrument: String = MusicTheory.INSTRUMENT_PIANO
@@ -75,6 +76,7 @@ var _mix_grid: GridContainer
 var _mix_controls: Dictionary = {} # "melody" | "backing" | "metronome" -> {bar, pct_lbl, color}
 
 var _midi_box: BoxContainer
+var _midi_title_lbl: Label
 var _midi_badge_pill: PanelContainer
 var _midi_badge_lbl: Label
 var _midi_status_lbl: Label
@@ -93,6 +95,15 @@ var _cloud_callback_input: LineEdit
 var _cloud_callback_btn: Button
 var _cloud_sync_btn: Button
 var _cloud_signout_btn: Button
+
+# --- Offline Backup & Restore (zero Firebase required) ---
+var _backup_copy_btn: Button
+var _backup_restore_toggle_btn: Button
+var _backup_status_lbl: Label
+var _backup_restore_box: VBoxContainer
+var _backup_json_input: TextEdit
+var _backup_merge_btn: Button
+var _backup_cancel_btn: Button
 
 
 func _ready() -> void:
@@ -178,14 +189,15 @@ func _build_ui() -> void:
 	set_v.add_theme_constant_override("separation", 12)
 	settings_card.add_child(set_v)
 
-	var pref_hdr := HBoxContainer.new()
-	pref_hdr.add_theme_constant_override("separation", 8)
-	set_v.add_child(pref_hdr)
+	_pref_hdr = BoxContainer.new()
+	_pref_hdr.vertical = false
+	_pref_hdr.add_theme_constant_override("separation", 8)
+	set_v.add_child(_pref_hdr)
 
 	var pref_title := UITheme.make_heading("Active Player Preferences", 18, UITheme.TEXT_DARK)
 	pref_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	pref_title.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	pref_hdr.add_child(pref_title)
+	_pref_hdr.add_child(pref_title)
 
 	var setup_btn := Button.new()
 	setup_btn.text = "Run Quick Setup"
@@ -196,7 +208,7 @@ func _build_ui() -> void:
 		AudioEngine.play_sfx_tap()
 		quick_setup_requested.emit()
 	)
-	pref_hdr.add_child(setup_btn)
+	_pref_hdr.add_child(setup_btn)
 
 	# Daily XP Goal selector
 	var goal_v := VBoxContainer.new()
@@ -501,9 +513,9 @@ func _build_ui() -> void:
 	midi_hdr.add_theme_constant_override("v_separation", 4)
 	midi_tv.add_child(midi_hdr)
 
-	var midi_title := UITheme.make_heading("USB / Bluetooth MIDI Keyboard", 15, UITheme.TEXT_DARK)
-	midi_title.autowrap_mode = TextServer.AUTOWRAP_OFF
-	midi_hdr.add_child(midi_title)
+	_midi_title_lbl = UITheme.make_heading("USB / Bluetooth MIDI Keyboard", 15, UITheme.TEXT_DARK)
+	_midi_title_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
+	midi_hdr.add_child(_midi_title_lbl)
 
 	_midi_badge_pill = UITheme.make_pill("Offline", Color("#E5DCCB"), UITheme.TEXT_MUTED, 11)
 	_midi_badge_lbl = _midi_badge_pill.get_child(0) as Label
@@ -600,6 +612,96 @@ func _build_ui() -> void:
 
 	CloudSync.auth_changed.connect(func(_st): _refresh_cloud_ui())
 	CloudSync.sync_finished.connect(func(_ok, _msg): _refresh_cloud_ui())
+
+	# Compact Offline Backup & Restore section (100% offline, zero Firebase needed!)
+	var backup_panel := PanelContainer.new()
+	backup_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var backup_sb := StyleBoxFlat.new()
+	backup_sb.bg_color = UITheme.BG_SURFACE
+	backup_sb.border_color = UITheme.BORDER_HAIRLINE
+	backup_sb.set_border_width_all(1)
+	backup_sb.set_corner_radius_all(14)
+	backup_sb.anti_aliasing = true
+	backup_sb.content_margin_left = 12
+	backup_sb.content_margin_right = 12
+	backup_sb.content_margin_top = 10
+	backup_sb.content_margin_bottom = 10
+	backup_panel.add_theme_stylebox_override("panel", backup_sb)
+	clv.add_child(backup_panel)
+
+	var backup_v := VBoxContainer.new()
+	backup_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	backup_v.add_theme_constant_override("separation", 8)
+	backup_panel.add_child(backup_v)
+
+	backup_v.add_child(UITheme.make_heading("Offline Backup & Restore", 15, UITheme.TEXT_DARK))
+	backup_v.add_child(UITheme.make_label("Copy or merge your save JSON across devices anytime — works 100% offline with zero account setup.", 12, UITheme.TEXT_MUTED))
+
+	var backup_btn_row := HFlowContainer.new()
+	backup_btn_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	backup_btn_row.add_theme_constant_override("h_separation", 8)
+	backup_btn_row.add_theme_constant_override("v_separation", 8)
+	backup_v.add_child(backup_btn_row)
+
+	_backup_copy_btn = Button.new()
+	_backup_copy_btn.text = "Copy Backup Code"
+	_backup_copy_btn.custom_minimum_size = Vector2(0, 40)
+	UITheme.style_soft_button(_backup_copy_btn, UITheme.SKY_TINT, UITheme.BLUE_SHADOW, 13, 12)
+	_backup_copy_btn.pressed.connect(_on_copy_backup_code)
+	backup_btn_row.add_child(_backup_copy_btn)
+
+	_backup_restore_toggle_btn = Button.new()
+	_backup_restore_toggle_btn.text = "Restore / Merge Backup"
+	_backup_restore_toggle_btn.toggle_mode = true
+	_backup_restore_toggle_btn.custom_minimum_size = Vector2(0, 40)
+	UITheme.style_soft_button(_backup_restore_toggle_btn, Color("#F1ECF7"), UITheme.PURPLE_SHADOW, 13, 12)
+	_backup_restore_toggle_btn.toggled.connect(_on_restore_backup_toggled)
+	backup_btn_row.add_child(_backup_restore_toggle_btn)
+
+	_backup_status_lbl = UITheme.make_label("", 12, UITheme.GREEN_SHADOW)
+	_backup_status_lbl.visible = false
+	backup_v.add_child(_backup_status_lbl)
+
+	_backup_restore_box = VBoxContainer.new()
+	_backup_restore_box.visible = false
+	_backup_restore_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_backup_restore_box.add_theme_constant_override("separation", 8)
+	backup_v.add_child(_backup_restore_box)
+
+	_backup_json_input = TextEdit.new()
+	_backup_json_input.placeholder_text = "Paste your Mulingo backup JSON here (merges conflict-free without losing local progress)..."
+	_backup_json_input.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
+	_backup_json_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_backup_json_input.custom_minimum_size = Vector2(0, 96)
+	_backup_json_input.add_theme_font_override("font", UITheme.get_body_font())
+	_backup_json_input.add_theme_font_size_override("font_size", 12)
+	_backup_json_input.add_theme_color_override("font_color", UITheme.TEXT_DARK)
+	_backup_json_input.add_theme_color_override("font_placeholder_color", UITheme.TEXT_MUTED)
+	_backup_json_input.add_theme_stylebox_override("normal", UITheme.make_panel_style(UITheme.BG_SUBTLE, UITheme.BORDER_SOFT, 10, 1, 0))
+	_backup_json_input.add_theme_stylebox_override("focus", UITheme.make_panel_style(UITheme.BG_SURFACE, UITheme.PURPLE, 10, 2, 0))
+	_backup_restore_box.add_child(_backup_json_input)
+
+	var restore_act_row := HFlowContainer.new()
+	restore_act_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	restore_act_row.add_theme_constant_override("h_separation", 8)
+	restore_act_row.add_theme_constant_override("v_separation", 6)
+	_backup_restore_box.add_child(restore_act_row)
+
+	_backup_merge_btn = Button.new()
+	_backup_merge_btn.text = "Merge Backup JSON"
+	_backup_merge_btn.custom_minimum_size = Vector2(0, 40)
+	UITheme.style_button(_backup_merge_btn, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, 13, 12)
+	_backup_merge_btn.pressed.connect(_on_merge_backup_pressed)
+	restore_act_row.add_child(_backup_merge_btn)
+
+	_backup_cancel_btn = Button.new()
+	_backup_cancel_btn.text = "Cancel"
+	_backup_cancel_btn.custom_minimum_size = Vector2(0, 40)
+	UITheme.style_soft_button(_backup_cancel_btn, UITheme.BG_SUBTLE, UITheme.TEXT_MUTED, 13, 12)
+	_backup_cancel_btn.pressed.connect(func():
+		_set_restore_backup_open(false)
+	)
+	restore_act_row.add_child(_backup_cancel_btn)
 
 	# --- CARD 4: CREATE NEW LEARNER PROFILE ---
 	var create_card := PanelContainer.new()
@@ -761,12 +863,15 @@ func _update_responsive_layout() -> void:
 		vp_w = 1280.0
 
 	var is_mobile := UITheme.is_mobile(vp_w)
-	var pad := 10 if is_mobile else 20
+	var is_narrow_mobile := vp_w < 420.0
+	var pad := 8 if is_narrow_mobile else (10 if is_mobile else 20)
 	_margin.add_theme_constant_override("margin_left", pad)
 	_margin.add_theme_constant_override("margin_right", pad)
-	var target_w := minf(maxf(296.0, vp_w - 12.0), 860.0)
+	var target_w := minf(maxf(296.0, vp_w - (8.0 if is_narrow_mobile else 12.0)), 860.0)
 	_margin.custom_minimum_size = Vector2(target_w, 0)
 
+	if _pref_hdr != null:
+		_pref_hdr.vertical = is_narrow_mobile
 	if _goal_grid != null:
 		_goal_grid.columns = 3 if vp_w >= 400.0 else 1
 	if _companion_box != null:
@@ -777,10 +882,14 @@ func _update_responsive_layout() -> void:
 		_mix_grid.columns = 3 if vp_w >= 680.0 else 1
 	if _midi_box != null:
 		_midi_box.vertical = (vp_w < 540.0)
+	if _midi_title_lbl != null:
+		_midi_title_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if is_narrow_mobile else TextServer.AUTOWRAP_OFF
 	if _midi_refresh_btn != null:
 		_midi_refresh_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL if vp_w < 540.0 else Control.SIZE_SHRINK_END
 	if _cloud_callback_row != null:
 		_cloud_callback_row.vertical = (vp_w < 560.0)
+	if _cloud_callback_input != null:
+		_cloud_callback_input.custom_minimum_size = Vector2(0 if is_narrow_mobile else 200, 40)
 
 
 func _rebuild_instrument_picker() -> void:
@@ -1117,6 +1226,98 @@ func _refresh_picker_styles() -> void:
 		var rid: String = str(key)
 		var btn: Button = _range_btns[rid] as Button
 		UITheme.style_segmented_button(btn, rid == _selected_range, UITheme.PURPLE, 13)
+
+
+func export_backup_json() -> String:
+	return JSON.stringify(AppState.data)
+
+
+func merge_backup_json_text(raw_text: String) -> Dictionary:
+	var trimmed: String = raw_text.strip_edges()
+	if trimmed.is_empty():
+		return {"ok": false, "message": "Paste a Mulingo backup JSON code first."}
+
+	var json := JSON.new()
+	var err: Error = json.parse(trimmed)
+	if err != OK or typeof(json.data) != TYPE_DICTIONARY:
+		return {"ok": false, "message": "Could not parse backup JSON — copy the full backup code and try again."}
+
+	var imported: Dictionary = json.data as Dictionary
+	var profs_var: Variant = imported.get("profiles", null)
+	if typeof(profs_var) != TYPE_ARRAY or (profs_var as Array).is_empty():
+		return {"ok": false, "message": "Invalid Mulingo backup — missing 'profiles' list."}
+
+	var valid_profiles: int = 0
+	for raw_p in (profs_var as Array):
+		if typeof(raw_p) == TYPE_DICTIONARY:
+			var pd: Dictionary = raw_p as Dictionary
+			if not str(pd.get("id", "")).strip_edges().is_empty() or not str(pd.get("name", "")).strip_edges().is_empty():
+				valid_profiles += 1
+	if valid_profiles <= 0:
+		return {"ok": false, "message": "Invalid Mulingo backup — no valid learner profiles found."}
+
+	var merged: Dictionary = CloudSync.merge_save_data(AppState.data, imported)
+	AppState.data = merged
+	AppState._migrate_profiles()
+	AppState.save_state()
+	AppState.state_changed.emit()
+	AppState.profile_changed.emit(AppState.get_active_profile())
+	var total_profs: int = AppState.get_profiles().size()
+	return {
+		"ok": true,
+		"message": "Merged backup safely! %d learner profile(s) synced with zero local progress lost." % total_profs,
+		"profile_count": total_profs,
+	}
+
+
+func _set_backup_status(msg: String, col: Color) -> void:
+	if _backup_status_lbl == null:
+		return
+	_backup_status_lbl.text = msg
+	_backup_status_lbl.visible = not msg.is_empty()
+	_backup_status_lbl.add_theme_color_override("font_color", col)
+
+
+func _set_restore_backup_open(open: bool) -> void:
+	if _backup_restore_box != null:
+		_backup_restore_box.visible = open
+	if _backup_restore_toggle_btn != null:
+		_backup_restore_toggle_btn.set_pressed_no_signal(open)
+		if open:
+			UITheme.style_segmented_button(_backup_restore_toggle_btn, true, UITheme.PURPLE, 13)
+		else:
+			UITheme.style_soft_button(_backup_restore_toggle_btn, Color("#F1ECF7"), UITheme.PURPLE_SHADOW, 13, 12)
+
+
+func _on_copy_backup_code() -> void:
+	var compact_json: String = export_backup_json()
+	DisplayServer.clipboard_set(compact_json)
+	AudioEngine.play_sfx_tap()
+	var n_profs: int = AppState.get_profiles().size()
+	_set_backup_status(
+		"Copied backup code to clipboard! (%d profile(s), %d chars)" % [n_profs, compact_json.length()],
+		UITheme.GREEN_SHADOW
+	)
+
+
+func _on_restore_backup_toggled(toggled_on: bool) -> void:
+	AudioEngine.play_sfx_tap()
+	_set_restore_backup_open(toggled_on)
+
+
+func _on_merge_backup_pressed() -> void:
+	var raw_txt: String = _backup_json_input.text if _backup_json_input != null else ""
+	var res: Dictionary = merge_backup_json_text(raw_txt)
+	if bool(res.get("ok", false)):
+		if _backup_json_input != null:
+			_backup_json_input.text = ""
+		_set_restore_backup_open(false)
+		AudioEngine.play_sfx_correct()
+		_set_backup_status(str(res.get("message", "Backup merged!")), UITheme.GREEN_SHADOW)
+		refresh()
+	else:
+		AudioEngine.play_sfx_tap()
+		_set_backup_status(str(res.get("message", "Could not merge backup JSON.")), UITheme.RED_SHADOW)
 
 
 func _on_create_profile() -> void:

@@ -25,6 +25,11 @@ var _clef: String = "treble"
 var _key_sig: String = "C"
 var _bpm: int = 96
 var _notes: Array[Dictionary] = []
+var _omr_lh_notes: Array[Dictionary] = []
+var _omr_time_sig: String = "4/4"
+var _omr_source_ai: bool = false
+var _ai_scanning: bool = false
+var _ai_scan_gen: int = 0
 var _selected_note_idx: int = -1
 var _last_image: Image
 
@@ -67,16 +72,21 @@ var _rec_preview_done: Dictionary = {}
 # --- Shared Dialog Chrome ---
 var _card: PanelContainer
 var _hdr_box: BoxContainer
+var _tab_hb: HBoxContainer
 var _tab_omr_btn: Button
 var _tab_file_btn: Button
 var _tab_record_btn: Button
 
 # --- OMR Pane Controls ---
 var _split: BoxContainer
-var _btn_row: BoxContainer
+var _btn_row: HFlowContainer
+var _pick_btn: Button
+var _sample_btn: Button
+var _ai_scan_btn: Button
 var _opt_row: HFlowContainer
 var _name_row: BoxContainer
 var _foot_row: BoxContainer
+var _listen_btn: Button
 var _notes_scroll: ScrollContainer
 
 var _title_input: LineEdit
@@ -93,6 +103,9 @@ var _file_dialog: FileDialog
 # --- MusicXML / MIDI File Pane Controls ---
 var _file_pane: VBoxContainer
 var _file_actions: HFlowContainer
+var _choose_file_btn: Button
+var _sample_mxl_btn: Button
+var _sample_mid_btn: Button
 var _file_title_meta_row: BoxContainer
 var _file_title_input: LineEdit
 var _file_meta_flow: HFlowContainer
@@ -283,6 +296,11 @@ func import_sheet_file(path: String) -> void:
 
 
 func _close_dialog() -> void:
+	_ai_scan_gen += 1
+	_ai_scanning = false
+	if _ai_scan_btn != null:
+		_ai_scan_btn.disabled = false
+		_ai_scan_btn.text = "✨ AI Scan (Gemini)"
 	_cancel_recording()
 	_stop_file_preview()
 	_stop_rec_preview()
@@ -352,31 +370,37 @@ func _build_ui() -> void:
 	tab_tray.add_theme_stylebox_override("panel", tray_sb)
 	root_v.add_child(tab_tray)
 
-	var tab_hb := HBoxContainer.new()
-	tab_hb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	tab_hb.add_theme_constant_override("separation", 6)
-	tab_tray.add_child(tab_hb)
+	_tab_hb = HBoxContainer.new()
+	_tab_hb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_tab_hb.add_theme_constant_override("separation", 6)
+	tab_tray.add_child(_tab_hb)
 
 	_tab_omr_btn = Button.new()
 	_tab_omr_btn.text = "Photo Scanner (OMR)"
 	_tab_omr_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_tab_omr_btn.custom_minimum_size = Vector2(0, 38)
+	_tab_omr_btn.clip_text = true
+	_tab_omr_btn.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_tab_omr_btn.pressed.connect(func(): select_import_tab("photo"))
-	tab_hb.add_child(_tab_omr_btn)
+	_tab_hb.add_child(_tab_omr_btn)
 
 	_tab_file_btn = Button.new()
 	_tab_file_btn.text = "MusicXML / MIDI File"
 	_tab_file_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_tab_file_btn.custom_minimum_size = Vector2(0, 38)
+	_tab_file_btn.clip_text = true
+	_tab_file_btn.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_tab_file_btn.pressed.connect(func(): select_import_tab("file"))
-	tab_hb.add_child(_tab_file_btn)
+	_tab_hb.add_child(_tab_file_btn)
 
 	_tab_record_btn = Button.new()
 	_tab_record_btn.text = "Record Melody (Mic)"
 	_tab_record_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_tab_record_btn.custom_minimum_size = Vector2(0, 38)
+	_tab_record_btn.clip_text = true
+	_tab_record_btn.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_tab_record_btn.pressed.connect(func(): select_import_tab("record"))
-	tab_hb.add_child(_tab_record_btn)
+	_tab_hb.add_child(_tab_record_btn)
 
 	# Scrollable Responsive Body (hosts Photo OMR, MusicXML/MIDI, and Record Melody panes)
 	var body_scroll := ScrollContainer.new()
@@ -432,25 +456,32 @@ func _build_omr_pane(body_parent: Control, root_v: Control) -> void:
 	left_v.add_theme_constant_override("separation", 8)
 	_split.add_child(left_v)
 
-	_btn_row = BoxContainer.new()
-	_btn_row.vertical = false
-	_btn_row.add_theme_constant_override("separation", 8)
+	_btn_row = HFlowContainer.new()
+	_btn_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_btn_row.add_theme_constant_override("h_separation", 8)
+	_btn_row.add_theme_constant_override("v_separation", 6)
 	left_v.add_child(_btn_row)
 
-	var pick_btn := Button.new()
-	pick_btn.text = "Choose Sheet Image..."
-	pick_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	pick_btn.custom_minimum_size = Vector2(0, 42)
-	UITheme.style_button(pick_btn, UITheme.BLUE, UITheme.BLUE_SHADOW, Color.WHITE, 14)
-	pick_btn.pressed.connect(_open_file_picker)
-	_btn_row.add_child(pick_btn)
+	_pick_btn = Button.new()
+	_pick_btn.text = "Choose Sheet Image..."
+	_pick_btn.custom_minimum_size = Vector2(0, 40)
+	UITheme.style_button(_pick_btn, UITheme.BLUE, UITheme.BLUE_SHADOW, Color.WHITE, 13, 12)
+	_pick_btn.pressed.connect(_open_file_picker)
+	_btn_row.add_child(_pick_btn)
 
-	var sample_btn := Button.new()
-	sample_btn.text = "Scan Sample Sheet"
-	sample_btn.custom_minimum_size = Vector2(148, 42)
-	UITheme.style_soft_button(sample_btn, Color("#EAF4F3"), UITheme.TEAL_SHADOW, 13, 12)
-	sample_btn.pressed.connect(_load_sample_sheet)
-	_btn_row.add_child(sample_btn)
+	_sample_btn = Button.new()
+	_sample_btn.text = "Scan Sample Sheet"
+	_sample_btn.custom_minimum_size = Vector2(0, 40)
+	UITheme.style_soft_button(_sample_btn, Color("#EAF4F3"), UITheme.TEAL_SHADOW, 13, 12)
+	_sample_btn.pressed.connect(_load_sample_sheet)
+	_btn_row.add_child(_sample_btn)
+
+	_ai_scan_btn = Button.new()
+	_ai_scan_btn.text = "✨ AI Scan (Gemini)"
+	_ai_scan_btn.custom_minimum_size = Vector2(0, 40)
+	UITheme.style_button(_ai_scan_btn, UITheme.PURPLE, UITheme.PURPLE_SHADOW, Color.WHITE, 13, 12)
+	_ai_scan_btn.pressed.connect(_on_ai_scan_pressed)
+	_btn_row.add_child(_ai_scan_btn)
 
 	# Scan Settings Row (Clef + Key Signature)
 	_opt_row = HFlowContainer.new()
@@ -488,7 +519,9 @@ func _build_omr_pane(body_parent: Control, root_v: Control) -> void:
 	key_hb.add_child(ks_lbl)
 
 	_key_opt = OptionButton.new()
-	_key_opt.custom_minimum_size = Vector2(0, 36)
+	_key_opt.custom_minimum_size = Vector2(150, 36)
+	_key_opt.clip_text = true
+	_key_opt.fit_to_longest_item = false
 	var key_order: Array[String] = ["C", "G", "D", "F", "Bb"]
 	for i in range(key_order.size()):
 		var k: String = key_order[i]
@@ -626,12 +659,12 @@ func _build_omr_pane(body_parent: Control, root_v: Control) -> void:
 	_foot_row.add_theme_constant_override("separation", 10)
 	root_v.add_child(_foot_row)
 
-	var listen_btn := Button.new()
-	listen_btn.text = "▶ Hear Scanned Song"
-	listen_btn.custom_minimum_size = Vector2(180, 44)
-	UITheme.style_button(listen_btn, UITheme.BLUE, UITheme.BLUE_SHADOW, Color.WHITE, 14)
-	listen_btn.pressed.connect(_preview_audio)
-	_foot_row.add_child(listen_btn)
+	_listen_btn = Button.new()
+	_listen_btn.text = "▶ Hear Scanned Song"
+	_listen_btn.custom_minimum_size = Vector2(180, 44)
+	UITheme.style_button(_listen_btn, UITheme.BLUE, UITheme.BLUE_SHADOW, Color.WHITE, 14)
+	_listen_btn.pressed.connect(_preview_audio)
+	_foot_row.add_child(_listen_btn)
 
 	_save_btn = Button.new()
 	_save_btn.text = "SAVE & PLAY IN SONGBOOK!"
@@ -650,33 +683,33 @@ func _build_file_pane(body_parent: Control, root_v: Control) -> void:
 	_file_pane.add_theme_constant_override("separation", 7)
 	body_parent.add_child(_file_pane)
 
-	# Action row (wraps cleanly across Tablet, Desktop, and 412px Mobile!)
+	# Action row (wraps cleanly across Tablet, Desktop, and 360px Mobile!)
 	_file_actions = HFlowContainer.new()
 	_file_actions.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_file_actions.add_theme_constant_override("h_separation", 8)
 	_file_actions.add_theme_constant_override("v_separation", 6)
 	_file_pane.add_child(_file_actions)
 
-	var choose_file_btn := Button.new()
-	choose_file_btn.text = "Choose .musicxml / .mxl / .mid..."
-	choose_file_btn.custom_minimum_size = Vector2(0, 38)
-	UITheme.style_button(choose_file_btn, UITheme.BLUE, UITheme.BLUE_SHADOW, Color.WHITE, 13, 12)
-	choose_file_btn.pressed.connect(func(): _sheet_file_dialog.popup_centered_ratio(0.72))
-	_file_actions.add_child(choose_file_btn)
+	_choose_file_btn = Button.new()
+	_choose_file_btn.text = "Choose .musicxml / .mxl / .mid..."
+	_choose_file_btn.custom_minimum_size = Vector2(0, 38)
+	UITheme.style_button(_choose_file_btn, UITheme.BLUE, UITheme.BLUE_SHADOW, Color.WHITE, 13, 12)
+	_choose_file_btn.pressed.connect(func(): _sheet_file_dialog.popup_centered_ratio(0.72))
+	_file_actions.add_child(_choose_file_btn)
 
-	var sample_mxl_btn := Button.new()
-	sample_mxl_btn.text = "Sample MusicXML (2-Hand Waltz)"
-	sample_mxl_btn.custom_minimum_size = Vector2(0, 38)
-	UITheme.style_soft_button(sample_mxl_btn, Color("#EAF4F3"), UITheme.TEAL_SHADOW, 13, 12)
-	sample_mxl_btn.pressed.connect(load_sample_musicxml)
-	_file_actions.add_child(sample_mxl_btn)
+	_sample_mxl_btn = Button.new()
+	_sample_mxl_btn.text = "Sample MusicXML (2-Hand Waltz)"
+	_sample_mxl_btn.custom_minimum_size = Vector2(0, 38)
+	UITheme.style_soft_button(_sample_mxl_btn, Color("#EAF4F3"), UITheme.TEAL_SHADOW, 13, 12)
+	_sample_mxl_btn.pressed.connect(load_sample_musicxml)
+	_file_actions.add_child(_sample_mxl_btn)
 
-	var sample_mid_btn := Button.new()
-	sample_mid_btn.text = "Sample MIDI (2-Hand Etude)"
-	sample_mid_btn.custom_minimum_size = Vector2(0, 38)
-	UITheme.style_soft_button(sample_mid_btn, UITheme.GOLD_TINT, UITheme.ORANGE_SHADOW, 13, 12)
-	sample_mid_btn.pressed.connect(load_sample_midi)
-	_file_actions.add_child(sample_mid_btn)
+	_sample_mid_btn = Button.new()
+	_sample_mid_btn.text = "Sample MIDI (2-Hand Etude)"
+	_sample_mid_btn.custom_minimum_size = Vector2(0, 38)
+	UITheme.style_soft_button(_sample_mid_btn, UITheme.GOLD_TINT, UITheme.ORANGE_SHADOW, 13, 12)
+	_sample_mid_btn.pressed.connect(load_sample_midi)
+	_file_actions.add_child(_sample_mid_btn)
 
 	# Compact Title + Metadata Pills Row (side-by-side on wide screens, stacked cleanly on mobile)
 	_file_title_meta_row = BoxContainer.new()
@@ -927,15 +960,20 @@ func _style_tab_buttons() -> void:
 	var is_record: bool = (_active_tab == "record")
 	var vp_w: float = _effective_viewport_size().x
 	var narrow: bool = vp_w < 580.0
+	var compact_mobile: bool = vp_w < 440.0
 	_tab_omr_btn.text = "Photo OMR" if narrow else "Photo Scanner (OMR)"
 	_tab_file_btn.text = "File / MIDI" if narrow else "MusicXML / MIDI File"
 	_tab_record_btn.text = "Record Mic" if narrow else "Record Melody (Mic)"
-	var fs: int = 12 if narrow else 14
+	var fs: int = 11 if compact_mobile else (12 if narrow else 14)
+
+	if _tab_hb != null:
+		_tab_hb.add_theme_constant_override("separation", 4 if compact_mobile else 6)
 
 	UITheme.style_segmented_button(_tab_omr_btn, is_photo, UITheme.PURPLE, fs)
 	UITheme.style_segmented_button(_tab_file_btn, is_file, UITheme.TEAL, fs)
 	UITheme.style_segmented_button(_tab_record_btn, is_record, UITheme.RED, fs)
 
+	var pad_h: int = 6 if compact_mobile else (10 if narrow else 14)
 	var tabs: Array[Array] = [
 		[_tab_omr_btn, is_photo],
 		[_tab_file_btn, is_file],
@@ -944,11 +982,14 @@ func _style_tab_buttons() -> void:
 	for pair in tabs:
 		var btn: Button = pair[0] as Button
 		var active: bool = bool(pair[1])
-		if not active:
-			var sb := btn.get_theme_stylebox("normal") as StyleBoxFlat
+		for state_name in ["normal", "hover", "pressed", "focus", "disabled"]:
+			var sb := btn.get_theme_stylebox(state_name) as StyleBoxFlat
 			if sb != null:
-				sb.bg_color = Color(0.0, 0.0, 0.0, 0.0)
-				sb.set_border_width_all(0)
+				sb.content_margin_left = pad_h
+				sb.content_margin_right = pad_h
+				if not active and state_name == "normal":
+					sb.bg_color = Color(0.0, 0.0, 0.0, 0.0)
+					sb.set_border_width_all(0)
 
 
 func _effective_viewport_size() -> Vector2:
@@ -966,46 +1007,67 @@ func _update_responsive_layout() -> void:
 	var vp: Vector2 = _effective_viewport_size()
 	var is_stacked: bool = vp.x < 760.0
 	var is_narrow: bool = vp.x < 520.0
-	var card_w: float = minf(maxf(280.0, vp.x - 24.0), 960.0)
+	var compact_mobile: bool = vp.x < 440.0
+	var card_margin: float = 14.0 if compact_mobile else 24.0
+	var card_w: float = minf(maxf(280.0, vp.x - card_margin), 960.0)
 	var max_h: float = 840.0 if is_stacked else 720.0
-	var card_h: float = minf(maxf(380.0, vp.y - 24.0), max_h)
+	var card_h: float = minf(maxf(380.0, vp.y - card_margin), max_h)
 	_card.custom_minimum_size = Vector2(card_w, card_h)
+	var card_sb := _card.get_theme_stylebox("panel") as StyleBoxFlat
+	if card_sb != null:
+		var c_pad: int = 12 if compact_mobile else 18
+		card_sb.content_margin_left = c_pad
+		card_sb.content_margin_right = c_pad
+		card_sb.content_margin_top = 12 if compact_mobile else 16
+		card_sb.content_margin_bottom = 12 if compact_mobile else 16
 
 	if _hdr_box != null:
 		_hdr_box.vertical = (vp.x < 340.0)
 	if _split != null:
 		_split.vertical = is_stacked
-	if _btn_row != null:
-		_btn_row.vertical = is_narrow
+	if _pick_btn != null:
+		_pick_btn.text = "Choose Image..." if compact_mobile else "Choose Sheet Image..."
+	if _sample_btn != null:
+		_sample_btn.text = "Sample Sheet" if compact_mobile else "Scan Sample Sheet"
+	if _key_opt != null:
+		_key_opt.custom_minimum_size = Vector2(144 if compact_mobile else 210, 36)
 	if _name_row != null:
 		_name_row.vertical = is_narrow
 	if _foot_row != null:
 		_foot_row.vertical = is_narrow
+	if _listen_btn != null:
+		_listen_btn.custom_minimum_size = Vector2(0 if is_narrow else 180, 44)
+	if _choose_file_btn != null:
+		_choose_file_btn.text = "Choose XML / MIDI..." if compact_mobile else "Choose .musicxml / .mxl / .mid..."
+	if _sample_mxl_btn != null:
+		_sample_mxl_btn.text = "Sample MusicXML" if compact_mobile else "Sample MusicXML (2-Hand Waltz)"
+	if _sample_mid_btn != null:
+		_sample_mid_btn.text = "Sample MIDI" if compact_mobile else "Sample MIDI (2-Hand Etude)"
 	if _file_title_meta_row != null:
 		_file_title_meta_row.vertical = is_stacked
 	if _file_foot_row != null:
-		_file_foot_row.vertical = (vp.x < 360.0)
+		_file_foot_row.vertical = (vp.x < 340.0)
 	if _file_preview_btn != null:
-		_file_preview_btn.custom_minimum_size = Vector2(118 if is_narrow else 156, 44)
+		_file_preview_btn.custom_minimum_size = Vector2(104 if compact_mobile else (118 if is_narrow else 156), 44)
 		if not _file_preview_playing:
 			_file_preview_btn.text = "▶ Preview" if is_narrow else "▶ Preview Audio"
 	if _file_save_btn != null:
 		_file_save_btn.text = "Save & Play →" if is_narrow else "Save & Play in Songbook →"
 	if _rec_title_input != null:
-		_rec_title_input.custom_minimum_size = Vector2(150 if is_narrow else 185, 36)
+		_rec_title_input.custom_minimum_size = Vector2(144 if is_narrow else 185, 36)
 	if _rec_foot_row != null:
 		_rec_foot_row.vertical = is_narrow
 	if _rec_hear_btn != null:
-		_rec_hear_btn.custom_minimum_size = Vector2(114 if is_narrow else 142, 44)
+		_rec_hear_btn.custom_minimum_size = Vector2(100 if compact_mobile else (114 if is_narrow else 142), 44)
 		_rec_hear_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL if is_narrow else Control.SIZE_SHRINK_BEGIN
 		if not _rec_preview_playing:
 			_rec_hear_btn.text = "▶ Hear" if is_narrow else "▶ Hear Melody"
 	if _rec_oct_down_btn != null:
-		_rec_oct_down_btn.custom_minimum_size = Vector2(62 if is_narrow else 72, 44)
+		_rec_oct_down_btn.custom_minimum_size = Vector2(58 if compact_mobile else (62 if is_narrow else 72), 44)
 	if _rec_oct_up_btn != null:
-		_rec_oct_up_btn.custom_minimum_size = Vector2(62 if is_narrow else 72, 44)
+		_rec_oct_up_btn.custom_minimum_size = Vector2(58 if compact_mobile else (62 if is_narrow else 72), 44)
 	if _rec_save_btn != null:
-		_rec_save_btn.text = "Save & Learn in Songbook!"
+		_rec_save_btn.text = "Save & Learn!" if compact_mobile else "Save & Learn in Songbook!"
 	if _rec_record_btn != null:
 		_refresh_rec_record_btn()
 	if _rec_page_preview != null:
@@ -1317,6 +1379,10 @@ func _load_sample_sheet() -> void:
 func _rescan_current_image() -> void:
 	if _last_image == null:
 		return
+	_ai_scan_gen += 1
+	_omr_lh_notes.clear()
+	_omr_time_sig = "4/4"
+	_omr_source_ai = false
 	var res: Dictionary = SheetMusicScanner.scan_image(_last_image, _clef, _key_sig)
 	var ov: Image = res.get("overlay_image", _last_image)
 	if ov != null:
@@ -1327,44 +1393,179 @@ func _rescan_current_image() -> void:
 	_selected_note_idx = 0 if not _notes.is_empty() else -1
 	if bool(res["ok"]):
 		_status_lbl.text = "Detected %d staff(s) & %d notes! Tap any note to fine-tune, then Save & Play!" % [int(res["staves_found"]), _notes.size()]
+		_status_lbl.add_theme_color_override("font_color", UITheme.TEXT_MUTED)
 	else:
 		_status_lbl.text = str(res["error"])
+		_status_lbl.add_theme_color_override("font_color", UITheme.TEXT_MUTED)
 	_refresh_notes_ui()
+
+
+func _on_ai_scan_pressed() -> void:
+	if _ai_scanning:
+		return
+	if not GeminiOmrClient.is_available():
+		AudioEngine.play_sfx_tap()
+		if _status_lbl != null:
+			_status_lbl.text = GeminiOmrClient.MISSING_KEY_TIP
+			_status_lbl.add_theme_color_override("font_color", UITheme.PURPLE_SHADOW)
+		return
+	if _last_image == null or _last_image.is_empty():
+		AudioEngine.play_sfx_tap()
+		if _status_lbl != null:
+			_status_lbl.text = "Choose a sheet music photo (or Sample Sheet) first, then tap ✨ AI Scan (Gemini)!"
+			_status_lbl.add_theme_color_override("font_color", UITheme.ORANGE_SHADOW)
+		return
+
+	_ai_scanning = true
+	_ai_scan_gen += 1
+	var my_gen: int = _ai_scan_gen
+	if _ai_scan_btn != null:
+		_ai_scan_btn.disabled = true
+		_ai_scan_btn.text = "Scanning..."
+	if _status_lbl != null:
+		_status_lbl.text = "Scanning with Gemini AI..."
+		_status_lbl.add_theme_color_override("font_color", UITheme.PURPLE_SHADOW)
+
+	var res: Dictionary = await GeminiOmrClient.scan_image_async(self, _last_image)
+	if not is_instance_valid(self) or my_gen != _ai_scan_gen:
+		return
+	_ai_scanning = false
+	if _ai_scan_btn != null:
+		_ai_scan_btn.disabled = false
+		_ai_scan_btn.text = "✨ AI Scan (Gemini)"
+	apply_gemini_scan_result(res)
+
+
+func apply_gemini_scan_result(res: Dictionary) -> void:
+	if not bool(res.get("ok", false)):
+		if _status_lbl != null:
+			_status_lbl.text = str(res.get("message", "Gemini AI scan could not transcribe this photo — Offline Scanner is ready!"))
+			_status_lbl.add_theme_color_override("font_color", UITheme.RED_SHADOW)
+		return
+
+	_notes.clear()
+	var pitched_sum: int = 0
+	var pitched_cnt: int = 0
+	for raw_n in res.get("notes", []):
+		if typeof(raw_n) != TYPE_DICTIONARY:
+			continue
+		var nd: Dictionary = (raw_n as Dictionary).duplicate(true)
+		_notes.append(nd)
+		if not bool(nd.get("is_rest", false)) and int(nd.get("midi", -1)) >= 0:
+			pitched_sum += int(nd["midi"])
+			pitched_cnt += 1
+
+	_omr_lh_notes.clear()
+	for raw_lh in res.get("lh_notes", []):
+		if typeof(raw_lh) == TYPE_DICTIONARY:
+			_omr_lh_notes.append((raw_lh as Dictionary).duplicate(true))
+
+	_omr_source_ai = true
+	_omr_time_sig = str(res.get("time_signature", "4/4"))
+	_key_sig = str(res.get("key_signature", "C"))
+	var key_order: Array[String] = ["C", "G", "D", "F", "Bb"]
+	var k_idx: int = key_order.find(_key_sig)
+	if k_idx >= 0 and _key_opt != null:
+		_key_opt.select(k_idx)
+
+	_bpm = clampi(int(res.get("bpm", _bpm)), 48, 180)
+	if _bpm_lbl != null:
+		_bpm_lbl.text = "%d BPM" % _bpm
+
+	var ai_title: String = str(res.get("title", "")).strip_edges()
+	if not ai_title.is_empty() and _title_input != null:
+		_title_input.text = ai_title
+
+	if pitched_cnt > 0 and _omr_lh_notes.is_empty():
+		var avg_midi: float = float(pitched_sum) / float(pitched_cnt)
+		_clef = "bass" if avg_midi < 57.0 else "treble"
+	else:
+		_clef = "treble"
+	if _clef_opt != null:
+		_clef_opt.select(1 if _clef == "bass" else 0)
+
+	if _last_image != null and _preview_tex != null:
+		_preview_tex.texture = ImageTexture.create_from_image(_last_image)
+
+	_selected_note_idx = 0 if not _notes.is_empty() else -1
+	var lh_note: String = " + %d LH bass" % _omr_lh_notes.size() if not _omr_lh_notes.is_empty() else ""
+	if _status_lbl != null:
+		_status_lbl.text = "✨ Gemini AI found %d notes%s in %s (%s, %d BPM)! Tap any note to tweak, then Save & Play!" % [
+			pitched_cnt, lh_note, _key_sig, _omr_time_sig, _bpm
+		]
+		_status_lbl.add_theme_color_override("font_color", UITheme.GREEN_SHADOW)
+	AudioEngine.play_sfx_correct()
+	_refresh_notes_ui()
+
+
+static func _format_beats_tag(beats_val: float) -> String:
+	var rounded: float = round(beats_val)
+	if absf(beats_val - rounded) < 0.05:
+		return "%db" % int(rounded)
+	return "%.1fb" % beats_val
 
 
 func _refresh_notes_ui() -> void:
 	var midis: Array[int] = []
-	for n in _notes:
-		midis.append(int(n["midi"]))
-	_staff_preview.show_notes(midis.slice(0, mini(14, midis.size())), _clef)
+	var durs: Array[float] = []
+	var preview_cnt: int = mini(14, _notes.size())
+	for i in range(preview_cnt):
+		var n: Dictionary = _notes[i]
+		var is_rest: bool = bool(n.get("is_rest", false)) or int(n.get("midi", -1)) < 0
+		midis.append(-1 if is_rest else int(n.get("midi", 60)))
+		durs.append(float(n.get("beats", 1.0)))
+	var ks_info: Dictionary = MusicTheory.get_key_signature_info(_key_sig)
+	_staff_preview.show_phrase(
+		midis,
+		durs,
+		_clef,
+		_key_sig,
+		_omr_time_sig if _omr_source_ai else "",
+		bool(ks_info.get("prefer_flats", false))
+	)
 
 	for c in _notes_flow.get_children():
 		c.queue_free()
 
+	var pitched_count: int = 0
 	for i in range(_notes.size()):
 		var n: Dictionary = _notes[i]
-		var m: int = int(n["midi"])
+		var is_rest: bool = bool(n.get("is_rest", false)) or int(n.get("midi", -1)) < 0
+		var m: int = -1 if is_rest else int(n["midi"])
+		if not is_rest:
+			pitched_count += 1
 		var b: Button = Button.new()
-		var dur_tag: String = "2b" if float(n.get("beats", 1.0)) >= 1.5 else "1b"
-		b.text = "%d. %s (%s)" % [i + 1, MusicTheory.midi_to_full_name(m), dur_tag]
+		var dur_tag: String = _format_beats_tag(float(n.get("beats", 1.0)))
+		var name_tag: String = "Rest" if is_rest else MusicTheory.midi_to_full_name(m)
+		b.text = "%d. %s (%s)" % [i + 1, name_tag, dur_tag]
 		b.custom_minimum_size = Vector2(0, 34)
 		var idx: int = i
 		UITheme.style_segmented_button(b, i == _selected_note_idx, UITheme.PURPLE, 12)
 		b.pressed.connect(func():
 			_selected_note_idx = idx
-			AudioEngine.play_note(int(_notes[idx]["midi"]), 0.45, AppState.get_active_instrument())
+			var sel_n: Dictionary = _notes[idx]
+			if not bool(sel_n.get("is_rest", false)) and int(sel_n.get("midi", -1)) >= 0:
+				AudioEngine.play_note(int(sel_n["midi"]), 0.45, AppState.get_active_instrument())
 			_refresh_notes_ui()
 		)
 		_notes_flow.add_child(b)
 
-	_save_btn.disabled = _notes.is_empty()
+	_save_btn.disabled = pitched_count <= 0
 
 
 func _nudge_selected(delta_semi: int) -> void:
 	if _selected_note_idx < 0 or _selected_note_idx >= _notes.size():
 		return
-	var nm: int = clampi(int(_notes[_selected_note_idx]["midi"]) + delta_semi, 36, 88)
-	_notes[_selected_note_idx]["midi"] = nm
+	var cur: Dictionary = _notes[_selected_note_idx]
+	if bool(cur.get("is_rest", false)) or int(cur.get("midi", -1)) < 0:
+		var fallback: int = 60 if _clef == "treble" else 48
+		cur["is_rest"] = false
+		cur["midi"] = fallback
+		AudioEngine.play_note(fallback, 0.4, AppState.get_active_instrument())
+		_refresh_notes_ui()
+		return
+	var nm: int = clampi(int(cur["midi"]) + delta_semi, 36, 86)
+	cur["midi"] = nm
 	AudioEngine.play_note(nm, 0.4, AppState.get_active_instrument())
 	_refresh_notes_ui()
 
@@ -1373,15 +1574,26 @@ func _toggle_selected_dur() -> void:
 	if _selected_note_idx < 0 or _selected_note_idx >= _notes.size():
 		return
 	var cur: float = float(_notes[_selected_note_idx].get("beats", 1.0))
-	_notes[_selected_note_idx]["beats"] = 2.0 if cur < 1.5 else 1.0
+	if _omr_source_ai:
+		var cycle: Array[float] = [0.5, 1.0, 1.5, 2.0, 3.0, 4.0]
+		var next_val: float = 1.0
+		for i in range(cycle.size()):
+			if absf(cur - cycle[i]) < 0.15:
+				next_val = cycle[(i + 1) % cycle.size()]
+				break
+		_notes[_selected_note_idx]["beats"] = next_val
+	else:
+		_notes[_selected_note_idx]["beats"] = 2.0 if cur < 1.5 else 1.0
 	_refresh_notes_ui()
 
 
 func _add_note() -> void:
 	var base: int = 60 if _clef == "treble" else 48
-	if not _notes.is_empty():
-		base = int(_notes[_notes.size() - 1]["midi"])
-	_notes.append({"midi": base, "beats": 1.0, "chord": "C"})
+	for i in range(_notes.size() - 1, -1, -1):
+		if not bool(_notes[i].get("is_rest", false)) and int(_notes[i].get("midi", -1)) >= 0:
+			base = int(_notes[i]["midi"])
+			break
+	_notes.append({"midi": base, "beats": 1.0, "is_rest": false, "chord": "C"})
 	_selected_note_idx = _notes.size() - 1
 	AudioEngine.play_note(base, 0.4, AppState.get_active_instrument())
 	_refresh_notes_ui()
@@ -1398,15 +1610,77 @@ func _delete_selected() -> void:
 func _preview_audio() -> void:
 	var midis: Array[int] = []
 	for n in _notes:
-		midis.append(int(n["midi"]))
+		if not bool(n.get("is_rest", false)) and int(n.get("midi", -1)) >= 0:
+			midis.append(int(n["midi"]))
+	if midis.is_empty():
+		return
 	var tim: String = str(MusicTheory.INSTRUMENTS[AppState.get_active_instrument()]["timbre"])
 	AudioEngine.play_melody(midis, 60.0 / float(_bpm) * 0.65, tim, 0.35)
 
 
 func _on_save() -> void:
-	if _notes.is_empty():
+	var has_pitched: bool = false
+	for n in _notes:
+		if not bool(n.get("is_rest", false)) and int(n.get("midi", -1)) >= 0:
+			has_pitched = true
+			break
+	if not has_pitched:
 		return
-	var saved: Dictionary = SheetMusicScanner.save_imported_song(_title_input.text, _notes, _bpm, _clef)
+	var saved: Dictionary = {}
+	if _omr_source_ai or not _omr_lh_notes.is_empty():
+		var rh_timed: Array = []
+		var rh_beat: float = 0.0
+		for n in _notes:
+			var is_rest: bool = bool(n.get("is_rest", false)) or int(n.get("midi", -1)) < 0
+			var dur: float = maxf(0.25, float(n.get("beats", 1.0)))
+			var entry: Dictionary = {
+				"beat": rh_beat,
+				"midi": -1 if is_rest else int(n.get("midi", 60)),
+				"beats": dur,
+				"is_rest": is_rest,
+				"chord": str(n.get("chord", "")),
+			}
+			if not is_rest and n.has("midis"):
+				entry["midis"] = n["midis"]
+			rh_timed.append(entry)
+			rh_beat += dur
+
+		var lh_timed: Array = []
+		var lh_beat: float = 0.0
+		for ln in _omr_lh_notes:
+			var is_rest_lh: bool = bool(ln.get("is_rest", false)) or int(ln.get("midi", -1)) < 0
+			var ldur: float = maxf(0.25, float(ln.get("beats", 1.0)))
+			var lentry: Dictionary = {
+				"beat": lh_beat,
+				"midi": -1 if is_rest_lh else int(ln.get("midi", 48)),
+				"midis": ln.get("midis", []),
+				"beats": ldur,
+				"is_rest": is_rest_lh,
+			}
+			lh_timed.append(lentry)
+			lh_beat += ldur
+
+		var bpb: int = GeminiOmrClient.time_signature_to_beats_per_bar(_omr_time_sig)
+		var song_payload: Dictionary = {
+			"title": _title_input.text.strip_edges(),
+			"culture": "AI Sheet Scan (Gemini)",
+			"region": "imported",
+			"level": 2,
+			"bpm": _bpm,
+			"beats_per_bar": bpb,
+			"key_signature": _key_sig,
+			"time_signature": _omr_time_sig,
+			"groove": "ballad_pulse" if bpb == 3 else "pop_four",
+			"recommended_inst": MusicTheory.INSTRUMENT_PIANO,
+			"scale_tag": "Gemini AI Scan (%s, %s)" % [_key_sig, _omr_time_sig],
+			"story": "Transcribed from your sheet music photo with Gemini AI!",
+			"notes": rh_timed,
+			"lh_notes": lh_timed,
+			"source_format": "gemini_omr",
+		}
+		saved = SheetFileImporter.save_to_songbook(song_payload)
+	else:
+		saved = SheetMusicScanner.save_imported_song(_title_input.text, _notes, _bpm, _clef)
 	AudioEngine.play_sfx_correct()
 	visible = false
 	song_imported.emit(saved)
