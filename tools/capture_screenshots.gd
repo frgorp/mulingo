@@ -19,6 +19,7 @@ var _out_dir := "/tmp/mulingo_shots"
 var _profile := "tablet"
 var _screen_filter: Array[String] = []
 var _keep_stretch := false
+var _scale_factor_override := 0.0
 
 var _main: Control = null
 var _report_lines: Array[String] = []
@@ -46,6 +47,8 @@ func _parse_args() -> void:
 				_screen_filter.append(part.strip_edges())
 		elif arg == "--keep-stretch":
 			_keep_stretch = true
+		elif arg.begins_with("--scale="):
+			_scale_factor_override = float(arg.substr("--scale=".length()))
 
 
 func _run() -> void:
@@ -66,7 +69,15 @@ func _run() -> void:
 		init_scale_size.x, init_scale_size.y,
 	])
 
-	if init_scale_mode != Window.CONTENT_SCALE_MODE_DISABLED and (absf(init_vis_size.x - float(init_win_size.x)) > 2.0 or absf(init_vis_size.y - float(init_win_size.y)) > 2.0):
+	if _scale_factor_override > 0.05:
+		win.content_scale_mode = Window.CONTENT_SCALE_MODE_DISABLED
+		win.content_scale_factor = _scale_factor_override
+		await _wait_frames(3)
+		var scaled_vis := get_viewport().get_visible_rect().size
+		_log("Applied explicit HiDPI scale_factor=%.2f -> physical %dx%d renders at %.0fx%.0f logical dp!" % [
+			_scale_factor_override, init_win_size.x, init_win_size.y, scaled_vis.x, scaled_vis.y
+		])
+	elif init_scale_mode != Window.CONTENT_SCALE_MODE_DISABLED and (absf(init_vis_size.x - float(init_win_size.x)) > 2.0 or absf(init_vis_size.y - float(init_win_size.y)) > 2.0):
 		var scale_x := float(init_win_size.x) / maxf(1.0, init_vis_size.x)
 		_log("STRETCH WARNING: project.godot stretch mode scales %dx%d window into %.0fx%.0f logical canvas (effective scale %.2fx)!" % [
 			init_win_size.x, init_win_size.y, init_vis_size.x, init_vis_size.y, scale_x

@@ -78,13 +78,18 @@ Mulingo's visual identity is inspired by **Studio Ghibli / *Kiki's Delivery Serv
 - **Responsive Multi-Device Breakpoints (`project.godot` uses `window/stretch/mode="disabled"` for true 1:1 logical pixels):**
   - **Tablet Landscape (`1280×800`, primary target, `width >= 880`):** Design every primary screen to fit cleanly **above the fold at `1280×800`** without awkward scrolling or clipped action buttons. Use generous touch targets (`>= 44–48px`).
   - **Desktop (`1440×900+`, `width >= 1240`):** Centered max-width content column (`<= 1160px`) with generous breathing room and keyboard shortcuts.
-  - **Small Mobile Portrait (`360–430px` wide, `width < 560` / compact `< 880`):** Designed intentionally for small phones with progressive disclosure — **zero horizontal overflow and zero clipped text down to `360×740`**:
-    - Top HUD hides the Gems pill on `< 500px` (kept in Profile/Progress) so Avatar, Instrument Switcher, XP, Streak, and Mute stay spacious on 1 clean row.
-    - `SongsHubScreen` hides the 2-Player **Duet (2P)** tab on `< 560px` (presenting a single-row 3-tab `Songbook | Karaoke | Pop` bar with Karaoke centered; programmatic `select_mode("duet")` still works with a dismissible tablet/landscape tip).
-    - `SongbookScreen` auto-collapses secondary practice controls (`Hear Demo`, `View`, `Hands`, `Wait/Band`, `Speed`, `Loop`, `Band`, `Cues`) behind a 1-tap `⚙ Options ▾` drawer on `< 560px`, and switches Singing `PitchMeterWidget` to 44px `thin_mode = true` so the full live voice lane + controls fit 100% above the fold.
-    - `KaraokeScreen` hides desktop-only `yt-dlp` YouTube URL input on `< 520px`, hides the header mascot/subtitle on `< 560px`, and switches `_pitch_meter` to 44px `thin_mode = true` so lyrics, live pitch contour, thin meter, and transport buttons fit 100% above the fold on `360×740`.
-    - `LessonSessionScreen` switches Singing `PitchMeterWidget` to 44px `thin_mode = true` on `< 560px` and uses responsive `LessonTeachCard` & `LessonSummaryView` widgets (never rendering a `StaffWidget` for Singing lessons).
-    - Single-column stacking (`BoxContainer.vertical = true`, `HFlowContainer` toolbars, fluid `PianoWidget`, responsive modal widths `min(viewport_w - 24, max_w)`).
+  - **Automatic HiDPI Density Scaling & Safe Area Insets (`UITheme.compute_auto_scale_factor` + `UITheme.compute_safe_area_insets` + `main.gd`):**
+    - Because `project.godot` uses `window/stretch/mode="disabled"` for crisp native rendering, `main.gd` computes and applies `Window.content_scale_factor` automatically on startup, orientation/resize, and `AppState` scale updates:
+      - **Android/iOS Phones** (`short_in < 4.5"` or `diag < 7.2"`, with aspect-ratio fallback when ROM DPI `< 120`) automatically scale to **~`365–395 dp` logical short edge** (e.g. `2.89×` on `1080×2400` 428-DPI Pixel 8, `3.69×` on `1440×3120` 505-DPI QHD+ phones, `1.89×` on `720×1600` 280-DPI phones) so text & buttons render at crisp native full resolution AND physically comfortable `dp` size instead of raw physical pixels!
+      - **Android/iOS Tablets** scale via `dpi / 160` capped so logical landscape width stays `>= 960dp` (preserving the Left Navigation Rail).
+      - **Desktop & Xvfb** stay `1.0` unless HiDPI OS scaling (`>= 1.25`) is active on large displays.
+      - **User Display & Text Size (`AppState.ui_scale_mode`):** Configurable right in `ProfileScreen` (`Auto 1.0× | Large 1.12× | XL 1.22×`, clamped so logical phone width stays `>= 348dp`).
+      - **Android Safe Area Insets:** `DisplayServer.get_display_safe_area()` is converted to logical `dp` and applied to the top bar, bottom navigation bar, side rail, and full-screen overlays (`LessonSessionScreen`, `ProfileScreen`, `OnboardingOverlay`) so notches, camera cutouts, and gesture pills never overlap controls.
+  - **Mobile-First Redesign (`360–430dp` wide, `width < 560` / compact `< 880`):** Designed with bold typography (`15–22px` floor, `48–56px` touch targets) and progressive disclosure — **zero horizontal overflow and zero clipped text down to `360×740` and simulated `1080×2400 @ 2.89×`**:
+    - Top HUD shows only **4 chunky controls** on `< 560dp` (`46px` Avatar · expanding `46px` `16px`-bold Instrument Switcher · `42px` Streak pill · `46px` Mute button; hiding both XP & Gems pills since Daily XP lives prominently on Learn & Progress). Bottom Nav Bar uses `64px` buttons (`24px` icons, `12–13px` bold labels).
+    - `SongsHubScreen` & `PracticeHubScreen` use `48px`-tall `15–16px` bold 3-tab mobile pill bars (hiding 2P Duet tab on `< 560dp` with safe programmatic fallback).
+    - **Finger-Playable 1-Octave Mobile Piano (`PianoWidget`):** When `1 < size.x < 480` and the range spans `> 14` semitones, switches automatically to a 1-octave finger-playable viewport (`~42dp`-wide white keys, `14–15px` bold labels, `◀ Oct | C4 – C5 | Oct ▶` switcher) that auto-centers around the active guide/target note!
+    - **Bold Mobile Singing & Lessons:** `VocalPitchLaneWidget` (`215–220px` tall, `14–16px` bold labels, `12px` glowing Voice Dot, `5px` parabolic siren curve), `PitchMeterWidget.thin_mode` (`54px` tall, `15–16px` bold target pill & `IN TUNE / ▲ / ▼`), stacked mobile `LearnPathScreen` lesson cards with `50px` full-width `PLAY` buttons, single-column `54px` (`17px` bold) multiple-choice buttons, `56px` full-width primary CTAs (`START LESSON`, `SING KARAOKE`, `CONTINUE`), collapsed `⚙ Options ▾` Songbook drawer, `54px` (`18px` bold) Sight-Reading Sprint Note Pad, and live-searchable `SongPickerDialog`.
 - **Progression & Onboarding Principles:**
   - Profiles track `daily_xp_goal` (`30 / 50 / 100 XP`), `daily_xp_by_date` (7-day calendar strip), per-instrument mastery & rank (`Starter → Explorer → Apprentice → Performer → Virtuoso → Maestro`), sequential lesson states (`completed / current / unlocked / locked`) with an optional `free_explore_mode` parent/teacher unlock toggle, and a skippable 2-step first-run `OnboardingOverlay`.
 - **Anti-Clutter Rules:**
@@ -103,7 +108,7 @@ This rule is enforced across `SongbookScreen`, `PopStageScreen`, `DuetScreen`, `
    - Display **normal sheet music notation** (Treble, Bass, or automatic Grand Staff with real noteheads, stems, flags, dots, ledger lines, accidentals, barlines).
    - **NEVER display a pitch bar or chunky `PitchMeterWidget`** for set-pitch instruments (even in Sight-Reading mode — keep mic listening active silently in the background).
 2. **Variable String Instruments (`Violin`, `Cello`) → `NOTATION_STAFF_AND_THIN_PITCH`:**
-   - Display **BOTH** normal sheet music notation (Treble for Violin, Bass for Cello) **AND** a sleek **thin pitch bar** (`PitchMeterWidget.set_thin_mode(true)`, `44px` tall single-row gauge).
+   - Display **BOTH** normal sheet music notation (Treble for Violin, Bass for Cello) **AND** a sleek **thin pitch bar** (`PitchMeterWidget.set_thin_mode(true)`, `54px` tall single-row gauge with bold readable target note & cents feedback).
 3. **Singing (`Voice`) ONLY → `NOTATION_PITCH_BAR_ONLY`:**
    - Display **ONLY the pitch bar / live voice pitch lane** (`SongPlayAlongWidget` vocal lane, `VocalPitchLaneWidget`, Karaoke lane, and/or `PitchMeterWidget`) — **NO sheet music staff**.
    - **MUST always show a live rising-and-falling voice pitch line (curve) AND glowing Voice Dot** tracking the singer's voice smoothly at 60fps (breaking cleanly across silence gaps, with a subtle horizontal voice-level guide line, directional `▲`/`▼` cues when off-pitch, and pixel-accurate alignment with target bars) across **all** singing modes (Songbook, Karaoke, Lessons, Daily Pitch, Sight-Reading Sprint, Practice Studio, Pop Band, and Duet Mode).
@@ -176,7 +181,7 @@ mulingo/
 │   └── import_youtube_song.py            # Desktop CLI helper for YouTube -> Karaoke JSON
 ├── tests/
 │   ├── test_runner.tscn                  # Headless test harness scene
-│   └── run_tests.gd                      # 2,123+ assertion automated test suite (0 failures, 0 script errors)
+│   └── run_tests.gd                      # 2,142+ assertion automated test suite (0 failures, 0 script errors)
 └── scripts/
     ├── instruments/                      # Pluggable Instrument Modules (1 file per instrument + central registry!)
     │   ├── instrument_module.gd          # Base plugin contract (metadata, DSP, coaching, curriculum, badges, UI stages)

@@ -45,6 +45,7 @@ func _run_all() -> void:
 	_test_flagship_singing_course()
 	_test_small_mobile_ux_and_lesson_widgets()
 	_test_gemini_omr_and_offline_backup()
+	_test_mobile_hidpi_scaling_and_redesign()
 
 	AudioEngine.stop_all()
 	MicPitchEngine.stop_listening()
@@ -2733,3 +2734,76 @@ func _test_gemini_omr_and_offline_backup() -> void:
 	prof_scr.free()
 	AppState.data = orig_data
 	AppState.save_state()
+
+
+func _test_mobile_hidpi_scaling_and_redesign() -> void:
+	print("-- Testing Android HiDPI Auto-Scaling, Safe Area Insets, UI Scale & Finger-Playable Mobile Redesign --")
+	# 1. Android phone HiDPI scaling -> ~360-395dp logical short edge (never raw 1080px!)
+	var pixel8_scale: float = UITheme.compute_auto_scale_factor(Vector2i(1080, 2400), 428, 1.0, true, 1.0)
+	var pixel8_w: float = 1080.0 / pixel8_scale
+	_assert(pixel8_scale >= 2.7 and pixel8_w >= 360.0 and pixel8_w <= 400.0, "Pixel 8 (1080x2400 @ 428dpi) scales to ~373dp logical width (got scale=%.2f, w=%.0f)" % [pixel8_scale, pixel8_w])
+
+	var s24u_scale: float = UITheme.compute_auto_scale_factor(Vector2i(1440, 3120), 505, 1.0, true, 1.0)
+	var s24u_w: float = 1440.0 / s24u_scale
+	_assert(s24u_scale >= 3.4 and s24u_w >= 360.0 and s24u_w <= 400.0, "QHD+ phone (1440x3120 @ 505dpi) scales to ~390dp logical width (got scale=%.2f, w=%.0f)" % [s24u_scale, s24u_w])
+
+	var budget720_scale: float = UITheme.compute_auto_scale_factor(Vector2i(720, 1600), 280, 1.0, true, 1.0)
+	var budget720_w: float = 720.0 / budget720_scale
+	_assert(budget720_scale >= 1.8 and budget720_w >= 360.0 and budget720_w <= 400.0, "720p Android phone scales cleanly to ~380dp logical width")
+
+	var bogus_dpi_scale: float = UITheme.compute_auto_scale_factor(Vector2i(1080, 2400), 0, 1.0, true, 1.0)
+	_assert(bogus_dpi_scale >= 2.6 and (1080.0 / bogus_dpi_scale) <= 405.0, "Android phone with bogus dpi=0 falls back via aspect ratio cleanly")
+
+	# 2. Android tablet stays >= 960dp landscape (preserves Left Navigation Rail!)
+	var tab_scale: float = UITheme.compute_auto_scale_factor(Vector2i(2560, 1600), 276, 1.0, true, 1.0)
+	var tab_w: float = 2560.0 / tab_scale
+	_assert(tab_scale >= 1.5 and tab_w >= 1200.0, "Android Pixel Tablet (2560x1600 @ 276dpi) scales to crisp >= 1200dp landscape")
+
+	# 3. Standard desktop / Xvfb stays 1:1 (scale = 1.0)
+	var desk_scale: float = UITheme.compute_auto_scale_factor(Vector2i(1280, 800), 96, 1.0, false, 1.0)
+	_assert_near(desk_scale, 1.0, 0.001, "Standard 1280x800 desktop preserves 1.0 scale factor")
+
+	# 4. User scale multiplier increases scale safely while guarding >= 348dp logical width
+	var xl_scale: float = UITheme.compute_auto_scale_factor(Vector2i(1080, 2400), 428, 1.0, true, 1.22)
+	_assert(xl_scale > pixel8_scale and (1080.0 / xl_scale) >= 347.5, "XL user scale bumps scale factor while clamping logical width >= 348dp")
+
+	# 5. Safe Area insets translate physical pixel notch/gesture bars into logical dp
+	var insets: Dictionary = UITheme.compute_safe_area_insets(Vector2i(1080, 2400), Rect2i(0, 112, 1080, 2204), 2.8)
+	_assert_near(float(insets["top"]), 40.0, 0.1, "Safe Area top inset converts 112px @ 2.8x -> 40.0dp")
+	_assert_near(float(insets["bottom"]), 30.0, 0.1, "Safe Area bottom inset converts 84px @ 2.8x -> 30.0dp")
+	var empty_insets: Dictionary = UITheme.compute_safe_area_insets(Vector2i(1080, 2400), Rect2i(0, 0, 0, 0), 2.8)
+	_assert_near(float(empty_insets["top"]), 0.0, 0.001, "Empty safe_rect returns 0.0 insets safely")
+
+	# 6. AppState ui_scale_mode preference persists cleanly
+	var orig_mode: String = AppState.get_ui_scale_mode()
+	AppState.set_ui_scale_mode("large")
+	_assert(AppState.get_ui_scale_mode() == "large" and AppState.get_ui_scale_multiplier() > 1.05, "AppState stores 'large' UI scale mode")
+	AppState.set_ui_scale_mode("xlarge")
+	_assert(AppState.get_ui_scale_mode() == "xlarge" and AppState.get_ui_scale_multiplier() >= 1.20, "AppState stores 'xlarge' UI scale mode")
+	AppState.set_ui_scale_mode(orig_mode)
+
+	# 7. PitchMeterWidget thin_mode uses generous readable 54px height
+	var pm := PitchMeterWidget.new()
+	add_child(pm)
+	pm.set_thin_mode(true)
+	_assert(pm.custom_minimum_size.y >= 52.0, "PitchMeterWidget thin_mode upgraded to readable >= 52px (54px) height")
+	remove_child(pm)
+	pm.free()
+
+	# 8. PianoWidget finger-playable 1-octave compact window on narrow phones (< 480dp)
+	var pw := PianoWidget.new()
+	pw.set_range(48, 72) # 2 full octaves C3..C5
+	add_child(pw)
+	pw.size = Vector2(340, 170)
+	pw._rebuild_layout()
+	var mob_rng: Vector2i = pw.get_visible_midi_range()
+	_assert(mob_rng.y - mob_rng.x <= 13, "Narrow 340dp PianoWidget activates 1-octave finger-playable window (<= 13 semitones)")
+	pw.set_guides([48]) # Low C3 should auto-center window down to C3..C4
+	var low_rng: Vector2i = pw.get_visible_midi_range()
+	_assert(low_rng.x <= 48 and low_rng.y >= 48, "PianoWidget mobile 1-octave window auto-centers on guide note C3")
+	pw.size = Vector2(960, 180)
+	pw._rebuild_layout()
+	var tab_rng: Vector2i = pw.get_visible_midi_range()
+	_assert(tab_rng.x == 48 and tab_rng.y == 72, "Tablet-width PianoWidget shows full 2-octave range C3..C5")
+	remove_child(pw)
+	pw.free()

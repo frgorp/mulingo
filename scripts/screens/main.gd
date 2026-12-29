@@ -98,16 +98,18 @@ var _confetti: CelebrationParticles
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_connected_window = get_window()
+	_apply_display_scale_and_safe_area()
 	_build_shell()
 	AppState.state_changed.connect(_refresh_hud_and_screens)
 	if not MidiInputEngine.devices_changed.is_connected(_on_midi_devices_changed):
 		MidiInputEngine.devices_changed.connect(_on_midi_devices_changed)
-	_connected_window = get_window()
 	if _connected_window != null and not _connected_window.size_changed.is_connected(_on_window_size_changed):
 		_connected_window.size_changed.connect(_on_window_size_changed)
 	resized.connect(_update_responsive_layout)
 	_apply_display_scale_and_safe_area()
 	_update_responsive_layout()
+	call_deferred("_on_window_size_changed")
 	_select_nav("learn")
 	_refresh_hud_and_screens()
 
@@ -147,11 +149,19 @@ func _apply_display_scale_and_safe_area() -> void:
 	var scale_factor: float = win.content_scale_factor if win != null else 1.0
 
 	if not is_headless and win != null:
-		var dpi: int = DisplayServer.screen_get_dpi()
-		var os_scale: float = DisplayServer.screen_get_scale()
-		var target: float = UITheme.compute_auto_scale_factor(
-			phys_size, dpi, os_scale, is_mobile_os, AppState.get_ui_scale_multiplier()
-		)
+		var cli_scale: float = 0.0
+		for arg in OS.get_cmdline_user_args():
+			if arg.begins_with("--scale="):
+				cli_scale = float(arg.substr("--scale=".length()))
+		var target: float = cli_scale
+		if target <= 0.05:
+			var dpi: int = DisplayServer.screen_get_dpi()
+			var os_scale: float = DisplayServer.screen_get_scale()
+			target = UITheme.compute_auto_scale_factor(
+				phys_size, dpi, os_scale, is_mobile_os, AppState.get_ui_scale_multiplier()
+			)
+		if win.content_scale_mode != Window.CONTENT_SCALE_MODE_DISABLED:
+			win.content_scale_mode = Window.CONTENT_SCALE_MODE_DISABLED
 		if absf(win.content_scale_factor - target) > 0.02:
 			win.content_scale_factor = target
 		scale_factor = win.content_scale_factor
