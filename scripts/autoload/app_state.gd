@@ -8,6 +8,13 @@ signal profile_changed(profile: Dictionary)
 signal badge_unlocked(badge_id: String)
 
 const SAVE_VERSION := 1
+const DEFAULT_DAILY_XP_GOAL := 50
+const DAILY_XP_GOAL_PRESETS := [
+	{"xp": 30, "label": "Casual", "minutes": "5 min"},
+	{"xp": 50, "label": "Regular", "minutes": "10 min"},
+	{"xp": 100, "label": "Serious", "minutes": "15 min"},
+]
+const DAY_SHORTS := ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
 const AVATARS := [
 	{"id": "pip", "label": "Pip the Music Cat", "color": Color("#C84B4B"), "glyph": "PIP"},
 	{"id": "bramble", "label": "Bramble Spirit", "color": Color("#5A9367"), "glyph": "BRM"},
@@ -194,7 +201,7 @@ func load_state() -> void:
 				_migrate_profiles()
 
 	if (data.get("profiles", []) as Array).is_empty():
-		var default_id := create_profile("Music Explorer", "pip", MusicTheory.INSTRUMENT_PIANO, "kids")
+		var default_id := create_profile("Music Explorer", "pip", MusicTheory.INSTRUMENT_PIANO, "kids", false)
 		data["active_profile_id"] = default_id
 		save_state()
 	elif get_active_profile().is_empty():
@@ -214,7 +221,10 @@ func save_state() -> void:
 
 func _migrate_profiles() -> void:
 	var profiles: Array = data.get("profiles", [])
-	for p in profiles:
+	for raw_p in profiles:
+		if typeof(raw_p) != TYPE_DICTIONARY:
+			continue
+		var p: Dictionary = raw_p
 		if not p.has("instrument"):
 			p["instrument"] = MusicTheory.INSTRUMENT_PIANO
 		if not p.has("vocal_range"):
@@ -241,6 +251,18 @@ func _migrate_profiles() -> void:
 			p["badges"] = []
 		if not p.has("instruments_played"):
 			p["instruments_played"] = []
+		if not p.has("daily_xp_goal") or int(p.get("daily_xp_goal", 0)) <= 0:
+			p["daily_xp_goal"] = DEFAULT_DAILY_XP_GOAL
+		if not p.has("daily_xp_by_date") or typeof(p.get("daily_xp_by_date")) != TYPE_DICTIONARY:
+			p["daily_xp_by_date"] = {}
+		if not p.has("free_explore_mode"):
+			p["free_explore_mode"] = false
+		if not p.has("onboarding_completed"):
+			var completed_dict: Dictionary = p.get("completed_lessons", {}) as Dictionary
+			p["onboarding_completed"] = int(p.get("xp", 0)) > 0 or completed_dict.size() > 0
+		var comp_str := str(p.get("companion", ""))
+		if comp_str != "pip" and comp_str != "bramble":
+			p["companion"] = "bramble" if str(p.get("avatar", "pip")) == "bramble" else "pip"
 
 
 func get_profiles() -> Array:
@@ -259,20 +281,27 @@ func create_profile(
 	profile_name: String,
 	avatar_id: String = "pip",
 	instrument_id: String = MusicTheory.INSTRUMENT_PIANO,
-	vocal_range_id: String = "kids"
+	vocal_range_id: String = "kids",
+	mark_onboarded: bool = true
 ) -> String:
 	var clean_name := profile_name.strip_edges()
 	if clean_name.is_empty():
 		clean_name = "Kid Musician"
 	var new_id := "prof_%d_%d" % [Time.get_unix_time_from_system(), randi() % 99999]
+	var companion_id := "bramble" if avatar_id == "bramble" else "pip"
 	var profile := {
 		"id": new_id,
 		"name": clean_name,
 		"avatar": avatar_id,
+		"companion": companion_id,
 		"instrument": instrument_id,
 		"vocal_range": vocal_range_id,
 		"color_keys": true,
 		"hide_visual_cues": false,
+		"daily_xp_goal": DEFAULT_DAILY_XP_GOAL,
+		"daily_xp_by_date": {},
+		"free_explore_mode": false,
+		"onboarding_completed": mark_onboarded,
 		"xp": 0,
 		"gems": 25,
 		"streak": 0,
@@ -380,6 +409,327 @@ func set_hide_visual_cues(enabled: bool) -> void:
 	state_changed.emit()
 
 
+func set_profile_name(new_name: String) -> void:
+	var clean_name := new_name.strip_edges()
+	if clean_name.is_empty():
+		return
+	var p := get_active_profile()
+	if p.is_empty():
+		return
+	p["name"] = clean_name
+	save_state()
+	profile_changed.emit(p)
+	state_changed.emit()
+
+
+func get_daily_xp_goal() -> int:
+	var p := get_active_profile()
+	var g := int(p.get("daily_xp_goal", DEFAULT_DAILY_XP_GOAL))
+	return g if g > 0 else DEFAULT_DAILY_XP_GOAL
+
+
+func set_daily_xp_goal(goal: int) -> void:
+	var p := get_active_profile()
+	if p.is_empty():
+		return
+	p["daily_xp_goal"] = clampi(goal, 10, 500)
+	save_state()
+	state_changed.emit()
+
+
+func get_today_xp() -> int:
+	var p := get_active_profile()
+	if p.is_empty():
+		return 0
+	var daily_map = p.get("daily_xp_by_date", {})
+	if typeof(daily_map) != TYPE_DICTIONARY:
+		return 0
+	return maxi(0, int((daily_map as Dictionary).get(get_today_str(), 0)))
+
+
+func get_daily_goal_ratio() -> float:
+	var goal := float(maxi(1, get_daily_xp_goal()))
+	return clampf(float(get_today_xp()) / goal, 0.0, 1.0)
+
+
+func is_daily_goal_complete() -> bool:
+	return get_today_xp() >= get_daily_xp_goal()
+
+
+func get_recent_7_days() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var p := get_active_profile()
+	var today := get_today_str()
+	var today_unix := _date_str_to_unix(today)
+	if today_unix <= 0:
+		today_unix = int(Time.get_unix_time_from_system())
+
+	var daily_map: Dictionary = {}
+	if typeof(p.get("daily_xp_by_date")) == TYPE_DICTIONARY:
+		daily_map = p["daily_xp_by_date"]
+	var pitch_dates: Array = p.get("daily_pitch_dates", [])
+	var last_active := str(p.get("last_active_date", ""))
+	var has_streak := int(p.get("streak", 0)) > 0
+	var goal := get_daily_xp_goal()
+
+	for days_ago in range(6, -1, -1):
+		var day_unix := today_unix - days_ago * 86400
+		var dt := Time.get_datetime_dict_from_unix_time(day_unix)
+		var date_str := "%04d-%02d-%02d" % [int(dt.get("year", 2026)), int(dt.get("month", 1)), int(dt.get("day", 1))]
+		var weekday_idx := clampi(int(dt.get("weekday", 0)), 0, 6)
+		var day_xp := maxi(0, int(daily_map.get(date_str, 0)))
+		var practiced := day_xp > 0 or pitch_dates.has(date_str) or (has_streak and last_active == date_str)
+		out.append({
+			"date": date_str,
+			"day_short": DAY_SHORTS[weekday_idx],
+			"xp": day_xp,
+			"met_goal": day_xp >= goal,
+			"practiced": practiced,
+			"is_today": days_ago == 0,
+		})
+	return out
+
+
+func get_free_explore_mode() -> bool:
+	var p := get_active_profile()
+	return bool(p.get("free_explore_mode", false))
+
+
+func set_free_explore_mode(enabled: bool) -> void:
+	var p := get_active_profile()
+	if p.is_empty():
+		return
+	p["free_explore_mode"] = enabled
+	save_state()
+	state_changed.emit()
+
+
+func is_onboarding_completed() -> bool:
+	var p := get_active_profile()
+	if p.is_empty():
+		return true
+	return bool(p.get("onboarding_completed", false))
+
+
+func set_onboarding_completed(done: bool) -> void:
+	var p := get_active_profile()
+	if p.is_empty():
+		return
+	p["onboarding_completed"] = done
+	save_state()
+	state_changed.emit()
+
+
+func get_companion_id() -> String:
+	var p := get_active_profile()
+	var cid := str(p.get("companion", ""))
+	if cid == "pip" or cid == "bramble":
+		return cid
+	return "bramble" if str(p.get("avatar", "pip")) == "bramble" else "pip"
+
+
+func set_companion_id(cid: String) -> void:
+	var p := get_active_profile()
+	if p.is_empty():
+		return
+	var clean_cid := "bramble" if cid == "bramble" else "pip"
+	p["companion"] = clean_cid
+	var cur_av := str(p.get("avatar", "pip"))
+	if cur_av == "pip" or cur_av == "bramble" or cur_av.is_empty():
+		p["avatar"] = clean_cid
+	save_state()
+	profile_changed.emit(p)
+	state_changed.emit()
+
+
+func get_unit_progress(unit: Dictionary) -> Dictionary:
+	var lessons: Array = unit.get("lessons", [])
+	var total := lessons.size()
+	var completed := 0
+	var stars := 0
+	for raw_l in lessons:
+		var lesson: Dictionary = raw_l
+		var s := clampi(get_lesson_stars(str(lesson.get("id", ""))), 0, 3)
+		if s > 0:
+			completed += 1
+		stars += s
+	var max_stars := total * 3
+	var percent := (float(completed) / float(total)) * 100.0 if total > 0 else 0.0
+	return {
+		"completed": completed,
+		"total": total,
+		"stars": stars,
+		"max_stars": max_stars,
+		"percent": percent,
+		"mastered": total > 0 and completed >= total,
+	}
+
+
+static func _rank_from_percent(percent: float) -> Dictionary:
+	if percent >= 92.0:
+		return {"title": "Maestro", "level": 5}
+	if percent >= 70.0:
+		return {"title": "Virtuoso", "level": 4}
+	if percent >= 45.0:
+		return {"title": "Performer", "level": 3}
+	if percent >= 20.0:
+		return {"title": "Apprentice", "level": 2}
+	if percent > 0.0:
+		return {"title": "Explorer", "level": 1}
+	return {"title": "Starter", "level": 0}
+
+
+func get_instrument_mastery(instrument_id: String) -> Dictionary:
+	var units: Array[Dictionary] = Curriculum.get_units_for_instrument(instrument_id)
+	var completed := 0
+	var total := 0
+	var stars := 0
+	var max_stars := 0
+	var next_lesson: Dictionary = {}
+	var next_unit_title := ""
+	var next_unit_index := 0
+	var first_lesson_fallback: Dictionary = {}
+	var first_unit_title := ""
+
+	for u_idx in range(units.size()):
+		var unit: Dictionary = units[u_idx]
+		var u_title := str(unit.get("title", ""))
+		var u_color: Color = unit.get("color", UITheme.GREEN)
+		var lessons: Array = unit.get("lessons", [])
+		for raw_l in lessons:
+			var lesson: Dictionary = raw_l
+			total += 1
+			max_stars += 3
+			var lid := str(lesson.get("id", ""))
+			var s := clampi(get_lesson_stars(lid), 0, 3)
+			stars += s
+			if first_lesson_fallback.is_empty():
+				first_lesson_fallback = lesson.duplicate(true)
+				first_lesson_fallback["unit_title"] = u_title
+				first_lesson_fallback["unit_color"] = u_color
+				first_unit_title = u_title
+			if s > 0:
+				completed += 1
+			elif next_lesson.is_empty():
+				next_lesson = lesson.duplicate(true)
+				next_lesson["unit_title"] = u_title
+				next_lesson["unit_color"] = u_color
+				next_unit_title = u_title
+				next_unit_index = u_idx
+
+	if next_lesson.is_empty() and not first_lesson_fallback.is_empty():
+		next_lesson = first_lesson_fallback
+		next_unit_title = first_unit_title
+		next_unit_index = 0
+
+	var percent := (float(completed) / float(total)) * 100.0 if total > 0 else 0.0
+	var rank := _rank_from_percent(percent)
+	return {
+		"instrument_id": instrument_id,
+		"completed": completed,
+		"total": total,
+		"stars": stars,
+		"max_stars": max_stars,
+		"percent": percent,
+		"rank_title": str(rank["title"]),
+		"rank_level": int(rank["level"]),
+		"next_lesson": next_lesson,
+		"next_unit_title": next_unit_title,
+		"next_unit_index": next_unit_index,
+	}
+
+
+func get_lesson_progression_state(lesson_id: String, instrument_id: String) -> String:
+	if get_lesson_stars(lesson_id) > 0:
+		return "completed"
+
+	var units: Array[Dictionary] = Curriculum.get_units_for_instrument(instrument_id)
+	var first_uncompleted_id := ""
+	var current_unit_idx := -1
+	var target_unit_idx := -1
+	var prev_lesson_id := ""
+	var running_prev_id := ""
+
+	for u_idx in range(units.size()):
+		var unit: Dictionary = units[u_idx]
+		var lessons: Array = unit.get("lessons", [])
+		for raw_l in lessons:
+			var lesson: Dictionary = raw_l
+			var lid := str(lesson.get("id", ""))
+			if first_uncompleted_id.is_empty() and get_lesson_stars(lid) <= 0:
+				first_uncompleted_id = lid
+				current_unit_idx = u_idx
+			if lid == lesson_id and target_unit_idx == -1:
+				target_unit_idx = u_idx
+				prev_lesson_id = running_prev_id
+			running_prev_id = lid
+
+	if lesson_id == first_uncompleted_id:
+		return "current"
+	if get_free_explore_mode():
+		return "unlocked"
+	if target_unit_idx == -1:
+		return "unlocked"
+	if target_unit_idx == 0 or (current_unit_idx >= 0 and target_unit_idx == current_unit_idx):
+		return "unlocked"
+	if not prev_lesson_id.is_empty() and is_lesson_completed(prev_lesson_id):
+		return "unlocked"
+	return "locked"
+
+
+func get_next_recommended_lesson(instrument_id: String) -> Dictionary:
+	var units: Array[Dictionary] = Curriculum.get_units_for_instrument(instrument_id)
+	var fallback_lesson: Dictionary = {}
+
+	for u_idx in range(units.size()):
+		var unit: Dictionary = units[u_idx]
+		var u_title := str(unit.get("title", ""))
+		var u_color: Color = unit.get("color", UITheme.GREEN)
+		var lessons: Array = unit.get("lessons", [])
+		for raw_l in lessons:
+			var lesson: Dictionary = raw_l
+			if fallback_lesson.is_empty():
+				fallback_lesson = lesson.duplicate(true)
+				fallback_lesson["unit_title"] = u_title
+				fallback_lesson["unit_color"] = u_color
+			if get_lesson_stars(str(lesson.get("id", ""))) <= 0:
+				var out: Dictionary = lesson.duplicate(true)
+				out["unit_title"] = u_title
+				out["unit_color"] = u_color
+				return out
+
+	return fallback_lesson
+
+
+func get_following_lesson(current_lesson_id: String, instrument_id: String) -> Dictionary:
+	if current_lesson_id.is_empty() or current_lesson_id == "daily_pitch" or current_lesson_id.begins_with("daily_pitch"):
+		return {}
+
+	var res := _find_following_in_units(current_lesson_id, Curriculum.get_units_for_instrument(instrument_id))
+	if not res.is_empty():
+		return res
+	return _find_following_in_units(current_lesson_id, Curriculum.get_theory_and_composition_units())
+
+
+func _find_following_in_units(current_lesson_id: String, units: Array[Dictionary]) -> Dictionary:
+	var found := false
+	for u_idx in range(units.size()):
+		var unit: Dictionary = units[u_idx]
+		var u_title := str(unit.get("title", ""))
+		var u_color: Color = unit.get("color", UITheme.GREEN)
+		var lessons: Array = unit.get("lessons", [])
+		for raw_l in lessons:
+			var lesson: Dictionary = raw_l
+			if found:
+				var out: Dictionary = lesson.duplicate(true)
+				out["unit_title"] = u_title
+				out["unit_color"] = u_color
+				return out
+			if str(lesson.get("id", "")) == current_lesson_id:
+				found = true
+	return {}
+
+
 func is_daily_pitch_done_today() -> bool:
 	var p := get_active_profile()
 	var dates: Array = p.get("daily_pitch_dates", [])
@@ -421,7 +771,20 @@ func record_session_complete(
 ) -> Dictionary:
 	var p := get_active_profile()
 	if p.is_empty():
-		return {"new_badges": [], "streak": 0}
+		return {
+			"stars": 0,
+			"new_badges": [],
+			"streak": 0,
+			"total_xp": 0,
+			"xp_earned": 0,
+			"today_xp": 0,
+			"daily_xp_goal": DEFAULT_DAILY_XP_GOAL,
+			"daily_goal_reached": false,
+			"daily_goal_just_completed": false,
+			"level_before": 1,
+			"level_after": 1,
+			"leveled_up": false,
+		}
 
 	var stars := 1
 	if accuracy >= 0.95:
@@ -429,8 +792,26 @@ func record_session_complete(
 	elif accuracy >= 0.75:
 		stars = 2
 
-	p["xp"] = int(p.get("xp", 0)) + xp_earned
+	var xp_before := int(p.get("xp", 0))
+	var level_before := 1 + int(xp_before / 100)
+	var today := get_today_str()
+	var daily_goal := maxi(1, int(p.get("daily_xp_goal", DEFAULT_DAILY_XP_GOAL)))
+	var daily_map: Dictionary = {}
+	if typeof(p.get("daily_xp_by_date")) == TYPE_DICTIONARY:
+		daily_map = p["daily_xp_by_date"]
+	var today_xp_before := maxi(0, int(daily_map.get(today, 0)))
+
+	p["xp"] = xp_before + xp_earned
 	p["gems"] = int(p.get("gems", 0)) + gems_earned
+
+	var today_xp_after := today_xp_before + maxi(0, xp_earned)
+	daily_map[today] = today_xp_after
+	p["daily_xp_by_date"] = daily_map
+
+	var level_after := 1 + int(int(p["xp"]) / 100)
+	var leveled_up := level_after > level_before
+	var daily_goal_reached := today_xp_after >= daily_goal
+	var daily_goal_just_completed := (today_xp_before < daily_goal) and daily_goal_reached
 
 	_update_daily_streak(p)
 
@@ -441,7 +822,6 @@ func record_session_complete(
 
 	if is_daily_pitch:
 		var dates: Array = p.get("daily_pitch_dates", [])
-		var today := get_today_str()
 		if not dates.has(today):
 			dates.append(today)
 		p["daily_pitch_dates"] = dates
@@ -463,6 +843,14 @@ func record_session_complete(
 		"new_badges": new_badges,
 		"streak": int(p.get("streak", 0)),
 		"total_xp": int(p.get("xp", 0)),
+		"xp_earned": xp_earned,
+		"today_xp": today_xp_after,
+		"daily_xp_goal": daily_goal,
+		"daily_goal_reached": daily_goal_reached,
+		"daily_goal_just_completed": daily_goal_just_completed,
+		"level_before": level_before,
+		"level_after": level_after,
+		"leveled_up": leveled_up,
 	}
 
 
