@@ -27,6 +27,7 @@ class MulingoBootstrap {
 
     await AppState.instance.initialize();
     await AudioEngine.instance.init();
+    AudioEngine.instance.preloadTimbre(AppState.instance.activeInstrument);
     await CloudSync.instance.initialize();
     await SheetMusicScanner.ensureStorageDir();
     await CompositionEvaluator.init();

@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show Platform;
+import 'dart:io' show Directory, File, Platform;
 import 'dart:math' as math;
 
 import 'package:audioplayers/audioplayers.dart';
@@ -52,6 +52,10 @@ class AudioEngine extends ChangeNotifier {
 
   static const String manifestAsset = 'assets/audio/samples/manifest.json';
   static const int poolSize = 12;
+  static const int lowLatencyPoolSize = 16;
+  static const int lowLatencyPrewarmVoices = 6;
+  static const double soundPoolMinRate = 0.5;
+  static const double soundPoolMaxRate = 2.0;
   static const int synthSampleRate = 22050;
   static const int maxEventLog = 256;
   static const int maxSynthCache = 96;
@@ -59,6 +63,44 @@ class AudioEngine extends ChangeNotifier {
   static const double droneFadeOutSec = 0.32;
 
   static const Set<String> drumKinds = {'kick', 'snare', 'hihat', 'clap'};
+  static const Set<String> _shortProceduralTimbres = {'click', 'kick', 'snare', 'hihat', 'clap', 'marimba'};
+
+  /// Non-exclusive low-latency AudioContext so simultaneous chord notes, backing
+  /// tracks, and drone never steal audio focus from one another, and Bluetooth
+  /// headsets stay in high-quality A2DP stereo rather than dropping voices.
+  static final AudioContext mixAudioContext = AudioContext(
+    android: const AudioContextAndroid(
+      isSpeakerphoneOn: false,
+      stayAwake: false,
+      contentType: AndroidContentType.sonification,
+      usageType: AndroidUsageType.game,
+      audioFocus: AndroidAudioFocus.none,
+      audioMode: AndroidAudioMode.normal,
+    ),
+    iOS: AudioContextIOS(
+      category: AVAudioSessionCategory.playAndRecord,
+      options: {
+        AVAudioSessionOptions.mixWithOthers,
+        AVAudioSessionOptions.defaultToSpeaker,
+        AVAudioSessionOptions.allowBluetoothA2DP,
+      },
+    ),
+  );
+
+  static bool get _isAndroid {
+    if (kIsWeb) return false;
+    try {
+      return Platform.isAndroid;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Android SoundPool natively resamples pitch (true musical pitch shifting,
+  /// unlike Android MediaPlayer.setSpeed which time-stretches at constant pitch)
+  /// across `[0.5, 2.0]` (±12 semitones).
+  static bool canSoundPoolRepitch(double rate) =>
+      rate >= soundPoolMinRate && rate <= soundPoolMaxRate;
 
   // --- Mix state ---
   bool _muted = false;
@@ -100,6 +142,12 @@ class AudioEngine extends ChangeNotifier {
   bool _pluginAvailable = true;
   final List<_PoolVoice> _pool = [];
   int _poolCursor = 0;
+  final List<_PoolVoice> _lowLatencyPool = [];
+  int _lowLatencyCursor = 0;
+  final Map<String, AudioPlayer> _pinnedSamples = {};
+  final Map<String, Future<void>> _pinFutures = {};
+  final Set<String> _pinnedReady = {};
+  final Map<String, String> _tempWavPaths = {};
   final Set<Timer> _timers = {};
   final Map<String, Uint8List> _synthCache = {};
 
@@ -139,12 +187,59 @@ class AudioEngine extends ChangeNotifier {
 
   Future<void> _init() async {
     if (testMode) return;
+    unawaited(_safe(() => AudioPlayer.global.setAudioContext(mixAudioContext)));
     try {
       final raw = await rootBundle.loadString(manifestAsset);
       loadManifestJson(raw);
     } catch (e) {
       debugPrint('AudioEngine: sample manifest unavailable ($e) — using procedural synth.');
     }
+    if (_isAndroid && isAvailable) {
+      _prewarmLowLatencyVoices();
+      preloadTimbre('piano');
+    }
+  }
+
+  /// Pre-decodes a timbre's OGG root samples into Android's native SoundPool
+  /// RAM so even the first note or chord plays with < 5 ms latency and zero
+  /// race conditions when multiple chord notes share one root sample.
+  void preloadTimbre(String timbre) {
+    if (!_isAndroid || !isAvailable) return;
+    final entries = _sampleBank[timbre];
+    if (entries == null || entries.isEmpty) return;
+    for (final entry in entries) {
+      unawaited(_ensureSamplePinned(entry.audioCachePath, AssetSource(entry.audioCachePath)));
+    }
+  }
+
+  void _prewarmLowLatencyVoices() {
+    if (!_isAndroid || !isAvailable) return;
+    while (_lowLatencyPool.length < lowLatencyPrewarmVoices) {
+      try {
+        final v = _PoolVoice(AudioPlayer(), lowLatency: true);
+        _lowLatencyPool.add(v);
+        unawaited(_configureVoice(v));
+      } catch (e) {
+        _disablePlugin(e);
+        return;
+      }
+    }
+  }
+
+  Future<void> _ensureSamplePinned(String key, Source src) {
+    if (_pinnedReady.contains(key)) return Future<void>.value();
+    final existing = _pinFutures[key];
+    if (existing != null) return existing;
+    final future = _safe(() async {
+      final p = _pinnedSamples[key] ??= AudioPlayer();
+      await p.setPlayerMode(PlayerMode.lowLatency);
+      await p.setReleaseMode(ReleaseMode.stop);
+      await p.setAudioContext(mixAudioContext);
+      await p.setSource(src);
+      _pinnedReady.add(key);
+    });
+    _pinFutures[key] = future;
+    return future;
   }
 
   /// Parses a sample manifest (`{timbre: [{midi, path}]}`) into the bank,
@@ -266,11 +361,20 @@ class AudioEngine extends ChangeNotifier {
     if (!isAvailable) return;
     _later(delay, () {
       if (_muted) return;
-      if (sample != null) {
-        _playPooled(AssetSource(sample.audioCachePath), gain, rate, duration, _releaseFor(timbre, duration));
+      if (sample != null && (!_isAndroid || canSoundPoolRepitch(rate))) {
+        final src = AssetSource(sample.audioCachePath);
+        if (_isAndroid) {
+          _playLowLatency(sample.audioCachePath, src, gain, rate, duration, _releaseFor(timbre, duration));
+        } else {
+          _playPooled(src, sample.audioCachePath, gain, rate, duration, _releaseFor(timbre, duration));
+        }
       } else {
         final bytes = _cachedSynth(timbre, MusicTheory.midiToFreq(midi), duration);
-        _playPooled(BytesSource(bytes, mimeType: 'audio/wav'), gain, 1.0, duration + 0.08, 0.05);
+        if (_isAndroid && _shortProceduralTimbres.contains(timbre)) {
+          _playShortProceduralAndroid(timbre, MusicTheory.midiToFreq(midi), duration, bytes, gain, 0.05);
+        } else {
+          _playPooled(BytesSource(bytes, mimeType: 'audio/wav'), null, gain, 1.0, duration + 0.08, 0.05);
+        }
       }
     });
   }
@@ -383,6 +487,7 @@ class AudioEngine extends ChangeNotifier {
     if (!isAvailable) return;
     unawaited(_safe(() async {
       final player = _dronePlayer ??= AudioPlayer();
+      await player.setAudioContext(mixAudioContext);
       await player.stop();
       await player.setReleaseMode(ReleaseMode.loop);
       await player.setVolume(0.0);
@@ -439,6 +544,14 @@ class AudioEngine extends ChangeNotifier {
     if (isAvailable) {
       for (final v in _pool) {
         v.token++;
+        v.playing = false;
+        v.busy = false;
+        unawaited(_safe(() => v.player.stop()));
+      }
+      for (final v in _lowLatencyPool) {
+        v.token++;
+        v.playing = false;
+        v.busy = false;
         unawaited(_safe(() => v.player.stop()));
       }
       final dp = _dronePlayer;
@@ -467,7 +580,11 @@ class AudioEngine extends ChangeNotifier {
     _later(delay, () {
       if (_muted) return;
       final bytes = _cachedSynth(timbre, freq, duration);
-      _playPooled(BytesSource(bytes, mimeType: 'audio/wav'), gain, 1.0, duration + 0.08, 0.03);
+      if (_isAndroid && _shortProceduralTimbres.contains(timbre)) {
+        _playShortProceduralAndroid(timbre, freq, duration, bytes, gain, 0.03);
+      } else {
+        _playPooled(BytesSource(bytes, mimeType: 'audio/wav'), null, gain, 1.0, duration + 0.08, 0.03);
+      }
     });
   }
 
@@ -489,50 +606,194 @@ class AudioEngine extends ChangeNotifier {
     return math.min(base, math.max(0.035, dur * 0.40));
   }
 
-  _PoolVoice? _acquireVoice() {
+  Future<void> _configureVoice(_PoolVoice voice) {
+    if (voice.configured) return Future<void>.value();
+    final existing = voice.configFuture;
+    if (existing != null) return existing;
+    final f = _safe(() async {
+      final p = voice.player;
+      if (voice.lowLatency) {
+        await p.setPlayerMode(PlayerMode.lowLatency);
+      }
+      await p.setReleaseMode(ReleaseMode.stop);
+      await p.setAudioContext(mixAudioContext);
+      voice.configured = true;
+    });
+    voice.configFuture = f;
+    return f;
+  }
+
+  _PoolVoice? _acquireVoice({bool lowLatency = false, String? preferredSourceKey}) {
     if (!_pluginAvailable) return null;
+    final list = lowLatency ? _lowLatencyPool : _pool;
+    final cap = lowLatency ? lowLatencyPoolSize : poolSize;
+
+    // Prefer an idle voice already bound to the same source (skips setSource IPC).
+    if (preferredSourceKey != null) {
+      for (final v in list) {
+        if (!v.busy && v.lastSourceKey == preferredSourceKey) return v;
+      }
+    }
+    for (final v in list) {
+      if (!v.busy) return v;
+    }
     try {
-      if (_pool.length < poolSize) {
-        final v = _PoolVoice(AudioPlayer());
-        _pool.add(v);
+      if (list.length < cap) {
+        final v = _PoolVoice(AudioPlayer(), lowLatency: lowLatency);
+        list.add(v);
         return v;
       }
     } catch (e) {
       _disablePlugin(e);
       return null;
     }
-    for (final v in _pool) {
-      if (!v.busy) return v;
-    }
     // Steal the oldest voice round-robin.
-    final v = _pool[_poolCursor % _pool.length];
-    _poolCursor++;
-    return v;
+    final idx = lowLatency ? (_lowLatencyCursor++ % list.length) : (_poolCursor++ % list.length);
+    return list[idx];
   }
 
-  void _playPooled(Source src, double gain, double rate, double holdSec, double releaseSec) {
-    final voice = _acquireVoice();
+  void _playShortProceduralAndroid(
+    String timbre,
+    double freq,
+    double duration,
+    Uint8List wavBytes,
+    double gain,
+    double releaseSec,
+  ) {
+    final key = 'wav:$timbre:${freq.toStringAsFixed(1)}:${duration.toStringAsFixed(3)}';
+    final path = _cachedTempWavPath(key, wavBytes);
+    if (path != null) {
+      _playLowLatency(key, DeviceFileSource(path, mimeType: 'audio/wav'), gain, 1.0, duration + 0.08, releaseSec);
+    } else {
+      _playPooled(BytesSource(wavBytes, mimeType: 'audio/wav'), null, gain, 1.0, duration + 0.08, releaseSec);
+    }
+  }
+
+  String? _cachedTempWavPath(String key, Uint8List wavBytes) {
+    final hit = _tempWavPaths[key];
+    if (hit != null) return hit;
+    try {
+      final safe = key.replaceAll(RegExp(r'[^a-zA-Z0-9_.-]'), '_');
+      final file = File('${Directory.systemTemp.path}/mulingo_$safe.wav');
+      if (!file.existsSync() || file.lengthSync() != wavBytes.length) {
+        file.writeAsBytesSync(wavBytes, flush: true);
+      }
+      if (_tempWavPaths.length >= maxSynthCache) {
+        _tempWavPaths.remove(_tempWavPaths.keys.first);
+      }
+      _tempWavPaths[key] = file.path;
+      return file.path;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  void _playLowLatency(
+    String sourceKey,
+    Source src,
+    double gain,
+    double rate,
+    double holdSec,
+    double releaseSec,
+  ) {
+    final voice = _acquireVoice(lowLatency: true, preferredSourceKey: sourceKey);
+    if (voice == null) return;
+    final token = ++voice.token;
+    final needsStop = voice.busy || voice.playing;
+    voice.busy = true;
+    voice.playing = true;
+    final vol = gain.clamp(0.0, 1.0).toDouble();
+    final clampedRate = rate.clamp(soundPoolMinRate, soundPoolMaxRate).toDouble();
+    unawaited(_safe(() async {
+      await _configureVoice(voice);
+      if (voice.token != token) return;
+      // Ensure the sample is loaded & pinned in SoundPool before binding this
+      // voice so concurrent chord notes never race on an unloaded soundId.
+      if (!_pinnedReady.contains(sourceKey)) {
+        await _ensureSamplePinned(sourceKey, src);
+        if (voice.token != token) return;
+      }
+      final p = voice.player;
+      if (needsStop) {
+        await p.stop();
+        if (voice.token != token) return;
+      }
+      if (voice.lastSourceKey != sourceKey) {
+        await p.setSource(src);
+        voice.lastSourceKey = sourceKey;
+        if (voice.token != token) return;
+      }
+      if ((voice.lastVolume - vol).abs() > 0.002) {
+        await p.setVolume(vol);
+        voice.lastVolume = vol;
+        if (voice.token != token) return;
+      }
+      if ((voice.lastRate - clampedRate).abs() > 0.0005) {
+        await p.setPlaybackRate(clampedRate);
+        voice.lastRate = clampedRate;
+        if (voice.token != token) return;
+      }
+      await p.resume();
+    }));
+    _scheduleNoteOff(voice, token, vol, holdSec, releaseSec);
+  }
+
+  void _playPooled(
+    Source src,
+    String? sourceKey,
+    double gain,
+    double rate,
+    double holdSec,
+    double releaseSec,
+  ) {
+    final voice = _acquireVoice(lowLatency: false, preferredSourceKey: sourceKey);
     if (voice == null) return;
     final token = ++voice.token;
     voice.busy = true;
     final vol = gain.clamp(0.0, 1.0).toDouble();
     unawaited(_safe(() async {
+      await _configureVoice(voice);
+      if (voice.token != token) return;
       final p = voice.player;
       await p.stop();
-      await p.setReleaseMode(ReleaseMode.stop);
-      await p.setVolume(vol);
-      await p.setSource(src);
-      if ((rate - 1.0).abs() > 0.0005) await p.setPlaybackRate(rate);
+      if (voice.token != token) return;
+      if (sourceKey == null || voice.lastSourceKey != sourceKey) {
+        await p.setSource(src);
+        voice.lastSourceKey = sourceKey;
+        if (voice.token != token) return;
+      }
+      if ((voice.lastVolume - vol).abs() > 0.002) {
+        await p.setVolume(vol);
+        voice.lastVolume = vol;
+        if (voice.token != token) return;
+      }
+      // Always update rate when it differs from the voice's previous note (even back to 1.0).
+      if ((voice.lastRate - rate).abs() > 0.0005) {
+        await p.setPlaybackRate(rate);
+        voice.lastRate = rate;
+        if (voice.token != token) return;
+      }
       await p.resume();
     }));
-    // Note-off: gentle 2-step release fade, then stop and free the voice.
+    _scheduleNoteOff(voice, token, vol, holdSec, releaseSec);
+  }
+
+  void _scheduleNoteOff(_PoolVoice voice, int token, double vol, double holdSec, double releaseSec) {
+    // Note-off: gentle 2-step release fade, then stop and free the voice once stopped.
     _later(math.max(0.04, holdSec), () {
       if (voice.token != token) return;
-      unawaited(_safe(() => voice.player.setVolume(vol * 0.35)));
+      final fadeVol = vol * 0.35;
+      voice.lastVolume = fadeVol;
+      unawaited(_safe(() => voice.player.setVolume(fadeVol)));
       _later(releaseSec, () {
         if (voice.token != token) return;
-        voice.busy = false;
-        unawaited(_safe(() => voice.player.stop()));
+        unawaited(_safe(() async {
+          await voice.player.stop();
+          if (voice.token == token) {
+            voice.playing = false;
+            voice.busy = false;
+          }
+        }));
       });
     });
   }
@@ -696,8 +957,15 @@ class AudioEngine extends ChangeNotifier {
 }
 
 class _PoolVoice {
-  _PoolVoice(this.player);
+  _PoolVoice(this.player, {this.lowLatency = false});
   final AudioPlayer player;
+  final bool lowLatency;
+  bool configured = false;
+  Future<void>? configFuture;
   bool busy = false;
+  bool playing = false;
   int token = 0;
+  String? lastSourceKey;
+  double lastRate = 1.0;
+  double lastVolume = -1.0;
 }

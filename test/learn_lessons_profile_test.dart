@@ -9,6 +9,7 @@ import 'package:mulingo/screens/learn_path_screen.dart';
 import 'package:mulingo/screens/lesson_session_screen.dart';
 import 'package:mulingo/screens/navigation_callbacks.dart';
 import 'package:mulingo/services/audio_engine.dart';
+import 'package:mulingo/services/mic_pitch_engine.dart';
 import 'package:mulingo/state/app_state.dart';
 import 'package:mulingo/widgets/lesson_summary_view.dart';
 import 'package:mulingo/widgets/lesson_teach_card.dart';
@@ -354,6 +355,82 @@ void main() {
       expect(st.attemptsCount, 3);
       expect(st.correctCount, 2);
       expect(AppState.instance.getNoteAccuracy(64, instrumentId: MusicTheory.instrumentPiano), closeTo(2 / 3, 0.01));
+      expect(tester.takeException(), isNull);
+      await unmount(tester);
+    });
+
+    testWidgets('Quiet mode persists across exercises in a lesson and keeps mic off until toggled back',
+        (tester) async {
+      AppState.instance.setActiveInstrument(MusicTheory.instrumentVoice);
+      await pumpAt(
+        tester,
+        kMobile,
+        session(
+          instrumentId: MusicTheory.instrumentVoice,
+          exercises: [
+            {
+              'type': 'mic_pitch_match',
+              'prompt': 'Exercise 1: Sing C4',
+              'hint': 'Hold C4 gently.',
+              'target_midi': 60,
+              'timbre': 'voice',
+            },
+            {
+              'type': 'mic_pitch_match',
+              'prompt': 'Exercise 2: Sing E4',
+              'hint': 'Hold E4 gently.',
+              'target_midi': 64,
+              'timbre': 'voice',
+            },
+            {
+              'type': 'mic_vocal_glide',
+              'prompt': 'Exercise 3: Gentle Siren',
+              'hint': 'Glide smoothly.',
+              'start_midi': 60,
+              'peak_midi': 67,
+              'end_midi': 60,
+              'timbre': 'voice',
+            },
+          ],
+        ),
+        scaffold: false,
+      );
+      final st = sessionState(tester);
+      expect(st.quietModeEnabled, isFalse);
+      expect(MicPitchEngine.instance.isListening, isTrue);
+      expect(find.byKey(const Key('lesson_quiet_pill')), findsNothing);
+
+      // Enable Quiet Mode via fallback toggle on Exercise 1.
+      await tapKey(tester, 'fallback_toggle_btn');
+      expect(st.quietModeEnabled, isTrue);
+      expect(MicPitchEngine.instance.isListening, isFalse);
+      expect(find.byKey(const Key('lesson_quiet_pill')), findsOneWidget);
+      expect(find.byType(PianoWidget), findsOneWidget);
+
+      // Complete Exercise 1 via quiet simulate and advance to Exercise 2.
+      await tapKey(tester, 'quiet_room_btn');
+      await tapKey(tester, 'lesson_continue_btn');
+
+      // Exercise 2 MUST keep Quiet Mode ON, keep fallback piano open, and NOT restart mic!
+      expect(find.text('Exercise 2: Sing E4'), findsOneWidget);
+      expect(st.quietModeEnabled, isTrue);
+      expect(MicPitchEngine.instance.isListening, isFalse);
+      expect(find.byKey(const Key('lesson_quiet_pill')), findsOneWidget);
+      expect(find.byType(PianoWidget), findsOneWidget);
+
+      // Advance to Exercise 3 (vocal siren) — Quiet Mode still persists and mic stays off.
+      await tapKey(tester, 'quiet_room_btn');
+      await tapKey(tester, 'lesson_continue_btn');
+      expect(find.text('Exercise 3: Gentle Siren'), findsOneWidget);
+      expect(st.quietModeEnabled, isTrue);
+      expect(MicPitchEngine.instance.isListening, isFalse);
+      expect(find.byKey(const Key('lesson_quiet_pill')), findsOneWidget);
+
+      // Tapping the top-bar Quiet pill switches cleanly back to Live Microphone.
+      await tapKey(tester, 'lesson_quiet_pill');
+      expect(st.quietModeEnabled, isFalse);
+      expect(MicPitchEngine.instance.isListening, isTrue);
+      expect(find.byKey(const Key('lesson_quiet_pill')), findsNothing);
       expect(tester.takeException(), isNull);
       await unmount(tester);
     });

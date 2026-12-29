@@ -393,6 +393,7 @@ class MainShellState extends State<MainShell> {
     if (chosen != null && chosen != current) {
       _stopBackgroundHubs();
       AppState.instance.setActiveInstrument(chosen);
+      AudioEngine.instance.preloadTimbre(chosen);
       AudioEngine.instance.playSfx('tap');
     }
   }

@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mulingo/dsp/acoustic_coach.dart';
@@ -10,6 +11,7 @@ import 'package:mulingo/dsp/yin_detector.dart';
 import 'package:mulingo/services/audio_engine.dart';
 import 'package:mulingo/services/mic_pitch_engine.dart';
 import 'package:mulingo/services/midi_input_engine.dart';
+import 'package:record/record.dart';
 
 Float64List sine(double freq, {int n = 2048, int sr = 44100, double amp = 0.5, double h2 = 0.0}) {
   final out = Float64List(n);
@@ -496,6 +498,31 @@ void main() {
       engine.musicVolume = 0.85;
       engine.sfxVolume = 0.85;
     });
+
+    test('headset/chord AudioContext mixes without exclusive focus and SoundPool covers all 9 instruments', () {
+      final ctx = AudioEngine.mixAudioContext;
+      expect(ctx.android.audioFocus, AndroidAudioFocus.none,
+          reason: 'polyphonic chord voices must never steal Android audio focus from each other');
+      expect(ctx.android.usageType, AndroidUsageType.game);
+      expect(ctx.android.contentType, AndroidContentType.sonification);
+      expect(ctx.iOS.options, contains(AVAudioSessionOptions.mixWithOthers));
+      expect(ctx.iOS.options, contains(AVAudioSessionOptions.allowBluetoothA2DP));
+
+      engine.loadManifestJson(File('assets/audio/samples/manifest.json').readAsStringSync());
+      for (final timbre in ['piano', 'guitar', 'ukulele', 'violin', 'cello', 'flute', 'dizi', 'trumpet', 'voice']) {
+        final entries = engine.sampleBank[timbre]!;
+        final lo = entries.first.midi;
+        final hi = entries.last.midi;
+        for (var m = lo; m <= hi; m++) {
+          final nearest = engine.findNearestSample(timbre, m)!;
+          final rate = AudioEngine.playbackRateFor(m, nearest.midi);
+          expect(AudioEngine.canSoundPoolRepitch(rate), isTrue,
+              reason: '$timbre MIDI $m (rate $rate) must fit Android SoundPool [0.5, 2.0]');
+        }
+      }
+      expect(AudioEngine.canSoundPoolRepitch(0.49), isFalse);
+      expect(AudioEngine.canSoundPoolRepitch(2.01), isFalse);
+    });
   });
 
   // ===========================================================================
@@ -504,6 +531,15 @@ void main() {
     setUp(() {
       mic.suppressForMs(0);
       mic.resetSmoothing();
+    });
+
+    test('record config disables Bluetooth SCO hijacking on Android headsets', () {
+      final cfg = MicPitchEngine.buildRecordConfig();
+      expect(cfg.encoder, AudioEncoder.pcm16bits);
+      expect(cfg.androidConfig.manageBluetooth, isFalse,
+          reason: 'Bluetooth headsets must stay in A2DP stereo, not drop to laggy HFP SCO');
+      expect(cfg.androidConfig.audioSource, AndroidAudioSource.mic);
+      expect(cfg.androidConfig.audioManagerMode, AudioManagerMode.modeNormal);
     });
 
     test('headless startListening + synchronous PCM processing', () async {

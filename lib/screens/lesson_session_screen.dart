@@ -256,10 +256,13 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
   bool _echoFirstShown = false;
   bool _echoRevealed = false;
 
+  bool _quietMode = false;
   bool _usingFallback = false;
   int _fallbackStep = 0;
   List<int> _micTargets = [];
   List<int> _glideTargets = [];
+
+  bool get quietModeEnabled => _quietMode;
 
   int _srMicTarget = -1;
   double _srMicHold = 0.0;
@@ -432,6 +435,9 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
       _baseXp = xpReward;
       _baseGems = gemsReward;
       _instrumentId = instrumentId ?? AppState.instance.activeInstrument;
+      AudioEngine.instance.preloadTimbre(_instrumentId);
+      _quietMode = false;
+      _usingFallback = false;
       _exIndex = 0;
       _hearts = LessonSessionScreen.maxHearts;
       _correctCount = 0;
@@ -484,7 +490,38 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
   int get _cueStage => AppState.instance.cueStage;
   bool get _guided => _cueStage == AppState.cueStageGuided;
 
+  bool _exerciseUsesMic(String type) =>
+      type == 'mic_pitch_match' ||
+      type == 'mic_melody_sing' ||
+      type == 'mic_vocal_glide' ||
+      type == 'staff_play_phrase' ||
+      type == 'bowed_play_along' ||
+      type == 'wind_brass_play' ||
+      type == 'echo_play' ||
+      _chordMicActive ||
+      _srMicTarget >= 0;
+
+  void _setQuietMode(bool enabled, {bool rebuild = true}) {
+    void apply() {
+      _quietMode = enabled;
+      _usingFallback = enabled;
+      _tone.reset();
+      if (enabled) {
+        _stopMic();
+      } else if (!_answered && _exerciseUsesMic(_currentType)) {
+        _startMic();
+      }
+    }
+
+    if (rebuild && mounted) {
+      setState(apply);
+    } else {
+      apply();
+    }
+  }
+
   void _startMic([String? inst]) {
+    if (_quietMode || _usingFallback) return;
     unawaited(MicPitchEngine.instance.startListening(instrumentId: inst ?? _instrumentId));
   }
 
@@ -547,7 +584,7 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
     _echoMistakes = 0;
     _echoFirstShown = false;
     _echoRevealed = false;
-    _usingFallback = false;
+    _usingFallback = _quietMode;
     _fallbackStep = 0;
     _micTargets = [];
     _glideTargets = [];
@@ -1661,17 +1698,7 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
     }
   }
 
-  void _toggleFallback() {
-    setState(() {
-      _usingFallback = !_usingFallback;
-      _tone.reset();
-      if (_usingFallback) {
-        _stopMic();
-      } else {
-        _startMic();
-      }
-    });
-  }
+  void _toggleFallback() => _setQuietMode(!_quietMode);
 
   // --- Bowed ---
   void _startBowedMetronome() {
@@ -2328,6 +2355,19 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
                 fontSize: 12,
               ),
             ],
+            if (_quietMode) ...[
+              const SizedBox(width: 8),
+              GestureDetector(
+                key: const Key('lesson_quiet_pill'),
+                onTap: () => _setQuietMode(false),
+                child: StorybookPill(
+                  text: small ? 'Quiet' : 'Quiet Mode',
+                  backgroundColor: UITheme.skyTint,
+                  textColor: UITheme.blueShadow,
+                  fontSize: 12,
+                ),
+              ),
+            ],
             const SizedBox(width: 8),
             StorybookPill(
               key: const Key('lesson_hearts_pill'),
@@ -2549,7 +2589,10 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
     final btn = StorybookSoftButton(
       key: const Key('quiet_room_btn'),
       label: label,
-      onPressed: onPressed,
+      onPressed: () {
+        if (!_quietMode) _setQuietMode(true, rebuild: false);
+        onPressed();
+      },
       tintBg: UITheme.bgSubtle,
       textColor: UITheme.textDark,
       fontSize: expand ? 15 : 14,

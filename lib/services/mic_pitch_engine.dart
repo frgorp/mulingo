@@ -112,6 +112,25 @@ class MicPitchEngine extends ChangeNotifier {
   // Listening lifecycle
   // ===========================================================================
 
+  /// Builds the PCM stream recorder configuration.
+  ///
+  /// Explicitly sets `androidConfig.manageBluetooth = false` so starting the
+  /// mic never forces Bluetooth headsets out of high-quality A2DP stereo into
+  /// laggy 8 kHz mono HFP/SCO telephony mode.
+  static RecordConfig buildRecordConfig() => const RecordConfig(
+        encoder: AudioEncoder.pcm16bits,
+        sampleRate: micSampleRate,
+        numChannels: 1,
+        autoGain: false,
+        echoCancel: false,
+        noiseSuppress: false,
+        androidConfig: AndroidRecordConfig(
+          manageBluetooth: false,
+          audioSource: AndroidAudioSource.mic,
+          audioManagerMode: AudioManagerMode.modeNormal,
+        ),
+      );
+
   /// Starts listening (requests mic permission on real devices). Returns true when a real
   /// microphone stream is running (false in test/headless mode — simulation still works).
   Future<bool> startListening({String instrumentId = ''}) async {
@@ -132,14 +151,7 @@ class MicPitchEngine extends ChangeNotifier {
         return false;
       }
       final recorder = _recorder ??= AudioRecorder();
-      final stream = await recorder.startStream(const RecordConfig(
-        encoder: AudioEncoder.pcm16bits,
-        sampleRate: micSampleRate,
-        numChannels: 1,
-        autoGain: false,
-        echoCancel: false,
-        noiseSuppress: false,
-      ));
+      final stream = await recorder.startStream(buildRecordConfig());
       if (!_listening) {
         await recorder.stop();
         return false;
