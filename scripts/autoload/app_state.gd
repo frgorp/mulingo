@@ -7,7 +7,7 @@ signal state_changed
 signal profile_changed(profile: Dictionary)
 signal badge_unlocked(badge_id: String)
 
-const SAVE_VERSION := 1
+const SAVE_VERSION := 2
 const CUE_STAGE_GUIDED := 0
 const CUE_STAGE_BRIDGE := 1
 const CUE_STAGE_SIGHT_READ := 2
@@ -228,7 +228,211 @@ func save_state() -> void:
 	f.close()
 
 
+static func get_badge_catalog() -> Dictionary:
+	var catalog: Dictionary = BADGE_CATALOG.duplicate(true)
+	var mod_defs: Dictionary = InstrumentRegistry.get_all_badge_definitions()
+	for raw_bid in mod_defs.keys():
+		var bid: String = str(raw_bid).strip_edges()
+		if bid.is_empty():
+			continue
+		var raw_def: Variant = mod_defs[raw_bid]
+		if typeof(raw_def) == TYPE_DICTIONARY:
+			catalog[bid] = (raw_def as Dictionary).duplicate(true)
+	return catalog
+
+
+static func _make_empty_instrument_progress() -> Dictionary:
+	return {
+		"xp": 0,
+		"sessions": 0,
+		"last_played_date": "",
+		"completed_lessons": {},
+		"note_mastery": {},
+		"custom_settings": {},
+	}
+
+
+static func _normalize_lesson_record(raw_entry: Variant) -> Dictionary:
+	if typeof(raw_entry) != TYPE_DICTIONARY:
+		return {"stars": 0, "best_accuracy": 0.0, "completions": 0}
+	var d: Dictionary = raw_entry as Dictionary
+	var stars: int = clampi(int(d.get("stars", 0)), 0, 3)
+	var best_acc: float = maxf(0.0, float(d.get("best_accuracy", 0.0)))
+	var completions: int = maxi(int(d.get("completions", 0)), 1 if stars > 0 else 0)
+	return {
+		"stars": stars,
+		"best_accuracy": best_acc,
+		"completions": completions,
+	}
+
+
+static func _normalize_note_mastery_map(raw_map: Variant) -> Dictionary:
+	var out: Dictionary = {}
+	if typeof(raw_map) != TYPE_DICTIONARY:
+		return out
+	var src: Dictionary = raw_map as Dictionary
+	for raw_k in src.keys():
+		var key: String = str(raw_k).strip_edges()
+		if key.is_empty():
+			continue
+		var raw_e: Variant = src[raw_k]
+		if typeof(raw_e) != TYPE_DICTIONARY:
+			continue
+		var e: Dictionary = raw_e as Dictionary
+		out[key] = {
+			"hits": maxi(0, int(e.get("hits", 0))),
+			"misses": maxi(0, int(e.get("misses", 0))),
+		}
+	return out
+
+
+static func _normalize_instrument_progress_entry(raw_entry: Variant) -> Dictionary:
+	var out: Dictionary = _make_empty_instrument_progress()
+	if typeof(raw_entry) != TYPE_DICTIONARY:
+		return out
+	var src: Dictionary = raw_entry as Dictionary
+	# Preserve any extra forward-compatible fields attached to future instrument entries
+	for raw_k in src.keys():
+		var k: String = str(raw_k)
+		if not out.has(k):
+			var v: Variant = src[raw_k]
+			if typeof(v) == TYPE_DICTIONARY:
+				out[k] = (v as Dictionary).duplicate(true)
+			elif typeof(v) == TYPE_ARRAY:
+				out[k] = (v as Array).duplicate(true)
+			else:
+				out[k] = v
+
+	out["xp"] = maxi(0, int(src.get("xp", 0)))
+	out["sessions"] = maxi(0, int(src.get("sessions", 0)))
+	out["last_played_date"] = str(src.get("last_played_date", ""))
+
+	var cl_out: Dictionary = {}
+	var raw_cl: Variant = src.get("completed_lessons", {})
+	if typeof(raw_cl) == TYPE_DICTIONARY:
+		for raw_lid in (raw_cl as Dictionary).keys():
+			var lid: String = str(raw_lid).strip_edges()
+			if lid.is_empty():
+				continue
+			cl_out[lid] = _normalize_lesson_record((raw_cl as Dictionary)[raw_lid])
+	out["completed_lessons"] = cl_out
+
+	out["note_mastery"] = _normalize_note_mastery_map(src.get("note_mastery", {}))
+
+	var raw_cs: Variant = src.get("custom_settings", {})
+	if typeof(raw_cs) == TYPE_DICTIONARY:
+		out["custom_settings"] = (raw_cs as Dictionary).duplicate(true)
+	else:
+		out["custom_settings"] = {}
+	return out
+
+
+static func _infer_instrument_for_lesson(lesson_id: String, fallback_instrument: String) -> String:
+	if lesson_id.begins_with("sight_read_sprint_"):
+		var suffix: String = lesson_id.trim_prefix("sight_read_sprint_").strip_edges()
+		if not suffix.is_empty():
+			return suffix
+	for reg_id in InstrumentRegistry.get_all_ids():
+		if lesson_id.begins_with(reg_id + "_"):
+			return reg_id
+	if lesson_id.begins_with("piano_"):
+		return MusicTheory.INSTRUMENT_PIANO
+	if lesson_id.begins_with("guitar_"):
+		return MusicTheory.INSTRUMENT_GUITAR
+	if lesson_id.begins_with("ukulele_"):
+		return MusicTheory.INSTRUMENT_UKULELE
+	if lesson_id.begins_with("violin_"):
+		return MusicTheory.INSTRUMENT_VIOLIN
+	if lesson_id.begins_with("cello_"):
+		return MusicTheory.INSTRUMENT_CELLO
+	if lesson_id.begins_with("flute_"):
+		return MusicTheory.INSTRUMENT_FLUTE
+	if lesson_id.begins_with("dizi_"):
+		return MusicTheory.INSTRUMENT_DIZI
+	if lesson_id.begins_with("trumpet_"):
+		return MusicTheory.INSTRUMENT_TRUMPET
+	if lesson_id.begins_with("sing_") or lesson_id.begins_with("voice_") or lesson_id.begins_with("karaoke_"):
+		return MusicTheory.INSTRUMENT_VOICE
+	return fallback_instrument if not fallback_instrument.is_empty() else MusicTheory.INSTRUMENT_PIANO
+
+
+func _ensure_instrument_progress(p: Dictionary, instrument_id: String) -> Dictionary:
+	var ip: Dictionary = {}
+	if typeof(p.get("instrument_progress")) == TYPE_DICTIONARY:
+		ip = p["instrument_progress"]
+	else:
+		p["instrument_progress"] = ip
+	if not ip.has(instrument_id) or typeof(ip[instrument_id]) != TYPE_DICTIONARY:
+		ip[instrument_id] = _make_empty_instrument_progress()
+	else:
+		var cur: Dictionary = ip[instrument_id]
+		if not cur.has("xp"):
+			cur["xp"] = 0
+		if not cur.has("sessions"):
+			cur["sessions"] = 0
+		if not cur.has("last_played_date"):
+			cur["last_played_date"] = ""
+		if not cur.has("completed_lessons") or typeof(cur.get("completed_lessons")) != TYPE_DICTIONARY:
+			cur["completed_lessons"] = {}
+		if not cur.has("note_mastery") or typeof(cur.get("note_mastery")) != TYPE_DICTIONARY:
+			cur["note_mastery"] = {}
+		if not cur.has("custom_settings") or typeof(cur.get("custom_settings")) != TYPE_DICTIONARY:
+			cur["custom_settings"] = {}
+	return ip[instrument_id] as Dictionary
+
+
+func get_instrument_progress(instrument_id: String) -> Dictionary:
+	var iid: String = instrument_id.strip_edges()
+	var p := get_active_profile()
+	if p.is_empty() or iid.is_empty():
+		return _make_empty_instrument_progress()
+	var raw_ip: Variant = p.get("instrument_progress", {})
+	if typeof(raw_ip) != TYPE_DICTIONARY:
+		return _make_empty_instrument_progress()
+	var ip: Dictionary = raw_ip as Dictionary
+	if not ip.has(iid):
+		return _make_empty_instrument_progress()
+	return _normalize_instrument_progress_entry(ip[iid])
+
+
+func get_instrument_setting(instrument_id: String, key: String, default_val: Variant = null) -> Variant:
+	var iid: String = instrument_id.strip_edges()
+	var k: String = key.strip_edges()
+	var p := get_active_profile()
+	if p.is_empty() or iid.is_empty() or k.is_empty():
+		return default_val
+	var raw_ip: Variant = p.get("instrument_progress", {})
+	if typeof(raw_ip) != TYPE_DICTIONARY:
+		return default_val
+	var ip: Dictionary = raw_ip as Dictionary
+	if not ip.has(iid) or typeof(ip[iid]) != TYPE_DICTIONARY:
+		return default_val
+	var entry: Dictionary = ip[iid] as Dictionary
+	var raw_cs: Variant = entry.get("custom_settings", {})
+	if typeof(raw_cs) != TYPE_DICTIONARY:
+		return default_val
+	var cs: Dictionary = raw_cs as Dictionary
+	if cs.has(k):
+		return cs[k]
+	return default_val
+
+
+func set_instrument_setting(instrument_id: String, key: String, value: Variant) -> void:
+	var iid: String = instrument_id.strip_edges()
+	var k: String = key.strip_edges()
+	var p := get_active_profile()
+	if p.is_empty() or iid.is_empty() or k.is_empty():
+		return
+	var entry: Dictionary = _ensure_instrument_progress(p, iid)
+	var cs: Dictionary = entry["custom_settings"]
+	cs[k] = value
+	entry["custom_settings"] = cs
+	save_state()
+	state_changed.emit()
+
+
 func _migrate_profiles() -> void:
+	data["version"] = SAVE_VERSION
 	var profiles: Array = data.get("profiles", [])
 	for raw_p in profiles:
 		if typeof(raw_p) != TYPE_DICTIONARY:
@@ -264,11 +468,11 @@ func _migrate_profiles() -> void:
 			p["last_active_date"] = ""
 		if not p.has("daily_pitch_dates"):
 			p["daily_pitch_dates"] = []
-		if not p.has("completed_lessons"):
+		if not p.has("completed_lessons") or typeof(p.get("completed_lessons")) != TYPE_DICTIONARY:
 			p["completed_lessons"] = {}
 		if not p.has("badges"):
 			p["badges"] = []
-		if not p.has("instruments_played"):
+		if not p.has("instruments_played") or typeof(p.get("instruments_played")) != TYPE_ARRAY:
 			p["instruments_played"] = []
 		if not p.has("daily_xp_goal") or int(p.get("daily_xp_goal", 0)) <= 0:
 			p["daily_xp_goal"] = DEFAULT_DAILY_XP_GOAL
@@ -283,6 +487,108 @@ func _migrate_profiles() -> void:
 		if not COMPANION_IDS.has(comp_str):
 			var av_s := str(p.get("avatar", "pip"))
 			p["companion"] = av_s if COMPANION_IDS.has(av_s) else "pip"
+
+		# v1 -> v2 modular instrument_progress migration & lossless backfill (idempotent)
+		var ip: Dictionary = {}
+		var raw_ip: Variant = p.get("instrument_progress", {})
+		if typeof(raw_ip) == TYPE_DICTIONARY:
+			for raw_iid in (raw_ip as Dictionary).keys():
+				var iid: String = str(raw_iid).strip_edges()
+				if iid.is_empty():
+					continue
+				ip[iid] = _normalize_instrument_progress_entry((raw_ip as Dictionary)[raw_iid])
+
+		var active_inst: String = str(p.get("instrument", MusicTheory.INSTRUMENT_PIANO)).strip_edges()
+		if active_inst.is_empty():
+			active_inst = MusicTheory.INSTRUMENT_PIANO
+		var played: Array = p.get("instruments_played", []) as Array
+		var primary_inst: String = active_inst
+		if not played.is_empty() and not played.has(active_inst):
+			var first_played: String = str(played[0]).strip_edges()
+			if not first_played.is_empty():
+				primary_inst = first_played
+		var last_active: String = str(p.get("last_active_date", ""))
+
+		# 1. Ensure every instrument in legacy instruments_played has a progress entry
+		for raw_inst in played:
+			var iid: String = str(raw_inst).strip_edges()
+			if iid.is_empty():
+				continue
+			if not ip.has(iid):
+				ip[iid] = _make_empty_instrument_progress()
+			var entry: Dictionary = ip[iid] as Dictionary
+			if str(entry.get("last_played_date", "")).is_empty() and not last_active.is_empty():
+				if iid == primary_inst or played.size() == 1:
+					entry["last_played_date"] = last_active
+
+		# 2. Collect lessons already tracked in v2 instrument_progress to keep backfill idempotent
+		var tracked_lessons: Dictionary = {}
+		var total_ip_xp: int = 0
+		var has_any_ip_note_mastery: bool = false
+		for raw_iid in ip.keys():
+			var entry: Dictionary = ip[raw_iid] as Dictionary
+			total_ip_xp += maxi(0, int(entry.get("xp", 0)))
+			var ecl: Dictionary = entry.get("completed_lessons", {}) as Dictionary
+			for raw_lid in ecl.keys():
+				tracked_lessons[str(raw_lid)] = true
+			var enm: Dictionary = entry.get("note_mastery", {}) as Dictionary
+			if not enm.is_empty():
+				has_any_ip_note_mastery = true
+
+		# 3. Backfill any legacy flat completed_lessons not yet tracked in instrument_progress
+		var flat_completed: Dictionary = p.get("completed_lessons", {}) as Dictionary
+		for raw_lid in flat_completed.keys():
+			var lid: String = str(raw_lid).strip_edges()
+			if lid.is_empty() or tracked_lessons.has(lid):
+				continue
+			var owner_inst: String = _infer_instrument_for_lesson(lid, primary_inst)
+			if not ip.has(owner_inst):
+				ip[owner_inst] = _make_empty_instrument_progress()
+			var owner_entry: Dictionary = ip[owner_inst] as Dictionary
+			var owner_cl: Dictionary = owner_entry["completed_lessons"] as Dictionary
+			var norm_l: Dictionary = _normalize_lesson_record(flat_completed[raw_lid])
+			owner_cl[lid] = norm_l
+			owner_entry["completed_lessons"] = owner_cl
+			var l_comps: int = int(norm_l.get("completions", 0))
+			owner_entry["sessions"] = maxi(int(owner_entry.get("sessions", 0)), l_comps)
+			if str(owner_entry.get("last_played_date", "")).is_empty() and not last_active.is_empty() and owner_inst == primary_inst:
+				owner_entry["last_played_date"] = last_active
+			tracked_lessons[lid] = true
+
+		# 4. Recompute minimum session count from backfilled lesson completions when sessions == 0
+		for raw_iid in ip.keys():
+			var entry: Dictionary = ip[raw_iid] as Dictionary
+			if int(entry.get("sessions", 0)) <= 0:
+				var ecl: Dictionary = entry.get("completed_lessons", {}) as Dictionary
+				var comp_sum: int = 0
+				for raw_lid in ecl.keys():
+					var le: Dictionary = ecl[raw_lid] as Dictionary
+					comp_sum += maxi(0, int(le.get("completions", 0)))
+				if comp_sum > 0:
+					entry["sessions"] = comp_sum
+
+		# 5. Backfill legacy flat XP onto primary instrument if no per-instrument XP exists yet
+		var flat_xp: int = maxi(0, int(p.get("xp", 0)))
+		if total_ip_xp == 0 and flat_xp > 0:
+			if not ip.has(primary_inst):
+				ip[primary_inst] = _make_empty_instrument_progress()
+			var prim_entry: Dictionary = ip[primary_inst] as Dictionary
+			prim_entry["xp"] = flat_xp
+			if int(prim_entry.get("sessions", 0)) <= 0:
+				prim_entry["sessions"] = 1
+			if str(prim_entry.get("last_played_date", "")).is_empty() and not last_active.is_empty():
+				prim_entry["last_played_date"] = last_active
+
+		# 6. Backfill legacy flat note_mastery onto primary instrument if no per-instrument mastery exists yet
+		var flat_nm: Dictionary = _normalize_note_mastery_map(p.get("note_mastery", {}))
+		p["note_mastery"] = flat_nm
+		if not has_any_ip_note_mastery and not flat_nm.is_empty():
+			if not ip.has(primary_inst):
+				ip[primary_inst] = _make_empty_instrument_progress()
+			var prim_entry: Dictionary = ip[primary_inst] as Dictionary
+			prim_entry["note_mastery"] = flat_nm.duplicate(true)
+
+		p["instrument_progress"] = ip
 
 
 func get_profiles() -> Array:
@@ -333,6 +639,7 @@ func create_profile(
 		"completed_lessons": {},
 		"badges": [],
 		"instruments_played": [],
+		"instrument_progress": {},
 	}
 	var profiles: Array = data.get("profiles", [])
 	profiles.append(profile)
@@ -376,7 +683,7 @@ func get_active_instrument() -> String:
 
 
 func set_active_instrument(instrument_id: String) -> void:
-	if not MusicTheory.INSTRUMENTS.has(instrument_id):
+	if not MusicTheory.INSTRUMENTS.has(instrument_id) and not InstrumentRegistry.has_module(instrument_id):
 		return
 	var p := get_active_profile()
 	if p.is_empty():
@@ -483,21 +790,106 @@ static func _reading_profile_for_instrument(instrument_id: String) -> Dictionary
 			return {"min": 58, "max": 74, "anchors": [60, 62, 64, 65, 67, 58, 63, 69, 70]}
 		MusicTheory.INSTRUMENT_VOICE:
 			return {"min": 55, "max": 74, "anchors": [60, 62, 64, 65, 67, 69, 71, 72]}
-		_:
+		MusicTheory.INSTRUMENT_PIANO:
 			# Piano: covers Middle Treble & Bass anchor notes
+			return {"min": 48, "max": 79, "anchors": [60, 62, 64, 65, 67, 69, 71, 72, 55, 57, 59]}
+		_:
+			if InstrumentRegistry.has_module(instrument_id):
+				var mod: InstrumentModule = InstrumentRegistry.get_module(instrument_id)
+				var rng: Vector2i = mod.get_sprint_range()
+				var demo: Array[int] = mod.get_studio_demo_notes()
+				var anchors: Array = []
+				for mv in demo:
+					anchors.append(mv)
+				if anchors.is_empty():
+					anchors = [60, 62, 64, 65, 67, 69, 71, 72]
+				return {"min": rng.x, "max": rng.y, "anchors": anchors}
+			# Default fallback: Middle Treble & Bass anchor notes
 			return {"min": 48, "max": 79, "anchors": [60, 62, 64, 65, 67, 69, 71, 72, 55, 57, 59]}
 
 
-func record_note_attempt(midi: int, correct: bool) -> void:
+static func _merge_note_mastery_into(target: Dictionary, raw_src: Variant) -> void:
+	if typeof(raw_src) != TYPE_DICTIONARY:
+		return
+	var src: Dictionary = raw_src as Dictionary
+	for raw_k in src.keys():
+		var key: String = str(raw_k).strip_edges()
+		if key.is_empty():
+			continue
+		var raw_e: Variant = src[raw_k]
+		if typeof(raw_e) != TYPE_DICTIONARY:
+			continue
+		var e: Dictionary = raw_e as Dictionary
+		var h: int = maxi(0, int(e.get("hits", 0)))
+		var m: int = maxi(0, int(e.get("misses", 0)))
+		if target.has(key):
+			var cur: Dictionary = target[key] as Dictionary
+			cur["hits"] = maxi(int(cur.get("hits", 0)), h)
+			cur["misses"] = maxi(int(cur.get("misses", 0)), m)
+			target[key] = cur
+		else:
+			target[key] = {"hits": h, "misses": m}
+
+
+static func _get_effective_note_mastery(p: Dictionary, instrument_id: String = "") -> Dictionary:
+	var iid: String = instrument_id.strip_edges()
+	var flat_nm: Dictionary = _normalize_note_mastery_map(p.get("note_mastery", {}))
+	var raw_ip: Variant = p.get("instrument_progress", {})
+	var ip: Dictionary = raw_ip as Dictionary if typeof(raw_ip) == TYPE_DICTIONARY else {}
+
+	if iid.is_empty():
+		var combined: Dictionary = flat_nm.duplicate(true)
+		for raw_k in ip.keys():
+			var entry_var: Variant = ip[raw_k]
+			if typeof(entry_var) == TYPE_DICTIONARY:
+				_merge_note_mastery_into(combined, (entry_var as Dictionary).get("note_mastery", {}))
+		return combined
+
+	var inst_nm: Dictionary = {}
+	if ip.has(iid) and typeof(ip[iid]) == TYPE_DICTIONARY:
+		inst_nm = _normalize_note_mastery_map((ip[iid] as Dictionary).get("note_mastery", {}))
+	if not inst_nm.is_empty():
+		return inst_nm
+
+	# Backward-compatible v1 fallback: if no instrument has recorded per-instrument mastery yet
+	# (or flat note_mastery holds unattributed legacy keys), fall back cleanly to those keys.
+	var other_keys: Dictionary = {}
+	var any_inst_has_mastery: bool = false
+	for raw_k in ip.keys():
+		var entry_var: Variant = ip[raw_k]
+		if typeof(entry_var) != TYPE_DICTIONARY:
+			continue
+		var enm: Variant = (entry_var as Dictionary).get("note_mastery", {})
+		if typeof(enm) == TYPE_DICTIONARY and not (enm as Dictionary).is_empty():
+			any_inst_has_mastery = true
+			for raw_mk in (enm as Dictionary).keys():
+				other_keys[str(raw_mk)] = true
+	if not any_inst_has_mastery:
+		return flat_nm
+
+	var unattributed: Dictionary = {}
+	for raw_mk in flat_nm.keys():
+		var mkey: String = str(raw_mk)
+		if not other_keys.has(mkey):
+			unattributed[mkey] = (flat_nm[mkey] as Dictionary).duplicate(true)
+	return unattributed
+
+
+func record_note_attempt(midi: int, correct: bool, instrument_id: String = "") -> void:
 	if midi < 0 or midi > 127:
 		return
 	var p := get_active_profile()
 	if p.is_empty():
 		return
+	var inst_key: String = instrument_id.strip_edges()
+	if inst_key.is_empty():
+		inst_key = get_active_instrument()
+	var key := str(midi)
+
+	# 1. Legacy flat note_mastery
 	var nm: Dictionary = {}
 	if typeof(p.get("note_mastery")) == TYPE_DICTIONARY:
 		nm = p["note_mastery"]
-	var key := str(midi)
 	var entry: Dictionary = {}
 	if nm.has(key) and typeof(nm[key]) == TYPE_DICTIONARY:
 		entry = nm[key]
@@ -509,21 +901,36 @@ func record_note_attempt(midi: int, correct: bool) -> void:
 		misses += 1
 	nm[key] = {"hits": hits, "misses": misses}
 	p["note_mastery"] = nm
+
+	# 2. Modular v2 per-instrument note_mastery
+	if not inst_key.is_empty():
+		var inst_prog: Dictionary = _ensure_instrument_progress(p, inst_key)
+		var inst_nm: Dictionary = inst_prog["note_mastery"]
+		var inst_entry: Dictionary = {}
+		if inst_nm.has(key) and typeof(inst_nm[key]) == TYPE_DICTIONARY:
+			inst_entry = inst_nm[key]
+		var inst_hits: int = maxi(0, int(inst_entry.get("hits", 0)))
+		var inst_misses: int = maxi(0, int(inst_entry.get("misses", 0)))
+		if correct:
+			inst_hits += 1
+		else:
+			inst_misses += 1
+		inst_nm[key] = {"hits": inst_hits, "misses": inst_misses}
+		inst_prog["note_mastery"] = inst_nm
+
 	save_state()
 	state_changed.emit()
 
 
-func get_note_accuracy(midi: int) -> float:
+func get_note_accuracy(midi: int, instrument_id: String = "") -> float:
 	var p := get_active_profile()
 	if p.is_empty():
 		return -1.0
-	var nm = p.get("note_mastery", {})
-	if typeof(nm) != TYPE_DICTIONARY:
-		return -1.0
+	var nm: Dictionary = _get_effective_note_mastery(p, instrument_id)
 	var key := str(midi)
-	if not (nm as Dictionary).has(key):
+	if not nm.has(key):
 		return -1.0
-	var entry = (nm as Dictionary)[key]
+	var entry: Variant = nm[key]
 	if typeof(entry) != TYPE_DICTIONARY:
 		return -1.0
 	var hits: int = maxi(0, int((entry as Dictionary).get("hits", 0)))
@@ -545,29 +952,28 @@ func get_weak_notes(instrument_id: String, limit: int = 6) -> Array[int]:
 
 	var candidates: Array[Dictionary] = []
 	var p := get_active_profile()
-	var nm = p.get("note_mastery", {})
-	if typeof(nm) == TYPE_DICTIONARY:
-		for raw_k in (nm as Dictionary).keys():
-			var k_str: String = str(raw_k)
-			if not k_str.is_valid_int():
-				continue
-			var m: int = int(k_str)
-			if m < min_m or m > max_m:
-				continue
-			var entry = (nm as Dictionary)[raw_k]
-			if typeof(entry) != TYPE_DICTIONARY:
-				continue
-			var hits: int = maxi(0, int((entry as Dictionary).get("hits", 0)))
-			var misses: int = maxi(0, int((entry as Dictionary).get("misses", 0)))
-			var total: int = hits + misses
-			if total <= 0:
-				continue
-			candidates.append({
-				"midi": m,
-				"hits": hits,
-				"misses": misses,
-				"acc": float(hits) / float(total),
-			})
+	var nm: Dictionary = _get_effective_note_mastery(p, instrument_id)
+	for raw_k in nm.keys():
+		var k_str: String = str(raw_k)
+		if not k_str.is_valid_int():
+			continue
+		var m: int = int(k_str)
+		if m < min_m or m > max_m:
+			continue
+		var entry: Variant = nm[raw_k]
+		if typeof(entry) != TYPE_DICTIONARY:
+			continue
+		var hits: int = maxi(0, int((entry as Dictionary).get("hits", 0)))
+		var misses: int = maxi(0, int((entry as Dictionary).get("misses", 0)))
+		var total: int = hits + misses
+		if total <= 0:
+			continue
+		candidates.append({
+			"midi": m,
+			"hits": hits,
+			"misses": misses,
+			"acc": float(hits) / float(total),
+		})
 
 	candidates.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
 		var a_has_miss: bool = int(a["misses"]) > 0
@@ -600,16 +1006,14 @@ func get_weak_notes(instrument_id: String, limit: int = 6) -> Array[int]:
 	return result
 
 
-func get_mastered_note_count() -> int:
+func get_mastered_note_count(instrument_id: String = "") -> int:
 	var p := get_active_profile()
 	if p.is_empty():
 		return 0
-	var nm = p.get("note_mastery", {})
-	if typeof(nm) != TYPE_DICTIONARY:
-		return 0
+	var nm: Dictionary = _get_effective_note_mastery(p, instrument_id)
 	var count: int = 0
-	for raw_k in (nm as Dictionary).keys():
-		var entry = (nm as Dictionary)[raw_k]
+	for raw_k in nm.keys():
+		var entry: Variant = nm[raw_k]
 		if typeof(entry) != TYPE_DICTIONARY:
 			continue
 		var hits: int = maxi(0, int((entry as Dictionary).get("hits", 0)))
@@ -1029,9 +1433,13 @@ func record_session_complete(
 
 	_update_daily_streak(p)
 
+	var inst_key: String = instrument_used.strip_edges()
+	if inst_key.is_empty():
+		inst_key = get_active_instrument()
+
 	var played: Array = p.get("instruments_played", [])
-	if not played.has(instrument_used):
-		played.append(instrument_used)
+	if not inst_key.is_empty() and not played.has(inst_key):
+		played.append(inst_key)
 	p["instruments_played"] = played
 
 	if is_daily_pitch:
@@ -1048,7 +1456,22 @@ func record_session_complete(
 		completed[session_id] = prev
 		p["completed_lessons"] = completed
 
-	var new_badges := _check_and_award_badges(p, session_id, is_daily_pitch, accuracy)
+	# Modular v2 per-instrument progress update (keyed dynamically by arbitrary instrument_id)
+	if not inst_key.is_empty():
+		var inst_prog: Dictionary = _ensure_instrument_progress(p, inst_key)
+		inst_prog["xp"] = maxi(0, int(inst_prog.get("xp", 0))) + maxi(0, xp_earned)
+		inst_prog["sessions"] = maxi(0, int(inst_prog.get("sessions", 0))) + 1
+		inst_prog["last_played_date"] = today
+		if not is_daily_pitch and not session_id.is_empty():
+			var inst_completed: Dictionary = inst_prog["completed_lessons"]
+			var inst_prev: Dictionary = inst_completed.get(session_id, {"stars": 0, "best_accuracy": 0.0, "completions": 0})
+			inst_prev["stars"] = maxi(int(inst_prev.get("stars", 0)), stars)
+			inst_prev["best_accuracy"] = maxf(float(inst_prev.get("best_accuracy", 0.0)), accuracy)
+			inst_prev["completions"] = int(inst_prev.get("completions", 0)) + 1
+			inst_completed[session_id] = inst_prev
+			inst_prog["completed_lessons"] = inst_completed
+
+	var new_badges := _check_and_award_badges(p, session_id, is_daily_pitch, accuracy, inst_key)
 	save_state()
 	state_changed.emit()
 
@@ -1112,11 +1535,18 @@ func _date_str_to_unix(date_str: String) -> int:
 	return Time.get_unix_time_from_datetime_dict(dt)
 
 
-func _check_and_award_badges(p: Dictionary, session_id: String, is_daily_pitch: bool, accuracy: float) -> Array[String]:
+func _check_and_award_badges(
+	p: Dictionary,
+	session_id: String,
+	is_daily_pitch: bool,
+	accuracy: float,
+	instrument_used: String = ""
+) -> Array[String]:
 	var unlocked: Array[String] = []
 	var badges: Array = p.get("badges", [])
 
 	var candidates: Array[String] = []
+	# Core shared badges
 	if not is_daily_pitch:
 		candidates.append("first_lesson")
 	if is_daily_pitch:
@@ -1129,18 +1559,6 @@ func _check_and_award_badges(p: Dictionary, session_id: String, is_daily_pitch: 
 		candidates.append("pitch_perfect")
 	if int(p.get("xp", 0)) >= 300:
 		candidates.append("xp_300")
-	if session_id.begins_with("piano_"):
-		candidates.append("piano_pro")
-	if session_id.begins_with("guitar_"):
-		candidates.append("guitar_hero")
-	if session_id.begins_with("ukulele_"):
-		candidates.append("ukulele_star")
-	if session_id.begins_with("violin_"):
-		candidates.append("violin_virtuoso")
-	if session_id.begins_with("cello_"):
-		candidates.append("cello_champ")
-	if session_id.begins_with("sing_"):
-		candidates.append("songbird")
 	if session_id.begins_with("karaoke_"):
 		candidates.append("karaoke_star")
 	if session_id.contains("combo") or session_id.contains("progression"):
@@ -1155,16 +1573,38 @@ func _check_and_award_badges(p: Dictionary, session_id: String, is_daily_pitch: 
 		candidates.append("multi_octave_pro")
 	if session_id.begins_with("pop_"):
 		candidates.append("pop_star")
-	if session_id.begins_with("flute_") or session_id.begins_with("dizi_"):
-		candidates.append("wind_virtuoso")
-	if session_id.begins_with("trumpet_"):
-		candidates.append("brass_hero")
 	if session_id.begins_with("world_"):
 		candidates.append("world_traveler")
 	if session_id.begins_with("songbook_"):
 		candidates.append("songbook_star")
 	if (p.get("instruments_played", []) as Array).size() >= 2:
 		candidates.append("multi_instrument")
+
+	# Modular instrument-specific badges from registered InstrumentModules
+	for mod in InstrumentRegistry.get_all_modules():
+		var mod_badges: Array[String] = mod.get_unlocked_badges_for_session(session_id, instrument_used)
+		for mb in mod_badges:
+			var mb_id: String = str(mb).strip_edges()
+			if not mb_id.is_empty() and not candidates.has(mb_id):
+				candidates.append(mb_id)
+
+	# Backward-compatible built-in badge unlocks when individual modules are not yet registered
+	if not InstrumentRegistry.has_module(MusicTheory.INSTRUMENT_PIANO) and session_id.begins_with("piano_"):
+		candidates.append("piano_pro")
+	if not InstrumentRegistry.has_module(MusicTheory.INSTRUMENT_GUITAR) and session_id.begins_with("guitar_"):
+		candidates.append("guitar_hero")
+	if not InstrumentRegistry.has_module(MusicTheory.INSTRUMENT_UKULELE) and session_id.begins_with("ukulele_"):
+		candidates.append("ukulele_star")
+	if not InstrumentRegistry.has_module(MusicTheory.INSTRUMENT_VIOLIN) and session_id.begins_with("violin_"):
+		candidates.append("violin_virtuoso")
+	if not InstrumentRegistry.has_module(MusicTheory.INSTRUMENT_CELLO) and session_id.begins_with("cello_"):
+		candidates.append("cello_champ")
+	if not InstrumentRegistry.has_module(MusicTheory.INSTRUMENT_VOICE) and session_id.begins_with("sing_"):
+		candidates.append("songbird")
+	if (not InstrumentRegistry.has_module(MusicTheory.INSTRUMENT_FLUTE) and session_id.begins_with("flute_")) or (not InstrumentRegistry.has_module(MusicTheory.INSTRUMENT_DIZI) and session_id.begins_with("dizi_")):
+		candidates.append("wind_virtuoso")
+	if not InstrumentRegistry.has_module(MusicTheory.INSTRUMENT_TRUMPET) and session_id.begins_with("trumpet_"):
+		candidates.append("brass_hero")
 
 	for b in candidates:
 		if not badges.has(b):
