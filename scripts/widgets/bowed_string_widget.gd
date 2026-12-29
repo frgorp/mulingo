@@ -15,8 +15,12 @@ var target_midi: int = 62 # D4 default
 var live_midi_float: float = -1.0
 var live_detected: bool = false
 var show_finger_tapes: bool = true
+var sight_read_mode: bool = false # Hides target dot & note-name spoiler for sight-reading drills!
 
 var _string_vib: Array[float] = [0.0, 0.0, 0.0, 0.0]
+var _last_tap_string: int = -1
+var _last_tap_semi: int = -1
+var _last_tap_flash: float = 0.0
 var _pulse := 0.0
 
 
@@ -54,6 +58,9 @@ func _process(delta: float) -> void:
 		if _string_vib[i] > 0.0:
 			_string_vib[i] = maxf(0.0, _string_vib[i] - delta)
 			changed = true
+	if _last_tap_flash > 0.0:
+		_last_tap_flash = maxf(0.0, _last_tap_flash - delta * 2.2)
+		changed = true
 	if changed or is_visible_in_tree():
 		queue_redraw()
 
@@ -98,6 +105,9 @@ func _gui_input(event: InputEvent) -> void:
 
 	var midi := int(opens[best_s]) + semi
 	_string_vib[best_s] = 0.55
+	_last_tap_string = best_s
+	_last_tap_semi = semi
+	_last_tap_flash = 1.0
 	AudioEngine.play_note(midi, 1.15, instrument_id, 0.85)
 	note_tapped.emit(midi)
 	queue_redraw()
@@ -128,8 +138,9 @@ func _draw() -> void:
 	# Target instruction header (sits cleanly inside top 31px band)
 	var fpos := MusicTheory.bowed_finger_position(instrument_id, target_midi)
 	if title_font != null:
-		var title_txt := "%s  |  %s (%s)" % [
-			"Violin" if instrument_id == MusicTheory.INSTRUMENT_VIOLIN else "Cello",
+		var inst_lbl := "Violin" if instrument_id == MusicTheory.INSTRUMENT_VIOLIN else "Cello"
+		var title_txt := "%s Fingerboard  |  Tap string & finger position!" % inst_lbl if sight_read_mode else "%s  |  %s (%s)" % [
+			inst_lbl,
 			MusicTheory.midi_to_full_name(target_midi),
 			str(fpos["label"]),
 		]
@@ -173,7 +184,7 @@ func _draw() -> void:
 		var vib := _string_vib[s]
 		var wobble := sin(_pulse * 60.0) * vib * 3.5
 		var scol := Color("#D8DFEA")
-		if int(fpos["string_idx"]) == s:
+		if not sight_read_mode and int(fpos["string_idx"]) == s:
 			scol = Color("#FFE37A")
 		draw_line(Vector2(sx + wobble, board.position.y), Vector2(sx - wobble * 0.5, board.end.y), scol, thick)
 
@@ -182,21 +193,27 @@ func _draw() -> void:
 			var sw := label_font.get_string_size(sname, HORIZONTAL_ALIGNMENT_LEFT, -1, 14).x
 			draw_string(label_font, Vector2(sx - sw * 0.5, board.end.y + 20.0), sname, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, UITheme.TEXT_DARK)
 
-	# Target finger placement marker (on string_idx at semitone_offset)
+	# Target finger placement marker (hidden in sight_read_mode so learners read from the staff!)
 	var ts := int(fpos["string_idx"])
 	var toff := int(fpos["semitone_offset"])
 	var tx := board.position.x + float(ts) * spacing
-	var ty_target := board.position.y - 16.0 if toff == 0 else board.position.y + (float(toff) / float(max_semitones)) * board.size.y
-	var pulse := 0.5 + 0.5 * sin(_pulse * 5.0)
-	var accent := UITheme.RED if instrument_id == MusicTheory.INSTRUMENT_VIOLIN else UITheme.PURPLE
+	if not sight_read_mode:
+		var ty_target := board.position.y - 16.0 if toff == 0 else board.position.y + (float(toff) / float(max_semitones)) * board.size.y
+		var pulse := 0.5 + 0.5 * sin(_pulse * 5.0)
+		var accent := UITheme.RED if instrument_id == MusicTheory.INSTRUMENT_VIOLIN else UITheme.PURPLE
 
-	draw_circle(Vector2(tx, ty_target), 13.5 + pulse * 2.5, Color(accent.r, accent.g, accent.b, 0.28))
-	draw_circle(Vector2(tx, ty_target), 11.0, accent)
-	draw_arc(Vector2(tx, ty_target), 11.0, 0.0, TAU, 24, Color.WHITE, 2.0, true)
-	if title_font != null:
-		var flbl := "O" if toff == 0 else str(int(fpos["finger"]))
-		var fw := title_font.get_string_size(flbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x
-		draw_string(title_font, Vector2(tx - fw * 0.5, ty_target + 4.5), flbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color.WHITE)
+		draw_circle(Vector2(tx, ty_target), 13.5 + pulse * 2.5, Color(accent.r, accent.g, accent.b, 0.28))
+		draw_circle(Vector2(tx, ty_target), 11.0, accent)
+		draw_arc(Vector2(tx, ty_target), 11.0, 0.0, TAU, 24, Color.WHITE, 2.0, true)
+		if title_font != null:
+			var flbl := "O" if toff == 0 else str(int(fpos["finger"]))
+			var fw := title_font.get_string_size(flbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x
+			draw_string(title_font, Vector2(tx - fw * 0.5, ty_target + 4.5), flbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color.WHITE)
+	elif _last_tap_flash > 0.05 and _last_tap_string >= 0:
+		var ltx := board.position.x + float(_last_tap_string) * spacing
+		var lty := board.position.y - 14.0 if _last_tap_semi <= 0 else board.position.y + (float(_last_tap_semi) / float(max_semitones)) * board.size.y
+		draw_circle(Vector2(ltx, lty), 10.5, Color(UITheme.YELLOW.r, UITheme.YELLOW.g, UITheme.YELLOW.b, _last_tap_flash))
+		draw_arc(Vector2(ltx, lty), 10.5, 0.0, TAU, 20, Color(1.0, 1.0, 1.0, _last_tap_flash), 2.0, true)
 
 	# Live intonation ghost dot on the target string (shows visually if player's finger is sharp/flat!)
 	if live_detected and live_midi_float > 0.0:

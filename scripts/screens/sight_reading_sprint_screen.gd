@@ -11,10 +11,11 @@ extends VBoxContainer
 #       VocalPitchLaneWidget + clear Target/Heard Note Display (NO staff!).
 #
 # Supports 4 seamless answer inputs:
-#   1. Responsive 7-letter Note Pad (+ Flat / Natural / Sharp modifier) or Piano Keys toggle
+#   1. Responsive 7-letter Note Pad (+ Flat / Natural / Sharp modifier) OR Interactive Instrument Underneath
+#      (Piano Keys, Guitar/Ukulele Neck, Violin/Cello Fingerboard, Dizi Clickable Holes, Flute Keys, Trumpet Valves!)
 #   2. Native USB / Bluetooth MIDI keyboard (MidiInputEngine.note_on)
 #   3. Live Microphone pitch detection (MicPitchEngine.pitch_updated)
-#   4. PC keyboard shortcuts (A..G note letters, [ / ] accidentals, Space to hear)
+#   4. PC keyboard shortcuts (A..G note letters, [ / ] accidentals, Space to hear, Enter to blow wind/brass)
 
 signal celebration_requested
 
@@ -78,8 +79,15 @@ var _note_pad_box: VBoxContainer
 var _acc_btns: Dictionary = {} # -1 | 0 | 1 -> Button
 var _note_grid: GridContainer
 var _note_btns: Dictionary = {} # "C".."B" -> Button
-var _piano_box: VBoxContainer
-var _piano: PianoWidget
+var _instrument_box: VBoxContainer
+var _piano: PianoWidget = null
+var _guitar: GuitarFretboardWidget = null
+var _ukulele: UkuleleFretboardWidget = null
+var _bowed: BowedStringWidget = null
+var _wind: WindFingeringWidget = null
+var _trumpet: TrumpetValveWidget = null
+var _wind_breath_btn: Button = null
+var _active_instrument_widget: Control = null
 
 # End-of-sprint summary banner
 var _summary_card: PanelContainer
@@ -398,22 +406,12 @@ func _build_ui() -> void:
 		_note_btns[letter] = nb
 		_note_grid.add_child(nb)
 
-	# 2. Interactive Piano Keyboard Input (toggleable for Piano!)
-	_piano_box = VBoxContainer.new()
-	_piano_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_piano_box.visible = false
-	_input_box.add_child(_piano_box)
-
-	_piano = PianoWidget.new()
-	_piano.custom_minimum_size = Vector2(0, 130)
-	_piano.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_piano.start_midi = 48
-	_piano.end_midi = 79
-	_piano.color_keys = false
-	_piano.show_labels = false
-	_piano.keyboard_input_enabled = false
-	_piano.note_pressed.connect(_on_piano_key_pressed)
-	_piano_box.add_child(_piano)
+	# 2. Interactive Instrument Underneath (Piano, Guitar, Ukulele, Violin, Cello, Flute, Dizi, Trumpet!)
+	_instrument_box = VBoxContainer.new()
+	_instrument_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_instrument_box.add_theme_constant_override("separation", 8)
+	_instrument_box.visible = false
+	_input_box.add_child(_instrument_box)
 
 	_refresh_mode_styles()
 	_refresh_accidental_styles()
@@ -495,22 +493,53 @@ func get_streak() -> int:
 	return _streak
 
 
+func is_using_instrument_input() -> bool:
+	return _use_piano_input and _supports_instrument_underneath(AppState.get_active_instrument())
+
+
+func set_use_instrument_input(enabled: bool) -> void:
+	_use_piano_input = enabled and _supports_instrument_underneath(AppState.get_active_instrument())
+	_refresh_input_mode()
+
+
+func get_active_instrument_widget() -> Control:
+	return _active_instrument_widget
+
+
+func _supports_instrument_underneath(inst: String) -> bool:
+	var mod: InstrumentModule = InstrumentRegistry.get_module(inst)
+	return mod.get_notation_mode() != MusicTheory.NOTATION_PITCH_BAR_ONLY
+
+
+func _instrument_toggle_label(inst: String) -> String:
+	match inst:
+		MusicTheory.INSTRUMENT_PIANO: return "Piano Keys"
+		MusicTheory.INSTRUMENT_GUITAR: return "Guitar Neck"
+		MusicTheory.INSTRUMENT_UKULELE: return "Ukulele Neck"
+		MusicTheory.INSTRUMENT_VIOLIN: return "Violin Board"
+		MusicTheory.INSTRUMENT_CELLO: return "Cello Board"
+		MusicTheory.INSTRUMENT_FLUTE: return "Flute Keys"
+		MusicTheory.INSTRUMENT_DIZI: return "Dizi Holes"
+		MusicTheory.INSTRUMENT_TRUMPET: return "Trumpet Valves"
+		_: return "Instrument"
+
+
 func refresh() -> void:
 	var inst: String = AppState.get_active_instrument()
-	var mod: InstrumentModule = InstrumentRegistry.get_module(inst)
 	var inst_changed: bool = (inst != _built_instrument)
 	if inst_changed:
 		if _is_running:
 			stop_sprint()
 		_built_instrument = inst
-		if not mod.supports_grand_staff():
+		if not _supports_instrument_underneath(inst):
 			_use_piano_input = false
 		_rebuild_notation_for_instrument(inst)
+		_rebuild_instrument_input(inst)
 		_prepare_preview_queue(inst)
 		_display_current_card()
 
 	if _piano_toggle_btn != null:
-		_piano_toggle_btn.visible = mod.supports_grand_staff()
+		_piano_toggle_btn.visible = _supports_instrument_underneath(inst)
 	_refresh_input_mode()
 	_refresh_header_stats(inst)
 	_refresh_hud_pills()
@@ -526,6 +555,7 @@ func start_sprint(mode: String = "sprint") -> void:
 	if inst != _built_instrument:
 		_built_instrument = inst
 		_rebuild_notation_for_instrument(inst)
+		_rebuild_instrument_input(inst)
 
 	_is_running = true
 	_time_remaining = SPRINT_DURATION_SEC
@@ -718,7 +748,226 @@ func _display_current_card() -> void:
 	if _voice_target_lbl != null:
 		_voice_target_lbl.text = "NOTE: %s (%s)" % [MusicTheory.midi_to_full_name(midi), MusicTheory.midi_to_solfege(midi)]
 
+	_sync_instrument_widget_for_target(midi)
+
+
+func _rebuild_instrument_input(inst: String) -> void:
+	if _instrument_box == null:
+		return
+	for c in _instrument_box.get_children():
+		c.queue_free()
+	_piano = null
+	_guitar = null
+	_ukulele = null
+	_bowed = null
+	_wind = null
+	_trumpet = null
+	_wind_breath_btn = null
+	_active_instrument_widget = null
+
+	if not _supports_instrument_underneath(inst):
+		return
+
+	if inst == MusicTheory.INSTRUMENT_GUITAR:
+		_guitar = GuitarFretboardWidget.new()
+		_guitar.mode = "string_find"
+		_guitar.set_fret_window(1, 5)
+		_guitar.chord_title = ""
+		_guitar.custom_minimum_size = Vector2(260, 214)
+		_guitar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_guitar.string_fret_tapped.connect(_on_fretboard_note_tapped)
+		_instrument_box.add_child(_guitar)
+		_active_instrument_widget = _guitar
+	elif inst == MusicTheory.INSTRUMENT_UKULELE:
+		_ukulele = UkuleleFretboardWidget.new()
+		_ukulele.mode = "string_find"
+		_ukulele.set_fret_window(1, 5)
+		_ukulele.chord_title = ""
+		_ukulele.custom_minimum_size = Vector2(240, 214)
+		_ukulele.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_ukulele.string_fret_tapped.connect(_on_fretboard_note_tapped)
+		_instrument_box.add_child(_ukulele)
+		_active_instrument_widget = _ukulele
+	elif inst in [MusicTheory.INSTRUMENT_VIOLIN, MusicTheory.INSTRUMENT_CELLO]:
+		_bowed = BowedStringWidget.new()
+		_bowed.set_instrument(inst)
+		_bowed.sight_read_mode = true
+		_bowed.show_finger_tapes = true
+		_bowed.custom_minimum_size = Vector2(220, 232)
+		_bowed.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_bowed.note_tapped.connect(_on_piano_key_pressed)
+		_instrument_box.add_child(_bowed)
+		_active_instrument_widget = _bowed
+	elif inst in [MusicTheory.INSTRUMENT_FLUTE, MusicTheory.INSTRUMENT_DIZI]:
+		_wind = WindFingeringWidget.new()
+		_wind.set_instrument(inst)
+		_wind.interactive_mode = true
+		_wind.show_fingering = false
+		_wind.custom_minimum_size = Vector2(300, 158)
+		_wind.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_wind.fingering_submitted.connect(_on_wind_fingering_submitted)
+		_instrument_box.add_child(_wind)
+		_active_instrument_widget = _wind
+
+		var ctrl_flow := HFlowContainer.new()
+		ctrl_flow.alignment = FlowContainer.ALIGNMENT_CENTER
+		ctrl_flow.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		ctrl_flow.add_theme_constant_override("h_separation", 8)
+		ctrl_flow.add_theme_constant_override("v_separation", 6)
+		_instrument_box.add_child(ctrl_flow)
+
+		if inst == MusicTheory.INSTRUMENT_DIZI:
+			_wind_breath_btn = Button.new()
+			_wind_breath_btn.custom_minimum_size = Vector2(168, 40)
+			_wind_breath_btn.pressed.connect(_on_toggle_dizi_breath)
+			_refresh_dizi_breath_btn()
+			ctrl_flow.add_child(_wind_breath_btn)
+
+		var clear_w := Button.new()
+		clear_w.text = "Clear Holes" if inst == MusicTheory.INSTRUMENT_DIZI else "Clear Keys"
+		clear_w.custom_minimum_size = Vector2(118, 40)
+		UITheme.style_soft_button(clear_w, UITheme.BG_SUBTLE, UITheme.TEXT_DARK, 13, 12)
+		clear_w.pressed.connect(func():
+			if _wind != null:
+				_wind.clear_user_fingering()
+				_refresh_dizi_breath_btn()
+		)
+		ctrl_flow.add_child(clear_w)
+
+		var blow_w := Button.new()
+		blow_w.text = "BLOW & CHECK"
+		blow_w.custom_minimum_size = Vector2(168, 42)
+		UITheme.style_button(blow_w, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, 14)
+		blow_w.pressed.connect(func():
+			if not _is_running:
+				start_sprint(_mode)
+			if _wind != null:
+				_wind.blow_and_check()
+		)
+		ctrl_flow.add_child(blow_w)
+	elif inst == MusicTheory.INSTRUMENT_TRUMPET:
+		_trumpet = TrumpetValveWidget.new()
+		_trumpet.mode = "interactive"
+		_trumpet.show_guide = false
+		_trumpet.hide_target_name = true
+		_trumpet.custom_minimum_size = Vector2(300, 168)
+		_trumpet.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_trumpet.note_blown.connect(_on_trumpet_blown)
+		_instrument_box.add_child(_trumpet)
+		_active_instrument_widget = _trumpet
+
+		var t_flow := HFlowContainer.new()
+		t_flow.alignment = FlowContainer.ALIGNMENT_CENTER
+		t_flow.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		t_flow.add_theme_constant_override("h_separation", 8)
+		t_flow.add_theme_constant_override("v_separation", 6)
+		_instrument_box.add_child(t_flow)
+
+		var clear_t := Button.new()
+		clear_t.text = "Release Valves"
+		clear_t.custom_minimum_size = Vector2(130, 40)
+		UITheme.style_soft_button(clear_t, UITheme.BG_SUBTLE, UITheme.TEXT_DARK, 13, 12)
+		clear_t.pressed.connect(func():
+			if _trumpet != null:
+				_trumpet.clear_valves()
+		)
+		t_flow.add_child(clear_t)
+
+		var blow_t := Button.new()
+		blow_t.text = "BLOW TRUMPET & CHECK"
+		blow_t.custom_minimum_size = Vector2(204, 42)
+		UITheme.style_button(blow_t, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, 14)
+		blow_t.pressed.connect(func():
+			if not _is_running:
+				start_sprint(_mode)
+			if _trumpet != null:
+				_trumpet.blow_current()
+		)
+		t_flow.add_child(blow_t)
+	else:
+		_piano = PianoWidget.new()
+		_piano.custom_minimum_size = Vector2(0, 136)
+		_piano.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_piano.start_midi = 48
+		_piano.end_midi = 79
+		_piano.color_keys = false
+		_piano.show_labels = false
+		_piano.keyboard_input_enabled = false
+		_piano.note_pressed.connect(_on_piano_key_pressed)
+		_instrument_box.add_child(_piano)
+		_active_instrument_widget = _piano
+
+
+func _sync_instrument_widget_for_target(midi: int) -> void:
 	_update_piano_range_for_target(midi)
+	if _bowed != null:
+		_bowed.set_target_note(midi)
+	if _wind != null:
+		_wind.set_target_note(midi, true)
+		_refresh_dizi_breath_btn()
+	if _trumpet != null:
+		_trumpet.set_target_note(midi, false)
+	if _guitar != null:
+		# Adjust fret window automatically for high notes while keeping open strings reachable
+		_guitar.set_fret_window(1, 7 if midi >= 68 else 5)
+	if _ukulele != null:
+		_ukulele.set_fret_window(1, 7 if midi >= 74 else 5)
+
+
+func _on_toggle_dizi_breath() -> void:
+	if _wind == null:
+		return
+	_wind.set_user_overblow(not _wind.user_overblow)
+	_refresh_dizi_breath_btn()
+	AudioEngine.play_sfx_tap()
+
+
+func _refresh_dizi_breath_btn() -> void:
+	if _wind_breath_btn == null or _wind == null:
+		return
+	if _wind.user_overblow:
+		_wind_breath_btn.text = "Breath: Overblow (High)"
+		UITheme.style_button(_wind_breath_btn, UITheme.ORANGE, UITheme.ORANGE_SHADOW, Color.WHITE, 13, 12)
+	else:
+		_wind_breath_btn.text = "Breath: Gentle (Mid)"
+		UITheme.style_soft_button(_wind_breath_btn, UITheme.SKY_TINT, UITheme.BLUE_SHADOW, 13, 12)
+
+
+func _on_fretboard_note_tapped(_s: int, _f: int, midi: int) -> void:
+	if not _is_running:
+		start_sprint(_mode)
+	_grade_midi_answer(midi, false)
+
+
+func _on_wind_fingering_submitted(matched: bool, detail: Dictionary) -> void:
+	if not _is_running:
+		start_sprint(_mode)
+	var inst: String = AppState.get_active_instrument()
+	var hint_lbl: String = str(detail.get("hint_label", ""))
+	if matched:
+		var extra: String = "  ·  %s" % hint_lbl if not hint_lbl.is_empty() else ""
+		_apply_grade_result(true, hint_lbl, extra)
+	else:
+		var wrong_lbl: String = "that fingering"
+		if inst == MusicTheory.INSTRUMENT_DIZI and bool(detail.get("holes_match", false)) and not bool(detail.get("register_match", true)):
+			var need_ob: bool = bool(detail.get("target_overblow", false))
+			wrong_lbl = "wrong breath (holes matched — try %s!)" % ("Overblow High" if need_ob else "Gentle Mid")
+		else:
+			wrong_lbl = "that fingering (try %s)" % hint_lbl
+		_apply_grade_result(false, wrong_lbl, "")
+
+
+func _on_trumpet_blown(_midi: int, _valves: Array) -> void:
+	if _trumpet == null:
+		return
+	if not _is_running:
+		start_sprint(_mode)
+	var matched: bool = _trumpet.matches_target()
+	var combo: String = str(MusicTheory.trumpet_valves(_current_target_midi).get("combo", "OPEN"))
+	if matched:
+		_apply_grade_result(true, combo, "  ·  %s" % combo)
+	else:
+		_apply_grade_result(false, "those valves (try %s)" % combo, "")
 
 
 func _update_piano_range_for_target(midi: int) -> void:
@@ -842,6 +1091,14 @@ func _unhandled_input(event: InputEvent) -> void:
 		KEY_SPACE:
 			_play_current_target_note()
 			get_viewport().set_input_as_handled()
+		KEY_ENTER, KEY_KP_ENTER:
+			if is_using_instrument_input():
+				if _wind != null:
+					_wind.blow_and_check()
+					get_viewport().set_input_as_handled()
+				elif _trumpet != null:
+					_trumpet.blow_current()
+					get_viewport().set_input_as_handled()
 
 
 func _on_letter_button_pressed(letter: String) -> void:
@@ -889,6 +1146,8 @@ func _on_mic_pitch_updated(info: Dictionary) -> void:
 	var inst: String = AppState.get_active_instrument()
 	if _pitch_meter != null:
 		_pitch_meter.feed_pitch(info)
+	if _bowed != null and _bowed.is_visible_in_tree():
+		_bowed.feed_live_pitch(info)
 	if _tone_pill != null:
 		_tone_pill.feed_pitch(inst, _current_target_midi, info)
 	if _vocal_lane != null:
@@ -1125,15 +1384,17 @@ func _toggle_piano_input() -> void:
 
 
 func _refresh_input_mode() -> void:
-	var is_piano: bool = InstrumentRegistry.get_module(AppState.get_active_instrument()).supports_grand_staff()
-	var show_piano: bool = is_piano and _use_piano_input
+	var inst: String = AppState.get_active_instrument()
+	var can_use_inst: bool = _supports_instrument_underneath(inst)
+	var show_inst: bool = can_use_inst and _use_piano_input
 	if _note_pad_box != null:
-		_note_pad_box.visible = not show_piano
-	if _piano_box != null:
-		_piano_box.visible = show_piano
+		_note_pad_box.visible = not show_inst
+	if _instrument_box != null:
+		_instrument_box.visible = show_inst
 	if _piano_toggle_btn != null:
-		_piano_toggle_btn.text = "Note Pad" if show_piano else "Piano Keys"
-		if show_piano:
+		_piano_toggle_btn.visible = can_use_inst
+		_piano_toggle_btn.text = "Note Pad" if show_inst else _instrument_toggle_label(inst)
+		if show_inst:
 			UITheme.style_segmented_button(_piano_toggle_btn, true, UITheme.PURPLE, 13)
 		else:
 			UITheme.style_soft_button(_piano_toggle_btn, Color("#F1ECF7"), UITheme.PURPLE_SHADOW, 13, 12)

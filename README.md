@@ -10,33 +10,33 @@
 | :---: | :---: |
 | ![Learn Path](docs/screenshots/01_learn_path.png) | ![Printed Page View Two-Hand](docs/screenshots/35_songbook_page_view_twohand.png) |
 
-| 60-Second Sight-Reading Sprint & Weak-Notes Trainer | Record a Melody (Mic) → Auto-Generated Sheet Music & Chords! |
+| 60-Second Sight-Reading Sprint (Note Pad & Instrument Toggle) | Sight-Reading with Interactive Instrument Underneath (Clickable Dizi Holes!) |
 | :---: | :---: |
-| ![Sight-Reading Sprint](docs/screenshots/36_sight_reading_sprint.png) | ![Record Melody Transcriber](docs/screenshots/40_record_melody_transcriber.png) |
+| ![Sight-Reading Sprint](docs/screenshots/36_sight_reading_sprint.png) | ![Sight-Reading Dizi Holes](docs/screenshots/41_sight_reading_dizi_holes.png) |
 
-| Offline MusicXML (`.musicxml`/`.mxl`) & MIDI (`.mid`) Importer | Teach-First Micro-Card (Learn Before Testing!) |
+| Record a Melody (Mic) → Auto-Generated Sheet Music & Chords! | Offline MusicXML (`.musicxml`/`.mxl`) & MIDI (`.mid`) Importer |
 | :---: | :---: |
-| ![MusicXML & MIDI Importer](docs/screenshots/39_import_musicxml_midi.png) | ![Lesson Teach First](docs/screenshots/37_lesson_teach_first.png) |
+| ![Record Melody Transcriber](docs/screenshots/40_record_melody_transcriber.png) | ![MusicXML & MIDI Importer](docs/screenshots/39_import_musicxml_midi.png) |
 
-| Play-From-Staff Black-Ink Phrase Lessons | Singing Karaoke — Live Rising/Falling Voice Line & Glowing Dot |
+| Teach-First Micro-Card (Learn Before Testing!) | Play-From-Staff Black-Ink Phrase Lessons |
 | :---: | :---: |
-| ![Lesson Play From Staff](docs/screenshots/38_lesson_staff_phrase.png) | ![Karaoke Pitch Coach](docs/screenshots/09_karaoke_pitch_coach.png) |
+| ![Lesson Teach First](docs/screenshots/37_lesson_teach_first.png) | ![Lesson Play From Staff](docs/screenshots/38_lesson_staff_phrase.png) |
 
-| Songbook Singing — Voice Pitch Curve + Target Note & Solfège | Global Songbook — Two-Hand Piano (`● Record`, Scroll & Page View) |
+| Singing Karaoke — Live Rising/Falling Voice Line & Glowing Dot | Songbook Singing — Voice Pitch Curve + Target Note & Solfège |
 | :---: | :---: |
-| ![Songbook Singing Pitch Bar](docs/screenshots/31_songbook_singing_pitch_bar.png) | ![Songbook Two-Hand Piano](docs/screenshots/27_songbook_sakura_piano.png) |
+| ![Karaoke Pitch Coach](docs/screenshots/09_karaoke_pitch_coach.png) | ![Songbook Singing Pitch Bar](docs/screenshots/31_songbook_singing_pitch_bar.png) |
 
-| 6 Original Storybook Companions & Daily Goal Onboarding | Mobile Portrait (`412×915` — 5-Tab Bottom Bar & Two-Hand Grand Staff) |
+| Global Songbook — Two-Hand Piano (`● Record`, Scroll & Page View) | 6 Original Storybook Companions & Daily Goal Onboarding |
 | :---: | :---: |
-| ![6 Storybook Companions](docs/screenshots/32_onboarding_companions.png) | <img src="docs/screenshots/33_mobile_learn_path.png" width="215" /> <img src="docs/screenshots/34_mobile_songbook_piano.png" width="215" /> |
+| ![Songbook Two-Hand Piano](docs/screenshots/27_songbook_sakura_piano.png) | ![6 Storybook Companions](docs/screenshots/32_onboarding_companions.png) |
 
-| Clean Song Picker Modal (22+ Songs, Key/2-Hand Hints & My Sheets) | Pop Song Workshop (Guitar + Syncopated Staff + Capo Transposer) |
+| Clean Song Picker Modal (22+ Songs, Key/2-Hand Hints & My Sheets) | Mobile Portrait (`412×915` — 5-Tab Bottom Bar & Two-Hand Grand Staff) |
 | :---: | :---: |
-| ![Song Picker Dialog](docs/screenshots/28_song_picker_dialog.png) | ![Pop Songs Guitar Capo](docs/screenshots/21_pop_songs_guitar_capo.png) |
+| ![Song Picker Dialog](docs/screenshots/28_song_picker_dialog.png) | <img src="docs/screenshots/33_mobile_learn_path.png" width="215" /> <img src="docs/screenshots/34_mobile_songbook_piano.png" width="215" /> |
 
-| Variable Strings — Cello (Bass Clef Sheet Music + Thin Pitch Bar) | Global Songbook — Bamboo Dizi (Scrolling Treble Sheet Music) |
+| Pop Song Workshop (Guitar + Syncopated Staff + Capo Transposer) | Variable Strings — Cello (Bass Clef Sheet Music + Thin Pitch Bar) |
 | :---: | :---: |
-| ![Songbook Cello Thin Pitch](docs/screenshots/30_songbook_cello_staff_thin_pitch.png) | ![Songbook Jasmine Dizi](docs/screenshots/26_songbook_jasmine_dizi.png) |
+| ![Pop Songs Guitar Capo](docs/screenshots/21_pop_songs_guitar_capo.png) | ![Songbook Cello Thin Pitch](docs/screenshots/30_songbook_cello_staff_thin_pitch.png) |
 
 | Import Sheet Music Photo (Built-In Offline OMR Scanner) | World Cultural Scales & Chinese Bamboo Dizi (`五声音阶`) |
 | :---: | :---: |

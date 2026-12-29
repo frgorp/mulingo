@@ -473,6 +473,35 @@ func _capture_all_screens() -> void:
 		if sprint_scr != null and sprint_scr.has_method("stop_sprint"):
 			sprint_scr.call("stop_sprint")
 
+	# 19b. Practice -> Sight-Reading Sprint with Interactive Bamboo Dizi Holes Underneath!
+	if _should_capture("sight_reading_dizi"):
+		_dismiss_all_overlays()
+		AppState.set_active_instrument(MusicTheory.INSTRUMENT_DIZI)
+		_select_main_nav(["sprint", "practice"])
+		_select_practice_submode("sprint")
+		var sprint_d = _main.get("_sprint_screen")
+		if sprint_d == null:
+			var phub_d = _main.get("_practice_hub")
+			if phub_d != null:
+				sprint_d = phub_d.get("sprint_screen")
+		if sprint_d != null:
+			if sprint_d.has_method("refresh"):
+				sprint_d.call("refresh")
+			if sprint_d.has_method("set_use_instrument_input"):
+				sprint_d.call("set_use_instrument_input", true)
+			if sprint_d.has_method("start_sprint"):
+				sprint_d.call("start_sprint", "sprint")
+			var dw = sprint_d.call("get_active_instrument_widget") if sprint_d.has_method("get_active_instrument_widget") else null
+			if dw is WindFingeringWidget:
+				(dw as WindFingeringWidget).toggle_dizi_hole(0)
+				(dw as WindFingeringWidget).toggle_dizi_hole(1)
+				(dw as WindFingeringWidget).toggle_dizi_hole(2)
+		_reset_scroll()
+		await _capture("24_sight_reading_dizi_holes")
+		if sprint_d != null and sprint_d.has_method("stop_sprint"):
+			sprint_d.call("stop_sprint")
+		AppState.set_active_instrument(MusicTheory.INSTRUMENT_PIANO)
+
 	# 20 & 21. Active Lesson Session: Teach-First Card -> Black-Ink Play-From-Staff Phrase
 	if _should_capture("lesson_teach_first") or _should_capture("lesson_staff_phrase"):
 		_dismiss_all_overlays()

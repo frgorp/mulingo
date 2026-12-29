@@ -227,7 +227,7 @@ mulingo/
         ├── learn_path_screen.gd          # Continue Hero, Daily Goal, Reading Mode pill, Milestones & guided path
         ├── songs_hub_screen.gd           # Unified 4-mode Songs Hub (Songbook, Pop Band, Karaoke, Duet)
         ├── practice_hub_screen.gd        # Unified 3-mode Practice Hub (Daily Pitch, Sight-Read Sprint, Free Studio)
-        ├── sight_reading_sprint_screen.gd # 60s Sight-Reading Sprint & Weak-Notes Trainer (Note Pad, Piano, Mic, MIDI)
+        ├── sight_reading_sprint_screen.gd # 60s Sight-Reading Sprint & Weak-Notes Trainer (Note Pad, Interactive Instrument Underneath for all instruments, Mic, MIDI)
         ├── songbook_screen.gd            # 22+ Songbook: Scroll/Page View, Two-Hand Both/RH/LH, A-B Loop, Trouble Bars
         ├── pop_stage_screen.gd           # Pop Song Workshop, Syncopated Staff, Backing Band, Capo & Voice Pitch Lane
         ├── daily_pitch_screen.gd         # Daily Pitch Training hub & live rising/falling vocal mic tester

@@ -40,6 +40,7 @@ func _run_all() -> void:
 	_test_local_secrets_config()
 	_test_modular_instrument_plugins_and_firebase_v2()
 	_test_melody_transcriber_and_record_tab()
+	_test_sight_read_instrument_underneath()
 
 	print("")
 	print("===================================")
@@ -2318,3 +2319,100 @@ func _test_melody_transcriber_and_record_tab() -> void:
 	_assert(not dlg.visible and not MicPitchEngine.is_listening(), "Closing dialog stops microphone cleanly")
 	remove_child(dlg)
 	dlg.free()
+
+
+func _test_sight_read_instrument_underneath() -> void:
+	print("-- Testing Interactive Instrument Underneath in Sight-Reading Sprint (All 9 Instruments) --")
+	# 1. Interactive Dizi holes & breath register
+	var dizi_w := WindFingeringWidget.new()
+	dizi_w.set_instrument(MusicTheory.INSTRUMENT_DIZI)
+	dizi_w.interactive_mode = true
+	dizi_w.show_fingering = false
+	dizi_w.set_target_note(74, true) # D5 -> [2, 2, 2, 0, 0, 0], Gentle
+	_assert(not dizi_w.matches_target_fingering(), "Empty Dizi holes should not match D5")
+	dizi_w.toggle_dizi_hole(0)
+	dizi_w.toggle_dizi_hole(1)
+	dizi_w.toggle_dizi_hole(2)
+	_assert(dizi_w.matches_target_fingering(), "Covering top 3 Dizi holes with Gentle breath matches D5")
+	dizi_w.set_user_overblow(true)
+	var ob_eval: Dictionary = dizi_w.evaluate_user_fingering()
+	_assert(bool(ob_eval["holes_match"]) and not bool(ob_eval["register_match"]), "Wrong breath register reports holes_match=true, register_match=false")
+	dizi_w.set_target_note(81, true) # A5 -> all 6 holes closed + Overblow!
+	for i in range(6):
+		dizi_w.toggle_dizi_hole(i)
+	dizi_w.set_user_overblow(true)
+	_assert(dizi_w.matches_target_fingering(), "Covering all 6 Dizi holes + Overblow matches A5")
+	dizi_w.free()
+
+	# 2. Interactive Concert Flute silver keys
+	var flute_w := WindFingeringWidget.new()
+	flute_w.set_instrument(MusicTheory.INSTRUMENT_FLUTE)
+	flute_w.interactive_mode = true
+	flute_w.show_fingering = false
+	flute_w.set_target_note(71, true) # B4 -> thumb + L1 + pinky
+	_assert(not flute_w.matches_target_fingering(), "Empty Flute keys should not match B4")
+	flute_w.toggle_flute_key("thumb")
+	flute_w.toggle_flute_key("left", 0)
+	flute_w.toggle_flute_key("pinky")
+	_assert(flute_w.matches_target_fingering(), "Pressing T + L1 + Eb on Flute matches B4")
+	flute_w.free()
+
+	# 3. SightReadingSprintScreen instrument toggle across all 9 instruments
+	var prev_inst: String = AppState.get_active_instrument()
+	var sprint := SightReadingSprintScreen.new()
+	add_child(sprint)
+
+	var expected_types := {
+		MusicTheory.INSTRUMENT_PIANO: "PianoWidget",
+		MusicTheory.INSTRUMENT_GUITAR: "GuitarFretboardWidget",
+		MusicTheory.INSTRUMENT_UKULELE: "UkuleleFretboardWidget",
+		MusicTheory.INSTRUMENT_VIOLIN: "BowedStringWidget",
+		MusicTheory.INSTRUMENT_CELLO: "BowedStringWidget",
+		MusicTheory.INSTRUMENT_FLUTE: "WindFingeringWidget",
+		MusicTheory.INSTRUMENT_DIZI: "WindFingeringWidget",
+		MusicTheory.INSTRUMENT_TRUMPET: "TrumpetValveWidget",
+	}
+	for raw_inst in expected_types.keys():
+		var inst_id: String = str(raw_inst)
+		AppState.set_active_instrument(inst_id)
+		sprint.refresh()
+		sprint.set_use_instrument_input(true)
+		_assert(sprint.is_using_instrument_input(), "%s supports Instrument Underneath in Sight-Read" % inst_id)
+		var w := sprint.get_active_instrument_widget()
+		_assert(w != null, "%s mounts an interactive widget underneath the staff" % inst_id)
+		if inst_id == MusicTheory.INSTRUMENT_VIOLIN or inst_id == MusicTheory.INSTRUMENT_CELLO:
+			_assert(w is BowedStringWidget and (w as BowedStringWidget).sight_read_mode, "%s fingerboard enables sight_read_mode (no target spoiler)" % inst_id)
+		elif inst_id == MusicTheory.INSTRUMENT_DIZI or inst_id == MusicTheory.INSTRUMENT_FLUTE:
+			_assert(w is WindFingeringWidget and (w as WindFingeringWidget).interactive_mode and not (w as WindFingeringWidget).show_fingering, "%s enables interactive hole/key clicking without spoiler" % inst_id)
+		elif inst_id == MusicTheory.INSTRUMENT_TRUMPET:
+			_assert(w is TrumpetValveWidget and (w as TrumpetValveWidget).mode == "interactive" and (w as TrumpetValveWidget).hide_target_name, "Trumpet enables interactive valves without note-name spoiler")
+
+	# End-to-end Dizi sight-reading answer via clicking holes + blow_and_check!
+	AppState.set_active_instrument(MusicTheory.INSTRUMENT_DIZI)
+	sprint.refresh()
+	sprint.set_use_instrument_input(true)
+	sprint.start_sprint("weak")
+	var dw := sprint.get_active_instrument_widget() as WindFingeringWidget
+	_assert(dw != null, "Dizi WindFingeringWidget active in Sight-Read Sprint")
+	var target_info: Dictionary = MusicTheory.dizi_fingering(dw.target_midi)
+	var tholes: Array = target_info["holes"]
+	for i in range(6):
+		var st: int = int(tholes[i])
+		if st == 2:
+			dw.toggle_dizi_hole(i, false)
+		elif st == 1:
+			dw.toggle_dizi_hole(i, true)
+	dw.set_user_overblow(bool(target_info["overblow"]))
+	var before_score: int = sprint.get_score()
+	dw.blow_and_check()
+	_assert(sprint.get_score() == before_score + 1, "Clicking the matching Dizi holes & blowing scores a point in Sight-Reading Sprint")
+	sprint.stop_sprint()
+
+	# Voice stays strictly on 3-Tier Pitch Bar (no staff instrument toggle)
+	AppState.set_active_instrument(MusicTheory.INSTRUMENT_VOICE)
+	sprint.refresh()
+	sprint.set_use_instrument_input(true)
+	_assert(not sprint.is_using_instrument_input(), "Voice keeps Pitch Bar + Note Pad (respects 3-Tier Notation Policy)")
+
+	sprint.queue_free()
+	AppState.set_active_instrument(prev_inst)

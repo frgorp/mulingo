@@ -1019,15 +1019,58 @@ func _mount_staff_play_phrase(ex: Dictionary) -> void:
 		uf.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		uf.string_fret_tapped.connect(func(_s: int, _f: int, midi: int): _on_phrase_note_input(midi, "tap"))
 	elif _phrase_instrument in [MusicTheory.INSTRUMENT_FLUTE, MusicTheory.INSTRUMENT_DIZI]:
+		var use_interactive_wind: bool = (cue_stage == AppState.CUE_STAGE_BRIDGE) and (not hide_cues)
 		_phrase_wind = WindFingeringWidget.new()
 		_phrase_wind.set_instrument(_phrase_instrument)
+		_phrase_wind.interactive_mode = use_interactive_wind
 		_phrase_wind.show_fingering = (cue_stage == AppState.CUE_STAGE_GUIDED)
-		_phrase_wind.set_target_note(_phrase_notes[0])
+		_phrase_wind.set_target_note(_phrase_notes[0], use_interactive_wind)
 		_phrase_wind.visible = not hide_cues
-		_phrase_wind.note_played.connect(func(midi: int): _on_phrase_note_input(midi, "tap"))
+		if use_interactive_wind:
+			_phrase_wind.fingering_submitted.connect(func(matched: bool, detail: Dictionary):
+				if _answered_current or not _phrase_active or _phrase_step >= _phrase_notes.size():
+					return
+				var cur_m: int = _phrase_notes[_phrase_step]
+				if matched:
+					_on_phrase_note_input(cur_m, "tap")
+				else:
+					AppState.record_note_attempt(cur_m, false, _instrument_id)
+					AudioEngine.play_sfx_wrong()
+					_mascot.set_mood("thinking")
+					_phrase_status_lbl.text = "Check the fingering (%s) and tap Blow again!" % str(detail.get("hint_label", ""))
+			)
+		else:
+			_phrase_wind.note_played.connect(func(midi: int): _on_phrase_note_input(midi, "tap"))
 		_stage_box.add_child(_phrase_wind)
 		_phrase_wind.custom_minimum_size = Vector2(260, 158)
 		_phrase_wind.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+
+		if use_interactive_wind:
+			var w_row := HFlowContainer.new()
+			w_row.alignment = FlowContainer.ALIGNMENT_CENTER
+			w_row.add_theme_constant_override("h_separation", 8)
+			_stage_box.add_child(w_row)
+			if _phrase_instrument == MusicTheory.INSTRUMENT_DIZI:
+				var breath_b := Button.new()
+				breath_b.text = "Breath: Gentle (Mid)"
+				breath_b.custom_minimum_size = Vector2(168, 42)
+				UITheme.style_soft_button(breath_b, UITheme.SKY_TINT, UITheme.BLUE_SHADOW, 13, 12)
+				breath_b.pressed.connect(func():
+					if _phrase_wind != null:
+						_phrase_wind.set_user_overblow(not _phrase_wind.user_overblow)
+						breath_b.text = "Breath: Overblow (High)" if _phrase_wind.user_overblow else "Breath: Gentle (Mid)"
+						AudioEngine.play_sfx_tap()
+				)
+				w_row.add_child(breath_b)
+			var w_blow := Button.new()
+			w_blow.text = "BLOW & CHECK"
+			w_blow.custom_minimum_size = Vector2(180, 44)
+			UITheme.style_button(w_blow, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, 14)
+			w_blow.pressed.connect(func():
+				if _phrase_wind != null:
+					_phrase_wind.blow_and_check()
+			)
+			w_row.add_child(w_blow)
 	elif _phrase_instrument == MusicTheory.INSTRUMENT_TRUMPET:
 		_phrase_trumpet = TrumpetValveWidget.new()
 		_phrase_trumpet.mode = "interactive" if not hide_cues else "diagram"
@@ -1120,7 +1163,7 @@ func _on_phrase_note_input(midi: int, source: String) -> void:
 		if _phrase_bowed != null:
 			_phrase_bowed.set_target_note(next_m)
 		if _phrase_wind != null:
-			_phrase_wind.set_target_note(next_m)
+			_phrase_wind.set_target_note(next_m, _phrase_wind.interactive_mode)
 		if _phrase_trumpet != null:
 			_phrase_trumpet.set_target_note(next_m, _phrase_trumpet.mode != "interactive")
 	else:
@@ -2834,8 +2877,12 @@ func _show_summary(outcome: Dictionary, accuracy: float, total_xp: int) -> void:
 		bv.add_child(bh)
 		var tic := NavIconWidget.new()
 		tic.set_icon("progress", UITheme.YELLOW_SHADOW, 18.0)
+		tic.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		bh.add_child(tic)
-		bh.add_child(UITheme.make_heading("New Trophy Unlocked!", 14, UITheme.YELLOW_SHADOW))
+		var trophy_hdr := UITheme.make_heading("New Trophy Unlocked!", 15, UITheme.YELLOW_SHADOW)
+		trophy_hdr.autowrap_mode = TextServer.AUTOWRAP_OFF
+		trophy_hdr.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		bh.add_child(trophy_hdr)
 
 		var bflow := HFlowContainer.new()
 		bflow.alignment = FlowContainer.ALIGNMENT_CENTER

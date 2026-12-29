@@ -15,6 +15,7 @@ signal note_blown(midi: int, valves: Array)
 
 var target_midi: int = 65 # Concert F4 (Written G4 = Open!)
 var show_guide: bool = true
+var hide_target_name: bool = false
 var pressed_valves: Array[bool] = [false, false, false]
 
 var _valve_rects: Array[Rect2] = []
@@ -34,6 +35,12 @@ func set_target_note(midi: int, sync_valves: bool = true) -> void:
 		pressed_valves = [bool(tv[0]), bool(tv[1]), bool(tv[2])]
 	else:
 		pressed_valves = [false, false, false]
+	queue_redraw()
+
+
+func clear_valves() -> void:
+	pressed_valves = [false, false, false]
+	valves_changed.emit(pressed_valves.duplicate())
 	queue_redraw()
 
 
@@ -82,7 +89,9 @@ func _draw() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), UITheme.YELLOW if _blow_flash > 0.1 else UITheme.BORDER_SOFT, false, 2.5 if _blow_flash > 0.1 else 2.0)
 
 	if font != null:
-		var hdr := str(info["label"]) if show_guide else ("Sight-Reading Mode  |  Target: %s" % str(info["concert_name"]))
+		var hdr := str(info["label"]) if show_guide else (
+			"Bb Trumpet  —  Press Valves 1 / 2 / 3 & Tap Bell to Blow!" if hide_target_name else ("Sight-Reading Mode  |  Target: %s" % str(info["concert_name"]))
+		)
 		draw_string(font, Vector2(12.0, 22.0), hdr, HORIZONTAL_ALIGNMENT_CENTER, size.x - 24.0, 13, UITheme.TEXT_DARK)
 
 	var pad_x := 34.0
