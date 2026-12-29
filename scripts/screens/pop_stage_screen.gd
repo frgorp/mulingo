@@ -315,31 +315,46 @@ func _rebuild_instrument_stage() -> void:
 	_stage_widget.instrument_id = inst_id
 	_stage_widget.hide_cues = _hide_cues
 
-	# SIGHT-READING MODE: Pure black-ink Staff + Pitch Meter (on-screen keyboard/fretboard hidden!)
+	# SIGHT-READING MODE: Follows 3-tier notation policy (Staff only / Staff + thin pitch / Pitch bar only for Singing)
 	if _hide_cues:
+		var nmode := MusicTheory.get_notation_mode(inst_id)
 		var split := HBoxContainer.new()
 		split.add_theme_constant_override("separation", 12)
 		_inst_stage.add_child(split)
 
-		_staff = StaffWidget.new()
-		_staff.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		var cl := "bass" if inst_id == MusicTheory.INSTRUMENT_CELLO else ("grand" if inst_id == MusicTheory.INSTRUMENT_PIANO else "treble")
-		_staff.custom_minimum_size = Vector2(340, 165 if cl == "grand" else 145)
-		_staff.color_notes = false
-		split.add_child(_staff)
+		if nmode != MusicTheory.NOTATION_PITCH_BAR_ONLY:
+			var lv := VBoxContainer.new()
+			lv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			lv.add_theme_constant_override("separation", 6)
+			split.add_child(lv)
+
+			_staff = StaffWidget.new()
+			var cl := "bass" if inst_id == MusicTheory.INSTRUMENT_CELLO else ("grand" if inst_id == MusicTheory.INSTRUMENT_PIANO else "treble")
+			_staff.custom_minimum_size = Vector2(340, 165 if cl == "grand" else 138)
+			_staff.color_notes = false
+			lv.add_child(_staff)
+
+			if nmode == MusicTheory.NOTATION_STAFF_AND_THIN_PITCH:
+				_meter = PitchMeterWidget.new()
+				_meter.instrument_id = inst_id
+				_meter.set_thin_mode(true)
+				lv.add_child(_meter)
+		else:
+			_meter = PitchMeterWidget.new()
+			_meter.instrument_id = MusicTheory.INSTRUMENT_VOICE
+			_meter.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			_meter.custom_minimum_size = Vector2(340, 126)
+			split.add_child(_meter)
 
 		var side := VBoxContainer.new()
-		side.custom_minimum_size = Vector2(310, 0)
+		side.custom_minimum_size = Vector2(210, 0)
+		side.alignment = BoxContainer.ALIGNMENT_CENTER
 		side.add_theme_constant_override("separation", 8)
 		split.add_child(side)
 
-		_meter = PitchMeterWidget.new()
-		_meter.instrument_id = inst_id
-		_meter.custom_minimum_size = Vector2(300, 115)
-		side.add_child(_meter)
-
 		var hit_b := Button.new()
 		hit_b.text = "TAP GROOVE (SPACE)"
+		hit_b.custom_minimum_size = Vector2(0, 56)
 		UITheme.style_button(hit_b, UITheme.PURPLE, UITheme.PURPLE_SHADOW, Color.WHITE, 14)
 		hit_b.pressed.connect(func(): _trigger_player_groove_hit("D"))
 		side.add_child(hit_b)
@@ -457,6 +472,7 @@ func _rebuild_instrument_stage() -> void:
 			uv.add_child(UITheme.make_label("Island Strum tip: Keep your hand swinging gently down-up in steady eighth notes (D – D U – U D U)!", 13, UITheme.TEXT_MUTED))
 
 		MusicTheory.INSTRUMENT_VIOLIN, MusicTheory.INSTRUMENT_CELLO:
+			# Variable string instruments: Staff notation + THIN pitch bar + fingerboard!
 			var hb := HBoxContainer.new()
 			hb.add_theme_constant_override("separation", 12)
 			_inst_stage.add_child(hb)
@@ -467,99 +483,64 @@ func _rebuild_instrument_stage() -> void:
 			hb.add_child(lv)
 
 			_staff = StaffWidget.new()
-			_staff.custom_minimum_size = Vector2(260, 108)
+			_staff.custom_minimum_size = Vector2(260, 134)
 			_staff.color_notes = AppState.get_color_keys_enabled()
 			lv.add_child(_staff)
 
 			_meter = PitchMeterWidget.new()
 			_meter.instrument_id = inst_id
-			_meter.custom_minimum_size = Vector2(260, 106)
+			_meter.set_thin_mode(true)
 			lv.add_child(_meter)
 
 			_bowed = BowedStringWidget.new()
 			_bowed.set_instrument(inst_id)
-			_bowed.custom_minimum_size = Vector2(240, 220)
+			_bowed.custom_minimum_size = Vector2(240, 210)
 			_bowed.note_tapped.connect(func(_m: int): _trigger_player_groove_hit("D"))
 			hb.add_child(_bowed)
 
 		MusicTheory.INSTRUMENT_FLUTE, MusicTheory.INSTRUMENT_DIZI:
+			# Set-pitch wind instruments: Fingering diagram + normal Staff notation (no pitch bar!)
 			var hb := HBoxContainer.new()
 			hb.add_theme_constant_override("separation", 12)
 			_inst_stage.add_child(hb)
-
-			var lv := VBoxContainer.new()
-			lv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			lv.add_theme_constant_override("separation", 8)
-			hb.add_child(lv)
 
 			_wind = WindFingeringWidget.new()
 			_wind.set_instrument(inst_id)
-			_wind.custom_minimum_size = Vector2(360, 148)
+			_wind.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			_wind.custom_minimum_size = Vector2(360, 152)
 			_wind.note_played.connect(func(_m: int): _trigger_player_groove_hit("D"))
-			lv.add_child(_wind)
-
-			var rv := VBoxContainer.new()
-			rv.custom_minimum_size = Vector2(320, 0)
-			rv.add_theme_constant_override("separation", 8)
-			hb.add_child(rv)
+			hb.add_child(_wind)
 
 			_staff = StaffWidget.new()
-			_staff.custom_minimum_size = Vector2(300, 96)
-			_staff.color_notes = AppState.get_color_keys_enabled()
-			rv.add_child(_staff)
-
-			_meter = PitchMeterWidget.new()
-			_meter.instrument_id = inst_id
-			_meter.custom_minimum_size = Vector2(300, 102)
-			rv.add_child(_meter)
-
-		MusicTheory.INSTRUMENT_TRUMPET:
-			var hb := HBoxContainer.new()
-			hb.add_theme_constant_override("separation", 12)
-			_inst_stage.add_child(hb)
-
-			var lv := VBoxContainer.new()
-			lv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			lv.add_theme_constant_override("separation", 8)
-			hb.add_child(lv)
-
-			_trumpet = TrumpetValveWidget.new()
-			_trumpet.mode = "diagram"
-			_trumpet.custom_minimum_size = Vector2(360, 156)
-			_trumpet.note_blown.connect(func(_m: int, _v: Array): _trigger_player_groove_hit("D"))
-			lv.add_child(_trumpet)
-
-			var rv := VBoxContainer.new()
-			rv.custom_minimum_size = Vector2(320, 0)
-			rv.add_theme_constant_override("separation", 8)
-			hb.add_child(rv)
-
-			_staff = StaffWidget.new()
-			_staff.custom_minimum_size = Vector2(300, 96)
-			_staff.color_notes = AppState.get_color_keys_enabled()
-			rv.add_child(_staff)
-
-			_meter = PitchMeterWidget.new()
-			_meter.instrument_id = MusicTheory.INSTRUMENT_TRUMPET
-			_meter.custom_minimum_size = Vector2(300, 102)
-			rv.add_child(_meter)
-
-		MusicTheory.INSTRUMENT_VOICE:
-			var hb := HBoxContainer.new()
-			hb.add_theme_constant_override("separation", 12)
-			_inst_stage.add_child(hb)
-
-			_staff = StaffWidget.new()
-			_staff.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			_staff.custom_minimum_size = Vector2(280, 125)
+			_staff.custom_minimum_size = Vector2(320, 140)
 			_staff.color_notes = AppState.get_color_keys_enabled()
 			hb.add_child(_staff)
 
+		MusicTheory.INSTRUMENT_TRUMPET:
+			# Set-pitch brass instrument: 3-valve diagram + normal Staff notation (no pitch bar!)
+			var hb := HBoxContainer.new()
+			hb.add_theme_constant_override("separation", 12)
+			_inst_stage.add_child(hb)
+
+			_trumpet = TrumpetValveWidget.new()
+			_trumpet.mode = "diagram"
+			_trumpet.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			_trumpet.custom_minimum_size = Vector2(360, 156)
+			_trumpet.note_blown.connect(func(_m: int, _v: Array): _trigger_player_groove_hit("D"))
+			hb.add_child(_trumpet)
+
+			_staff = StaffWidget.new()
+			_staff.custom_minimum_size = Vector2(320, 140)
+			_staff.color_notes = AppState.get_color_keys_enabled()
+			hb.add_child(_staff)
+
+		MusicTheory.INSTRUMENT_VOICE:
+			# Singing ONLY: Pitch bar with prominent target note & solfege (NO staff!)
 			_meter = PitchMeterWidget.new()
 			_meter.instrument_id = MusicTheory.INSTRUMENT_VOICE
 			_meter.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			_meter.custom_minimum_size = Vector2(280, 125)
-			hb.add_child(_meter)
+			_meter.custom_minimum_size = Vector2(340, 132)
+			_inst_stage.add_child(_meter)
 
 	_sync_stage_to_current_bar()
 

@@ -238,15 +238,20 @@ func _reload_song_events() -> void:
 	_active_idx = 0
 	_hits = 0
 	_combo = 0
+	_play_lane.set_instrument(inst)
 	_play_lane.events = _events
 	_play_lane.active_idx = 0
 	_play_lane.current_beat = 0.0
+	_play_lane.beats_per_bar = int(song.get("beats_per_bar", 4))
 	_play_lane.wait_mode = _wait_mode
 	_play_lane.hide_cues = _hide_cues
 	_play_lane.level_num = int(song["level"])
 	_play_lane.culture_text = str(song["culture"]).split(" /")[0]
 	_play_lane.hits = 0
 	_play_lane.combo = 0
+	var clef := _play_lane.get_active_clef()
+	var lane_h := 176.0 if MusicTheory.get_notation_mode(inst) == MusicTheory.NOTATION_PITCH_BAR_ONLY else (192.0 if clef == "grand" else 166.0)
+	_play_lane.custom_minimum_size = Vector2(360, lane_h)
 	_play_lane.queue_redraw()
 	_sync_active_note_guides()
 
@@ -267,25 +272,27 @@ func _rebuild_instrument_stage() -> void:
 	var inst_id := AppState.get_active_instrument()
 	_active_inst_built = inst_id
 	if _play_lane != null:
+		_play_lane.set_instrument(inst_id)
 		_play_lane.hide_cues = _hide_cues
 
-	# SIGHT-READING MODE: Pure Black-Ink Musical Staff + Live Pitch Meter!
+	var nmode := MusicTheory.get_notation_mode(inst_id)
+
+	# SIGHT-READING MODE: Hide on-screen keys/diagrams; keep scrolling sheet music above!
 	if _hide_cues:
-		var hb := HBoxContainer.new()
-		hb.add_theme_constant_override("separation", 12)
-		_inst_stage.add_child(hb)
-
-		_staff = StaffWidget.new()
-		_staff.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		var cl := "bass" if inst_id == MusicTheory.INSTRUMENT_CELLO else ("grand" if inst_id == MusicTheory.INSTRUMENT_PIANO else "treble")
-		_staff.custom_minimum_size = Vector2(360, 152 if cl == "grand" else 130)
-		_staff.color_notes = false
-		hb.add_child(_staff)
-
-		_meter = PitchMeterWidget.new()
-		_meter.instrument_id = inst_id
-		_meter.custom_minimum_size = Vector2(320, 120)
-		hb.add_child(_meter)
+		if nmode == MusicTheory.NOTATION_PITCH_BAR_ONLY:
+			_meter = PitchMeterWidget.new()
+			_meter.instrument_id = MusicTheory.INSTRUMENT_VOICE
+			_meter.set_thin_mode(true)
+			_inst_stage.add_child(_meter)
+			_inst_stage.add_child(UITheme.make_label("Sing into your mic and match the glowing pitch bar above!", 13, UITheme.PURPLE_SHADOW, HORIZONTAL_ALIGNMENT_CENTER))
+		elif nmode == MusicTheory.NOTATION_STAFF_AND_THIN_PITCH:
+			_meter = PitchMeterWidget.new()
+			_meter.instrument_id = inst_id
+			_meter.set_thin_mode(true)
+			_inst_stage.add_child(_meter)
+			_inst_stage.add_child(UITheme.make_label("Sight-Reading Mode: Read the black-ink sheet music above & watch the thin intonation bar!", 13, UITheme.PURPLE_SHADOW, HORIZONTAL_ALIGNMENT_CENTER))
+		else:
+			_inst_stage.add_child(UITheme.make_label("Sight-Reading Mode: Read the black-ink sheet music above and play on your real instrument (Mic) or keyboard!", 14, UITheme.PURPLE_SHADOW, HORIZONTAL_ALIGNMENT_CENTER))
 		_sync_active_note_guides()
 		return
 
@@ -293,7 +300,7 @@ func _rebuild_instrument_stage() -> void:
 		MusicTheory.INSTRUMENT_PIANO:
 			_piano = PianoWidget.new()
 			_piano.set_range(48, 76) # Wide 2.3-octave C3 -> E5 for every Songbook tune!
-			_piano.custom_minimum_size = Vector2(360, 165)
+			_piano.custom_minimum_size = Vector2(360, 168)
 			_piano.color_keys = AppState.get_color_keys_enabled()
 			_piano.keyboard_input_enabled = true
 			_piano.note_pressed.connect(func(midi: int): _on_player_note_hit(midi))
@@ -307,23 +314,22 @@ func _rebuild_instrument_stage() -> void:
 			_guitar = GuitarFretboardWidget.new()
 			_guitar.mode = "free_play"
 			_guitar.set_fret_window(1, 5)
-			_guitar.custom_minimum_size = Vector2(280, 195)
+			_guitar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			_guitar.custom_minimum_size = Vector2(300, 195)
 			_guitar.string_fret_tapped.connect(func(_s: int, _f: int, midi: int): _on_player_note_hit(midi))
 			hb.add_child(_guitar)
 
 			var rv := VBoxContainer.new()
-			rv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			rv.add_theme_constant_override("separation", 8)
+			rv.custom_minimum_size = Vector2(260, 0)
+			rv.alignment = BoxContainer.ALIGNMENT_CENTER
+			rv.add_theme_constant_override("separation", 10)
 			hb.add_child(rv)
 
-			_staff = StaffWidget.new()
-			_staff.custom_minimum_size = Vector2(280, 108)
-			_staff.color_notes = AppState.get_color_keys_enabled()
-			rv.add_child(_staff)
+			rv.add_child(UITheme.make_label("Read the scrolling notes above — pluck any fret or strum the chord!", 13, UITheme.TEXT_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
 
 			var strum_b := Button.new()
 			strum_b.text = "STRUM CURRENT CHORD / ADVANCE"
-			strum_b.custom_minimum_size = Vector2(0, 46)
+			strum_b.custom_minimum_size = Vector2(0, 52)
 			UITheme.style_button(strum_b, UITheme.ORANGE, UITheme.ORANGE_SHADOW, Color.WHITE, 14)
 			strum_b.pressed.connect(_strum_current_chord)
 			rv.add_child(strum_b)
@@ -336,103 +342,89 @@ func _rebuild_instrument_stage() -> void:
 			_ukulele = UkuleleFretboardWidget.new()
 			_ukulele.mode = "free_play"
 			_ukulele.set_fret_window(1, 5)
-			_ukulele.custom_minimum_size = Vector2(250, 195)
+			_ukulele.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			_ukulele.custom_minimum_size = Vector2(280, 195)
 			_ukulele.string_fret_tapped.connect(func(_s: int, _f: int, midi: int): _on_player_note_hit(midi))
 			hb.add_child(_ukulele)
 
 			var rv := VBoxContainer.new()
-			rv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			rv.add_theme_constant_override("separation", 8)
+			rv.custom_minimum_size = Vector2(260, 0)
+			rv.alignment = BoxContainer.ALIGNMENT_CENTER
+			rv.add_theme_constant_override("separation", 10)
 			hb.add_child(rv)
 
-			_staff = StaffWidget.new()
-			_staff.custom_minimum_size = Vector2(280, 108)
-			_staff.color_notes = AppState.get_color_keys_enabled()
-			rv.add_child(_staff)
+			rv.add_child(UITheme.make_label("Read the scrolling notes above — pluck any fret or strum the ukulele chord!", 13, UITheme.TEXT_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
 
 			var strum_b := Button.new()
 			strum_b.text = "STRUM CURRENT UKULELE CHORD"
-			strum_b.custom_minimum_size = Vector2(0, 46)
+			strum_b.custom_minimum_size = Vector2(0, 52)
 			UITheme.style_button(strum_b, UITheme.TEAL, UITheme.TEAL_SHADOW, Color.WHITE, 14)
 			strum_b.pressed.connect(_strum_current_chord)
 			rv.add_child(strum_b)
 
 		MusicTheory.INSTRUMENT_VIOLIN, MusicTheory.INSTRUMENT_CELLO:
-			var hb := HBoxContainer.new()
-			hb.add_theme_constant_override("separation", 12)
-			_inst_stage.add_child(hb)
-
-			var lv := VBoxContainer.new()
-			lv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			lv.add_theme_constant_override("separation", 6)
-			hb.add_child(lv)
-
-			_staff = StaffWidget.new()
-			_staff.custom_minimum_size = Vector2(280, 96)
-			_staff.color_notes = AppState.get_color_keys_enabled()
-			lv.add_child(_staff)
-
+			# Variable string instruments: Scrolling sheet music above + THIN pitch bar + fingerboard!
 			_meter = PitchMeterWidget.new()
 			_meter.instrument_id = inst_id
-			_meter.custom_minimum_size = Vector2(280, 96)
-			lv.add_child(_meter)
+			_meter.set_thin_mode(true)
+			_inst_stage.add_child(_meter)
 
 			_bowed = BowedStringWidget.new()
 			_bowed.set_instrument(inst_id)
-			_bowed.custom_minimum_size = Vector2(240, 200)
+			_bowed.custom_minimum_size = Vector2(280, 185)
 			_bowed.note_tapped.connect(func(midi: int): _on_player_note_hit(midi))
-			hb.add_child(_bowed)
+			_inst_stage.add_child(_bowed)
 
 		MusicTheory.INSTRUMENT_FLUTE, MusicTheory.INSTRUMENT_DIZI:
-			var hb := HBoxContainer.new()
-			hb.add_theme_constant_override("separation", 12)
-			_inst_stage.add_child(hb)
-
+			# Set-pitch wind instruments: Scrolling sheet music above + fingering diagram (no pitch bar!)
 			_wind = WindFingeringWidget.new()
 			_wind.set_instrument(inst_id)
 			_wind.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			_wind.custom_minimum_size = Vector2(380, 152)
+			_wind.custom_minimum_size = Vector2(420, 158)
 			_wind.note_played.connect(func(midi: int): _on_player_note_hit(midi))
-			hb.add_child(_wind)
-
-			_meter = PitchMeterWidget.new()
-			_meter.instrument_id = inst_id
-			_meter.custom_minimum_size = Vector2(300, 118)
-			hb.add_child(_meter)
+			_inst_stage.add_child(_wind)
 
 		MusicTheory.INSTRUMENT_TRUMPET:
-			var hb := HBoxContainer.new()
-			hb.add_theme_constant_override("separation", 12)
-			_inst_stage.add_child(hb)
-
+			# Set-pitch brass instrument: Scrolling sheet music above + 3-valve diagram (no pitch bar!)
 			_trumpet = TrumpetValveWidget.new()
 			_trumpet.mode = "diagram"
 			_trumpet.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			_trumpet.custom_minimum_size = Vector2(380, 156)
+			_trumpet.custom_minimum_size = Vector2(420, 162)
 			_trumpet.note_blown.connect(func(midi: int, _v: Array): _on_player_note_hit(midi))
-			hb.add_child(_trumpet)
-
-			_meter = PitchMeterWidget.new()
-			_meter.instrument_id = MusicTheory.INSTRUMENT_TRUMPET
-			_meter.custom_minimum_size = Vector2(300, 118)
-			hb.add_child(_meter)
+			_inst_stage.add_child(_trumpet)
 
 		MusicTheory.INSTRUMENT_VOICE:
-			var hb := HBoxContainer.new()
-			hb.add_theme_constant_override("separation", 12)
-			_inst_stage.add_child(hb)
-
-			_staff = StaffWidget.new()
-			_staff.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			_staff.custom_minimum_size = Vector2(300, 120)
-			_staff.color_notes = AppState.get_color_keys_enabled()
-			hb.add_child(_staff)
-
+			# Singing ONLY: Scrolling vocal pitch bar above (displays note!) + sleek pitch meter + reference tone button (NO staff!)
 			_meter = PitchMeterWidget.new()
 			_meter.instrument_id = MusicTheory.INSTRUMENT_VOICE
-			_meter.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			_meter.custom_minimum_size = Vector2(300, 120)
-			hb.add_child(_meter)
+			_meter.tolerance_cents = 30.0
+			_inst_stage.add_child(_meter)
+
+			var vrow := HBoxContainer.new()
+			vrow.alignment = BoxContainer.ALIGNMENT_CENTER
+			vrow.add_theme_constant_override("separation", 10)
+			_inst_stage.add_child(vrow)
+
+			var ref_btn := Button.new()
+			ref_btn.text = "Hear Target Note"
+			UITheme.style_outline_button(ref_btn, UITheme.PURPLE, UITheme.PURPLE_SHADOW, 13)
+			ref_btn.pressed.connect(func():
+				if not _events.is_empty():
+					var cur_m := int(_events[clampi(_active_idx, 0, _events.size() - 1)]["midi"])
+					AudioEngine.play_note(cur_m, 0.9, "voice", 0.9)
+			)
+			vrow.add_child(ref_btn)
+
+			var tap_btn := Button.new()
+			tap_btn.text = "Quiet Room: Advance Note"
+			UITheme.style_outline_button(tap_btn, UITheme.BORDER_SOFT, UITheme.TEXT_MUTED, 13)
+			tap_btn.pressed.connect(func():
+				if not _events.is_empty():
+					var cur_m := int(_events[clampi(_active_idx, 0, _events.size() - 1)]["midi"])
+					AudioEngine.play_note(cur_m, 0.65, "voice", 0.85)
+					_on_player_note_hit(cur_m)
+			)
+			vrow.add_child(tap_btn)
 
 	_sync_active_note_guides()
 
@@ -633,6 +625,8 @@ func _on_player_note_hit(midi: int) -> void:
 func _on_mic_pitch(info: Dictionary) -> void:
 	if not is_visible_in_tree() or not _is_playing or _active_idx >= _events.size():
 		return
+	if _play_lane != null:
+		_play_lane.feed_live_pitch(info)
 	if _meter != null:
 		_meter.feed_pitch(info)
 	if _bowed != null:

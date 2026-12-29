@@ -10,9 +10,13 @@
 | :---: | :---: |
 | ![Song Picker Dialog](docs/screenshots/28_song_picker_dialog.png) | ![Sheet Music Import Dialog](docs/screenshots/29_sheet_music_import_dialog.png) |
 
-| Global Songbook (China — *Jasmine Flower* on Bamboo Dizi) | Global Songbook (Japan — *Sakura* on 2-Octave Piano) |
+| Global Songbook — Piano (Normal Scrolling Sheet Music Notation) | Global Songbook — Bamboo Dizi (Scrolling Treble Sheet Music) |
 | :---: | :---: |
-| ![Songbook Jasmine Dizi](docs/screenshots/26_songbook_jasmine_dizi.png) | ![Songbook Sakura Piano](docs/screenshots/27_songbook_sakura_piano.png) |
+| ![Songbook Sakura Piano](docs/screenshots/27_songbook_sakura_piano.png) | ![Songbook Jasmine Dizi](docs/screenshots/26_songbook_jasmine_dizi.png) |
+
+| Variable Strings — Cello (Bass Clef Sheet Music + Thin Pitch Bar) | Singing Only — Vocal Pitch Bar + Note Display (No Staff) |
+| :---: | :---: |
+| ![Songbook Cello Thin Pitch](docs/screenshots/30_songbook_cello_staff_thin_pitch.png) | ![Songbook Singing Pitch Bar](docs/screenshots/31_songbook_singing_pitch_bar.png) |
 
 | World Cultural Scales & Chinese Bamboo Dizi (`五声音阶`) | Trumpet Brass Studio (3 Interactive Piston Valves + Pitch Meter) |
 | :---: | :---: |
@@ -95,6 +99,10 @@
   - Take a photo of printed sheet music or pick any PNG/JPG/WebP image right inside Mulingo (`+ Import Sheet Photo`) — works **100% offline** with zero cloud APIs or external dependencies!
   - Pure GDScript Optical Music Recognition (`SheetMusicScanner`): adaptive luminance thresholding → 5-line horizontal projection staff detection → staff-line suppression & notehead blob detection → Treble/Bass Clef & Key Signature (`C / G / D / F / Bb`) pitch mapping → green detection overlay preview.
   - Fine-tune any scanned note (`▲ +1`, `▼ -1`, `1b / 2b` beat duration, `+ Add Note`, `Delete`), preview the melody on live audio, and save directly into `user://imported_songs.json` so your sheet music plays across **all 9 instruments** in the **Global Songbook** (`My Sheet Photos` filter)!
+- **Instrument-Authentic 3-Tier Notation Display (`MusicTheory.get_notation_mode`):**
+  - **Set-Pitch Instruments (`Piano`, `Guitar`, `Ukulele`, `Flute`, `Dizi`, `Trumpet`):** Use **real scrolling sheet music notation** (Treble, Bass, or automatic Grand Staff with duration-accurate hollow half/whole notes, filled quarter/eighth notes, stems, flags, augmentation dots, ledger lines, sharp accidentals, barlines, and chord symbols) — **no pitch bar**.
+  - **Variable String Instruments (`Violin`, `Cello`):** Display **both** normal sheet music notation (Treble / Bass clef) **and** a sleek **thin pitch bar** (`PitchMeterWidget.thin_mode`) for live intonation guidance.
+  - **Singing (`Voice`) Only:** Uses the **vocal pitch bar** (no sheet music staff) while always prominently displaying the current target note, solfège, and heard note.
 - **De-Cluttered Tablet UI with Modal Pickers:**
   - Keeps the playing stage spacious and distraction-free: song selection (`Choose Song`), Pop Band charts (`Choose Pop Song`), Duet arrangements (`Choose Duet`), and the 9 World Cultural Scales (`Choose Cultural Scale`) open in clean full-screen modal dialogs (`SongPickerDialog`), while secondary controls (instruments, sections, keys, audition timbres) use warm storybook dropdowns.
 - **Global Songbook — 18 Fun Songs Across 4 Levels & 8+ World Cultures (`Songs` tab):**
@@ -145,7 +153,7 @@
 
 ## Running Automated Headless Tests
 
-Mulingo includes a 2,018-assertion headless Godot test suite covering music theory math (including 2-octave scales, 9 cultural world scales, compound intervals, pop chords/inversions, key transposition, Capo calculation, Flute/Dizi/Trumpet fingerings, and 3rd/4th string positions), built-in offline Sheet Music Photo OMR scanning & persistence, YIN pitch accuracy across Cello/Guitar/Voice/Violin frequencies, YouTube VTT/LRC/pitch merging, melody composition mood evaluation, offline-first CloudSync conflict-free merges, the 18-song Global Songbook, Pop Song Workshop & backing band, Duet Mode song/difficulty/instrument generation, Sight-Reading hide-cues mode, multi-octave, World Scales & Pop Bootcamp curriculum generation across all 9 instruments, multi-profile streak/badge persistence, audio/mic autoloads, and UI/dialog/lesson instantiation:
+Mulingo includes a 2,038-assertion headless Godot test suite covering music theory math (including 2-octave scales, 9 cultural world scales, compound intervals, pop chords/inversions, key transposition, Capo calculation, Flute/Dizi/Trumpet fingerings, 3rd/4th string positions, and the 3-tier instrument notation policy), built-in offline Sheet Music Photo OMR scanning & persistence, YIN pitch accuracy across Cello/Guitar/Voice/Violin frequencies, YouTube VTT/LRC/pitch merging, melody composition mood evaluation, offline-first CloudSync conflict-free merges, the 18-song Global Songbook, Pop Song Workshop & backing band, Duet Mode song/difficulty/instrument generation, Sight-Reading hide-cues mode, multi-octave, World Scales & Pop Bootcamp curriculum generation across all 9 instruments, multi-profile streak/badge persistence, audio/mic autoloads, and UI/dialog/lesson instantiation:
 
 ```bash
 godot --headless --path . res://tests/test_runner.tscn

@@ -361,27 +361,35 @@ func _rebuild_player_instrument(p: Dictionary) -> void:
 	var hide_cues: bool = bool(p["hide_cues"])
 	var clef := "bass" if inst_id == MusicTheory.INSTRUMENT_CELLO else "treble"
 
-	# SIGHT-READING MODE: Hide on-screen keyboard / visual cue and show real Musical Staff!
+	# SIGHT-READING MODE: Follows 3-tier notation policy!
 	if hide_cues:
-		var staff := StaffWidget.new()
-		staff.custom_minimum_size = Vector2(260, 118)
-		staff.color_notes = false # Pure black sheet music ink for genuine note reading!
-		staff.show_notes([60 if clef == "treble" else 48], clef)
-		stage.add_child(staff)
-		p["staff"] = staff
+		var nmode := MusicTheory.get_notation_mode(inst_id)
+		if nmode != MusicTheory.NOTATION_PITCH_BAR_ONLY:
+			var staff := StaffWidget.new()
+			staff.custom_minimum_size = Vector2(260, 134 if nmode == MusicTheory.NOTATION_STAFF_ONLY else 112)
+			staff.color_notes = false # Pure black sheet music ink for genuine note reading!
+			staff.show_notes([60 if clef == "treble" else 48], clef)
+			stage.add_child(staff)
+			p["staff"] = staff
 
-		var meter := PitchMeterWidget.new()
-		meter.custom_minimum_size = Vector2(260, 96)
-		meter.instrument_id = inst_id
-		meter.tolerance_cents = 28.0
-		stage.add_child(meter)
-		p["meter"] = meter
+		if nmode == MusicTheory.NOTATION_STAFF_AND_THIN_PITCH:
+			var meter := PitchMeterWidget.new()
+			meter.instrument_id = inst_id
+			meter.tolerance_cents = 28.0
+			meter.set_thin_mode(true)
+			stage.add_child(meter)
+			p["meter"] = meter
+		elif nmode == MusicTheory.NOTATION_PITCH_BAR_ONLY:
+			var meter := PitchMeterWidget.new()
+			meter.custom_minimum_size = Vector2(260, 126)
+			meter.instrument_id = inst_id
+			meter.tolerance_cents = 35.0
+			stage.add_child(meter)
+			p["meter"] = meter
 
 		var key_hint := "Z X C V B N M ," if pnum == 1 else "Q W E R T Y U I"
-		var tip := UITheme.make_label(
-			"Keyboard hidden! Read the staff & play via Mic or PC keys [%s]." % key_hint,
-			11, UITheme.PURPLE_SHADOW, HORIZONTAL_ALIGNMENT_CENTER
-		)
+		var tip_txt := "Sing the note shown in the pitch bar via Mic!" if nmode == MusicTheory.NOTATION_PITCH_BAR_ONLY else "Keyboard hidden! Read the staff & play via Mic or PC keys [%s]." % key_hint
+		var tip := UITheme.make_label(tip_txt, 11, UITheme.PURPLE_SHADOW, HORIZONTAL_ALIGNMENT_CENTER)
 		stage.add_child(tip)
 		_sync_player_guides(p)
 		_check_shared_mic_hint()
@@ -510,50 +518,60 @@ func _rebuild_player_instrument(p: Dictionary) -> void:
 			p["chord_btns"] = cbtns
 
 		MusicTheory.INSTRUMENT_VIOLIN, MusicTheory.INSTRUMENT_CELLO:
+			# Variable strings: Notes on Staff + THIN pitch bar + Bowed Fingerboard!
+			var staff := StaffWidget.new()
+			staff.custom_minimum_size = Vector2(240, 96)
+			staff.color_notes = AppState.get_color_keys_enabled()
+			staff.show_notes([62 if clef == "treble" else 48], clef)
+			stage.add_child(staff)
+			p["staff"] = staff
+
+			var meter := PitchMeterWidget.new()
+			meter.instrument_id = inst_id
+			meter.tolerance_cents = 28.0
+			meter.set_thin_mode(true)
+			stage.add_child(meter)
+			p["meter"] = meter
+
 			var bw := BowedStringWidget.new()
 			bw.set_instrument(inst_id)
 			bw.show_finger_tapes = (str(p["diff"]) != "hard")
-			bw.custom_minimum_size = Vector2(240, 205)
+			bw.custom_minimum_size = Vector2(240, 172)
 			bw.note_tapped.connect(func(midi: int): _on_player_note_input(pnum, midi, ""))
 			stage.add_child(bw)
 			p["bowed"] = bw
 
-			var meter := PitchMeterWidget.new()
-			meter.custom_minimum_size = Vector2(240, 100)
-			meter.instrument_id = inst_id
-			meter.tolerance_cents = 28.0
-			stage.add_child(meter)
-			p["meter"] = meter
-
 		MusicTheory.INSTRUMENT_FLUTE, MusicTheory.INSTRUMENT_DIZI:
+			# Set-pitch wind instruments: Staff notation + fingering diagram (no pitch bar!)
+			var staff_w := StaffWidget.new()
+			staff_w.custom_minimum_size = Vector2(240, 96)
+			staff_w.color_notes = AppState.get_color_keys_enabled()
+			staff_w.show_notes([74], "treble")
+			stage.add_child(staff_w)
+			p["staff"] = staff_w
+
 			var wf := WindFingeringWidget.new()
 			wf.set_instrument(inst_id)
-			wf.custom_minimum_size = Vector2(260, 140)
+			wf.custom_minimum_size = Vector2(260, 136)
 			wf.note_played.connect(func(midi: int): _on_player_note_input(pnum, midi, ""))
 			stage.add_child(wf)
 			p["wind"] = wf
 
-			var meter_w := PitchMeterWidget.new()
-			meter_w.custom_minimum_size = Vector2(240, 96)
-			meter_w.instrument_id = inst_id
-			meter_w.tolerance_cents = 30.0
-			stage.add_child(meter_w)
-			p["meter"] = meter_w
-
 		MusicTheory.INSTRUMENT_TRUMPET:
+			# Set-pitch brass instrument: Staff notation + 3-valve diagram (no pitch bar!)
+			var staff_t := StaffWidget.new()
+			staff_t.custom_minimum_size = Vector2(240, 96)
+			staff_t.color_notes = AppState.get_color_keys_enabled()
+			staff_t.show_notes([65], "treble")
+			stage.add_child(staff_t)
+			p["staff"] = staff_t
+
 			var tw := TrumpetValveWidget.new()
 			tw.mode = "diagram"
-			tw.custom_minimum_size = Vector2(260, 148)
+			tw.custom_minimum_size = Vector2(260, 144)
 			tw.note_blown.connect(func(midi: int, _v: Array): _on_player_note_input(pnum, midi, ""))
 			stage.add_child(tw)
 			p["trumpet"] = tw
-
-			var meter_t := PitchMeterWidget.new()
-			meter_t.custom_minimum_size = Vector2(240, 96)
-			meter_t.instrument_id = MusicTheory.INSTRUMENT_TRUMPET
-			meter_t.tolerance_cents = 30.0
-			stage.add_child(meter_t)
-			p["meter"] = meter_t
 
 		MusicTheory.INSTRUMENT_VOICE:
 			var meter := PitchMeterWidget.new()
@@ -801,7 +819,7 @@ func _sync_player_guides(p: Dictionary) -> void:
 	var cur := upcoming[0]
 	var target_midi: int = int(cur["midi"])
 	var target_chord: String = str(cur["chord"])
-	target_lbl.text = "Read Staff!" if hide_cues else ("Next: %s" % str(cur["label"]))
+	target_lbl.text = ("Sing: %s" % str(cur["label"])) if (hide_cues and inst_id == MusicTheory.INSTRUMENT_VOICE) else ("Read Staff!" if hide_cues else ("Next: %s" % str(cur["label"])))
 
 	if p.get("staff") != null:
 		var staff: StaffWidget = p["staff"]

@@ -11,6 +11,36 @@ const INSTRUMENT_DIZI := "dizi"
 const INSTRUMENT_TRUMPET := "trumpet"
 const INSTRUMENT_VOICE := "voice"
 
+# 3-tier instrument notation policy:
+# - Set-pitch instruments (Piano, Guitar, Ukulele, Flute, Dizi, Trumpet): normal sheet music notation ONLY (no pitch bar).
+# - Variable-pitch fretless strings (Violin, Cello): normal sheet music notation + a sleek thin pitch bar.
+# - Singing (Voice): pitch bar ONLY (while still clearly displaying the target & heard note name).
+const NOTATION_STAFF_ONLY := "staff"
+const NOTATION_STAFF_AND_THIN_PITCH := "staff_pitch"
+const NOTATION_PITCH_BAR_ONLY := "pitch_only"
+
+
+static func get_notation_mode(instrument_id: String) -> String:
+	match instrument_id:
+		INSTRUMENT_VOICE:
+			return NOTATION_PITCH_BAR_ONLY
+		INSTRUMENT_VIOLIN, INSTRUMENT_CELLO:
+			return NOTATION_STAFF_AND_THIN_PITCH
+		_:
+			return NOTATION_STAFF_ONLY
+
+
+static func uses_staff_notation(instrument_id: String) -> bool:
+	return get_notation_mode(instrument_id) != NOTATION_PITCH_BAR_ONLY
+
+
+static func uses_pitch_bar(instrument_id: String) -> bool:
+	return get_notation_mode(instrument_id) != NOTATION_STAFF_ONLY
+
+
+static func uses_thin_pitch_bar(instrument_id: String) -> bool:
+	return get_notation_mode(instrument_id) == NOTATION_STAFF_AND_THIN_PITCH
+
 const INSTRUMENT_ORDER := [
 	INSTRUMENT_PIANO,
 	INSTRUMENT_GUITAR,

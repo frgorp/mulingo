@@ -531,17 +531,10 @@ func _mount_piano_find(ex: Dictionary) -> void:
 	if hide_cues and not ear_only:
 		var staff := StaffWidget.new()
 		var clef_pick := "grand" if (p_start < 60 or target_midi < 60) else "treble"
-		staff.custom_minimum_size = Vector2(280, 172 if clef_pick == "grand" else 140)
+		staff.custom_minimum_size = Vector2(280, 178 if clef_pick == "grand" else 148)
 		staff.color_notes = false
 		staff.show_notes([target_midi], clef_pick)
 		_stage_box.add_child(staff)
-
-		var meter := PitchMeterWidget.new()
-		meter.instrument_id = _instrument_id
-		meter.tolerance_cents = 32.0
-		meter.set_target_midi(target_midi, _instrument_id)
-		_active_pitch_meter = meter
-		_stage_box.add_child(meter)
 
 		_stage_box.add_child(UITheme.make_label(
 			"Sight-Reading Mode: On-screen keyboard hidden! Read the note on the staff and play your real instrument (Mic) or PC keyboard (A-L), or tap 'Show Keys & Cues' above.",
@@ -1027,12 +1020,14 @@ func _mount_scale_play(ex: Dictionary) -> void:
 		pills_row.add_child(pill)
 
 	if hide_cues:
-		var meter := PitchMeterWidget.new()
-		meter.instrument_id = inst_id
-		meter.tolerance_cents = 32.0
-		meter.set_target_midi(_scale_notes[0], inst_id)
-		_active_pitch_meter = meter
-		_stage_box.add_child(meter)
+		if MusicTheory.uses_thin_pitch_bar(inst_id):
+			var meter := PitchMeterWidget.new()
+			meter.instrument_id = inst_id
+			meter.tolerance_cents = 32.0
+			meter.set_thin_mode(true)
+			meter.set_target_midi(_scale_notes[0], inst_id)
+			_active_pitch_meter = meter
+			_stage_box.add_child(meter)
 		_stage_box.add_child(UITheme.make_label(
 			"Sight-Reading Mode: Visual instrument hidden! Read the scale on the staff & play your real instrument (Mic) or PC keys!",
 			13, UITheme.PURPLE_SHADOW, HORIZONTAL_ALIGNMENT_CENTER
@@ -1238,14 +1233,16 @@ func _mount_bowed_play_along(ex: Dictionary) -> void:
 	split.add_child(left_v)
 
 	_bowed_staff = StaffWidget.new()
-	_bowed_staff.custom_minimum_size = Vector2(220, 140 if hide_bowed_cues else 120)
+	_bowed_staff.custom_minimum_size = Vector2(220, 152 if hide_bowed_cues else 136)
 	_bowed_staff.color_notes = AppState.get_color_keys_enabled() and not hide_bowed_cues
 	_bowed_staff.show_notes([_bowed_notes[0]], str(ex.get("clef", "treble")))
 	left_v.add_child(_bowed_staff)
 
+	# Variable string instruments: Staff notation + sleek THIN pitch bar!
 	_bowed_meter = PitchMeterWidget.new()
 	_bowed_meter.instrument_id = _bowed_instrument
 	_bowed_meter.tolerance_cents = 22.0
+	_bowed_meter.set_thin_mode(true)
 	_bowed_meter.set_target_midi(_bowed_notes[0], _bowed_instrument)
 	left_v.add_child(_bowed_meter)
 
@@ -1383,13 +1380,30 @@ func _mount_compose_melody(ex: Dictionary) -> void:
 func _mount_mic_pitch(ex: Dictionary, is_melody: bool) -> void:
 	var targets: Array = ex.get("target_midis", [int(ex.get("target_midi", 60))]) if is_melody else [int(ex.get("target_midi", 60))]
 	var hold_sec: float = float(ex.get("hold_per_note", 0.55) if is_melody else ex.get("hold_seconds", 0.72))
+	var nmode := MusicTheory.get_notation_mode(_instrument_id)
+	var clef := "bass" if _instrument_id == MusicTheory.INSTRUMENT_CELLO else ("grand" if (_instrument_id == MusicTheory.INSTRUMENT_PIANO and int(targets[0]) < 60) else "treble")
+
+	var staff_ref: StaffWidget = null
+	if nmode != MusicTheory.NOTATION_PITCH_BAR_ONLY:
+		# Set-pitch & variable string instruments read real musical notation!
+		staff_ref = StaffWidget.new()
+		staff_ref.custom_minimum_size = Vector2(320, 168 if clef == "grand" else 142)
+		staff_ref.color_notes = AppState.get_color_keys_enabled() and not AppState.get_hide_visual_cues()
+		staff_ref.show_notes(targets, clef)
+		_stage_box.add_child(staff_ref)
 
 	var lane := VocalPitchLaneWidget.new()
 	lane.custom_minimum_size = Vector2(320, 195)
+	# Only Singing shows the scrolling vocal pitch bar; other instruments use it headless for hold-lock!
+	lane.visible = (nmode == MusicTheory.NOTATION_PITCH_BAR_ONLY)
 	lane.configure_targets(targets, hold_sec, false)
 	lane.target_note_locked.connect(func(step_idx: int):
-		if _active_pitch_meter != null and step_idx + 1 < targets.size():
-			_active_pitch_meter.set_target_midi(int(targets[step_idx + 1]), MusicTheory.INSTRUMENT_VOICE)
+		if step_idx + 1 < targets.size():
+			var next_m := int(targets[step_idx + 1])
+			if _active_pitch_meter != null:
+				_active_pitch_meter.set_target_midi(next_m, _instrument_id)
+			if staff_ref != null:
+				staff_ref.show_notes(targets.slice(step_idx + 1), clef)
 	)
 	lane.all_targets_completed.connect(func():
 		if _answered_current:
@@ -1400,13 +1414,32 @@ func _mount_mic_pitch(ex: Dictionary, is_melody: bool) -> void:
 	_active_vocal_lane = lane
 	_stage_box.add_child(lane)
 
-	# Precision Pitch Meter right under the Vocal Pitch Lane!
-	var meter := PitchMeterWidget.new()
-	meter.instrument_id = _instrument_id
-	meter.tolerance_cents = 30.0
-	meter.set_target_midi(int(targets[0]), _instrument_id)
-	_active_pitch_meter = meter
-	_stage_box.add_child(meter)
+	if nmode == MusicTheory.NOTATION_PITCH_BAR_ONLY:
+		# Singing: Precision Pitch Meter displaying target note & solfege!
+		var meter := PitchMeterWidget.new()
+		meter.instrument_id = _instrument_id
+		meter.tolerance_cents = 30.0
+		meter.set_target_midi(int(targets[0]), _instrument_id)
+		_active_pitch_meter = meter
+		_stage_box.add_child(meter)
+	elif nmode == MusicTheory.NOTATION_STAFF_AND_THIN_PITCH:
+		# Variable strings (Violin/Cello): Staff notes above + sleek THIN pitch bar!
+		var meter := PitchMeterWidget.new()
+		meter.instrument_id = _instrument_id
+		meter.tolerance_cents = 26.0
+		meter.set_thin_mode(true)
+		meter.set_target_midi(int(targets[0]), _instrument_id)
+		_active_pitch_meter = meter
+		_stage_box.add_child(meter)
+	else:
+		# Set-pitch instruments: Staff notation only (no pitch bar!) — subtle mic prompt
+		_stage_box.add_child(UITheme.make_label(
+			"Play %s on your %s (Mic listening) or use the Quiet Room keys below!" % [
+				MusicTheory.midi_to_full_name(int(targets[0])),
+				str(MusicTheory.INSTRUMENTS[_instrument_id]["name"])
+			],
+			13, UITheme.TEXT_MUTED, HORIZONTAL_ALIGNMENT_CENTER
+		))
 
 	MicPitchEngine.start_listening()
 
@@ -1636,12 +1669,8 @@ func _mount_wind_brass_play(ex: Dictionary) -> void:
 		)
 		_stage_box.add_child(_wb_wind)
 
-	_wb_meter = PitchMeterWidget.new()
-	_wb_meter.instrument_id = _wb_instrument
-	_wb_meter.tolerance_cents = 28.0
-	_wb_meter.set_target_midi(_wb_notes[0], _wb_instrument)
-	_stage_box.add_child(_wb_meter)
-
+	# Set-pitch winds & brass read standard Staff notation above (no pitch bar!) while mic listens in the background.
+	_wb_meter = null
 	MicPitchEngine.start_listening()
 
 
