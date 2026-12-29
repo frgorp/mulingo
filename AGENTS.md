@@ -2,6 +2,8 @@
 
 This file provides essential context, product principles, visual design guidelines, architectural invariants, and verification workflows for AI agents and developers maintaining **Mulingo**.
 
+> **Living Design Doc Rule:** Whenever product, UX, layout, audio/DSP, or architectural decisions are made or changed, **update `AGENTS.md` in the same change/milestone** so all contributors and agents stay aligned on the current source of truth.
+
 ---
 
 ## 1. App Purpose & Product Vision
@@ -58,10 +60,19 @@ Mulingo's visual identity is inspired by **Studio Ghibli / *Kiki's Delivery Serv
 ## 3. Target Platforms & UI Layout Guidelines
 
 - **Targets:** Linux/X11 (native binary for quick validation), Windows, macOS, and Android (`export_presets.cfg`).
+- **Responsive 5-Destination Navigation Shell (`main.gd`):**
+  - Consolidates all modes into 5 clear primary destinations (**Learn · Songs · Practice · Create · Progress**):
+    - **Learn:** Guided path with "Up Next" Continue hero card, Daily XP Goal bar, 7-day dots, unit progress bars, sequential unlocking + 1-tap `Free Explore` toggle, and post-lesson `NEXT LESSON →` flow.
+    - **Songs (`SongsHubScreen`):** Unified 4-mode segmented hub (**Songbook · Pop Band · Karaoke · Duet (2P)**).
+    - **Practice (`PracticeHubScreen`):** Unified 2-mode segmented hub (**Daily Pitch · Free Studio**).
+    - **Create (`TheoryScreen`):** **Melody Composer · World Scales · Theory Path**.
+    - **Progress (`BadgesScreen`):** Musician level, 7-day practice rhythm calendar, per-instrument mastery cards, and responsive trophy grid.
+  - **Tablet Landscape & Desktop (`width >= 880`):** Displays a sleek **Left Navigation Rail** (`172px` tablet / `196px` desktop) with `NavIconWidget` icons and bottom Profile shortcut (`AvatarBadgeWidget`), hiding the bottom nav bar to reclaim vertical space on `1280×800` tablets. Supports Desktop `1–5` keyboard tab shortcuts.
+  - **Mobile Portrait (`width < 880`):** Automatically hides the Left Rail and shows a compact **5-tab Bottom Navigation Bar** + slim single-row Top HUD with zero horizontal overflow down to `360px` width.
 - **Responsive Multi-Device Breakpoints (`project.godot` uses `window/stretch/mode="disabled"` for true 1:1 logical pixels):**
   - **Tablet Landscape (`1280×800`, primary target, `width >= 880`):** Design every primary screen to fit cleanly **above the fold at `1280×800`** without awkward scrolling or clipped action buttons. Use generous touch targets (`>= 44–48px`).
-  - **Desktop (`1440×900+`, `width >= 1240`):** Centered max-width content column with generous breathing room and keyboard shortcuts.
-  - **Mobile Portrait (`390–430px` wide, `width < 640` / compact `< 880`):** Switch cleanly to single-column stacking (`BoxContainer.vertical = true`, `HFlowContainer` toolbars, responsive modal widths `min(viewport_w - 24, max_w)`). **Zero horizontal overflow** across all screens and dialogs!
+  - **Desktop (`1440×900+`, `width >= 1240`):** Centered max-width content column (`<= 1160px`) with generous breathing room and keyboard shortcuts.
+  - **Mobile Portrait (`390–430px` wide, `width < 640` / compact `< 880`):** Switch cleanly to single-column stacking (`BoxContainer.vertical = true`, `HFlowContainer` toolbars, fluid `PianoWidget`, responsive modal widths `min(viewport_w - 24, max_w)`). **Zero horizontal overflow** across all screens and dialogs!
 - **Progression & Onboarding Principles:**
   - Profiles track `daily_xp_goal` (`30 / 50 / 100 XP`), `daily_xp_by_date` (7-day calendar strip), per-instrument mastery & rank (`Starter → Explorer → Apprentice → Performer → Virtuoso → Maestro`), sequential lesson states (`completed / current / unlocked / locked`) with an optional `free_explore_mode` parent/teacher unlock toggle, and a skippable 2-step first-run `OnboardingOverlay`.
 - **Anti-Clutter Rules:**
@@ -98,9 +109,10 @@ This rule is enforced across `SongbookScreen`, `PopStageScreen`, `DuetScreen`, `
 - Optional Google/Firebase sync (`CloudSync`) uses pure GDScript `HTTPRequest` REST calls — never require C++ GDExtensions or mandatory online auth.
 - Built-in Sheet Music Photo OMR (`SheetMusicScanner`) is pure GDScript (`Image` luminance thresholding → horizontal staff projection → connected-component notehead detection → Clef/Key MIDI mapping) with zero external network APIs.
 
-### D. Procedural Audio & Mic Pitch Engine
+### D. Procedural Audio, Mic Pitch Engine & Acoustic Tone Coach
 - All 9 instrument timbres + drum kit (`kick`, `snare`, `hihat`) + pop `bass` + UI SFX are procedurally synthesized in `AudioEngine` (`AudioStreamGenerator`) — zero external audio samples required.
 - Live pitch detection uses the stateless YIN algorithm (`YinDetector`) fed by `MicPitchEngine` via the silent `Record` audio bus (`default_bus_layout.tres`). Every mic exercise must preserve a quiet-room tap/key fallback.
+- **Real-Time Acoustic Tone & Technique Coach (`AcousticCoach`):** Pure-GDScript time-domain + Goertzel harmonic extractor (`< 1 ms` per 2048-sample frame) running inside `MicPitchEngine` alongside YIN. Gives gentle, smoothed coaching hints based on how the student sounds (e.g., Violin/Cello bow pressure crunch or airy bow, Flute/Dizi overblowing octave cracks or breathiness, Trumpet high harmonic partials/blasting, Guitar/Ukulele fret buzz or squeezing sharp, Singing strain/breathiness/pitch wobble). Surfaced inside `PitchMeterWidget` (Singing + Violin/Cello thin bar) and via the calm parchment `ToneCoachPill` widget (never adds a pitch bar to set-pitch instruments).
 
 ---
 
@@ -142,12 +154,14 @@ mulingo/
     │   ├── duet_catalog.gd               # 7 Duet pieces + Free Jam x Easy/Medium/Hard x all 9 instruments
     │   ├── composition_evaluator.gd      # Happy/Sad/Festive/Spooky melody evaluator & local song save
     │   ├── yin_detector.gd               # Stateless YIN fundamental frequency estimator
+    │   ├── acoustic_coach.gd             # Pure-GDScript DSP tone & technique coach (bow/breath/buzz/strain)
     │   └── youtube_importer.gd           # YouTube URL (yt-dlp/ffmpeg) & LRC/VTT/plain lyrics importer
     ├── widgets/
     │   ├── song_play_along_widget.gd     # Scrolling Sheet Music (non-vocal) OR Vocal Pitch Bar (Singing only)
     │   ├── pop_band_stage_widget.gd      # Warm parchment 4-bar Pop Lead Sheet + 8-slot Groove Coach
     │   ├── staff_widget.gd               # Treble / Bass / Grand musical staff & rhythm symbol renderer
-    │   ├── pitch_meter_widget.gd         # Full Singing pitch meter + sleek 44px thin_mode for Violin/Cello
+    │   ├── pitch_meter_widget.gd         # Full Singing pitch meter + 44px thin_mode + live acoustic tone tips
+    │   ├── tone_coach_pill.gd            # Calm warm-parchment 1-line live acoustic technique hint pill
     │   ├── vocal_pitch_lane_widget.gd    # Real-time singing pitch ribbon & target lock bars
     │   ├── duet_timeline_widget.gd       # Synchronized 2-lane Duet timeline with HARMONY! indicator
     │   ├── piano_widget.gd               # Interactive 2-octave Piano (C2-C7 shiftable, PC key input)
@@ -167,19 +181,20 @@ mulingo/
     │   ├── mascot_widget.gd              # Pip & Bramble animated storybook companions
     │   └── celebration_particles.gd      # Procedural confetti bursts
     └── screens/
-        ├── main.gd                       # Top HUD, compact instrument popover, 8-tab nav, modal overlays
-        ├── learn_path_screen.gd          # Winding Duolingo-style curriculum map
-        ├── songs_hub_screen.gd           # Unified Songs Hub (Global Songbook + Pop Band & Capo Jam)
+        ├── main.gd                       # Responsive 5-tab shell (Left Rail tablet/desktop, Bottom Bar mobile)
+        ├── learn_path_screen.gd          # Continue Hero, Daily Goal, 7-day dots & guided progression path
+        ├── songs_hub_screen.gd           # Unified 4-mode Songs Hub (Songbook, Pop Band, Karaoke, Duet)
+        ├── practice_hub_screen.gd        # Unified 2-mode Practice Hub (Daily Pitch, Free Studio)
         ├── songbook_screen.gd            # Global Songbook play-along stage
         ├── pop_stage_screen.gd           # Pop Song Workshop, Backing Band & Capo Transposer
         ├── daily_pitch_screen.gd         # Daily Pitch Training hub & vocal mic tester
-        ├── theory_screen.gd              # Theory Track, World Cultural Scales & Melody Composer Lab
+        ├── theory_screen.gd              # Create Hub: Melody Composer, World Cultural Scales & Theory Path
         ├── duet_screen.gd                # Standalone 2-player split-screen Duet Mode
         ├── karaoke_screen.gd             # Singing Karaoke, Trouble-Note Coach & YouTube/Lyrics Importer
-        ├── practice_studio_screen.gd     # 9-instrument free-play & reference studio
-        ├── lesson_session_screen.gd      # Interactive exercise runner (all exercise types + Sight-Reading)
-        ├── badges_screen.gd              # XP/level progress & 24+ unlockable badges
-        └── profile_screen.gd             # Multi-profile picker, Sight-Reading pref & Family Cloud Sync
+        ├── practice_studio_screen.gd     # 9-instrument free-play & reference studio (compact dropdown)
+        ├── lesson_session_screen.gd      # Interactive exercise runner + post-lesson Next Lesson loop
+        ├── badges_screen.gd              # Progress & Trophies Hub (7-day calendar, instrument mastery, badges)
+        └── profile_screen.gd             # Multi-profile picker, Daily Goal, Companion, Free Explore & Cloud Sync
 ```
 
 ---
