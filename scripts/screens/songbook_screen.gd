@@ -54,12 +54,22 @@ var _loop_click_step: int = 0 # 0 = off, 1 = start bar chosen, 2 = range chosen
 var _trouble_bars: Array[int] = []
 var _bar_errors: Dictionary = {} # bar_idx (int) -> error count (int)
 
+const SMALL_MOBILE_BREAKPOINT := 560.0
+
+var _stage_card: PanelContainer
+var _stage_vbox: VBoxContainer
 var _hdr_box: BoxContainer
 var _hdr_actions: HFlowContainer
 var _song_title_lbl: Label
 var _song_meta_lbl: Label
 var _choose_song_btn: Button
+var _import_btn: Button
 var _record_btn: Button
+var _options_btn: Button
+var _options_container: VBoxContainer
+var _options_import_btn: Button
+var _options_expanded: bool = false
+var _was_narrow_mobile: int = -1
 var _view_btn: Button
 var _hand_btn: Button
 var _mode_btn: Button
@@ -185,10 +195,64 @@ func drill_bars(start_bar: int, end_bar: int, speed: float = 0.75) -> void:
 
 
 func _effective_width() -> float:
-	if size.x > 1.0:
-		return size.x
 	var vp := get_viewport()
-	return vp.get_visible_rect().size.x if vp != null else 1280.0
+	var vp_w: float = vp.get_visible_rect().size.x if vp != null else 1280.0
+	if size.x > 1.0:
+		return minf(size.x, vp_w)
+	return vp_w
+
+
+func is_options_expanded() -> bool:
+	return _options_expanded
+
+
+func set_options_expanded(expanded: bool) -> void:
+	_options_expanded = expanded
+	_sync_options_visibility(_effective_width() < SMALL_MOBILE_BREAKPOINT)
+
+
+func _sync_options_visibility(narrow_mob: bool) -> void:
+	if _options_btn != null:
+		_options_btn.visible = narrow_mob
+		_options_btn.text = "⚙ Options ▴" if _options_expanded else "⚙ Options ▾"
+		if _options_expanded:
+			UITheme.style_soft_button(_options_btn, UITheme.SKY_TINT, UITheme.BLUE_SHADOW, 13)
+		else:
+			UITheme.style_soft_button(_options_btn, UITheme.BG_SUBTLE, UITheme.TEXT_DARK, 13)
+	if _options_container != null:
+		_options_container.visible = (not narrow_mob) or _options_expanded
+	if _import_btn != null:
+		_import_btn.visible = not narrow_mob
+	if _options_import_btn != null:
+		_options_import_btn.visible = narrow_mob
+
+
+func _apply_voice_mobile_layout(narrow_mob: bool) -> void:
+	var inst_id: String = AppState.get_active_instrument()
+	var is_voice: bool = (InstrumentRegistry.get_module(inst_id).get_notation_mode() == MusicTheory.NOTATION_PITCH_BAR_ONLY)
+	if _song_meta_lbl != null:
+		_song_meta_lbl.visible = not (narrow_mob and is_voice)
+	if _meter != null and is_voice:
+		var use_thin: bool = narrow_mob or _hide_cues
+		if _meter.thin_mode != use_thin:
+			_meter.set_thin_mode(use_thin)
+		_meter.custom_minimum_size = Vector2(0, 44 if use_thin else 126)
+	if _play_lane != null and is_voice:
+		_play_lane.custom_minimum_size = Vector2(0, 158.0 if narrow_mob else 176.0)
+
+
+func _refresh_play_btn_label(narrow_mob: bool) -> void:
+	if _play_btn == null:
+		return
+	var btn_h: float = 38.0 if narrow_mob else 42.0
+	if _is_playing:
+		_play_btn.text = "■ STOP"
+		_play_btn.custom_minimum_size = Vector2(96 if narrow_mob else 142, btn_h)
+		UITheme.style_button(_play_btn, UITheme.RED, UITheme.RED_SHADOW, Color.WHITE, 13 if narrow_mob else 14)
+	else:
+		_play_btn.text = "▶ PLAY" if narrow_mob else "▶ PLAY SONG"
+		_play_btn.custom_minimum_size = Vector2(96 if narrow_mob else 142, btn_h)
+		UITheme.style_button(_play_btn, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, 13 if narrow_mob else 14)
 
 
 func _sync_flow_min_width(flow: HFlowContainer, single_row: bool) -> void:
@@ -213,9 +277,46 @@ func _sync_flow_min_width(flow: HFlowContainer, single_row: bool) -> void:
 
 func _update_responsive_layout() -> void:
 	var w: float = _effective_width()
+	var narrow_mob: bool = (w < SMALL_MOBILE_BREAKPOINT)
+	var narrow_state: int = 1 if narrow_mob else 0
+	if _was_narrow_mobile != narrow_state:
+		_was_narrow_mobile = narrow_state
+		if narrow_mob:
+			_options_expanded = false
+
+	_sync_options_visibility(narrow_mob)
+
+	if _stage_card != null:
+		var st_sb := UITheme.make_card_style(UITheme.BG_SURFACE, UITheme.BORDER_HAIRLINE, 18 if narrow_mob else 20, true)
+		st_sb.content_margin_top = 8 if narrow_mob else 12
+		st_sb.content_margin_bottom = 8 if narrow_mob else 12
+		st_sb.content_margin_left = 10 if narrow_mob else 14
+		st_sb.content_margin_right = 10 if narrow_mob else 14
+		_stage_card.add_theme_stylebox_override("panel", st_sb)
+	if _stage_vbox != null:
+		_stage_vbox.add_theme_constant_override("separation", 7 if narrow_mob else 10)
+	if _song_title_lbl != null:
+		_song_title_lbl.add_theme_font_size_override("font_size", 16 if narrow_mob else 19)
+
+	var btn_h: float = 38.0 if narrow_mob else 42.0
+	if _choose_song_btn != null:
+		var cnt: int = SongbookCatalog.get_all_songs().size()
+		_choose_song_btn.text = "Songs (%d) ▾" % cnt if narrow_mob else "Choose Song (%d) ▾" % cnt
+		_choose_song_btn.custom_minimum_size = Vector2(0, btn_h)
+		UITheme.style_button(_choose_song_btn, UITheme.BLUE, UITheme.BLUE_SHADOW, Color.WHITE, 13 if narrow_mob else 14)
+	if _record_btn != null:
+		_record_btn.custom_minimum_size = Vector2(0, btn_h)
+	if _options_btn != null:
+		_options_btn.custom_minimum_size = Vector2(0, btn_h)
+	_refresh_play_btn_label(narrow_mob)
+
 	var compact_hdr: bool = (w < 820.0)
 	if _hdr_box != null:
 		_hdr_box.vertical = compact_hdr
+		_hdr_box.add_theme_constant_override("separation", 6 if narrow_mob else 10)
+	if _hdr_actions != null:
+		_hdr_actions.add_theme_constant_override("h_separation", 6 if narrow_mob else 8)
+		_hdr_actions.add_theme_constant_override("v_separation", 6)
 	_sync_flow_min_width(_hdr_actions, not compact_hdr)
 
 	var stack_stage: bool = (w < 720.0)
@@ -223,27 +324,33 @@ func _update_responsive_layout() -> void:
 		_stage_split.vertical = stack_stage
 	if is_instance_valid(_stage_side):
 		_stage_side.custom_minimum_size.x = 0.0 if stack_stage else _stage_side_w
+	if is_instance_valid(_wind):
+		_wind.custom_minimum_size.x = 240.0 if narrow_mob else 360.0
+	if is_instance_valid(_trumpet):
+		_trumpet.custom_minimum_size.x = 240.0 if narrow_mob else 360.0
+	_apply_voice_mobile_layout(narrow_mob)
 	_sync_piano_range()
 
 
 func _build_ui() -> void:
 	# --- CALM, UNIFIED SINGLE-CARD STORYBOOK SONG STAGE ---
-	var stage_card := PanelContainer.new()
-	stage_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_stage_card = PanelContainer.new()
+	_stage_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var st_sb := UITheme.make_card_style(UITheme.BG_SURFACE, UITheme.BORDER_HAIRLINE, 20, true)
 	st_sb.content_margin_top = 12
 	st_sb.content_margin_bottom = 12
 	st_sb.content_margin_left = 14
 	st_sb.content_margin_right = 14
-	stage_card.add_theme_stylebox_override("panel", st_sb)
-	add_child(stage_card)
+	_stage_card.add_theme_stylebox_override("panel", st_sb)
+	add_child(_stage_card)
 
-	var stv := VBoxContainer.new()
-	stv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	stv.add_theme_constant_override("separation", 10)
-	stage_card.add_child(stv)
+	_stage_vbox = VBoxContainer.new()
+	_stage_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_stage_vbox.add_theme_constant_override("separation", 10)
+	_stage_card.add_child(_stage_vbox)
+	var stv: VBoxContainer = _stage_vbox
 
-	# Row 1: Current Song Title + Choose Song Dialog + Import Sheet + PLAY!
+	# Row 1: Current Song Title + Choose Song Dialog + Import Sheet / Options + Record + PLAY!
 	_hdr_box = BoxContainer.new()
 	_hdr_box.vertical = false
 	_hdr_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -277,13 +384,13 @@ func _build_ui() -> void:
 	_choose_song_btn.pressed.connect(func(): choose_song_requested.emit(_song_id))
 	_hdr_actions.add_child(_choose_song_btn)
 
-	var import_btn := Button.new()
-	import_btn.text = "+ Import Sheet"
-	import_btn.custom_minimum_size = Vector2(0, 42)
-	import_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	UITheme.style_soft_button(import_btn, Color("#F1ECF7"), UITheme.PURPLE_SHADOW, 13)
-	import_btn.pressed.connect(func(): import_sheet_requested.emit())
-	_hdr_actions.add_child(import_btn)
+	_import_btn = Button.new()
+	_import_btn.text = "+ Import Sheet"
+	_import_btn.custom_minimum_size = Vector2(0, 42)
+	_import_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	UITheme.style_soft_button(_import_btn, Color("#F1ECF7"), UITheme.PURPLE_SHADOW, 13)
+	_import_btn.pressed.connect(func(): import_sheet_requested.emit())
+	_hdr_actions.add_child(_import_btn)
 
 	_record_btn = Button.new()
 	_record_btn.text = "● Record"
@@ -294,6 +401,19 @@ func _build_ui() -> void:
 	_record_btn.pressed.connect(func(): record_melody_requested.emit())
 	_hdr_actions.add_child(_record_btn)
 
+	_options_btn = Button.new()
+	_options_btn.text = "⚙ Options ▾"
+	_options_btn.tooltip_text = "Show or hide tempo, loop, backing band & reading cue options"
+	_options_btn.custom_minimum_size = Vector2(0, 38)
+	_options_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_options_btn.visible = false
+	UITheme.style_soft_button(_options_btn, UITheme.BG_SUBTLE, UITheme.TEXT_DARK, 13)
+	_options_btn.pressed.connect(func():
+		set_options_expanded(not _options_expanded)
+		AudioEngine.play_sfx_tap()
+	)
+	_hdr_actions.add_child(_options_btn)
+
 	_play_btn = Button.new()
 	_play_btn.text = "▶ PLAY SONG"
 	_play_btn.custom_minimum_size = Vector2(142, 42)
@@ -302,12 +422,25 @@ func _build_ui() -> void:
 	_play_btn.pressed.connect(_toggle_play)
 	_hdr_actions.add_child(_play_btn)
 
-	# Row 2: Softened Secondary Practice Controls (wraps gracefully on mobile, 1 row on tablet)
+	# Row 2: Collapsible Secondary Practice Controls (auto-collapsed on mobile < 560px, always expanded >= 560px)
+	_options_container = VBoxContainer.new()
+	_options_container.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_options_container.add_theme_constant_override("separation", 6)
+	stv.add_child(_options_container)
+
 	var ctrl_row := HFlowContainer.new()
 	ctrl_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	ctrl_row.add_theme_constant_override("h_separation", 8)
 	ctrl_row.add_theme_constant_override("v_separation", 6)
-	stv.add_child(ctrl_row)
+	_options_container.add_child(ctrl_row)
+
+	_options_import_btn = Button.new()
+	_options_import_btn.text = "+ Import Sheet"
+	_options_import_btn.custom_minimum_size = Vector2(0, 38)
+	_options_import_btn.visible = false
+	UITheme.style_soft_button(_options_import_btn, Color("#F1ECF7"), UITheme.PURPLE_SHADOW, 13)
+	_options_import_btn.pressed.connect(func(): import_sheet_requested.emit())
+	ctrl_row.add_child(_options_import_btn)
 
 	var demo_btn := Button.new()
 	demo_btn.text = "Hear Demo"
@@ -704,8 +837,10 @@ func _reload_song_events() -> void:
 	_apply_view_mode_visibility()
 
 	var clef: String = _play_lane.get_active_clef()
-	var lane_h: float = 176.0 if mod.get_notation_mode() == MusicTheory.NOTATION_PITCH_BAR_ONLY else (190.0 if clef == "grand" else 166.0)
+	var narrow_mob: bool = (_effective_width() < SMALL_MOBILE_BREAKPOINT)
+	var lane_h: float = (158.0 if narrow_mob else 176.0) if mod.get_notation_mode() == MusicTheory.NOTATION_PITCH_BAR_ONLY else (190.0 if clef == "grand" else 166.0)
 	_play_lane.custom_minimum_size = Vector2(0, lane_h)
+	_apply_voice_mobile_layout(narrow_mob)
 	_sync_piano_range()
 	_sync_active_note_guides()
 
@@ -1041,8 +1176,7 @@ func start_song() -> void:
 	_page_view.count_in_num = init_count_in
 	_sync_notation_widgets()
 
-	_play_btn.text = "■ STOP"
-	UITheme.style_button(_play_btn, UITheme.RED, UITheme.RED_SHADOW, Color.WHITE, 14)
+	_refresh_play_btn_label(_effective_width() < SMALL_MOBILE_BREAKPOINT)
 	if _tone_pill != null:
 		_tone_pill.reset()
 
@@ -1064,8 +1198,7 @@ func stop_song() -> void:
 		_page_view.count_in_num = 0
 		_page_view.queue_redraw()
 	if _play_btn != null:
-		_play_btn.text = "▶ PLAY SONG"
-		UITheme.style_button(_play_btn, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, 14)
+		_refresh_play_btn_label(_effective_width() < SMALL_MOBILE_BREAKPOINT)
 	if _tone_pill != null:
 		_tone_pill.reset()
 	MicPitchEngine.stop_listening()

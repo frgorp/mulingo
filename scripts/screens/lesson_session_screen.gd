@@ -10,6 +10,7 @@ signal session_closed(completed: bool)
 signal celebration_requested
 
 const MAX_HEARTS := 5
+const SMALL_MOBILE_BREAKPOINT := 560.0
 
 var _session_id: String = ""
 var _session_title: String = ""
@@ -97,6 +98,7 @@ var _wb_pills: Array[PanelContainer] = []
 
 var _body_margin: MarginContainer
 var _body_vbox: VBoxContainer
+var _prompt_card: PanelContainer
 var _stage_card: PanelContainer
 var _top_panel: PanelContainer
 var _progress_bar: ProgressBar
@@ -114,12 +116,13 @@ var _sight_read_mic_target: int = -1
 var _sight_read_mic_hold: float = 0.0
 var _sight_read_mode_kind: String = "" # "", "piano_find", "scale_play"
 var _stage_box: VBoxContainer
+var _active_teach_card: LessonTeachCard
 var _feedback_panel: PanelContainer
 var _feedback_box: BoxContainer
 var _feedback_title: Label
 var _feedback_detail: Label
 var _continue_btn: Button
-var _summary_overlay: PanelContainer
+var _summary_overlay: LessonSummaryView
 var _summary_card: PanelContainer
 var _responsive_splits: Array[BoxContainer] = []
 var _responsive_grids: Array[GridContainer] = []
@@ -129,6 +132,8 @@ var _active_guitar: GuitarFretboardWidget
 var _active_ukulele: UkuleleFretboardWidget
 var _active_vocal_lane: VocalPitchLaneWidget
 var _active_pitch_meter: PitchMeterWidget
+var _active_voice_meter_adaptive: bool = false
+var _active_glide_targets: Array[int] = []
 var _active_tone_pill: ToneCoachPill
 
 
@@ -143,61 +148,94 @@ func _ready() -> void:
 
 
 func _effective_width() -> float:
-	var w := size.x
-	if w <= 10.0:
-		var vp := get_viewport()
-		if vp != null:
-			w = vp.get_visible_rect().size.x
-	return w
+	var vp := get_viewport()
+	var vp_w: float = vp.get_visible_rect().size.x if vp != null else 1280.0
+	if size.x > 10.0:
+		return minf(size.x, vp_w)
+	return vp_w
 
 
 func _is_mobile_view() -> bool:
 	return _effective_width() < UITheme.BREAKPOINT_MOBILE
 
 
+func _is_small_mobile() -> bool:
+	return _effective_width() < SMALL_MOBILE_BREAKPOINT
+
+
 func _update_responsive_body() -> void:
 	if _body_margin == null:
 		return
-	var vp_w := _effective_width()
-	var is_mob := vp_w < UITheme.BREAKPOINT_MOBILE
-	var is_narrow := vp_w < 720.0
-	var target_w := minf(maxf(300.0, vp_w - 12.0), 1020.0)
+	var vp_w: float = _effective_width()
+	var is_mob: bool = vp_w < UITheme.BREAKPOINT_MOBILE
+	var small_mob: bool = vp_w < SMALL_MOBILE_BREAKPOINT
+	var is_narrow: bool = vp_w < 720.0
+	var target_w: float = minf(maxf(300.0, vp_w - 12.0), 1020.0)
 	_body_margin.custom_minimum_size = Vector2(target_w, 0)
 	_body_margin.add_theme_constant_override("margin_left", 6 if is_mob else 24)
 	_body_margin.add_theme_constant_override("margin_right", 6 if is_mob else 24)
-	_body_margin.add_theme_constant_override("margin_top", 10 if is_mob else 18)
-	_body_margin.add_theme_constant_override("margin_bottom", 14 if is_mob else 22)
+	_body_margin.add_theme_constant_override("margin_top", 8 if small_mob else (10 if is_mob else 18))
+	_body_margin.add_theme_constant_override("margin_bottom", 12 if small_mob else (14 if is_mob else 22))
 
 	if _body_vbox != null:
-		_body_vbox.add_theme_constant_override("separation", 10 if is_mob else 16)
+		_body_vbox.add_theme_constant_override("separation", 8 if small_mob else (10 if is_mob else 16))
 
 	if _top_panel != null:
 		var tsb := UITheme.make_panel_style(UITheme.BG_SURFACE, UITheme.BORDER_HAIRLINE, 0, 0, 2)
-		tsb.content_margin_left = 10 if is_mob else 20
-		tsb.content_margin_right = 10 if is_mob else 20
-		tsb.content_margin_top = 8
-		tsb.content_margin_bottom = 8
+		tsb.content_margin_left = 8 if small_mob else (10 if is_mob else 20)
+		tsb.content_margin_right = 8 if small_mob else (10 if is_mob else 20)
+		tsb.content_margin_top = 6 if small_mob else 8
+		tsb.content_margin_bottom = 6 if small_mob else 8
 		_top_panel.add_theme_stylebox_override("panel", tsb)
 
+	if _prompt_card != null:
+		var pc := UITheme.make_card_style(UITheme.BG_SURFACE, UITheme.BORDER_HAIRLINE, 18 if small_mob else 20, true)
+		pc.content_margin_left = 10 if small_mob else 18
+		pc.content_margin_right = 10 if small_mob else 18
+		pc.content_margin_top = 8 if small_mob else 16
+		pc.content_margin_bottom = 8 if small_mob else 16
+		_prompt_card.add_theme_stylebox_override("panel", pc)
+
 	if _stage_card != null:
-		var sc := UITheme.make_card_style(UITheme.BG_SURFACE, UITheme.BORDER_HAIRLINE, 20, true)
-		sc.content_margin_left = 6 if is_mob else 22
-		sc.content_margin_right = 6 if is_mob else 22
-		sc.content_margin_top = 12 if is_mob else 20
-		sc.content_margin_bottom = 14 if is_mob else 22
+		var sc := UITheme.make_card_style(UITheme.BG_SURFACE, UITheme.BORDER_HAIRLINE, 18 if small_mob else 20, true)
+		sc.content_margin_left = 8 if small_mob else (10 if is_mob else 22)
+		sc.content_margin_right = 8 if small_mob else (10 if is_mob else 22)
+		sc.content_margin_top = 10 if small_mob else (12 if is_mob else 20)
+		sc.content_margin_bottom = 10 if small_mob else (14 if is_mob else 22)
 		_stage_card.add_theme_stylebox_override("panel", sc)
 
+	if _stage_box != null:
+		_stage_box.add_theme_constant_override("separation", 8 if small_mob else 14)
+
 	if _mascot != null:
-		_mascot.custom_minimum_size = Vector2(54, 54) if is_mob else Vector2(76, 76)
+		_mascot.custom_minimum_size = Vector2(46, 46) if small_mob else (Vector2(54, 54) if is_mob else Vector2(76, 76))
 	if _prompt_lbl != null:
-		_prompt_lbl.add_theme_font_size_override("font_size", 16 if is_mob else 20)
+		_prompt_lbl.add_theme_font_size_override("font_size", 15 if small_mob else (16 if is_mob else 20))
+	if _listen_btn != null:
+		_listen_btn.custom_minimum_size = Vector2(0, 36 if small_mob else 40)
+	if _hint_btn != null:
+		_hint_btn.custom_minimum_size = Vector2(0, 36 if small_mob else 40)
+	if _sight_read_btn != null:
+		_sight_read_btn.custom_minimum_size = Vector2(0, 36 if small_mob else 40)
+
+	# Adaptive Singing Lesson layout: 44px thin meter on small mobile (< 560px) so everything fits above the fold!
+	if _active_voice_meter_adaptive:
+		if is_instance_valid(_active_pitch_meter):
+			if _active_pitch_meter.thin_mode != small_mob:
+				_active_pitch_meter.set_thin_mode(small_mob)
+			_active_pitch_meter.custom_minimum_size = Vector2(220, 44 if small_mob else 126)
+		if is_instance_valid(_active_vocal_lane):
+			_active_vocal_lane.custom_minimum_size = Vector2(240, 174 if small_mob else 192)
+
+	if is_instance_valid(_active_teach_card):
+		_active_teach_card.set_responsive_width(vp_w)
 
 	if _feedback_box != null:
 		var stack_fb := vp_w < 560.0
 		_feedback_box.vertical = stack_fb
 		if _continue_btn != null:
 			_continue_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL if stack_fb else Control.SIZE_SHRINK_END
-			_continue_btn.custom_minimum_size = Vector2(0, 48) if stack_fb else Vector2(170, 50)
+			_continue_btn.custom_minimum_size = Vector2(0, 46 if small_mob else 48) if stack_fb else Vector2(170, 50)
 
 	for sp in _responsive_splits:
 		if is_instance_valid(sp):
@@ -207,8 +245,8 @@ func _update_responsive_body() -> void:
 		if is_instance_valid(g):
 			g.columns = 1 if vp_w < 520.0 else 2
 
-	if _summary_card != null and is_instance_valid(_summary_card):
-		_summary_card.custom_minimum_size = Vector2(minf(maxf(280.0, vp_w - 32.0), 540.0), 0)
+	if _summary_overlay != null:
+		_summary_overlay.update_responsive_width(vp_w)
 
 
 func start_session(
@@ -318,13 +356,13 @@ func _build_ui() -> void:
 	_body_margin.add_child(_body_vbox)
 
 	# Mascot + Speech Prompt Card
-	var prompt_card := PanelContainer.new()
-	prompt_card.add_theme_stylebox_override("panel", UITheme.make_card_style(UITheme.BG_SURFACE, UITheme.BORDER_HAIRLINE, 20, true))
-	_body_vbox.add_child(prompt_card)
+	_prompt_card = PanelContainer.new()
+	_prompt_card.add_theme_stylebox_override("panel", UITheme.make_card_style(UITheme.BG_SURFACE, UITheme.BORDER_HAIRLINE, 20, true))
+	_body_vbox.add_child(_prompt_card)
 
 	var phb := HBoxContainer.new()
 	phb.add_theme_constant_override("separation", 12)
-	prompt_card.add_child(phb)
+	_prompt_card.add_child(phb)
 
 	_mascot = MascotWidget.new()
 	_mascot.custom_minimum_size = Vector2(76, 76)
@@ -406,14 +444,10 @@ func _build_ui() -> void:
 	_continue_btn.pressed.connect(_on_continue)
 	_feedback_box.add_child(_continue_btn)
 
-	# Lesson Complete Summary Overlay
-	_summary_overlay = PanelContainer.new()
-	_summary_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_summary_overlay.visible = false
-	var sum_bg := StyleBoxFlat.new()
-	sum_bg.bg_color = UITheme.BG_MAIN
-	sum_bg.set_content_margin_all(0)
-	_summary_overlay.add_theme_stylebox_override("panel", sum_bg)
+	# Extracted Lesson Complete Summary Overlay
+	_summary_overlay = LessonSummaryView.new()
+	_summary_overlay.next_lesson_requested.connect(_on_summary_next_lesson)
+	_summary_overlay.back_to_path_requested.connect(func(): session_closed.emit(true))
 	add_child(_summary_overlay)
 
 
@@ -464,7 +498,10 @@ func _show_exercise() -> void:
 	_active_ukulele = null
 	_active_vocal_lane = null
 	_active_pitch_meter = null
+	_active_voice_meter_adaptive = false
+	_active_glide_targets.clear()
 	_active_tone_pill = null
+	_active_teach_card = null
 	_sight_read_mic_target = -1
 	_sight_read_mic_hold = 0.0
 	_sight_read_mode_kind = ""
@@ -546,7 +583,7 @@ func _show_exercise() -> void:
 
 	var has_audio := ex.has("audio_note") or ex.has("audio_melody") or ex.has("audio_chord") or ex.has("audio_guitar_chord") or ex.has("audio_ukulele_chord") or ex_type in [
 		"piano_find", "piano_chord_build", "guitar_chord_build", "ukulele_chord_build", "mic_pitch_match",
-		"mic_melody_sing", "bowed_play_along", "wind_brass_play", "chord_progression", "scale_play",
+		"mic_melody_sing", "mic_vocal_glide", "bowed_play_along", "wind_brass_play", "chord_progression", "scale_play",
 		"staff_play_phrase"
 	]
 	_listen_btn.visible = has_audio
@@ -582,6 +619,8 @@ func _show_exercise() -> void:
 			_mount_mic_pitch(ex, false)
 		"mic_melody_sing":
 			_mount_mic_pitch(ex, true)
+		"mic_vocal_glide":
+			_mount_mic_vocal_glide(ex)
 		"compose_melody":
 			_mount_compose_melody(ex)
 
@@ -599,7 +638,6 @@ func _should_color_staff(ex: Dictionary) -> bool:
 
 
 func _mount_teach_card(tc: Dictionary, ex: Dictionary) -> void:
-	var is_mob := _is_mobile_view()
 	_mascot.set_character(AppState.get_companion_id())
 	_mascot.set_mood("happy")
 	_prompt_lbl.text = "Quick Guide — Look & listen before we practice!"
@@ -608,70 +646,11 @@ func _mount_teach_card(tc: Dictionary, ex: Dictionary) -> void:
 	_sight_read_btn.visible = false
 	_hint_lbl.visible = false
 
-	var tc_title: String = str(tc.get("title", "Quick Lesson"))
-	var tc_body: String = str(tc.get("body", ""))
-	var tc_clef: String = str(tc.get("clef", "treble"))
-	var tc_key: String = str(tc.get("key_signature", "C"))
-	var tc_time: String = str(tc.get("time_signature", ""))
-	var tc_rhythm: String = str(tc.get("rhythm_symbol", ""))
-	var tc_timbre: String = str(tc.get("timbre", ex.get("timbre", "piano")))
-	var tc_midis: Array = tc.get("midis", [])
-	var tc_flats: bool = bool(MusicTheory.KEY_SIGNATURES.get(tc_key, {}).get("prefer_flats", false))
-
-	var pills := HFlowContainer.new()
-	pills.add_theme_constant_override("h_separation", 8)
-	pills.add_theme_constant_override("v_separation", 6)
-	_stage_box.add_child(pills)
-
-	pills.add_child(UITheme.make_pill("LEARN FIRST", UITheme.SKY_TINT, UITheme.BLUE_SHADOW, 12))
-	if tc_key != "C" and MusicTheory.KEY_SIGNATURES.has(tc_key):
-		var k_label: String = str(MusicTheory.KEY_SIGNATURES[tc_key].get("label", tc_key))
-		pills.add_child(UITheme.make_pill("Key: %s" % k_label, UITheme.GOLD_TINT, UITheme.ORANGE_SHADOW, 12))
-	if not tc_time.is_empty():
-		pills.add_child(UITheme.make_pill("%s Time" % tc_time, UITheme.BG_SUBTLE, UITheme.TEXT_MUTED, 12))
-
-	_stage_box.add_child(UITheme.make_heading(tc_title, 19 if is_mob else 22, UITheme.TEXT_DARK))
-	if not tc_body.is_empty():
-		_stage_box.add_child(UITheme.make_label(tc_body, 14 if is_mob else 15, UITheme.TEXT_MUTED))
-
-	var staff := StaffWidget.new()
-	staff.color_notes = _should_color_staff(ex)
-	if not tc_rhythm.is_empty():
-		staff.show_rhythm_symbol(tc_rhythm)
-	else:
-		staff.show_phrase(tc_midis, [], tc_clef, tc_key, tc_time, tc_flats)
-	_stage_box.add_child(staff)
-	staff.custom_minimum_size = Vector2(240, 184 if tc_clef == "grand" else (146 if is_mob else 166))
-	staff.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-
-	var action_box := BoxContainer.new()
-	action_box.vertical = _effective_width() < 560.0
-	action_box.alignment = BoxContainer.ALIGNMENT_CENTER
-	action_box.add_theme_constant_override("separation", 12)
-	_stage_box.add_child(action_box)
-	_responsive_splits.append(action_box)
-
-	var hear_btn := Button.new()
-	hear_btn.text = "Hear Example"
-	hear_btn.custom_minimum_size = Vector2(158, 48)
-	UITheme.style_soft_button(hear_btn, UITheme.SKY_TINT, UITheme.BLUE_SHADOW, 15, 14)
-	var midis_copy: Array = tc_midis.duplicate()
-	hear_btn.pressed.connect(func():
-		AudioEngine.stop_all()
-		if not midis_copy.is_empty():
-			AudioEngine.play_melody(midis_copy, 0.46, tc_timbre, 0.42)
-		else:
-			AudioEngine.play_note(60, 0.8, tc_timbre)
-	)
-	action_box.add_child(hear_btn)
-
-	var go_btn := Button.new()
-	go_btn.text = "Got It — Let's Practice →"
-	go_btn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	go_btn.custom_minimum_size = Vector2(240, 50)
-	UITheme.style_button(go_btn, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, 16, 16)
-	go_btn.pressed.connect(dismiss_teach_card)
-	action_box.add_child(go_btn)
+	var card := LessonTeachCard.new()
+	card.dismissed.connect(dismiss_teach_card)
+	_stage_box.add_child(card)
+	card.configure(tc, ex, _should_color_staff(ex), _is_mobile_view(), _effective_width())
+	_active_teach_card = card
 
 
 func _play_current_prompt_audio() -> void:
@@ -718,6 +697,11 @@ func _play_current_prompt_audio() -> void:
 		AudioEngine.play_note(int(ex["target_midi"]), 1.15, "voice")
 	elif ex_type == "mic_melody_sing":
 		AudioEngine.play_melody(ex["target_midis"], 0.58, "voice", 0.52)
+	elif ex_type == "mic_vocal_glide":
+		var gs: int = int(ex.get("start_midi", 60))
+		var gp: int = int(ex.get("peak_midi", gs + 7))
+		var ge: int = int(ex.get("end_midi", gs))
+		AudioEngine.play_melody([gs, gp, ge], 0.52, "voice", 0.48)
 
 
 func _mount_multiple_choice(ex: Dictionary) -> void:
@@ -861,9 +845,10 @@ func _mount_staff_play_phrase(ex: Dictionary) -> void:
 			MicPitchEngine.stop_listening()
 			_handle_answer(true, "Super singing! You matched all %d phrase notes!" % _phrase_notes.size())
 		)
+		var small_mob: bool = _is_small_mobile()
 		_active_vocal_lane = lane
 		_stage_box.add_child(lane)
-		lane.custom_minimum_size = Vector2(260, 188)
+		lane.custom_minimum_size = Vector2(240, 174 if small_mob else 188)
 		lane.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 
 		var meter := PitchMeterWidget.new()
@@ -871,8 +856,10 @@ func _mount_staff_play_phrase(ex: Dictionary) -> void:
 		meter.tolerance_cents = 32.0
 		meter.set_target_midi(_phrase_notes[0], _phrase_instrument)
 		_active_pitch_meter = meter
+		_active_voice_meter_adaptive = true
 		_stage_box.add_child(meter)
-		meter.custom_minimum_size = Vector2(240, 126)
+		meter.set_thin_mode(small_mob)
+		meter.custom_minimum_size = Vector2(220, 44 if small_mob else 126)
 		meter.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 
 		_attach_tone_coach_pill(_stage_box)
@@ -2128,20 +2115,23 @@ func _mount_mic_pitch(ex: Dictionary, is_melody: bool) -> void:
 		MicPitchEngine.stop_listening()
 		_handle_answer(true, "Pitch Nailed! Your voice/instrument matched right on target!")
 	)
+	var small_mob: bool = _is_small_mobile()
 	_active_vocal_lane = lane
 	_stage_box.add_child(lane)
-	lane.custom_minimum_size = Vector2(260, 195)
+	lane.custom_minimum_size = Vector2(240, 174 if small_mob else 195)
 	lane.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 
 	if nmode == MusicTheory.NOTATION_PITCH_BAR_ONLY:
-		# Singing: Precision Pitch Meter displaying target note & solfege!
+		# Singing: Precision Pitch Meter (44px thin on small mobile < 560px, 126px full on tablet/desktop!)
 		var meter := PitchMeterWidget.new()
 		meter.instrument_id = _instrument_id
 		meter.tolerance_cents = 30.0
 		meter.set_target_midi(int(targets[0]), _instrument_id)
 		_active_pitch_meter = meter
+		_active_voice_meter_adaptive = true
 		_stage_box.add_child(meter)
-		meter.custom_minimum_size = Vector2(240, 126)
+		meter.set_thin_mode(small_mob)
+		meter.custom_minimum_size = Vector2(220, 44 if small_mob else 126)
 		meter.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	elif nmode == MusicTheory.NOTATION_STAFF_AND_THIN_PITCH:
 		# Variable strings (Violin/Cello): Staff notes above + sleek THIN pitch bar!
@@ -2223,6 +2213,86 @@ func _mount_mic_pitch(ex: Dictionary, is_melody: bool) -> void:
 		else:
 			_handle_answer(false, "Close! Look for %s (%s) on the keys!" % [MusicTheory.midi_to_full_name(expected), MusicTheory.midi_to_solfege(expected)])
 	)
+
+
+func _mount_mic_vocal_glide(ex: Dictionary) -> void:
+	var start_m: int = int(ex.get("start_midi", 60))
+	var peak_m: int = int(ex.get("peak_midi", start_m + 7))
+	var end_m: int = int(ex.get("end_midi", start_m))
+	var small_mob: bool = _is_small_mobile()
+	_active_glide_targets = [start_m, peak_m, end_m]
+
+	var lane := VocalPitchLaneWidget.new()
+	lane.visible = true
+	if lane.has_method("configure_glide"):
+		lane.call("configure_glide", start_m, peak_m, end_m)
+	else:
+		lane.configure_targets([start_m, peak_m, end_m], 0.35, false)
+
+	lane.target_note_locked.connect(func(step_idx: int):
+		var next_idx: int = step_idx + 1
+		if next_idx < _active_glide_targets.size() and _active_pitch_meter != null:
+			_active_pitch_meter.set_target_midi(_active_glide_targets[next_idx], MusicTheory.INSTRUMENT_VOICE)
+	)
+	lane.all_targets_completed.connect(func():
+		if _answered_current:
+			return
+		MicPitchEngine.stop_listening()
+		_handle_answer(
+			true,
+			"Smooth vocal siren! You glided cleanly from %s up to %s and back to %s!" % [
+				MusicTheory.midi_to_full_name(start_m),
+				MusicTheory.midi_to_full_name(peak_m),
+				MusicTheory.midi_to_full_name(end_m),
+			]
+		)
+	)
+	_active_vocal_lane = lane
+	_stage_box.add_child(lane)
+	lane.custom_minimum_size = Vector2(240, 174 if small_mob else 195)
+	lane.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+
+	var meter := PitchMeterWidget.new()
+	meter.instrument_id = MusicTheory.INSTRUMENT_VOICE
+	meter.tolerance_cents = 35.0
+	meter.set_target_midi(start_m, MusicTheory.INSTRUMENT_VOICE)
+	_active_pitch_meter = meter
+	_active_voice_meter_adaptive = true
+	_stage_box.add_child(meter)
+	meter.set_thin_mode(small_mob)
+	meter.custom_minimum_size = Vector2(220, 44 if small_mob else 126)
+	meter.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+
+	_attach_tone_coach_pill(_stage_box)
+
+	# Quiet-Room "Simulate Glide" tap fallback!
+	var q_row := HFlowContainer.new()
+	q_row.alignment = FlowContainer.ALIGNMENT_CENTER
+	q_row.add_theme_constant_override("h_separation", 8)
+	q_row.add_theme_constant_override("v_separation", 6)
+	_stage_box.add_child(q_row)
+
+	var sim_btn := Button.new()
+	sim_btn.text = "Quiet Room: Simulate Glide"
+	sim_btn.custom_minimum_size = Vector2(0, 42 if small_mob else 44)
+	UITheme.style_soft_button(sim_btn, UITheme.BG_SUBTLE, UITheme.TEXT_DARK, 13 if small_mob else 14, 14)
+	sim_btn.pressed.connect(func():
+		if _answered_current:
+			return
+		AudioEngine.play_melody([start_m, peak_m, end_m], 0.38, "voice", 0.36)
+		MicPitchEngine.stop_listening()
+		_handle_answer(
+			true,
+			"Vocal glide practiced! Hum smoothly: %s → %s → %s." % [
+				MusicTheory.midi_to_full_name(start_m),
+				MusicTheory.midi_to_full_name(peak_m),
+				MusicTheory.midi_to_full_name(end_m),
+			]
+		)
+	)
+	q_row.add_child(sim_btn)
+
+	MicPitchEngine.start_listening()
 
 
 func _process(delta: float) -> void:
@@ -2332,6 +2402,9 @@ func _on_mic_pitch(info: Dictionary) -> void:
 		return
 
 	if _active_pitch_meter != null and not _using_piano_fallback:
+		if _active_vocal_lane != null and not _active_glide_targets.is_empty() and _active_vocal_lane.has_method("get_glide_stage"):
+			var gstage: int = clampi(int(_active_vocal_lane.call("get_glide_stage")), 0, _active_glide_targets.size() - 1)
+			_active_pitch_meter.set_target_midi(_active_glide_targets[gstage], MusicTheory.INSTRUMENT_VOICE)
 		_active_pitch_meter.feed_pitch(info)
 	if _active_vocal_lane != null and not _using_piano_fallback:
 		_active_vocal_lane.feed_pitch(info, 0.05)
@@ -2707,245 +2780,31 @@ func _finish_session() -> void:
 	_show_summary(outcome, accuracy, total_xp)
 
 
+func _on_summary_next_lesson(next_lesson: Dictionary) -> void:
+	var next_exs: Array[Dictionary] = ExerciseGenerator.generate_for_lesson(next_lesson, _instrument_id, AppState.get_vocal_range_id())
+	start_session(
+		str(next_lesson["id"]),
+		str(next_lesson["title"]),
+		next_exs,
+		false,
+		int(next_lesson.get("xp", 35)),
+		int(next_lesson.get("gems", 15)),
+		_instrument_id
+	)
+
+
 func _show_summary(outcome: Dictionary, accuracy: float, total_xp: int) -> void:
-	for c in _summary_overlay.get_children():
-		c.queue_free()
-	_summary_card = null
-
-	var vp_w := _effective_width()
-	var is_mob := vp_w < UITheme.BREAKPOINT_MOBILE
-
-	var scroll := ScrollContainer.new()
-	scroll.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	_summary_overlay.add_child(scroll)
-
-	var center := CenterContainer.new()
-	center.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	center.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll.add_child(center)
-
-	var outer_mg := MarginContainer.new()
-	outer_mg.add_theme_constant_override("margin_left", 12)
-	outer_mg.add_theme_constant_override("margin_right", 12)
-	outer_mg.add_theme_constant_override("margin_top", 18)
-	outer_mg.add_theme_constant_override("margin_bottom", 18)
-	center.add_child(outer_mg)
-
-	_summary_card = PanelContainer.new()
-	_summary_card.custom_minimum_size = Vector2(minf(maxf(280.0, vp_w - 32.0), 540.0), 0)
-	var csb := UITheme.make_card_style(UITheme.BG_SURFACE, UITheme.YELLOW, 24, true)
-	csb.set_border_width_all(2)
-	csb.border_width_bottom = 4
-	csb.content_margin_left = 16 if is_mob else 26
-	csb.content_margin_right = 16 if is_mob else 26
-	csb.content_margin_top = 20
-	csb.content_margin_bottom = 22
-	_summary_card.add_theme_stylebox_override("panel", csb)
-	outer_mg.add_child(_summary_card)
-
-	var v := VBoxContainer.new()
-	v.alignment = BoxContainer.ALIGNMENT_CENTER
-	v.add_theme_constant_override("separation", 12)
-	_summary_card.add_child(v)
-
-	var m := MascotWidget.new()
-	m.custom_minimum_size = Vector2(86, 86) if is_mob else Vector2(104, 104)
-	m.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	m.set_character(AppState.get_companion_id())
-	m.set_mood("excited")
-	v.add_child(m)
-
-	v.add_child(UITheme.make_heading("Lesson Complete!", 26 if is_mob else 30, UITheme.GREEN_SHADOW, HORIZONTAL_ALIGNMENT_CENTER))
-	v.add_child(UITheme.make_label(_session_title, 15, UITheme.TEXT_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
-
-	var stars: int = int(outcome.get("stars", 1))
-	var stars_str := ""
-	for i in range(3):
-		stars_str += "★ " if i < stars else "☆ "
-	v.add_child(UITheme.make_label(stars_str.strip_edges(), 34, UITheme.YELLOW_SHADOW, HORIZONTAL_ALIGNMENT_CENTER))
-
-	# Reward pills in HFlowContainer (never overflows mobile!)
-	var pills := HFlowContainer.new()
-	pills.alignment = FlowContainer.ALIGNMENT_CENTER
-	pills.add_theme_constant_override("h_separation", 8)
-	pills.add_theme_constant_override("v_separation", 8)
-	v.add_child(pills)
-	pills.add_child(UITheme.make_pill("+%d XP" % total_xp, UITheme.GOLD_TINT, UITheme.YELLOW_SHADOW, 14))
-	pills.add_child(UITheme.make_pill("+%d Gems" % _base_gems, UITheme.SKY_TINT, UITheme.BLUE_SHADOW, 14))
-	pills.add_child(UITheme.make_pill("%d%% Acc" % int(round(accuracy * 100.0)), UITheme.SAGE_TINT, UITheme.GREEN_SHADOW, 14))
-	pills.add_child(UITheme.make_pill("%d-Day Streak" % int(outcome.get("streak", 1)), Color("#FDF0E6"), UITheme.ORANGE_SHADOW, 14))
-
-	# Progression Meters Box: Level Progress + Daily Goal Progress
-	var prog_box := PanelContainer.new()
-	var psb := UITheme.make_card_style(UITheme.BG_SUBTLE, UITheme.BORDER_HAIRLINE, 16, false)
-	psb.content_margin_left = 14
-	psb.content_margin_right = 14
-	psb.content_margin_top = 12
-	psb.content_margin_bottom = 12
-	prog_box.add_theme_stylebox_override("panel", psb)
-	v.add_child(prog_box)
-
-	var pv := VBoxContainer.new()
-	pv.add_theme_constant_override("separation", 10)
-	prog_box.add_child(pv)
-
-	# Level Progress Bar
-	var lvl_info := AppState.get_level_info()
-	var leveled_up := bool(outcome.get("leveled_up", false))
-	var lvl_hdr := HBoxContainer.new()
-	lvl_hdr.add_theme_constant_override("separation", 6)
-	pv.add_child(lvl_hdr)
-	var lvl_ic := NavIconWidget.new()
-	lvl_ic.set_icon("xp", UITheme.YELLOW_SHADOW, 16.0)
-	lvl_ic.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	lvl_hdr.add_child(lvl_ic)
-	var lvl_lbl := UITheme.make_label("Level %d" % int(lvl_info.get("level", 1)), 14, UITheme.TEXT_DARK)
-	lvl_lbl.add_theme_font_override("font", UITheme.get_body_bold_font())
-	lvl_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	lvl_hdr.add_child(lvl_lbl)
-	if leveled_up and not is_mob:
-		lvl_hdr.add_child(UITheme.make_pill("LEVEL UP!", UITheme.YELLOW, UITheme.TEXT_DARK, 11))
-	var lvl_xp_lbl := UITheme.make_label("%d / %d XP" % [int(lvl_info.get("xp_in_level", 0)), int(lvl_info.get("xp_for_next", 100))], 13, UITheme.TEXT_MUTED)
-	lvl_xp_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
-	lvl_hdr.add_child(lvl_xp_lbl)
-	if leveled_up and is_mob:
-		var lu_pill := UITheme.make_pill("LEVEL UP!", UITheme.YELLOW, UITheme.TEXT_DARK, 11)
-		lu_pill.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-		pv.add_child(lu_pill)
-
-	var lvl_bar := ProgressBar.new()
-	lvl_bar.max_value = float(maxi(1, int(lvl_info.get("xp_for_next", 100))))
-	lvl_bar.value = float(int(lvl_info.get("xp_in_level", 0)))
-	lvl_bar.show_percentage = false
-	lvl_bar.custom_minimum_size = Vector2(0, 12)
-	UITheme.style_progress_bar(lvl_bar, UITheme.YELLOW if leveled_up else UITheme.BLUE)
-	pv.add_child(lvl_bar)
-
-	# Daily Goal Progress Bar
-	var today_xp := int(outcome.get("today_xp", AppState.get_today_xp()))
-	var goal_xp := maxi(1, int(outcome.get("daily_xp_goal", AppState.get_daily_xp_goal())))
-	var goal_reached := bool(outcome.get("daily_goal_reached", today_xp >= goal_xp))
-	var goal_hdr := HBoxContainer.new()
-	goal_hdr.add_theme_constant_override("separation", 6)
-	pv.add_child(goal_hdr)
-	var g_ic := NavIconWidget.new()
-	g_ic.set_icon("check" if goal_reached else "practice", UITheme.GREEN if goal_reached else UITheme.ORANGE, 16.0)
-	g_ic.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	goal_hdr.add_child(g_ic)
-	var g_lbl := UITheme.make_label("Daily Goal", 14, UITheme.TEXT_DARK)
-	g_lbl.add_theme_font_override("font", UITheme.get_body_bold_font())
-	g_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	goal_hdr.add_child(g_lbl)
-	if goal_reached and not is_mob:
-		goal_hdr.add_child(UITheme.make_pill("Daily Goal Complete!", UITheme.GREEN, Color.WHITE, 11))
-	var g_val := UITheme.make_label("%d / %d XP" % [today_xp, goal_xp], 13, UITheme.GREEN_SHADOW if goal_reached else UITheme.TEXT_MUTED)
-	g_val.autowrap_mode = TextServer.AUTOWRAP_OFF
-	goal_hdr.add_child(g_val)
-	if goal_reached and is_mob:
-		var gm_pill := UITheme.make_pill("Daily Goal Complete!", UITheme.GREEN, Color.WHITE, 11)
-		gm_pill.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-		pv.add_child(gm_pill)
-
-	var goal_bar := ProgressBar.new()
-	goal_bar.max_value = float(goal_xp)
-	goal_bar.value = float(mini(today_xp, goal_xp))
-	goal_bar.show_percentage = false
-	goal_bar.custom_minimum_size = Vector2(0, 12)
-	UITheme.style_progress_bar(goal_bar, UITheme.GREEN if goal_reached else UITheme.ORANGE)
-	pv.add_child(goal_bar)
-
-	# Newly Unlocked Badges
-	var new_badges: Array = outcome.get("new_badges", [])
-	if not new_badges.is_empty():
-		var badge_card := PanelContainer.new()
-		var bsb := UITheme.make_card_style(UITheme.GOLD_TINT, UITheme.YELLOW.lerp(UITheme.BORDER_HAIRLINE, 0.4), 14, false)
-		bsb.content_margin_left = 12
-		bsb.content_margin_right = 12
-		bsb.content_margin_top = 10
-		bsb.content_margin_bottom = 10
-		badge_card.add_theme_stylebox_override("panel", bsb)
-		v.add_child(badge_card)
-
-		var bv := VBoxContainer.new()
-		bv.add_theme_constant_override("separation", 6)
-		badge_card.add_child(bv)
-
-		var bh := HBoxContainer.new()
-		bh.alignment = BoxContainer.ALIGNMENT_CENTER
-		bh.add_theme_constant_override("separation", 6)
-		bv.add_child(bh)
-		var tic := NavIconWidget.new()
-		tic.set_icon("progress", UITheme.YELLOW_SHADOW, 18.0)
-		tic.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		bh.add_child(tic)
-		var trophy_hdr := UITheme.make_heading("New Trophy Unlocked!", 15, UITheme.YELLOW_SHADOW)
-		trophy_hdr.autowrap_mode = TextServer.AUTOWRAP_OFF
-		trophy_hdr.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		bh.add_child(trophy_hdr)
-
-		var bflow := HFlowContainer.new()
-		bflow.alignment = FlowContainer.ALIGNMENT_CENTER
-		bflow.add_theme_constant_override("h_separation", 6)
-		bflow.add_theme_constant_override("v_separation", 6)
-		bv.add_child(bflow)
-		for raw_bid in new_badges:
-			var bid := str(raw_bid)
-			if AppState.BADGE_CATALOG.has(bid):
-				var binfo: Dictionary = AppState.BADGE_CATALOG[bid]
-				bflow.add_child(UITheme.make_pill(str(binfo["title"]), binfo["color"], Color.WHITE, 12))
-
-	# Action Buttons: NEXT LESSON -> (if following lesson exists) + Back to Path
-	var next_lesson: Dictionary = {}
-	if not _is_daily_pitch:
-		next_lesson = AppState.get_following_lesson(_session_id, _instrument_id)
-
-	var actions_v := VBoxContainer.new()
-	actions_v.add_theme_constant_override("separation", 10)
-	v.add_child(actions_v)
-
-	if not next_lesson.is_empty():
-		var next_btn := Button.new()
-		next_btn.text = "NEXT LESSON →  %s" % str(next_lesson.get("title", "Continue"))
-		next_btn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		next_btn.custom_minimum_size = Vector2(0, 54)
-		next_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		UITheme.style_button(next_btn, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, 16, 16)
-		var next_copy := next_lesson.duplicate(true)
-		next_btn.pressed.connect(func():
-			var next_exs := ExerciseGenerator.generate_for_lesson(next_copy, _instrument_id, AppState.get_vocal_range_id())
-			start_session(
-				str(next_copy["id"]),
-				str(next_copy["title"]),
-				next_exs,
-				false,
-				int(next_copy.get("xp", 35)),
-				int(next_copy.get("gems", 15)),
-				_instrument_id
-			)
-		)
-		actions_v.add_child(next_btn)
-
-		var back_btn := Button.new()
-		back_btn.text = "Back to Path"
-		back_btn.custom_minimum_size = Vector2(0, 46)
-		back_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		UITheme.style_outline_button(back_btn, UITheme.BORDER_SOFT, UITheme.TEXT_DARK, 15)
-		back_btn.pressed.connect(func():
-			_summary_overlay.visible = false
-			session_closed.emit(true)
-		)
-		actions_v.add_child(back_btn)
-	else:
-		var done_btn := Button.new()
-		done_btn.text = "Back to Path"
-		done_btn.custom_minimum_size = Vector2(0, 52)
-		done_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		UITheme.style_button(done_btn, UITheme.GREEN, UITheme.GREEN_SHADOW, Color.WHITE, 17, 16)
-		done_btn.pressed.connect(func():
-			_summary_overlay.visible = false
-			session_closed.emit(true)
-		)
-		actions_v.add_child(done_btn)
-
-	_summary_overlay.visible = true
+	if _summary_overlay == null:
+		return
+	_summary_overlay.show_summary({
+		"outcome": outcome,
+		"accuracy": accuracy,
+		"total_xp": total_xp,
+		"base_gems": _base_gems,
+		"session_title": _session_title,
+		"session_id": _session_id,
+		"instrument_id": _instrument_id,
+		"is_daily_pitch": _is_daily_pitch,
+		"viewport_width": _effective_width(),
+	})
+	_summary_card = _summary_overlay.get_summary_card()

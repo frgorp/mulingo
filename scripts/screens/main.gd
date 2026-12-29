@@ -834,6 +834,8 @@ func _update_responsive_layout() -> void:
 	var is_desktop := UITheme.is_desktop(vp.x)
 	var is_compact := UITheme.is_compact(vp.x)
 	var is_mobile := UITheme.is_mobile(vp.x)
+	var is_small_mobile := vp.x < 500.0
+	var is_slim_mobile := vp.x < 520.0
 
 	# 1. Left Rail vs Bottom Nav Bar
 	var rail_w := 0.0
@@ -849,7 +851,7 @@ func _update_responsive_layout() -> void:
 	if _top_bar != null:
 		_top_bar.add_theme_stylebox_override("panel", _make_top_bar_style(is_mobile))
 	if _top_hb != null:
-		_top_hb.add_theme_constant_override("separation", 5 if is_mobile else 8)
+		_top_hb.add_theme_constant_override("separation", 4 if is_small_mobile else (5 if is_mobile else 8))
 	if _profile_btn != null:
 		_profile_btn.visible = is_compact
 		var show_top_name := is_compact and not is_mobile
@@ -857,13 +859,13 @@ func _update_responsive_layout() -> void:
 			_top_profile_lbl.visible = show_top_name
 		_profile_btn.custom_minimum_size = Vector2(116 if show_top_name else 38, 38)
 	if _inst_btn != null:
-		_inst_btn.custom_minimum_size = Vector2(118 if is_mobile else 142, 38)
+		_inst_btn.custom_minimum_size = Vector2(106 if is_small_mobile else (118 if is_mobile else 142), 38)
 	if _inst_btn_icon != null:
-		_inst_btn_icon.custom_minimum_size = Vector2(26, 19) if is_mobile else Vector2(32, 22)
+		_inst_btn_icon.custom_minimum_size = Vector2(24, 18) if is_small_mobile else (Vector2(26, 19) if is_mobile else Vector2(32, 22))
 	if _inst_btn_lbl != null:
 		_inst_btn_lbl.add_theme_font_size_override("font_size", 13 if is_mobile else 14)
 	if _gems_pill != null:
-		_gems_pill.visible = not is_mobile
+		_gems_pill.visible = not is_small_mobile
 	if _mute_btn != null:
 		_mute_btn.custom_minimum_size = Vector2(38, 38) if is_mobile else Vector2(40, 40)
 
@@ -875,9 +877,16 @@ func _update_responsive_layout() -> void:
 	# 3. Centered Responsive Content Width (leaves safe room for vertical scrollbar!)
 	if _content_margin != null:
 		var avail_w := maxf(300.0, vp.x - rail_w)
-		if is_mobile:
-			_content_margin.add_theme_constant_override("margin_left", 8)
-			_content_margin.add_theme_constant_override("margin_right", 8)
+		if is_slim_mobile:
+			_content_margin.add_theme_constant_override("margin_left", 10)
+			_content_margin.add_theme_constant_override("margin_right", 10)
+			_content_margin.add_theme_constant_override("margin_top", 8)
+			_content_margin.add_theme_constant_override("margin_bottom", 12)
+			var mob_w := maxf(296.0, avail_w - 12.0)
+			_content_margin.custom_minimum_size = Vector2(mob_w, 0)
+		elif is_mobile:
+			_content_margin.add_theme_constant_override("margin_left", 10)
+			_content_margin.add_theme_constant_override("margin_right", 10)
 			_content_margin.add_theme_constant_override("margin_top", 8)
 			_content_margin.add_theme_constant_override("margin_bottom", 12)
 			var mob_w := maxf(296.0, avail_w - 12.0)
@@ -1292,6 +1301,10 @@ func _on_open_song_milestone(mode: String, song_id: String) -> void:
 		_songs_hub.select_mode("pop")
 		if _pop_screen != null:
 			_pop_screen._select_song(song_id)
+	elif mode == "karaoke":
+		_songs_hub.select_mode("karaoke")
+		if _karaoke_screen != null and _karaoke_screen.has_method("select_song_by_id"):
+			_karaoke_screen.call("select_song_by_id", song_id)
 	else:
 		_songs_hub.select_mode("songbook")
 		if _songbook_screen != null:
