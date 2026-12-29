@@ -1,7 +1,7 @@
 class_name RhythmPadWidget
 extends VBoxContainer
 
-# Interactive beat timeline + big kid-friendly Drum/Clap Pad for Rhythm lessons.
+# Interactive beat timeline + big learner-friendly Drum/Clap Pad for Rhythm lessons.
 
 signal pattern_finished(passed: bool, hits: int, total: int)
 
@@ -103,7 +103,7 @@ func _on_tap() -> void:
 		_status_lbl.text = _feedback_text
 		return
 
-	# Match closest unhit target beat within generous kid-friendly ±0.34 beat window
+	# Match closest unhit target beat within generous learner-friendly ±0.34 beat window
 	var best_idx := -1
 	var best_err := 999.0
 	for i in range(_target_beats.size()):

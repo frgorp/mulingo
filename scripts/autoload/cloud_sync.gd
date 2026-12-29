@@ -30,12 +30,14 @@ var _refresh_token: String = ""
 var _token_expiry_unix: int = 0
 var last_sync_status: String = "Offline (Local Save)"
 
-# Pure Firebase federated Google Sign-In callback state (sessionId issued by Firebase createAuthUri)
+# Pure Firebase Google Sign-In local loopback bridge state
 var _callback_server: TCPServer
 var _callback_port: int = 0
+var _pending_state: String = ""
 var _pending_session_id: String = ""
 var _pending_continue_uri: String = ""
 var _auth_pending: bool = false
+var _sync_in_progress: bool = false
 var _http: HTTPRequest
 
 
@@ -66,6 +68,8 @@ func get_status() -> Dictionary:
 		"app_id": str(config.get("app_id", "")),
 		"signed_in": is_signed_in,
 		"auth_pending": _auth_pending,
+		"syncing": _sync_in_progress,
+		"needs_manual_uri": not _pending_session_id.is_empty(),
 		"uid": user_uid,
 		"email": user_email,
 		"name": user_name,
@@ -112,6 +116,7 @@ func cancel_pending_sign_in() -> void:
 		_callback_server.stop()
 		_callback_server = null
 	_callback_port = 0
+	_pending_state = ""
 	_pending_session_id = ""
 	_pending_continue_uri = ""
 	_auth_pending = false
@@ -122,6 +127,7 @@ func cancel_pending_sign_in() -> void:
 
 func sign_out() -> void:
 	cancel_pending_sign_in()
+	_sync_in_progress = false
 	is_signed_in = false
 	user_uid = ""
 	user_email = ""
@@ -170,6 +176,8 @@ static func format_firebase_auth_error(raw_code: String) -> String:
 	if code.contains(":"):
 		code = code.split(":")[0].strip_edges()
 	match code:
+		"CONFIGURATION_NOT_FOUND":
+			return "Firebase Authentication isn't initialized for this project yet. Open Firebase Console → Build → Authentication, click 'Get started', enable Google Sign-In, and ensure FIREBASE_API_KEY in .env is your project's Web API Key."
 		"OPERATION_NOT_ALLOWED", "WEB_CLIENT_IS_DISABLED", "INVALID_PROVIDER_ID":
 			return "Enable Google Sign-In in Firebase Console → Authentication → Sign-in method → Google."
 		"UNAUTHORIZED_DOMAIN", "INVALID_CONTINUE_URI":
@@ -205,8 +213,198 @@ func _apply_auth_response(parsed: Dictionary) -> void:
 	_save_cached_auth()
 
 
-# Starts 100% Pure Firebase Google Sign-In via Firebase's own `accounts:createAuthUri` endpoint!
-# Zero Google Cloud Console OAuth client IDs or secrets needed — Firebase provisions them internally.
+static func normalize_auth_domain(raw_domain: String, project_id: String) -> String:
+	var d := raw_domain.strip_edges()
+	if d.begins_with("https://"):
+		d = d.substr(8)
+	elif d.begins_with("http://"):
+		d = d.substr(7)
+	var slash := d.find("/")
+	if slash >= 0:
+		d = d.substr(0, slash)
+	d = d.strip_edges()
+	if d.is_empty():
+		var pid := project_id.strip_edges()
+		if not pid.is_empty():
+			return "%s.firebaseapp.com" % pid
+	return d
+
+
+static func _generate_state_nonce() -> String:
+	var crypto := Crypto.new()
+	var bytes := crypto.generate_random_bytes(16)
+	if not bytes.is_empty():
+		return bytes.hex_encode()
+	return "%d_%d" % [Time.get_unix_time_from_system(), randi()]
+
+
+# Builds the local loopback HTML page that runs Firebase's own Web Auth SDK
+# (`signInWithPopup` + automatic `signInWithRedirect` fallback) using Firebase's
+# auto-registered `https://<authDomain>/__/auth/handler` redirect URI — so local
+# Google Sign-In works on any `http://localhost:<port>` with ZERO `redirect_uri_mismatch`
+# and ZERO Google Cloud Console OAuth client setup!
+static func build_local_firebase_login_html(
+	api_key: String,
+	project_id: String,
+	auth_domain: String,
+	state_nonce: String
+) -> String:
+	var cfg_json := JSON.stringify({
+		"apiKey": api_key.strip_edges(),
+		"authDomain": normalize_auth_domain(auth_domain, project_id),
+		"projectId": project_id.strip_edges(),
+		"state": state_nonce.strip_edges(),
+	}).replace("<", "\\u003c")
+
+	return """<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Mulingo — Sign in with Google</title>
+<style>
+  body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#F7F1E3;color:#3A2D28;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;padding:24px;box-sizing:border-box}
+  .card{max-width:420px;width:100%;background:#FFFDF7;border:2px solid #DDD0B8;border-radius:20px;padding:30px 26px;text-align:center;box-shadow:0 12px 30px rgba(58,45,40,.08)}
+  h1{margin:0 0 8px;font-size:24px;color:#C84B4B}
+  p{margin:0 0 20px;font-size:15px;line-height:1.5;color:#7B6B60}
+  button{width:100%;padding:14px 18px;border-radius:14px;border:none;background:#4E89AE;color:#FFFDF7;font-size:16px;font-weight:700;cursor:pointer;box-shadow:0 4px 0 #356585}
+  button:hover{filter:brightness(1.04)}
+  button:disabled{opacity:.65;cursor:wait}
+  .status{margin-top:16px;font-size:14px;line-height:1.45;color:#3A2D28;min-height:22px}
+  .ok{color:#3F6F4A;font-weight:700}
+  .err{color:#9A3232;font-weight:600}
+</style>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+</head>
+<body>
+<div class="card">
+  <h1>Mulingo Family Sync</h1>
+  <p>Sign in with your Google account via Firebase to sync your musical progress across devices.</p>
+  <button id="goBtn" type="button">Continue with Google</button>
+  <div id="status" class="status">Ready to sign in.</div>
+</div>
+<script>
+(function(){
+  var cfg = __MULINGO_FIREBASE_CFG__;
+  var btn = document.getElementById("goBtn");
+  var st = document.getElementById("status");
+  function setStatus(msg, cls){ st.textContent = msg; st.className = "status" + (cls ? " " + cls : ""); }
+  if (typeof firebase === "undefined") {
+    setStatus("Could not load Firebase Auth SDK. Check your internet connection.", "err");
+    btn.disabled = true;
+    return;
+  }
+  firebase.initializeApp({ apiKey: cfg.apiKey, authDomain: cfg.authDomain, projectId: cfg.projectId });
+  var auth = firebase.auth();
+  var provider = new firebase.auth.GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: "select_account" });
+
+  function startAutoClose(who){
+    btn.style.display = "none";
+    var secs = 5;
+    function tick(){
+      if (secs <= 0) {
+        setStatus("Signed in as " + who + "! Closing this tab...", "ok");
+        try { window.open("", "_self"); } catch (_) {}
+        try { window.close(); } catch (_) {}
+        setTimeout(function(){
+          setStatus("Signed in as " + who + "! You can close this tab and return to Mulingo.", "ok");
+        }, 450);
+        return;
+      }
+      setStatus("Signed in as " + who + "! Returning to Mulingo — closing in " + secs + "s...", "ok");
+      secs -= 1;
+      setTimeout(tick, 1000);
+    }
+    tick();
+  }
+
+  async function sendToMulingo(user){
+    setStatus("Finishing sign-in with Mulingo...", "");
+    var idToken = await user.getIdToken();
+    var res = await fetch("/complete", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        state: cfg.state,
+        idToken: idToken,
+        refreshToken: user.refreshToken || "",
+        localId: user.uid || "",
+        email: user.email || "",
+        displayName: user.displayName || ""
+      })
+    });
+    if (!res.ok) throw new Error("Mulingo rejected the callback (HTTP " + res.status + ").");
+    startAutoClose(user.email || user.displayName || "Google Account");
+  }
+
+  function formatErr(e){
+    var code = (e && e.code) ? String(e.code) : "";
+    if (code === "auth/configuration-not-found") return "Firebase Auth is not initialized yet — click 'Get started' under Build -> Authentication and enable Google Sign-In.";
+    if (code === "auth/operation-not-allowed") return "Enable Google Sign-In under Firebase Console -> Authentication -> Sign-in method -> Google.";
+    if (code === "auth/unauthorized-domain") return "Add 'localhost' under Firebase Console -> Authentication -> Settings -> Authorized domains.";
+    if (code === "auth/popup-closed-by-user") return "Sign-in window closed — click Continue with Google to try again.";
+    return (e && e.message) ? e.message : "Google Sign-In failed.";
+  }
+
+  auth.getRedirectResult().then(function(res){
+    if (res && res.user) {
+      btn.disabled = true;
+      return sendToMulingo(res.user);
+    }
+  }).catch(function(e){
+    setStatus(formatErr(e), "err");
+    btn.disabled = false;
+  });
+
+  btn.addEventListener("click", async function(){
+    btn.disabled = true;
+    setStatus("Opening Google Sign-In...", "");
+    try {
+      var res = await auth.signInWithPopup(provider);
+      await sendToMulingo(res.user);
+    } catch (e) {
+      if (e && e.code === "auth/popup-blocked") {
+        setStatus("Popup blocked — redirecting to Google Sign-In...", "");
+        auth.signInWithRedirect(provider);
+        return;
+      }
+      setStatus(formatErr(e), "err");
+      btn.disabled = false;
+    }
+  });
+})();
+</script>
+</body>
+</html>""".replace("__MULINGO_FIREBASE_CFG__", cfg_json)
+
+
+static func validate_bridge_payload(payload: Variant, expected_state: String) -> Dictionary:
+	if typeof(payload) != TYPE_DICTIONARY:
+		return {}
+	var d: Dictionary = payload as Dictionary
+	var got_state := str(d.get("state", "")).strip_edges()
+	if expected_state.is_empty() or got_state != expected_state:
+		return {}
+	var id_tok := str(d.get("idToken", "")).strip_edges()
+	var uid := str(d.get("localId", "")).strip_edges()
+	if id_tok.is_empty() or uid.is_empty():
+		return {}
+	return {
+		"idToken": id_tok,
+		"refreshToken": str(d.get("refreshToken", "")).strip_edges(),
+		"localId": uid,
+		"email": str(d.get("email", "")).strip_edges(),
+		"displayName": str(d.get("displayName", "")).strip_edges(),
+		"expiresIn": int(d.get("expiresIn", 3500)),
+	}
+
+
+# Starts 100% Pure Firebase Google Sign-In via a local loopback Firebase Auth JS bridge!
+# Because Firebase's own Web SDK routes Google OAuth through Firebase's pre-authorized
+# `https://<authDomain>/__/auth/handler` URI, local sign-in on any `http://localhost:<port>`
+# works with ZERO `redirect_uri_mismatch` and ZERO Google Cloud Console OAuth setup!
 func start_google_sign_in() -> void:
 	if not is_configured:
 		last_sync_status = "Configure FIREBASE_API_KEY & FIREBASE_PROJECT_ID in .env first (run `make initenv`, see docs/FIREBASE_SETUP.md)."
@@ -218,23 +416,24 @@ func start_google_sign_in() -> void:
 		_callback_server.stop()
 		_callback_server = null
 
-	var continue_uri := ""
 	if not OS.has_feature("web"):
 		_callback_server = TCPServer.new()
 		var err := _callback_server.listen(0, "127.0.0.1")
 		if err == OK:
 			_callback_port = _callback_server.get_local_port()
-			continue_uri = "http://localhost:%d/callback" % _callback_port
-		else:
-			_callback_server = null
-			_callback_port = 0
+			_pending_state = _generate_state_nonce()
+			_pending_continue_uri = "http://localhost:%d/login" % _callback_port
+			_auth_pending = true
+			last_sync_status = "Finish Google Sign-In in your browser (click Continue with Google)..."
+			auth_changed.emit(get_status())
+			OS.shell_open(_pending_continue_uri)
+			return
+		_callback_server = null
+		_callback_port = 0
 
-	if continue_uri.is_empty():
-		var dom := str(config.get("auth_domain", "")).strip_edges()
-		if dom.is_empty():
-			dom = "%s.firebaseapp.com" % str(config.get("project_id", "")).strip_edges()
-		continue_uri = dom if dom.begins_with("http") else ("https://%s" % dom)
-
+	# Fallback when a local loopback server cannot bind (e.g., restricted environments)
+	var auth_dom := normalize_auth_domain(str(config.get("auth_domain", "")), str(config.get("project_id", "")))
+	var continue_uri := "https://%s/__/auth/handler" % auth_dom
 	_pending_continue_uri = continue_uri
 	var api_key := str(config.get("api_key", "")).strip_edges()
 	var url := "%s/accounts:createAuthUri?key=%s" % [FIREBASE_AUTH_BASE, api_key.uri_encode()]
@@ -255,13 +454,10 @@ func start_google_sign_in() -> void:
 		var auth_uri := str(d.get("authUri", ""))
 		_pending_session_id = str(d.get("sessionId", ""))
 		_auth_pending = true
-		last_sync_status = "Complete Google Sign-In in your browser (Mulingo will sign in automatically)..."
+		last_sync_status = "Complete Google Sign-In in your browser, then paste the redirected URL below."
 		auth_changed.emit(get_status())
 		OS.shell_open(auth_uri)
 	else:
-		if _callback_server != null:
-			_callback_server.stop()
-			_callback_server = null
 		var code := _extract_firebase_error_code(parsed)
 		last_sync_status = format_firebase_auth_error(code) if not code.is_empty() else ("Could not start Firebase Google Sign-In (HTTP %d)." % status)
 		sync_finished.emit(false, last_sync_status)
@@ -271,47 +467,118 @@ func start_google_sign_in() -> void:
 func _process(_delta: float) -> void:
 	if not _auth_pending or _callback_server == null:
 		return
-	if _callback_server.is_connection_available():
+	while _callback_server != null and _callback_server.is_connection_available():
 		var peer := _callback_server.take_connection()
 		if peer != null:
 			_handle_firebase_callback(peer)
 
 
-func _handle_firebase_callback(peer: StreamPeerTCP) -> void:
-	peer.poll()
-	var req := ""
+func _read_http_request(peer: StreamPeerTCP) -> Dictionary:
+	var buf := PackedByteArray()
+	var header_end := -1
+	var content_length := 0
 	var tries := 0
-	while tries < 25 and req.is_empty():
+	while tries < 80:
+		peer.poll()
 		var avail := peer.get_available_bytes()
 		if avail > 0:
-			req = peer.get_utf8_string(avail)
+			var chunk := peer.get_partial_data(avail)
+			if chunk.size() >= 2 and int(chunk[0]) == OK:
+				buf.append_array(chunk[1] as PackedByteArray)
+		var txt := buf.get_string_from_utf8()
+		if header_end < 0:
+			var sep := txt.find("\r\n\r\n")
+			if sep >= 0:
+				header_end = sep + 4
+				var hdrs := txt.substr(0, sep)
+				for line in hdrs.split("\r\n"):
+					if line.to_lower().begins_with("content-length:"):
+						content_length = maxi(0, int(line.substr(15).strip_edges()))
+		if header_end >= 0:
+			var hdr_bytes := txt.substr(0, header_end).to_utf8_buffer().size()
+			if buf.size() >= hdr_bytes + content_length:
+				break
+		if peer.get_status() != StreamPeerTCP.STATUS_CONNECTED and avail <= 0:
 			break
-		OS.delay_msec(15)
-		peer.poll()
+		OS.delay_msec(10)
 		tries += 1
 
-	var html := "<html><body style='font-family:sans-serif;background:#F7F1E3;color:#3A2D28;text-align:center;padding:48px'><h2>Signed in to Mulingo!</h2><p>You can close this browser tab and return to Mulingo.</p></body></html>"
-	var resp := "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s" % [html.to_utf8_buffer().size(), html]
-	peer.put_data(resp.to_utf8_buffer())
+	var raw := buf.get_string_from_utf8()
+	var method := ""
+	var path := ""
+	var body := ""
+	var sep_idx := raw.find("\r\n\r\n")
+	if sep_idx >= 0:
+		var head := raw.substr(0, sep_idx)
+		body = raw.substr(sep_idx + 4)
+		var lines := head.split("\r\n")
+		if not lines.is_empty():
+			var parts := lines[0].split(" ")
+			if parts.size() >= 2:
+				method = parts[0].strip_edges().to_upper()
+				path = parts[1].strip_edges()
+	return {"method": method, "path": path, "body": body}
+
+
+func _send_http_response(peer: StreamPeerTCP, status_line: String, content_type: String, body_str: String) -> void:
+	var body_bytes := body_str.to_utf8_buffer()
+	var hdr := "HTTP/1.1 %s\r\nContent-Type: %s\r\nContent-Length: %d\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n" % [
+		status_line, content_type, body_bytes.size()
+	]
+	peer.put_data(hdr.to_utf8_buffer())
+	if not body_bytes.is_empty():
+		peer.put_data(body_bytes)
 	peer.disconnect_from_host()
 
-	var port := _callback_port
+
+func _handle_firebase_callback(peer: StreamPeerTCP) -> void:
+	var req := _read_http_request(peer)
+	var method := str(req.get("method", ""))
+	var path := str(req.get("path", ""))
+	var clean_path := path.split("?")[0]
+
+	if method == "GET" and (clean_path == "/" or clean_path == "/login"):
+		var html := build_local_firebase_login_html(
+			str(config.get("api_key", "")),
+			str(config.get("project_id", "")),
+			str(config.get("auth_domain", "")),
+			_pending_state
+		)
+		_send_http_response(peer, "200 OK", "text/html; charset=utf-8", html)
+		return
+
+	if method == "GET" and clean_path == "/favicon.ico":
+		_send_http_response(peer, "204 No Content", "text/plain", "")
+		return
+
+	if method == "OPTIONS":
+		_send_http_response(peer, "204 No Content", "text/plain", "")
+		return
+
+	if method == "POST" and clean_path == "/complete":
+		var parsed: Variant = JSON.parse_string(str(req.get("body", "")))
+		var valid := validate_bridge_payload(parsed, _pending_state)
+		if valid.is_empty():
+			_send_http_response(peer, "400 Bad Request", "application/json", "{\"ok\":false}")
+			return
+		_send_http_response(peer, "200 OK", "application/json", "{\"ok\":true}")
+		_complete_from_bridge(valid)
+		return
+
+	_send_http_response(peer, "404 Not Found", "text/plain", "Not Found")
+
+
+func _complete_from_bridge(valid_payload: Dictionary) -> void:
+	_auth_pending = false
+	_pending_state = ""
 	if _callback_server != null:
 		_callback_server.stop()
 		_callback_server = null
-
-	var re := RegEx.new()
-	re.compile("GET ([^ ]+) HTTP/")
-	var m := re.search(req)
-	if m == null:
-		_auth_pending = false
-		last_sync_status = "Google Sign-In was cancelled."
-		sync_finished.emit(false, last_sync_status)
-		auth_changed.emit(get_status())
-		return
-
-	var full_request_uri := "http://localhost:%d%s" % [port, m.get_string(1)]
-	complete_google_sign_in_from_uri(full_request_uri)
+	_apply_auth_response(valid_payload)
+	var who := user_email if not user_email.is_empty() else (user_name if not user_name.is_empty() else user_uid)
+	last_sync_status = "Signed in with Google via Firebase (%s)" % who
+	auth_changed.emit(get_status())
+	await sync_now()
 
 
 # Completes Firebase Google Sign-In using the redirect URI returned by Firebase/Google
@@ -389,23 +656,53 @@ func sign_in_with_google_id_token(google_id_token: String) -> void:
 		auth_changed.emit(get_status())
 
 
-func _ensure_fresh_token() -> bool:
+# Executes an isolated HTTPRequest so concurrent or rapid clicks never fail with ERR_BUSY
+# or inherit stale sockets from previous requests.
+func _do_http_request(
+	url: String,
+	headers: PackedStringArray,
+	method: int,
+	body: String = ""
+) -> Dictionary:
+	var req := HTTPRequest.new()
+	req.timeout = 15.0
+	add_child(req)
+	var err := req.request(url, headers, method, body)
+	if err != OK:
+		req.queue_free()
+		return {"result": HTTPRequest.RESULT_CANT_CONNECT, "status": 0, "body": PackedByteArray(), "err": err}
+	var resp: Array = await req.request_completed
+	req.queue_free()
+	return {
+		"result": int(resp[0]),
+		"status": int(resp[1]),
+		"body": resp[3] as PackedByteArray,
+		"err": OK,
+	}
+
+
+func _ensure_fresh_token(force_refresh: bool = false) -> bool:
 	if not is_configured or not is_signed_in:
 		return false
-	if not _id_token.is_empty() and int(Time.get_unix_time_from_system()) < _token_expiry_unix:
+	if not force_refresh and not _id_token.is_empty() and int(Time.get_unix_time_from_system()) < _token_expiry_unix:
 		return true
 	if _refresh_token.is_empty():
-		return false
+		return not force_refresh and not _id_token.is_empty()
 	var api_key := str(config.get("api_key", "")).strip_edges()
 	var url := "%s?key=%s" % [FIREBASE_TOKEN_URL, api_key.uri_encode()]
 	var body := "grant_type=refresh_token&refresh_token=" + _refresh_token.uri_encode()
-	_http.request(url, ["Content-Type: application/x-www-form-urlencoded"], HTTPClient.METHOD_POST, body)
-	var resp: Array = await _http.request_completed
-	var parsed = JSON.parse_string((resp[3] as PackedByteArray).get_string_from_utf8())
-	if int(resp[1]) == 200 and typeof(parsed) == TYPE_DICTIONARY and parsed.has("id_token"):
-		_id_token = str(parsed["id_token"])
-		_refresh_token = str(parsed.get("refresh_token", _refresh_token))
-		_token_expiry_unix = int(Time.get_unix_time_from_system()) + int(parsed.get("expires_in", 3500)) - 60
+	var resp: Dictionary = await _do_http_request(
+		url,
+		PackedStringArray(["Content-Type: application/x-www-form-urlencoded"]),
+		HTTPClient.METHOD_POST,
+		body
+	)
+	var parsed = JSON.parse_string((resp["body"] as PackedByteArray).get_string_from_utf8())
+	if int(resp["status"]) == 200 and typeof(parsed) == TYPE_DICTIONARY and (parsed as Dictionary).has("id_token"):
+		var pd: Dictionary = parsed as Dictionary
+		_id_token = str(pd["id_token"])
+		_refresh_token = str(pd.get("refresh_token", _refresh_token))
+		_token_expiry_unix = int(Time.get_unix_time_from_system()) + int(pd.get("expires_in", 3500)) - 60
 		_save_cached_auth()
 		return true
 	return false
@@ -535,26 +832,43 @@ static func parse_firestore_document(doc: Dictionary) -> Dictionary:
 
 # Two-way offline-first merge with Firestore document users/{uid}/mulingo/save_v1
 func sync_now() -> void:
+	if _sync_in_progress:
+		return
 	if not is_configured or not is_signed_in:
 		last_sync_status = "Offline only — local save is up to date."
 		sync_finished.emit(false, last_sync_status)
-		return
-	var ok_tok := await _ensure_fresh_token()
-	if not ok_tok:
-		last_sync_status = "Could not refresh Firebase session (staying offline)."
-		sync_finished.emit(false, last_sync_status)
+		auth_changed.emit(get_status())
 		return
 
-	var project_id := str(config.get("project_id", ""))
+	_sync_in_progress = true
+	last_sync_status = "Syncing with Google via Firebase..."
+	auth_changed.emit(get_status())
+
+	var ok_tok := await _ensure_fresh_token(false)
+	if not ok_tok:
+		_sync_in_progress = false
+		last_sync_status = "Could not refresh Firebase session — please sign in with Google again."
+		sync_finished.emit(false, last_sync_status)
+		auth_changed.emit(get_status())
+		return
+
+	var project_id := str(config.get("project_id", "")).strip_edges()
 	var doc_url := "https://firestore.googleapis.com/v1/projects/%s/databases/(default)/documents/users/%s/mulingo/save_v1" % [project_id, user_uid]
-	var headers := ["Authorization: Bearer " + _id_token, "Content-Type: application/json"]
+	var headers := PackedStringArray(["Authorization: Bearer " + _id_token, "Content-Type: application/json"])
 
 	# Step 1: Pull remote save if it exists (handles both v1 and v2 Firestore docs)
-	_http.request(doc_url, headers, HTTPClient.METHOD_GET)
-	var get_resp: Array = await _http.request_completed
+	var get_resp: Dictionary = await _do_http_request(doc_url, headers, HTTPClient.METHOD_GET)
+	var get_status: int = int(get_resp["status"])
+	if (get_status == 401 or get_status == 403) and not _refresh_token.is_empty():
+		# Force-refresh token once in case the session token expired or rules just propagated
+		if await _ensure_fresh_token(true):
+			headers = PackedStringArray(["Authorization: Bearer " + _id_token, "Content-Type: application/json"])
+			get_resp = await _do_http_request(doc_url, headers, HTTPClient.METHOD_GET)
+			get_status = int(get_resp["status"])
+
 	var remote_data: Dictionary = {}
-	if int(get_resp[1]) == 200:
-		var parsed: Variant = JSON.parse_string((get_resp[3] as PackedByteArray).get_string_from_utf8())
+	if get_status == 200:
+		var parsed: Variant = JSON.parse_string((get_resp["body"] as PackedByteArray).get_string_from_utf8())
 		if typeof(parsed) == TYPE_DICTIONARY:
 			remote_data = parse_firestore_document(parsed as Dictionary)
 
@@ -567,13 +881,25 @@ func sync_now() -> void:
 
 	# Step 3: Push merged v2 modular document back to Firestore (on save_v1 path for zero-loss upgrade)
 	var doc_body: Dictionary = build_firestore_document(AppState.data)
-	_http.request(doc_url, headers, HTTPClient.METHOD_PATCH, JSON.stringify(doc_body))
-	var put_resp: Array = await _http.request_completed
-	if int(put_resp[1]) == 200:
-		last_sync_status = "Synced with Google via Firebase (%s)" % user_email
+	var put_resp: Dictionary = await _do_http_request(doc_url, headers, HTTPClient.METHOD_PATCH, JSON.stringify(doc_body))
+	var put_status: int = int(put_resp["status"])
+	if (put_status == 401 or put_status == 403) and not _refresh_token.is_empty():
+		if await _ensure_fresh_token(true):
+			headers = PackedStringArray(["Authorization: Bearer " + _id_token, "Content-Type: application/json"])
+			put_resp = await _do_http_request(doc_url, headers, HTTPClient.METHOD_PATCH, JSON.stringify(doc_body))
+			put_status = int(put_resp["status"])
+
+	_sync_in_progress = false
+	if put_status == 200:
+		var who := user_email if not user_email.is_empty() else (user_name if not user_name.is_empty() else user_uid)
+		var now_t := Time.get_time_string_from_system().substr(0, 5)
+		last_sync_status = "Synced with Google via Firebase (%s · %s)" % [who, now_t]
 		sync_finished.emit(true, last_sync_status)
+	elif put_status == 403:
+		last_sync_status = "Firestore permission denied (HTTP 403) — publish Security Rules in Firebase Console and tap Sync Now."
+		sync_finished.emit(false, last_sync_status)
 	else:
-		last_sync_status = "Offline — saved locally (Cloud HTTP %d)" % int(put_resp[1])
+		last_sync_status = "Offline — saved locally (Cloud HTTP %d)" % put_status
 		sync_finished.emit(false, last_sync_status)
 	auth_changed.emit(get_status())
 

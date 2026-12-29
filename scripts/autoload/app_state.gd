@@ -130,7 +130,7 @@ const BADGE_CATALOG := {
 		"icon": "XP",
 	},
 	"multi_instrument": {
-		"title": "One-Kid Band",
+		"title": "One-Learner Band",
 		"desc": "Complete lessons on at least 2 different instruments.",
 		"color": Color("#4A9894"),
 		"icon": "BND",
@@ -210,7 +210,7 @@ func load_state() -> void:
 				_migrate_profiles()
 
 	if (data.get("profiles", []) as Array).is_empty():
-		var default_id := create_profile("Music Explorer", "pip", MusicTheory.INSTRUMENT_PIANO, "kids", false)
+		var default_id := create_profile("Music Explorer", "pip", MusicTheory.INSTRUMENT_PIANO, "soprano", false)
 		data["active_profile_id"] = default_id
 		save_state()
 	elif get_active_profile().is_empty():
@@ -440,8 +440,8 @@ func _migrate_profiles() -> void:
 		var p: Dictionary = raw_p
 		if not p.has("instrument"):
 			p["instrument"] = MusicTheory.INSTRUMENT_PIANO
-		if not p.has("vocal_range"):
-			p["vocal_range"] = "kids"
+		if not p.has("vocal_range") or not MusicTheory.VOCAL_RANGES.has(str(p.get("vocal_range", ""))):
+			p["vocal_range"] = "soprano"
 		if not p.has("color_keys"):
 			p["color_keys"] = true
 		if not p.has("hide_visual_cues"):
@@ -607,12 +607,12 @@ func create_profile(
 	profile_name: String,
 	avatar_id: String = "pip",
 	instrument_id: String = MusicTheory.INSTRUMENT_PIANO,
-	vocal_range_id: String = "kids",
+	vocal_range_id: String = "soprano",
 	mark_onboarded: bool = true
 ) -> String:
 	var clean_name := profile_name.strip_edges()
 	if clean_name.is_empty():
-		clean_name = "Kid Musician"
+		clean_name = "Learner Musician"
 	var new_id := "prof_%d_%d" % [Time.get_unix_time_from_system(), randi() % 99999]
 	var companion_id := avatar_id if COMPANION_IDS.has(avatar_id) else "pip"
 	var profile := {
@@ -696,7 +696,8 @@ func set_active_instrument(instrument_id: String) -> void:
 
 func get_vocal_range_id() -> String:
 	var p := get_active_profile()
-	return str(p.get("vocal_range", "kids"))
+	var rid := str(p.get("vocal_range", "soprano"))
+	return rid if MusicTheory.VOCAL_RANGES.has(rid) else "soprano"
 
 
 func set_vocal_range_id(range_id: String) -> void:
@@ -832,47 +833,18 @@ static func _merge_note_mastery_into(target: Dictionary, raw_src: Variant) -> vo
 
 
 static func _get_effective_note_mastery(p: Dictionary, instrument_id: String = "") -> Dictionary:
+	var active_inst: String = str(p.get("instrument", MusicTheory.INSTRUMENT_PIANO)).strip_edges()
 	var iid: String = instrument_id.strip_edges()
-	var flat_nm: Dictionary = _normalize_note_mastery_map(p.get("note_mastery", {}))
+	if iid.is_empty():
+		iid = active_inst
 	var raw_ip: Variant = p.get("instrument_progress", {})
 	var ip: Dictionary = raw_ip as Dictionary if typeof(raw_ip) == TYPE_DICTIONARY else {}
-
-	if iid.is_empty():
-		var combined: Dictionary = flat_nm.duplicate(true)
-		for raw_k in ip.keys():
-			var entry_var: Variant = ip[raw_k]
-			if typeof(entry_var) == TYPE_DICTIONARY:
-				_merge_note_mastery_into(combined, (entry_var as Dictionary).get("note_mastery", {}))
-		return combined
-
-	var inst_nm: Dictionary = {}
 	if ip.has(iid) and typeof(ip[iid]) == TYPE_DICTIONARY:
-		inst_nm = _normalize_note_mastery_map((ip[iid] as Dictionary).get("note_mastery", {}))
-	if not inst_nm.is_empty():
-		return inst_nm
-
-	# Backward-compatible v1 fallback: if no instrument has recorded per-instrument mastery yet
-	# (or flat note_mastery holds unattributed legacy keys), fall back cleanly to those keys.
-	var other_keys: Dictionary = {}
-	var any_inst_has_mastery: bool = false
-	for raw_k in ip.keys():
-		var entry_var: Variant = ip[raw_k]
-		if typeof(entry_var) != TYPE_DICTIONARY:
-			continue
-		var enm: Variant = (entry_var as Dictionary).get("note_mastery", {})
-		if typeof(enm) == TYPE_DICTIONARY and not (enm as Dictionary).is_empty():
-			any_inst_has_mastery = true
-			for raw_mk in (enm as Dictionary).keys():
-				other_keys[str(raw_mk)] = true
-	if not any_inst_has_mastery:
-		return flat_nm
-
-	var unattributed: Dictionary = {}
-	for raw_mk in flat_nm.keys():
-		var mkey: String = str(raw_mk)
-		if not other_keys.has(mkey):
-			unattributed[mkey] = (flat_nm[mkey] as Dictionary).duplicate(true)
-	return unattributed
+		return _normalize_note_mastery_map((ip[iid] as Dictionary).get("note_mastery", {}))
+	# Only fall back to unmigrated legacy flat note_mastery for the active instrument itself
+	if ip.is_empty() and iid == active_inst:
+		return _normalize_note_mastery_map(p.get("note_mastery", {}))
+	return {}
 
 
 func record_note_attempt(midi: int, correct: bool, instrument_id: String = "") -> void:
@@ -1160,14 +1132,17 @@ func set_companion_id(cid: String) -> void:
 	state_changed.emit()
 
 
-func get_unit_progress(unit: Dictionary) -> Dictionary:
+func get_unit_progress(unit: Dictionary, instrument_id: String = "") -> Dictionary:
+	var inst_key: String = instrument_id.strip_edges()
+	if inst_key.is_empty():
+		inst_key = get_active_instrument()
 	var lessons: Array = unit.get("lessons", [])
 	var total := lessons.size()
 	var completed := 0
 	var stars := 0
 	for raw_l in lessons:
 		var lesson: Dictionary = raw_l
-		var s := clampi(get_lesson_stars(str(lesson.get("id", ""))), 0, 3)
+		var s := clampi(get_lesson_stars(str(lesson.get("id", "")), inst_key), 0, 3)
 		if s > 0:
 			completed += 1
 		stars += s
@@ -1219,7 +1194,7 @@ func get_instrument_mastery(instrument_id: String) -> Dictionary:
 			total += 1
 			max_stars += 3
 			var lid := str(lesson.get("id", ""))
-			var s := clampi(get_lesson_stars(lid), 0, 3)
+			var s := clampi(get_lesson_stars(lid, instrument_id), 0, 3)
 			stars += s
 			if first_lesson_fallback.is_empty():
 				first_lesson_fallback = lesson.duplicate(true)
@@ -1242,6 +1217,7 @@ func get_instrument_mastery(instrument_id: String) -> Dictionary:
 
 	var percent := (float(completed) / float(total)) * 100.0 if total > 0 else 0.0
 	var rank := _rank_from_percent(percent)
+	var inst_prog: Dictionary = get_instrument_progress(instrument_id)
 	return {
 		"instrument_id": instrument_id,
 		"completed": completed,
@@ -1249,6 +1225,7 @@ func get_instrument_mastery(instrument_id: String) -> Dictionary:
 		"stars": stars,
 		"max_stars": max_stars,
 		"percent": percent,
+		"xp": int(inst_prog.get("xp", 0)),
 		"rank_title": str(rank["title"]),
 		"rank_level": int(rank["level"]),
 		"next_lesson": next_lesson,
@@ -1258,7 +1235,7 @@ func get_instrument_mastery(instrument_id: String) -> Dictionary:
 
 
 func get_lesson_progression_state(lesson_id: String, instrument_id: String) -> String:
-	if get_lesson_stars(lesson_id) > 0:
+	if get_lesson_stars(lesson_id, instrument_id) > 0:
 		return "completed"
 
 	var units: Array[Dictionary] = Curriculum.get_units_for_instrument(instrument_id)
@@ -1274,7 +1251,7 @@ func get_lesson_progression_state(lesson_id: String, instrument_id: String) -> S
 		for raw_l in lessons:
 			var lesson: Dictionary = raw_l
 			var lid := str(lesson.get("id", ""))
-			if first_uncompleted_id.is_empty() and get_lesson_stars(lid) <= 0:
+			if first_uncompleted_id.is_empty() and get_lesson_stars(lid, instrument_id) <= 0:
 				first_uncompleted_id = lid
 				current_unit_idx = u_idx
 			if lid == lesson_id and target_unit_idx == -1:
@@ -1290,7 +1267,7 @@ func get_lesson_progression_state(lesson_id: String, instrument_id: String) -> S
 		return "unlocked"
 	if target_unit_idx == 0 or (current_unit_idx >= 0 and target_unit_idx == current_unit_idx):
 		return "unlocked"
-	if not prev_lesson_id.is_empty() and is_lesson_completed(prev_lesson_id):
+	if not prev_lesson_id.is_empty() and is_lesson_completed(prev_lesson_id, instrument_id):
 		return "unlocked"
 	return "locked"
 
@@ -1310,7 +1287,7 @@ func get_next_recommended_lesson(instrument_id: String) -> Dictionary:
 				fallback_lesson = lesson.duplicate(true)
 				fallback_lesson["unit_title"] = u_title
 				fallback_lesson["unit_color"] = u_color
-			if get_lesson_stars(str(lesson.get("id", ""))) <= 0:
+			if get_lesson_stars(str(lesson.get("id", "")), instrument_id) <= 0:
 				var out: Dictionary = lesson.duplicate(true)
 				out["unit_title"] = u_title
 				out["unit_color"] = u_color
@@ -1354,16 +1331,31 @@ func is_daily_pitch_done_today() -> bool:
 	return dates.has(get_today_str())
 
 
-func get_lesson_stars(lesson_id: String) -> int:
+# Returns earned stars (0..3) for a lesson strictly on the specified instrument
+# (defaults to the active instrument). Progress is never shared across instruments.
+func get_lesson_stars(lesson_id: String, instrument_id: String = "") -> int:
 	var p := get_active_profile()
-	var completed: Dictionary = p.get("completed_lessons", {})
-	if completed.has(lesson_id):
-		return int(completed[lesson_id].get("stars", 0))
+	if p.is_empty():
+		return 0
+	var inst_key: String = instrument_id.strip_edges()
+	if inst_key.is_empty():
+		inst_key = get_active_instrument()
+	if inst_key.is_empty():
+		return 0
+	var raw_ip: Variant = p.get("instrument_progress", {})
+	if typeof(raw_ip) == TYPE_DICTIONARY:
+		var ip: Dictionary = raw_ip as Dictionary
+		if ip.has(inst_key) and typeof(ip[inst_key]) == TYPE_DICTIONARY:
+			var inst_cl: Variant = (ip[inst_key] as Dictionary).get("completed_lessons", {})
+			if typeof(inst_cl) == TYPE_DICTIONARY and (inst_cl as Dictionary).has(lesson_id):
+				var entry: Variant = (inst_cl as Dictionary)[lesson_id]
+				if typeof(entry) == TYPE_DICTIONARY:
+					return clampi(int((entry as Dictionary).get("stars", 0)), 0, 3)
 	return 0
 
 
-func is_lesson_completed(lesson_id: String) -> bool:
-	return get_lesson_stars(lesson_id) > 0
+func is_lesson_completed(lesson_id: String, instrument_id: String = "") -> bool:
+	return get_lesson_stars(lesson_id, instrument_id) > 0
 
 
 func get_level_info() -> Dictionary:

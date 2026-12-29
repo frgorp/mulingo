@@ -434,7 +434,7 @@ func _select_world_scale(scale_id: String) -> void:
 	for c in _world_inst_box.get_children():
 		c.queue_free()
 
-	# Mount the signature / selected instrument widget so kids see exact Dizi holes, Flute keys, Trumpet valves, Guitar frets, or Piano keys!
+	# Mount the signature / selected instrument widget so learners see exact Dizi holes, Flute keys, Trumpet valves, Guitar frets, or Piano keys!
 	var active_widget: Control = null
 	if tim == "dizi" or tim == "flute":
 		var wf := WindFingeringWidget.new()
@@ -595,7 +595,7 @@ func refresh_theory_path() -> void:
 
 		for raw_lesson in unit["lessons"]:
 			var lesson: Dictionary = raw_lesson
-			var stars := AppState.get_lesson_stars(str(lesson["id"]))
+			var stars := AppState.get_lesson_stars(str(lesson["id"]), AppState.get_active_instrument())
 			var card := PanelContainer.new()
 			card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			var border_c := UITheme.YELLOW if stars >= 3 else UITheme.BORDER_HAIRLINE

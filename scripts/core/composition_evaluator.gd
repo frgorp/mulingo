@@ -1,7 +1,7 @@
 class_name CompositionEvaluator
 extends RefCounted
 
-# Music-theory-grounded evaluator and storage for kid melody composition challenges:
+# Music-theory-grounded evaluator and storage for learner melody composition challenges:
 # Happy Melody, Sad Melody, Festive Celebration Melody, Spooky Mystery Melody, and Free Songwriter!
 
 const COMP_DIR := "user://compositions"

@@ -466,7 +466,7 @@ func _rebuild_units(active_inst: String) -> void:
 	for u_idx in range(units.size()):
 		var unit: Dictionary = units[u_idx]
 		var ucol: Color = unit.get("color", UITheme.GREEN)
-		var uprog := AppState.get_unit_progress(unit)
+		var uprog := AppState.get_unit_progress(unit, active_inst)
 		var u_mastered := bool(uprog.get("mastered", false))
 
 		# Calm tinted Unit Header Card with crisp left color accent bar + Unit Progress Bar
@@ -543,7 +543,7 @@ func _rebuild_units(active_inst: String) -> void:
 		for l_idx in range(lessons.size()):
 			var lesson: Dictionary = lessons[l_idx]
 			var lid := str(lesson.get("id", ""))
-			var stars := AppState.get_lesson_stars(lid)
+			var stars := AppState.get_lesson_stars(lid, active_inst)
 			var pstate := AppState.get_lesson_progression_state(lid, active_inst)
 			var lane_slot: int = offset_pattern[(u_idx + l_idx) % offset_pattern.size()]
 

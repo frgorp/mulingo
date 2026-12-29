@@ -1,7 +1,7 @@
 class_name CelebrationParticles
 extends Control
 
-# Lightweight procedural confetti & star burst overlay for joyful kid feedback.
+# Lightweight procedural confetti & star burst overlay for joyful learner feedback.
 
 var _particles: Array[Dictionary] = []
 var _rng := RandomNumberGenerator.new()

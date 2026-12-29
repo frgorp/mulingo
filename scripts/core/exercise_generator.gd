@@ -14,7 +14,7 @@ extends RefCounted
 static func generate_for_lesson(
 	lesson: Dictionary,
 	instrument_id: String,
-	vocal_range_id: String = "kids"
+	vocal_range_id: String = "soprano"
 ) -> Array[Dictionary]:
 	var gen_id: String = str(lesson.get("generator", "basics_high_low"))
 	var mod: InstrumentModule = InstrumentRegistry.get_module(instrument_id)
@@ -152,7 +152,7 @@ static func generate_for_lesson(
 static func generate_daily_pitch(
 	mode: String, # "mixed", "ear", "mic"
 	instrument_id: String,
-	vocal_range_id: String = "kids"
+	vocal_range_id: String = "soprano"
 ) -> Array[Dictionary]:
 	var timbre: String = InstrumentRegistry.get_module(instrument_id).get_timbre()
 	var vrange: Dictionary = MusicTheory.get_vocal_range(vocal_range_id)

@@ -959,7 +959,7 @@ func _apply_grade_result(hit: bool, given_label: String, extra_tag: String) -> v
 	var solfege: String = MusicTheory.midi_to_solfege(target_midi)
 
 	_attempts += 1
-	AppState.record_note_attempt(target_midi, hit)
+	AppState.record_note_attempt(target_midi, hit, AppState.get_active_instrument())
 
 	if hit:
 		_score += 1
@@ -1177,7 +1177,7 @@ func _refresh_mode_styles() -> void:
 
 func _refresh_header_stats(inst: String) -> void:
 	if _mastered_lbl != null:
-		var mastered: int = AppState.get_mastered_note_count()
+		var mastered: int = AppState.get_mastered_note_count(inst)
 		_mastered_lbl.text = "Mastered: %d %s" % [mastered, "note" if mastered == 1 else "notes"]
 
 	if _best_lbl != null:

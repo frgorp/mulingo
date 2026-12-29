@@ -1,7 +1,7 @@
 class_name VocalPitchLaneWidget
 extends Control
 
-# Kid-friendly real-time Singing Pitch Lane & Live Voice Contour visualizer.
+# Learner-friendly real-time Singing Pitch Lane & Live Voice Contour visualizer.
 # Displays:
 # - Target note bars (single note or multi-note vocal melody) with solfege
 # - A silky 60fps glowing live Voice Dot that rises and lowers as you sing
@@ -12,7 +12,7 @@ extends Control
 signal target_note_locked(step_index: int)
 signal all_targets_completed
 
-@export var tolerance_cents: float = 55.0 # Generous kid-friendly vocal pitch tolerance
+@export var tolerance_cents: float = 55.0 # Generous learner-friendly vocal pitch tolerance
 @export var allow_octave_equiv: bool = false
 @export var compact_mode: bool = false # Sleek height for Pop Band & Duet split-screen singing!
 

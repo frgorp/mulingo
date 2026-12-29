@@ -1,7 +1,7 @@
 class_name MelodyComposerWidget
 extends VBoxContainer
 
-# Kid-friendly Rainbow Piano-Roll Melody Composer + Live Musical Staff!
+# Learner-friendly Rainbow Piano-Roll Melody Composer + Live Musical Staff!
 # Tap any grid cell to place/move notes, hear them live, play back with backing chords,
 # evaluate against Happy/Sad/Festive/Spooky music-theory goals, or save original compositions!
 
@@ -338,7 +338,7 @@ func _draw_grid() -> void:
 		var in_sc := scale.has(base_midi)
 		var is_mood_star := color_notes.has(base_midi)
 
-		# Highlight in-scale rows cleanly so kids see the scale pattern!
+		# Highlight in-scale rows cleanly so learners see the scale pattern!
 		var row_bg := Color("#2B3554") if in_sc else Color("#181E30")
 		if is_mood_star and in_sc:
 			row_bg = Color("#344168")

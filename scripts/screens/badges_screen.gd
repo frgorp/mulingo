@@ -425,17 +425,38 @@ func _rebuild_stat_tiles(p: Dictionary) -> void:
 	for c in _stats_grid.get_children():
 		c.queue_free()
 
-	var completed: Dictionary = p.get("completed_lessons", {})
+	# Sum completed lessons & earned stars across each instrument's isolated progress
+	var total_lessons := 0
 	var total_stars := 0
-	for k in completed.keys():
-		var entry = completed[k]
-		if typeof(entry) == TYPE_DICTIONARY:
-			total_stars += clampi(int((entry as Dictionary).get("stars", 0)), 0, 3)
+	var raw_ip: Variant = p.get("instrument_progress", {})
+	if typeof(raw_ip) == TYPE_DICTIONARY and not (raw_ip as Dictionary).is_empty():
+		var ip: Dictionary = raw_ip as Dictionary
+		for raw_iid in ip.keys():
+			var entry: Variant = ip[raw_iid]
+			if typeof(entry) != TYPE_DICTIONARY:
+				continue
+			var cl: Variant = (entry as Dictionary).get("completed_lessons", {})
+			if typeof(cl) != TYPE_DICTIONARY:
+				continue
+			for k in (cl as Dictionary).keys():
+				var l_entry: Variant = (cl as Dictionary)[k]
+				if typeof(l_entry) == TYPE_DICTIONARY:
+					var st_val := clampi(int((l_entry as Dictionary).get("stars", 0)), 0, 3)
+					if st_val > 0:
+						total_lessons += 1
+						total_stars += st_val
+	else:
+		var completed: Dictionary = p.get("completed_lessons", {})
+		total_lessons = completed.size()
+		for k in completed.keys():
+			var entry = completed[k]
+			if typeof(entry) == TYPE_DICTIONARY:
+				total_stars += clampi(int((entry as Dictionary).get("stars", 0)), 0, 3)
 
 	_add_stat_tile("Total XP", str(int(p.get("xp", 0))), "xp", UITheme.YELLOW_SHADOW)
 	_add_stat_tile("Streak", "%dd" % int(p.get("streak", 0)), "streak", UITheme.ORANGE)
 	_add_stat_tile("Best Streak", "%dd" % int(p.get("best_streak", 0)), "streak", UITheme.RED)
-	_add_stat_tile("Lessons", str(completed.size()), "check", UITheme.GREEN)
+	_add_stat_tile("Lessons", str(total_lessons), "check", UITheme.GREEN)
 	_add_stat_tile("Stars", str(total_stars), "progress", UITheme.BLUE)
 
 
@@ -557,7 +578,7 @@ func _rebuild_instrument_mastery(p: Dictionary) -> void:
 		mv.add_child(bot)
 
 		var meta_lbl := UITheme.make_label(
-			"%d/%d · ★ %d" % [int(m.get("completed", 0)), int(m.get("total", 0)), int(m.get("stars", 0))],
+			"%d/%d · ★ %d · %d XP" % [int(m.get("completed", 0)), int(m.get("total", 0)), int(m.get("stars", 0)), int(m.get("xp", 0))],
 			12, UITheme.TEXT_MUTED
 		)
 		meta_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL

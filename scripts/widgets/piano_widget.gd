@@ -2,7 +2,7 @@ class_name PianoWidget
 extends Control
 
 # Interactive custom-drawn Piano Keyboard widget (mouse, touch, and PC keyboard friendly).
-# Supports single-note tapping, multi-note chord building, Boomwhacker kid colors, and guide dots.
+# Supports single-note tapping, multi-note chord building, Boomwhacker learner colors, and guide dots.
 # Scales fluidly from compact 360px mobile screens up to 1280x800 tablets and 1440x900+ desktops.
 
 signal note_pressed(midi: int)

@@ -260,7 +260,7 @@ func _rebuild_cards() -> void:
 			var s: Dictionary = raw_s
 			var sid := str(s["id"])
 			var lv := int(s["level"])
-			var stars := AppState.get_lesson_stars("songbook_" + sid)
+			var stars := AppState.get_lesson_stars("songbook_" + sid, AppState.get_active_instrument())
 			var st_str := ""
 			for i in range(3):
 				st_str += "★" if i < stars else "☆"
@@ -287,16 +287,21 @@ func _rebuild_cards() -> void:
 				st_str if stars > 0 else ""
 			)
 	elif _mode == "pop":
+		var pop_inst := AppState.get_active_instrument()
 		for raw_s in PopSongCatalog.SONGS:
 			var s: Dictionary = raw_s
 			var sid := str(s["id"])
+			var p_stars := AppState.get_lesson_stars("pop_" + sid, pop_inst)
+			var pst_str := ""
+			for i in range(3):
+				pst_str += "★" if i < p_stars else "☆"
 			_add_picker_card(
 				sid,
 				str(s["title"]),
 				"%s  ·  %d BPM" % [str(s["vibe"]), int(s["bpm"])],
 				"POP",
 				UITheme.RED,
-				""
+				pst_str if p_stars > 0 else ""
 			)
 	elif _mode == "duet":
 		for raw_s in DuetCatalog.SONGS:

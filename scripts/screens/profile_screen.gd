@@ -1,7 +1,7 @@
 class_name ProfileScreen
 extends Control
 
-# Multi-profile kid switcher, preferences (Daily XP Goal, Companion, Sight-Reading,
+# Multi-profile learner switcher, preferences (Daily XP Goal, Companion, Sight-Reading,
 # Free Explore, Quick Setup), Family Cloud Sync, and profile creator.
 
 signal closed
@@ -58,7 +58,7 @@ var _name_input: LineEdit
 
 var _selected_avatar: String = "pip"
 var _selected_instrument: String = MusicTheory.INSTRUMENT_PIANO
-var _selected_range: String = "kids"
+var _selected_range: String = "soprano"
 
 var _goal_grid: GridContainer
 var _goal_btns: Dictionary = {}
@@ -342,7 +342,7 @@ func _build_ui() -> void:
 	_color_keys_btn = _add_toggle_row(
 		set_v,
 		"Rainbow Note Colors",
-		"Color-coded piano keys & sheet noteheads in Guided stage — great for beginners and kids!",
+		"Color-coded piano keys & sheet noteheads in Guided stage — great for beginners and learners!",
 		func(on: bool):
 			AppState.set_color_keys_enabled(on)
 			AudioEngine.play_sfx_tap()
@@ -533,7 +533,7 @@ func _build_ui() -> void:
 	clv.add_theme_constant_override("separation", 10)
 	cloud_card.add_child(clv)
 	clv.add_child(UITheme.make_heading("Family Cloud Sync (Google via Firebase)", 18, UITheme.TEXT_DARK))
-	_cloud_status_lbl = UITheme.make_label("Offline Only — all kid profiles save locally on this device.", 14, UITheme.TEXT_MUTED)
+	_cloud_status_lbl = UITheme.make_label("Offline Only — all learner profiles save locally on this device.", 14, UITheme.TEXT_MUTED)
 	clv.add_child(_cloud_status_lbl)
 
 	var cl_row := HFlowContainer.new()
@@ -601,7 +601,7 @@ func _build_ui() -> void:
 	CloudSync.auth_changed.connect(func(_st): _refresh_cloud_ui())
 	CloudSync.sync_finished.connect(func(_ok, _msg): _refresh_cloud_ui())
 
-	# --- CARD 4: CREATE NEW KID PROFILE ---
+	# --- CARD 4: CREATE NEW LEARNER PROFILE ---
 	var create_card := PanelContainer.new()
 	create_card.add_theme_stylebox_override("panel", UITheme.make_card_style())
 	_col.add_child(create_card)
@@ -609,10 +609,10 @@ func _build_ui() -> void:
 	var cv := VBoxContainer.new()
 	cv.add_theme_constant_override("separation", 12)
 	create_card.add_child(cv)
-	cv.add_child(UITheme.make_heading("Add a New Kid Profile", 18, UITheme.TEXT_DARK))
+	cv.add_child(UITheme.make_heading("Add a New Learner Profile", 18, UITheme.TEXT_DARK))
 
 	_name_input = LineEdit.new()
-	_name_input.placeholder_text = "Enter kid's name (e.g., Leo, Maya)..."
+	_name_input.placeholder_text = "Enter learner's name (e.g., Leo, Maya)..."
 	_name_input.custom_minimum_size = Vector2(0, 44)
 	_name_input.add_theme_font_override("font", UITheme.get_body_font())
 	_name_input.add_theme_font_size_override("font_size", 16)
@@ -677,7 +677,7 @@ func _build_ui() -> void:
 	rng_row.add_theme_constant_override("h_separation", 8)
 	rng_row.add_theme_constant_override("v_separation", 8)
 	cv.add_child(rng_row)
-	for rid in ["kids", "alto", "low"]:
+	for rid in ["soprano", "alto", "low"]:
 		var rinfo: Dictionary = MusicTheory.VOCAL_RANGES[rid]
 		var b := Button.new()
 		b.text = "%s (%s)" % [str(rinfo["name"]), str(rinfo["label"])]
@@ -692,7 +692,7 @@ func _build_ui() -> void:
 		rng_row.add_child(b)
 
 	var add_btn := Button.new()
-	add_btn.text = "+ Create Kid Profile"
+	add_btn.text = "+ Create Learner Profile"
 	add_btn.custom_minimum_size = Vector2(0, 48)
 	UITheme.style_button(add_btn, UITheme.BLUE, UITheme.BLUE_SHADOW, Color.WHITE, 16)
 	add_btn.pressed.connect(_on_create_profile)
@@ -892,7 +892,7 @@ func refresh() -> void:
 		info_v.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		info_v.add_theme_constant_override("separation", 2)
 		left_hb.add_child(info_v)
-		info_v.add_child(UITheme.make_heading(str(p.get("name", "Kid")), 17, UITheme.TEXT_DARK))
+		info_v.add_child(UITheme.make_heading(str(p.get("name", "Learner")), 17, UITheme.TEXT_DARK))
 		info_v.add_child(UITheme.make_label("%s  ·  %d XP  ·  %d-day streak" % [
 			str(inst_info["name"]), int(p.get("xp", 0)), int(p.get("streak", 0))
 		], 13, UITheme.TEXT_MUTED))
@@ -1071,13 +1071,17 @@ func _refresh_cloud_ui() -> void:
 	_cloud_status_lbl.text = str(st["message"])
 	var signed := bool(st["signed_in"])
 	var pending := bool(st.get("auth_pending", false))
+	var syncing := bool(st.get("syncing", false))
 	_cloud_signin_btn.visible = not signed
 	if _cloud_cancel_btn != null:
 		_cloud_cancel_btn.visible = (not signed) and pending
 	if _cloud_callback_row != null:
-		_cloud_callback_row.visible = (not signed) and pending
+		_cloud_callback_row.visible = (not signed) and pending and bool(st.get("needs_manual_uri", false))
 	_cloud_sync_btn.visible = signed
+	_cloud_sync_btn.disabled = syncing
+	_cloud_sync_btn.text = "Syncing..." if syncing else "Sync Now"
 	_cloud_signout_btn.visible = signed
+	_cloud_signout_btn.disabled = syncing
 	if signed and _cloud_callback_input != null:
 		_cloud_callback_input.text = ""
 

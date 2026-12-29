@@ -4,7 +4,7 @@ extends VBoxContainer
 # Daily Pitch Training Hub:
 # - Shows daily pitch streak status & today's Daily XP Goal progress pill
 # - Lets user pick training mode (Mixed Ear + Mic, Quiet Ear Only, Live Mic & Singing)
-# - Lets user configure vocal range (Kids/Soprano, Mid/Alto, Low/Tenor-Bass)
+# - Lets user configure vocal range (High/Soprano, Mid/Alto, Low/Tenor-Bass)
 # - Includes a live "Test My Microphone" pitch preview!
 
 signal launch_daily_pitch(mode: String)
@@ -171,7 +171,7 @@ func _ready() -> void:
 	rng_row.add_theme_constant_override("h_separation", 8)
 	rng_row.add_theme_constant_override("v_separation", 8)
 	mv.add_child(rng_row)
-	for raw_rid in ["kids", "alto", "low"]:
+	for raw_rid in ["soprano", "alto", "low"]:
 		var rid: String = str(raw_rid)
 		var rinfo: Dictionary = MusicTheory.VOCAL_RANGES[rid]
 		var rb := Button.new()

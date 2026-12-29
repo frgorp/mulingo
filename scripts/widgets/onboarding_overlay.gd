@@ -161,7 +161,7 @@ func open() -> void:
 	var profile := AppState.get_active_profile()
 	var current_name := str(profile.get("name", ""))
 	if _name_input != null:
-		if current_name == "Music Explorer" or current_name == "Kid Musician":
+		if current_name == "Music Explorer" or current_name == "Learner Musician":
 			_name_input.text = ""
 		else:
 			_name_input.text = current_name
@@ -601,7 +601,7 @@ func _build_step_2(parent: Control) -> void:
 	name_v.add_child(_name_hdr)
 
 	_name_input = LineEdit.new()
-	_name_input.placeholder_text = "Enter a kid or learner name (e.g., Maya, Leo)..."
+	_name_input.placeholder_text = "Enter a learner name (e.g., Maya, Leo)..."
 	_name_input.custom_minimum_size = Vector2(0, 44)
 	_name_input.max_length = 28
 	_name_input.add_theme_font_size_override("font_size", 16)

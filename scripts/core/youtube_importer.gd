@@ -237,7 +237,7 @@ static func merge_lyrics_and_pitches(
 			})
 		return events
 
-	# Case 3: Lyrics only (assign a gentle singable pentatonic guide line so kids can still practice pitch!)
+	# Case 3: Lyrics only (assign a gentle singable pentatonic guide line so learners can still practice pitch!)
 	var guide_pattern := [0, 2, 4, 7, 4, 2]
 	for i in range(lyrics.size()):
 		var lyr := lyrics[i]
@@ -358,7 +358,7 @@ static func create_chart_from_pasted_text(title: String, raw_text: String, home_
 	elif raw_text.contains("[") and raw_text.contains(":"):
 		lyrics = parse_lrc_lyrics(raw_text)
 	else:
-		# Plain lines -> auto-pace 2.2 seconds per line so kids can paste ANY song lyrics!
+		# Plain lines -> auto-pace 2.2 seconds per line so learners can paste ANY song lyrics!
 		var t := 1.0
 		for raw_line in raw_text.replace("\r\n", "\n").split("\n"):
 			var ln := raw_line.strip_edges()

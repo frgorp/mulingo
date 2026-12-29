@@ -3,7 +3,7 @@ extends RefCounted
 
 # Pure-GDScript real-time Acoustic Tone & Technique Coach.
 # Extracts fast (< 1 ms) time-domain + Goertzel harmonic features from a mono PCM frame
-# and evaluates gentle, kid-friendly instrument-specific technique advice.
+# and evaluates gentle, learner-friendly instrument-specific technique advice.
 
 const CLIP_THRESHOLD := 0.94
 const SILENCE_RMS_GATE := 0.015

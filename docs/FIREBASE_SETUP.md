@@ -1,6 +1,6 @@
 # Local Configuration (`.env`) — Gemini API Key & Pure Firebase Cloud Sync
 
-Mulingo is **100% offline-first**: all kid profiles, daily streaks, XP, gems, badges, imported songs, and composed melodies are saved locally to `user://mulingo_save.json` and work with zero internet or API keys.
+Mulingo is **100% offline-first**: all learner profiles, daily streaks, XP, gems, badges, imported songs, and composed melodies are saved locally to `user://mulingo_save.json` and work with zero internet or API keys.
 
 When you want to configure a **Gemini API key** (for future AI-powered builds/features) and/or **Pure Firebase Family Cloud Sync** (free Spark plan — **zero Google Cloud Console setup required!**), **all local secrets live in ONE gitignored `.env` file** at the repo root (just like Penpal).
 
@@ -69,8 +69,9 @@ FIREBASE_WEB_APP_ID=
 
 ## 2. Optional: Set Up a Free Firebase Project for Family Cloud Sync (Pure Firebase Google Sign-In!)
 1. Go to [console.firebase.google.com](https://console.firebase.google.com/) and create a project (e.g., `mulingo-family`).
-2. Under **Build → Authentication → Sign-in method**, enable **Google** *(Google Sign-In only — leave Email/Password and Anonymous disabled!)*.
+2. Under **Build → Authentication**, click **Get started** to initialize Authentication for the project, then under **Sign-in method**, enable **Google** *(select a project support email and click **Save** — leave Email/Password and Anonymous disabled!)*.
    - Verify `localhost` is listed under **Authentication → Settings → Authorized domains** *(Firebase includes `localhost` by default!)*.
+   - **Troubleshooting `CONFIGURATION_NOT_FOUND`:** If Sign-In returns `CONFIGURATION_NOT_FOUND`, it means Firebase Authentication has not been initialized yet (**Build → Authentication → Get started**), Google Sign-In hasn't been enabled + saved, or `FIREBASE_API_KEY` in `.env` does not match the project's **Web API Key** (**Project Settings → General → Web API Key**).
 3. Under **Build → Firestore Database**, create a database in production mode and add this rule so each Google account can only read/write its own family save:
    ```
    rules_version = '2';
@@ -83,7 +84,7 @@ FIREBASE_WEB_APP_ID=
    }
    ```
 4. Run `make initenv` and copy **Web API Key** (`FIREBASE_API_KEY`) and **Project ID** (`FIREBASE_PROJECT_ID`) from **Project Settings → General** into your gitignored `.env` (or per-platform `FIREBASE_ANDROID_*` / `FIREBASE_WINDOWS_*` / `FIREBASE_LINUX_*` / `FIREBASE_MACOS_*` overrides).
-5. Open Mulingo → tap your profile button → **Family Cloud Sync (Google via Firebase)** → tap **Sign in with Google**. Firebase generates the Google Sign-In URL via `accounts:createAuthUri`, opens your system browser, receives the callback automatically on `localhost`, and exchanges it via Firebase `accounts:signInWithIdp` (with an optional paste-redirect-URL fallback if a mobile browser doesn't return automatically). All kid profiles merge conflict-free across devices!
+5. Open Mulingo → tap your profile button → **Family Cloud Sync (Google via Firebase)** → tap **Sign in with Google**. Mulingo opens a local `http://localhost:<port>/login` bridge page running Firebase's own Web Auth SDK (`signInWithPopup` → Firebase's auto-authorized `https://<project_id>.firebaseapp.com/__/auth/handler` URI, with automatic redirect fallback), so there is **zero `redirect_uri_mismatch`** and **zero Google Cloud Console OAuth setup**. All learner profiles merge conflict-free across devices!
 
 ---
 

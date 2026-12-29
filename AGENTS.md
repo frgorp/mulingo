@@ -8,19 +8,19 @@ This file provides essential context, product principles, visual design guidelin
 
 ## 1. App Purpose & Product Vision
 
-**Mulingo** is an AI-generated, open-source (**MIT License**, designed with commercial-grade polish & usability), kid-friendly, gamified **"Duolingo for music theory"** built in **Godot 4.3+ (`GL Compatibility`)** using pure GDScript and procedural audio/UI.
+**Mulingo** is an AI-generated, open-source (**MIT License**, designed with commercial-grade polish & usability), learner-friendly, gamified **"Duolingo for music theory"** built in **Godot 4.3+ (`GL Compatibility`)** using pure GDScript and procedural audio/UI.
 
 > **Required Attribution:** Always preserve the `> **Note: AI-Generated Project**` callout at the top of `README.md`.
 > **License:** Root [`LICENSE`](LICENSE) is **MIT License** (bundled Quicksand & Lato fonts remain under SIL OFL 1.1 in `assets/fonts/LICENSES.txt`).
 
 ### Core Mission
-Take beginners — especially kids and self-learners — from zero musical background all the way to reading real sheet music and playing popular songs:
+Take beginners and self-learners from zero musical background all the way to reading real sheet music and playing popular songs:
 1. **Daily Pitch & Ear Training:** Live microphone pitch matching + quiet-room tap fallbacks so practice works anywhere.
 2. **Reading Real Sheet Music (Literacy-First, Multi-Octave & Sight-Reading):** Teach-First micro-cards, Units 3–4 staff & rhythm literacy, Play-From-Staff black-ink phrases, mistake re-queue, 3-stage cue scaffolding (`Guided → Bridge → Sight-Read`), 60-second **Sight-Reading Sprint & Weak-Notes Focus**, and authentic vector engraving (key/time signatures, flats, naturals, rests, ties, beamed eighths, ledger lines, Grand/Treble/Bass staffs).
 3. **Playing Real Pop Music, Classical Repertoire & Global Songs:** Break up scale drills with a **22+ song Global Songbook** across 4 skill levels and 8+ cultures (Scroll ↔ Printed Multi-System **Page View**, **Two-Hand Piano `Both / RH / LH`**, **A–B Bar Looper**, Post-Song **Trouble-Bars Coach**), a **Pop Song Workshop** (Verse/Pre-Chorus/Chorus lead sheets, syncopated Pop rhythms, live synthesized backing drums/bass, Island Strum & Piano comping grooves, Key Transposer & Capo calculator), native **USB/Bluetooth MIDI keyboard** input, and an offline **Sheet Music Photo OMR + MusicXML/MIDI (`.musicxml`/`.mxl`/`.mid`)** importer.
 4. **Instrument-Specific Mastery (9 Instruments):** Tailored interactive widgets, fingerings, chord combos, live acoustic tone coaching, and synthesized audio for **Piano, Guitar, Ukulele, Violin, Cello, Concert Flute, Chinese Bamboo Dizi, 3-Valve Bb Trumpet, and Singing (Voice)**.
 5. **Music Theory → Composition & 2-Player Duets:** Guided theory lessons leading to hands-on melody composition (*Happy / Sad / Festive / Spooky*), cultural world scales (9 traditions), Singing Karaoke with live rising/falling pitch contour + trouble-note coaching & YouTube/lyrics import, and standalone split-screen 2-player Duet Mode with independent per-player instrument and difficulty.
-6. **Offline-First & Kid-Safe Gamification:** Works 100% offline by default (`user://mulingo_save.json`) with optional **100% pure Firebase Google Sign-In only** (no email/password, zero Google Cloud Console OAuth client setup!) + Firestore REST sync (`cloud_sync.gd`) and unified gitignored `.env` (`LocalSecrets`, defaulting to active `gemini-3.8-flash`), streaks, XP, gems, 1–3 star ratings, friendly hearts, confetti celebrations, and unlockable badges.
+6. **Offline-First & Learner-Safe Gamification:** Works 100% offline by default (`user://mulingo_save.json`) with optional **100% pure Firebase Google Sign-In only** (no email/password, zero Google Cloud Console OAuth client setup!) + Firestore REST sync (`cloud_sync.gd`) and unified gitignored `.env` (`LocalSecrets`, defaulting to active `gemini-3.8-flash`), streaks, XP, gems, 1–3 star ratings, friendly hearts, confetti celebrations, and unlockable badges.
 
 ---
 
@@ -127,7 +127,7 @@ This rule is enforced across `SongbookScreen`, `PopStageScreen`, `DuetScreen`, `
 - Every instrument is a self-contained subclass of `InstrumentModule` (`scripts/instruments/instrument_module.gd`) registered in `InstrumentRegistry` (`scripts/instruments/instrument_registry.gd`).
 - Adding a brand-new instrument (e.g., Saxophone, Clarinet, Erhu, Banjo, Harp) takes **1 new file + 1 line in `InstrumentRegistry.BUILTIN_MODULE_PATHS`** (or dynamic `InstrumentRegistry.register_module(mod)` at runtime).
 - Each module encapsulates: identity/metadata, 3-tier notation policy (`get_notation_mode`), default clef/ranges/capo/two-hand capabilities, miniature flag icon (`draw_icon`), procedural DSP synthesis (`init_voice` / `sample_voice`), real-time `AcousticCoach` technique rules (`evaluate_technique`), intonation tips (`get_intonation_tip`), Curriculum spotlight unit + lesson generators, dynamic badges, and polymorphic UI stage builders (`build_studio_pane`, `build_songbook_stage`, `build_pop_stage`, `build_duet_stage`) with clean universal fallbacks on `InstrumentModule`.
-- **Modular Persistence & Firebase Firestore v2 Schema (`SAVE_VERSION := 2`):** `AppState` stores dynamic per-instrument progress (`instrument_progress[instrument_id]` with `xp`, `sessions`, `last_played_date`, `completed_lessons`, per-instrument `note_mastery`, and arbitrary `custom_settings`) alongside backward-compatible v1 fields. `CloudSync` writes structured Firestore metadata (`schema_version: 2`, `registered_instruments`, `instrument_summaries`, and lossless `payload_json`) at `users/{uid}/mulingo/save_v1` and merges `instrument_progress` conflict-free across the union of all local and remote instrument IDs — preserving unknown/future instrument modules with zero data loss.
+- **Modular Persistence, Strict Per-Instrument Isolation & Firebase Firestore v2 Schema (`SAVE_VERSION := 2`):** `AppState` stores dynamic per-instrument progress (`instrument_progress[instrument_id]` with `xp`, `sessions`, `last_played_date`, `completed_lessons`, per-instrument `note_mastery`, and arbitrary `custom_settings`) alongside backward-compatible v1 fields. **Progress is strictly isolated per instrument (NEVER shared across instruments):** `get_lesson_stars`, `is_lesson_completed`, `get_unit_progress`, `get_instrument_mastery`, `get_lesson_progression_state`, `get_next_recommended_lesson`, `get_note_accuracy`, `get_weak_notes`, and `get_mastered_note_count` all read exclusively from `instrument_progress[instrument_id]` (defaulting to the active instrument). `CloudSync` writes structured Firestore metadata (`schema_version: 2`, `registered_instruments`, `instrument_summaries`, and lossless `payload_json`) at `users/{uid}/mulingo/save_v1` and merges `instrument_progress` conflict-free across the union of all local and remote instrument IDs — preserving unknown/future instrument modules with zero data loss.
 
 ### F. Offline Record Melody → Auto-Transcribe Sheet Music (`MelodyTranscriber`)
 - Pure-GDScript offline pitch-to-notation engine (`scripts/core/melody_transcriber.gd`) exposed as the 3rd tab (`Record Melody (Mic)`) of `SheetMusicImportDialog` and via the `● Record` button in `SongbookScreen`.
@@ -149,6 +149,7 @@ mulingo/
 ├── scenes/main.tscn                      # Root scene mounting scripts/screens/main.gd
 ├── assets/
 │   ├── fonts/                            # Bundled OFL Quicksand & Lato fonts + LICENSES.txt
+│   ├── icons/                            # Storybook Pip + Piano app icons (PNG, multi-size ICO, Android adaptive fg/bg)
 │   └── mascot/                           # 6 original Ghibli-inspired companions x 4 moods (Pip, Bramble, Sootie, Ember, Mochi, Koda)
 ├── docs/
 │   ├── FIREBASE_SETUP.md                 # Single-file secrets.json + Modular Firestore v2 Schema guide

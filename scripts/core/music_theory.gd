@@ -430,7 +430,7 @@ const GUITAR_CHORDS := {
 	"F": {
 		"name": "F Major (Easy)", "symbol": "F", "quality": "major",
 		"frets": [-1, -1, 3, 2, 1, 1], "fingers": [0, 0, 3, 2, 1, 1],
-		"hint": "Kid-friendly 4-string F shape — no full barre needed yet!",
+		"hint": "Learner-friendly 4-string F shape — no full barre needed yet!",
 	},
 	"Fmaj7": {
 		"name": "F Major 7 (Pop)", "symbol": "Fmaj7", "quality": "major",
@@ -728,9 +728,9 @@ const BOWED_TUNINGS := {
 }
 
 const VOCAL_RANGES := {
-	"kids": {
-		"id": "kids",
-		"name": "Kids / Soprano",
+	"soprano": {
+		"id": "soprano",
+		"name": "High / Soprano",
 		"label": "C4 – C5",
 		"min_midi": 60,
 		"max_midi": 72,
@@ -754,7 +754,7 @@ const VOCAL_RANGES := {
 	},
 }
 
-# Built-in kid-friendly Karaoke songs (offsets relative to vocal range home_midi so every voice sings comfortably!)
+# Built-in learner-friendly Karaoke songs (offsets relative to vocal range home_midi so every voice sings comfortably!)
 const KARAOKE_SONGS := [
 	{
 		"id": "twinkle",
@@ -1336,7 +1336,7 @@ static func trumpet_valves(concert_midi: int) -> Dictionary:
 
 
 static func get_vocal_range(range_id: String) -> Dictionary:
-	return VOCAL_RANGES.get(range_id, VOCAL_RANGES["kids"])
+	return VOCAL_RANGES.get(range_id, VOCAL_RANGES["soprano"])
 
 
 static func interval_name(semitones: int) -> String:
@@ -1371,7 +1371,7 @@ static func get_intonation_tip(instrument_id: String, cents_err: float, toleranc
 
 
 # Builds a timed karaoke chart (seconds + absolute MIDI) from one of KARAOKE_SONGS
-static func build_karaoke_chart(song_dict: Dictionary, vocal_range_id: String = "kids") -> Dictionary:
+static func build_karaoke_chart(song_dict: Dictionary, vocal_range_id: String = "soprano") -> Dictionary:
 	var vr := get_vocal_range(vocal_range_id)
 	var home: int = int(vr["home_midi"])
 	var bpm: float = float(song_dict.get("bpm", 96.0))

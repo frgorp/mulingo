@@ -2,7 +2,7 @@
 
 > **Note: AI-Generated Project** — This project (code, procedural audio synthesis, custom UI widgets, curriculum, tests, and documentation) was designed and built with AI assistance.
 
-**Open-source (MIT) gamified music theory, real sheet-music sight-reading, daily pitch training, live acoustic tone coaching, karaoke vocal coaching, and 9-instrument lessons for kids and beginners** — built in **Godot 4** (4.3+) with a **responsive tablet-first Left Rail (1280×800), Desktop (1440×900+), and Mobile Portrait 5-tab Bottom Bar** for **Linux, Windows, macOS, and Android** (with turnkey **`make apk`** sideload builds!).
+**Open-source (MIT) gamified music theory, real sheet-music sight-reading, daily pitch training, live acoustic tone coaching, karaoke vocal coaching, and 9-instrument lessons for learners and beginners** — built in **Godot 4** (4.3+) with a **responsive tablet-first Left Rail (1280×800), Desktop (1440×900+), and Mobile Portrait 5-tab Bottom Bar** for **Linux, Windows, macOS, and Android** (with turnkey **`make apk`** sideload builds!).
 
 ## Screenshots
 
@@ -120,7 +120,7 @@
   - **Concert Flute (`Flute`):** Airy silver concert flute synthesis, interactive **Silver Flute Key Fingering Diagram** (`WindFingeringWidget` showing Thumb, `L1–L3`, `R1–R3`, and `Eb` pinky keys across 2 octaves + breath register hints), live pitch meter, and Celtic & Japanese folk melodies!
   - **Chinese Bamboo Dizi (`Dizi` / 笛子):** Authentic bright reedy bamboo + *dimo* membrane synthesis, custom-drawn **6-Hole Bamboo Dizi** with crimson silk tassel, blow hole, shimmering *dimo* hole, traditional Key-of-D fingerings (`全按作5` closed/half/open holes + Jianpu notation `1 2 3 5 6`), Overblow high-octave training, and Chinese Gong pentatonic melodies!
   - **Brass Trumpet (`Trumpet`):** Bold brass synthesis with crisp harmonic bloom, custom-drawn **Interactive 3-Valve Bb Trumpet** (`TrumpetValveWidget` with clickable piston valves `1`, `2`, `3`), authentic written/concert valve combos + lip-buzz harmonic partials, brass fanfares, pop hooks, and Blues scales!
-  - **Singing (Voice):** Dedicated **Singing Lessons**, live **Vocal Pitch Lane**, precision **Pitch Meter**, vocal range presets (*Kids/Soprano*, *Mid/Alto*, *Low/Tenor-Bass*), and full **Karaoke Mode**.
+  - **Singing (Voice):** Dedicated **Singing Lessons**, live **Vocal Pitch Lane**, precision **Pitch Meter**, vocal range presets (*High/Soprano*, *Mid/Alto*, *Low/Tenor-Bass*), and full **Karaoke Mode**.
 - **World Scales & Cultural Music Explorer (`Theory -> World Scales` + `World Scales` Curriculum Unit):**
   - Explore, hear, and play **9 authentic cultural scale traditions**: **Chinese Gong Pentatonic (`五声音阶`)**, **Japanese Hirajoshi (`平調子`)**, **Japanese Yo Folk (`陽音階`)**, **Indian Raga Bhairav (`भैरव`)**, **Indian Raga Yaman (`यमन`)**, **Middle Eastern Maqam Hijaz (`حجاز`)**, **Spanish Flamenco Phrygian Dominant**, **Blues & Jazz Hexatonic**, and **Celtic / Irish Dorian Mode**!
   - Audition any cultural scale on its signature instrument (**Dizi**, **Flute**, **Guitar**, **Trumpet**, **Violin**, or **Piano**), inspect live fingerings & staff notation, play cultural phrases, and take the **Global Scales Ear Quiz**!
@@ -176,11 +176,11 @@
     - **Guitar & Ukulele:** Dynamic fretboard neck windows (**Frets 1–7** and **Frets 5–11/12**) for **2-octave scales** across all 6 guitar strings (`E2–E4`, `G2–G4`) and up-the-neck ukulele melodies (`C4–A5`).
     - **Singing & Theory:** Extended 1.5-octave vocal register bridges, **Ledger Lines & Grand Staff** lessons, **Wide & Compound Intervals** (`6ths`, `7ths`, `Major 9th`, `Major 10th`, `Perfect 12th`, `Double Octave`), a 3-octave shifter (`C3–C6`) in the Melody Composer, and an unlockable **Multi-Octave Explorer (`2X8`)** badge.
 - **Sight-Reading Mode (Hide Keyboard & Visual Cues):**
-  - Learners can graduate from visual guides to reading real notes! Toggle **"Hide Keys & Cues (Read Staff)"** directly inside lessons, per-player in **Duet Mode** (`Hide Keys` → `Staff Only`), or globally per kid profile in **Kid Profiles & Settings**.
+  - Learners can graduate from visual guides to reading real notes! Toggle **"Hide Keys & Cues (Read Staff)"** directly inside lessons, per-player in **Duet Mode** (`Hide Keys` → `Staff Only`), or globally per learner profile in **Learner Profiles & Settings**.
   - Hides the on-screen keyboard, fretboard guides, note-name labels, and Suzuki finger tapes, replacing them with crisp black-ink sheet music (`StaffWidget`) + live microphone pitch listening (or blind PC key input) so learners read straight from the staff!
 - **Offline-First Family Cloud Sync (100% Pure Firebase Google Sign-In + Firestore):**
   - Always works 100% offline with local `user://mulingo_save.json`.
-  - Optionally sign in with **Google Sign-In only** (no email/password!) directly through **Firebase Auth REST API** (`accounts:createAuthUri` → `accounts:signInWithIdp` + Firestore REST in `scripts/autoload/cloud_sync.gd` — **zero Google Cloud Console OAuth client keys** and zero native C++ plugins) to merge kid profiles, XP, gems, streaks, badges, and settings across devices without losing offline progress. All optional API keys (Gemini + per-platform Firebase) live in gitignored `.env` (`make initenv`) — see [.env.example](.env.example) and [docs/FIREBASE_SETUP.md](docs/FIREBASE_SETUP.md).
+  - Optionally sign in with **Google Sign-In only** (no email/password!) directly through **Firebase Auth REST API** (`accounts:createAuthUri` → `accounts:signInWithIdp` + Firestore REST in `scripts/autoload/cloud_sync.gd` — **zero Google Cloud Console OAuth client keys** and zero native C++ plugins) to merge learner profiles, XP, gems, streaks, badges, and settings across devices without losing offline progress. All optional API keys (Gemini + per-platform Firebase) live in gitignored `.env` (`make initenv`) — see [.env.example](.env.example) and [docs/FIREBASE_SETUP.md](docs/FIREBASE_SETUP.md).
 - **Daily Pitch Training:**
   - Three modes: **Daily Mix (Ear + Mic)**, **Live Mic & Singing/Intonation Challenge**, and **Quiet Ear Training** (no mic needed).
   - Every microphone exercise includes a 1-tap quiet-room tap fallback.

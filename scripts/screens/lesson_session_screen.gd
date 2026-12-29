@@ -846,7 +846,7 @@ func _mount_staff_play_phrase(ex: Dictionary) -> void:
 		lane.configure_targets(_phrase_notes, 0.50, false)
 		lane.target_note_locked.connect(func(step_idx: int):
 			if step_idx >= 0 and step_idx < _phrase_notes.size():
-				AppState.record_note_attempt(_phrase_notes[step_idx], true)
+				AppState.record_note_attempt(_phrase_notes[step_idx], true, _instrument_id)
 			_phrase_step = step_idx + 1
 			if _phrase_step < _phrase_notes.size():
 				if _phrase_progress_lbl != null:
@@ -889,7 +889,7 @@ func _mount_staff_play_phrase(ex: Dictionary) -> void:
 				return
 			var cur_m: int = _phrase_notes[_phrase_step]
 			AudioEngine.play_note(cur_m, 0.7, "voice", 0.85)
-			AppState.record_note_attempt(cur_m, true)
+			AppState.record_note_attempt(cur_m, true, _instrument_id)
 			_phrase_step += 1
 			if _active_vocal_lane != null:
 				_active_vocal_lane.current_step = _phrase_step
@@ -1041,7 +1041,7 @@ func _mount_staff_play_phrase(ex: Dictionary) -> void:
 				if _phrase_trumpet.matches_target():
 					_on_phrase_note_input(midi, "tap")
 				else:
-					AppState.record_note_attempt(_phrase_notes[_phrase_step], false)
+					AppState.record_note_attempt(_phrase_notes[_phrase_step], false, _instrument_id)
 					AudioEngine.play_sfx_wrong()
 					_mascot.set_mood("oops")
 					_phrase_status_lbl.text = "Check the brass valves (%s) and try again!" % str(MusicTheory.trumpet_valves(_phrase_notes[_phrase_step])["combo"])
@@ -1093,7 +1093,7 @@ func _on_phrase_note_input(midi: int, source: String) -> void:
 	var target_midi: int = _phrase_notes[_phrase_step]
 	var matched: bool = (midi == target_midi) or ((not _phrase_exact_octave) and posmod(midi, 12) == posmod(target_midi, 12))
 	if matched:
-		AppState.record_note_attempt(target_midi, true)
+		AppState.record_note_attempt(target_midi, true, _instrument_id)
 		if _active_piano != null:
 			_active_piano.highlight_wrong.clear()
 			_active_piano.highlight_correct = [midi]
@@ -1124,7 +1124,7 @@ func _on_phrase_note_input(midi: int, source: String) -> void:
 		if _phrase_trumpet != null:
 			_phrase_trumpet.set_target_note(next_m, _phrase_trumpet.mode != "interactive")
 	else:
-		AppState.record_note_attempt(target_midi, false)
+		AppState.record_note_attempt(target_midi, false, _instrument_id)
 		AudioEngine.play_sfx_wrong()
 		_mascot.set_mood("thinking")
 		if _active_piano != null:
@@ -2124,7 +2124,7 @@ func _mount_mic_pitch(ex: Dictionary, is_melody: bool) -> void:
 	_attach_tone_coach_pill(_stage_box)
 	MicPitchEngine.start_listening()
 
-	# Kid/Quiet-Room 1-tap Piano Fallback toggle!
+	# Learner/Quiet-Room 1-tap Piano Fallback toggle!
 	var fallback_wrap := VBoxContainer.new()
 	fallback_wrap.add_theme_constant_override("separation", 8)
 	_stage_box.add_child(fallback_wrap)
@@ -2203,7 +2203,7 @@ func _process(delta: float) -> void:
 			if tick < 0:
 				_bowed_metro_lbl.text = "Metronome Count-In: %d..." % (tick + 5)
 			else:
-				# 2 beats per note so kids have plenty of bow time to settle into tune!
+				# 2 beats per note so learners have plenty of bow time to settle into tune!
 				var note_idx := int(tick / 2)
 				if note_idx >= _bowed_notes.size():
 					_finish_bowed_play_along()
@@ -2596,13 +2596,13 @@ func _handle_answer(is_correct: bool, detail_msg: String) -> void:
 		var cur_ex: Dictionary = _exercises[_ex_index]
 		if str(cur_ex.get("type", "")) != "staff_play_phrase":
 			if cur_ex.has("target_midi"):
-				AppState.record_note_attempt(int(cur_ex["target_midi"]), is_correct)
+				AppState.record_note_attempt(int(cur_ex["target_midi"]), is_correct, _instrument_id)
 			elif cur_ex.has("audio_note"):
-				AppState.record_note_attempt(int(cur_ex["audio_note"]), is_correct)
+				AppState.record_note_attempt(int(cur_ex["audio_note"]), is_correct, _instrument_id)
 			elif cur_ex.has("staff_midis"):
 				var sm: Array = cur_ex["staff_midis"]
 				if sm.size() == 1:
-					AppState.record_note_attempt(int(sm[0]), is_correct)
+					AppState.record_note_attempt(int(sm[0]), is_correct, _instrument_id)
 
 		if not is_correct and not _in_mistake_review and not _missed_ex_indices.has(_ex_index):
 			_missed_ex_indices[_ex_index] = true

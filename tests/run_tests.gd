@@ -113,7 +113,7 @@ func _test_music_theory() -> void:
 	_assert(str(c_4th["string_name"]) == "A" and str(c_4th["label"]).contains("4th pos"), "Cello 4th position fingerings work up to E4")
 
 	# Built-in Karaoke song charts
-	var k_chart := MusicTheory.build_karaoke_chart(MusicTheory.KARAOKE_SONGS[0], "kids")
+	var k_chart := MusicTheory.build_karaoke_chart(MusicTheory.KARAOKE_SONGS[0], "soprano")
 	_assert((k_chart["events"] as Array).size() >= 10, "Built-in Twinkle karaoke chart has >= 10 timed lyric events")
 
 
@@ -261,7 +261,7 @@ func _test_cloud_sync_merge() -> void:
 	}
 	var merged := CloudSync.merge_save_data(local_d, remote_d)
 	var profs: Array = merged.get("profiles", [])
-	_assert(profs.size() == 3, "CloudSync merge preserves all 3 distinct kid profiles")
+	_assert(profs.size() == 3, "CloudSync merge preserves all 3 distinct learner profiles")
 	var mp1: Dictionary = {}
 	for pr in profs:
 		if str(pr["id"]) == "p1":
@@ -436,7 +436,7 @@ func _test_curriculum_and_exercises() -> void:
 		for u in units:
 			for lesson in u["lessons"]:
 				total_lessons += 1
-				var exs := ExerciseGenerator.generate_for_lesson(lesson, inst, "kids")
+				var exs := ExerciseGenerator.generate_for_lesson(lesson, inst, "soprano")
 				_assert(exs.size() >= 3, "Lesson %s (%s) generates >= 3 exercises" % [lesson["id"], inst])
 				for ex in exs:
 					_assert(ex.has("type") and ex.has("prompt"), "Exercise has type & prompt")
@@ -456,7 +456,7 @@ func _test_app_state_and_streaks() -> void:
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(st.save_path))
 	st.load_state()
 
-	var p2: String = str(st.create_profile("Leo", "fox", MusicTheory.INSTRUMENT_VIOLIN, "kids"))
+	var p2: String = str(st.create_profile("Leo", "fox", MusicTheory.INSTRUMENT_VIOLIN, "soprano"))
 	_assert(st.get_active_instrument() == MusicTheory.INSTRUMENT_VIOLIN, "Violin profile active")
 
 	st.today_override = "2026-12-20"
@@ -856,9 +856,22 @@ func _test_progression_and_onboarding() -> void:
 	_assert(str(fol_boundary.get("id", "")) == u1_first_id, "get_following_lesson crosses unit boundary")
 	_assert(st.get_following_lesson("daily_pitch_mixed", MusicTheory.INSTRUMENT_PIANO).is_empty(), "Daily pitch has no following curriculum lesson")
 
-	# Instrument mastery rank ladder
+	# Instrument mastery rank ladder & STRICT per-instrument progress isolation
 	var g_mastery: Dictionary = st.get_instrument_mastery(MusicTheory.INSTRUMENT_GUITAR)
-	_assert(str(g_mastery["rank_title"]) == "Explorer" or str(g_mastery["rank_title"]) == "Apprentice", "Shared basics advance Guitar mastery above Starter")
+	_assert(int(g_mastery["completed"]) == 0 and int(g_mastery["stars"]) == 0 and str(g_mastery["rank_title"]) == "Starter", "Piano progress does NOT bleed into Guitar mastery")
+	_assert(st.get_lesson_stars("basics_high_low", MusicTheory.INSTRUMENT_PIANO) == 3, "Piano retains 3 stars on basics_high_low")
+	_assert(st.get_lesson_stars("basics_high_low", MusicTheory.INSTRUMENT_GUITAR) == 0, "Guitar has 0 stars on basics_high_low until played on Guitar")
+	_assert(st.get_lesson_progression_state("basics_high_low", MusicTheory.INSTRUMENT_GUITAR) == "current", "Guitar starts fresh at basics_high_low as 'current'")
+	_assert(str(st.get_next_recommended_lesson(MusicTheory.INSTRUMENT_GUITAR).get("id", "")) == "basics_high_low", "Guitar next recommended lesson starts at Unit 1 Lesson 1")
+	var guitar_units: Array[Dictionary] = Curriculum.get_units_for_instrument(MusicTheory.INSTRUMENT_GUITAR)
+	var gu0_prog: Dictionary = st.get_unit_progress(guitar_units[0], MusicTheory.INSTRUMENT_GUITAR)
+	_assert(int(gu0_prog["completed"]) == 0 and int(gu0_prog["stars"]) == 0, "Guitar Unit 0 progress is isolated from Piano")
+	st.set_active_instrument(MusicTheory.INSTRUMENT_GUITAR)
+	_assert(st.get_lesson_stars("basics_high_low") == 0, "Active-instrument default get_lesson_stars reflects Guitar (0 stars)")
+	st.record_session_complete("basics_high_low", false, 0.8, 25, 10, MusicTheory.INSTRUMENT_GUITAR)
+	_assert(st.get_lesson_stars("basics_high_low", MusicTheory.INSTRUMENT_GUITAR) == 2, "Guitar records its own 2-star completion independently")
+	_assert(st.get_lesson_stars("basics_high_low", MusicTheory.INSTRUMENT_PIANO) == 3, "Guitar completion does not overwrite Piano's 3-star record")
+	st.set_active_instrument(MusicTheory.INSTRUMENT_PIANO)
 	var p_mastery_before: Dictionary = st.get_instrument_mastery(MusicTheory.INSTRUMENT_PIANO)
 	_assert(int(p_mastery_before["completed"]) == 3 and int(p_mastery_before["total"]) >= 18, "Piano mastery tracks completed/total counts")
 	_assert(str(st._rank_from_percent(0.0)["title"]) == "Starter", "0% -> Starter")
@@ -1374,6 +1387,10 @@ func _test_notation_and_literacy() -> void:
 	_assert_near(st.get_note_accuracy(65), 1.0 / 3.0, 0.01, "1/3 hits yields ~0.333 accuracy on F4")
 	var weak_piano: Array[int] = st.get_weak_notes(MusicTheory.INSTRUMENT_PIANO, 4)
 	_assert(weak_piano.size() == 4 and weak_piano[0] == 65, "get_weak_notes prioritizes missed note F4 first")
+	_assert(st.get_note_accuracy(64, MusicTheory.INSTRUMENT_VIOLIN) < 0.0 and st.get_mastered_note_count(MusicTheory.INSTRUMENT_VIOLIN) == 0, "Piano note mastery does NOT bleed into Violin")
+	st.set_active_instrument(MusicTheory.INSTRUMENT_VIOLIN)
+	_assert(st.get_mastered_note_count() == 0, "Active-instrument mastered note count is isolated per instrument")
+	st.set_active_instrument(MusicTheory.INSTRUMENT_PIANO)
 
 	if FileAccess.file_exists(st.save_path):
 		DirAccess.remove_absolute(abs_save)
@@ -1428,20 +1445,20 @@ func _test_notation_and_literacy() -> void:
 	for tc_lid in ["staff_treble_spaces", "staff_play_first_notes", "staff_keys_accidentals", "rhythm_values", "rhythm_rests_ties"]:
 		var lid_s: String = str(tc_lid)
 		var l_dict: Dictionary = Curriculum.find_lesson(lid_s, MusicTheory.INSTRUMENT_PIANO)
-		var l_exs: Array[Dictionary] = ExerciseGenerator.generate_for_lesson(l_dict, MusicTheory.INSTRUMENT_PIANO, "kids")
+		var l_exs: Array[Dictionary] = ExerciseGenerator.generate_for_lesson(l_dict, MusicTheory.INSTRUMENT_PIANO, "soprano")
 		_assert(not l_exs.is_empty() and l_exs[0].has("teach_card"), "Lesson %s includes Teach-First card on Exercise 0" % lid_s)
 
-	var spaces_exs: Array[Dictionary] = ExerciseGenerator.generate_for_lesson(Curriculum.find_lesson("staff_treble_spaces", MusicTheory.INSTRUMENT_PIANO), MusicTheory.INSTRUMENT_PIANO, "kids")
+	var spaces_exs: Array[Dictionary] = ExerciseGenerator.generate_for_lesson(Curriculum.find_lesson("staff_treble_spaces", MusicTheory.INSTRUMENT_PIANO), MusicTheory.INSTRUMENT_PIANO, "soprano")
 	_assert(bool(spaces_exs[0].get("force_black_ink", false)), "Staff quiz enforces force_black_ink = true")
 
 	for inst_id in MusicTheory.INSTRUMENT_ORDER:
 		var iid: String = str(inst_id)
 		var ph_lesson: Dictionary = Curriculum.find_lesson("staff_play_first_notes", iid)
-		var ph_exs: Array[Dictionary] = ExerciseGenerator.generate_for_lesson(ph_lesson, iid, "kids")
+		var ph_exs: Array[Dictionary] = ExerciseGenerator.generate_for_lesson(ph_lesson, iid, "soprano")
 		_assert(ph_exs.size() >= 4 and str(ph_exs[0]["type"]) == "staff_play_phrase", "staff_play_first_notes generates staff_play_phrase for %s" % iid)
 		_assert(bool(ph_exs[0].get("force_black_ink", false)) and (ph_exs[0]["notes"] as Array).size() >= 3, "staff_play_phrase is black-ink with >=3 notes for %s" % iid)
 
-	var cello_ph: Array[Dictionary] = ExerciseGenerator.generate_for_lesson(Curriculum.find_lesson("staff_play_first_notes", MusicTheory.INSTRUMENT_CELLO), MusicTheory.INSTRUMENT_CELLO, "kids")
+	var cello_ph: Array[Dictionary] = ExerciseGenerator.generate_for_lesson(Curriculum.find_lesson("staff_play_first_notes", MusicTheory.INSTRUMENT_CELLO), MusicTheory.INSTRUMENT_CELLO, "soprano")
 	_assert(str(cello_ph[0]["clef"]) == "bass", "Cello staff_play_phrase uses Bass Clef")
 
 	# 5. LessonSessionScreen: Teach-First dismiss + staff_play_phrase launch + Mistake Re-Queue
@@ -1452,7 +1469,7 @@ func _test_notation_and_literacy() -> void:
 	var lss := LessonSessionScreen.new()
 	add_child(lss)
 	var staff_l: Dictionary = Curriculum.find_lesson("staff_play_first_notes", MusicTheory.INSTRUMENT_PIANO)
-	var staff_exs: Array[Dictionary] = ExerciseGenerator.generate_for_lesson(staff_l, MusicTheory.INSTRUMENT_PIANO, "kids")
+	var staff_exs: Array[Dictionary] = ExerciseGenerator.generate_for_lesson(staff_l, MusicTheory.INSTRUMENT_PIANO, "soprano")
 	lss.start_session(str(staff_l["id"]), str(staff_l["title"]), staff_exs, false, 40, 16, MusicTheory.INSTRUMENT_PIANO)
 	_assert(lss.is_showing_teach_card(), "LessonSessionScreen displays Teach-First card before Exercise 0")
 	lss.dismiss_teach_card()
@@ -2040,8 +2057,26 @@ func _test_local_secrets_config() -> void:
 	_assert(str(idp_pay.get("requestUri", "")) == "http://localhost:54321/callback?code=abc" and str(idp_pay.get("sessionId", "")) == "sess_123" and bool(idp_pay.get("returnSecureToken", false)), "CloudSync builds pure Firebase signInWithIdp session exchange payload")
 	var id_tok_pay: Dictionary = CloudSync.build_google_id_token_payload("tok_xyz")
 	_assert(str(id_tok_pay.get("postBody", "")).contains("providerId=google.com") and bool(id_tok_pay.get("returnSecureToken", false)), "CloudSync builds pure Firebase Google ID token exchange payload")
+	_assert(CloudSync.format_firebase_auth_error("CONFIGURATION_NOT_FOUND").contains("Get started"), "CloudSync formats Firebase CONFIGURATION_NOT_FOUND error clearly")
 	_assert(CloudSync.format_firebase_auth_error("WEB_CLIENT_IS_DISABLED").contains("Google"), "CloudSync formats Firebase Google disabled error clearly")
 	_assert(CloudSync.format_firebase_auth_error("UNAUTHORIZED_DOMAIN").contains("localhost"), "CloudSync formats Firebase UNAUTHORIZED_DOMAIN error clearly")
+	_assert(CloudSync.normalize_auth_domain("", "mulingo-demo") == "mulingo-demo.firebaseapp.com", "CloudSync defaults authDomain to <project_id>.firebaseapp.com")
+	_assert(CloudSync.normalize_auth_domain("https://custom.auth.example/path", "mulingo-demo") == "custom.auth.example", "CloudSync strips scheme/path from custom authDomain")
+	var bridge_html: String = CloudSync.build_local_firebase_login_html("AIzaTestKey", "mulingo-demo", "", "nonce_12345")
+	_assert(bridge_html.contains("firebase-auth-compat.js") and bridge_html.contains("GoogleAuthProvider") and bridge_html.contains("signInWithPopup") and bridge_html.contains("mulingo-demo.firebaseapp.com"), "CloudSync builds local Firebase Web SDK Google Sign-In bridge HTML")
+	_assert(bridge_html.contains("startAutoClose") and bridge_html.contains("var secs = 5;") and bridge_html.contains("window.close()"), "CloudSync sign-in page auto-closes after 5-second countdown")
+	_assert(CloudSync.validate_bridge_payload({"state": "wrong", "idToken": "tok", "localId": "uid1"}, "nonce_12345").is_empty(), "CloudSync rejects bridge callback with mismatched CSRF state")
+	var ok_bridge: Dictionary = CloudSync.validate_bridge_payload({"state": "nonce_12345", "idToken": "tok_abc", "refreshToken": "ref_xyz", "localId": "uid_1", "email": "learner@example.com"}, "nonce_12345")
+	_assert(str(ok_bridge.get("idToken", "")) == "tok_abc" and str(ok_bridge.get("refreshToken", "")) == "ref_xyz" and str(ok_bridge.get("localId", "")) == "uid_1", "CloudSync accepts valid bridge callback payload")
+	_assert(str(ProjectSettings.get_setting("application/config/icon", "")) == "res://assets/icons/mulingo_icon.png", "Project config/icon points to storybook Pip app icon")
+	for icon_path in [
+		"res://assets/icons/mulingo_icon.png",
+		"res://assets/icons/mulingo_icon.ico",
+		"res://assets/icons/android_icon_192.png",
+		"res://assets/icons/android_adaptive_fg_432.png",
+		"res://assets/icons/android_adaptive_bg_432.png",
+	]:
+		_assert(FileAccess.file_exists(icon_path), "App icon asset exists: %s" % icon_path)
 	var cs_src: String = FileAccess.get_file_as_string("res://scripts/autoload/cloud_sync.gd")
 	_assert(not cs_src.contains("accounts.google.com") and not cs_src.contains("oauth2.googleapis.com") and not cs_src.contains("google_client_id"), "CloudSync uses 100% pure Firebase Auth with zero Google Cloud OAuth endpoints/keys")
 	_assert(not cs_src.contains("signInWithPassword") and not cs_src.contains("sendOobCode") and not cs_src.contains("signInWithEmailLink") and not cs_src.contains("accounts:signUp"), "CloudSync enforces Google Sign-In ONLY with zero email/password or anonymous endpoints")
