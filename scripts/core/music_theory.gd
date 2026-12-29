@@ -20,14 +20,16 @@ const NOTATION_STAFF_AND_THIN_PITCH := "staff_pitch"
 const NOTATION_PITCH_BAR_ONLY := "pitch_only"
 
 
+static func get_instrument_order() -> Array[String]:
+	return InstrumentRegistry.get_all_ids()
+
+
+static func get_instrument_info(instrument_id: String) -> Dictionary:
+	return InstrumentRegistry.get_module(instrument_id).get_metadata()
+
+
 static func get_notation_mode(instrument_id: String) -> String:
-	match instrument_id:
-		INSTRUMENT_VOICE:
-			return NOTATION_PITCH_BAR_ONLY
-		INSTRUMENT_VIOLIN, INSTRUMENT_CELLO:
-			return NOTATION_STAFF_AND_THIN_PITCH
-		_:
-			return NOTATION_STAFF_ONLY
+	return InstrumentRegistry.get_module(instrument_id).get_notation_mode()
 
 
 static func uses_staff_notation(instrument_id: String) -> bool:
@@ -1363,44 +1365,9 @@ static func signed_cents_error(detected_midi_float: float, target_midi: int) -> 
 	return (detected_midi_float - float(target_midi)) * 100.0
 
 
-# Teacher-style intonation advice tailored to Violin, Cello, or Singing!
+# Teacher-style intonation advice delegated to the active InstrumentModule!
 static func get_intonation_tip(instrument_id: String, cents_err: float, tolerance: float = 20.0) -> Dictionary:
-	if absf(cents_err) <= tolerance:
-		return {
-			"status": "in_tune",
-			"color": UITheme.GREEN,
-			"headline": "IN TUNE! (%+dc)" % int(round(cents_err)),
-			"tip": "Lovely clear pitch! Hold it steady!",
-		}
-	var is_sharp := cents_err > 0.0
-	if instrument_id == INSTRUMENT_VIOLIN or instrument_id == INSTRUMENT_CELLO:
-		if is_sharp:
-			return {
-				"status": "sharp",
-				"color": UITheme.ORANGE if cents_err < 45.0 else UITheme.RED,
-				"headline": "A bit SHARP (%+dc)" % int(round(cents_err)),
-				"tip": "Teacher tip: Slide your finger slightly back toward the scroll/nut.",
-			}
-		return {
-			"status": "flat",
-			"color": UITheme.BLUE if cents_err > -45.0 else UITheme.RED,
-			"headline": "A bit FLAT (%+dc)" % int(round(cents_err)),
-			"tip": "Teacher tip: Roll your finger slightly forward toward the bridge.",
-		}
-	# Singing / general advice
-	if is_sharp:
-		return {
-			"status": "sharp",
-			"color": UITheme.ORANGE if cents_err < 45.0 else UITheme.RED,
-			"headline": "Slightly HIGH / Sharp (%+dc)" % int(round(cents_err)),
-			"tip": "Relax your throat and aim slightly lower into the green zone.",
-		}
-	return {
-		"status": "flat",
-		"color": UITheme.BLUE if cents_err > -45.0 else UITheme.RED,
-		"headline": "Slightly LOW / Flat (%+dc)" % int(round(cents_err)),
-		"tip": "Take a nice breath, lift your eyebrows, and aim a touch higher!",
-	}
+	return InstrumentRegistry.get_module(instrument_id).get_intonation_tip(cents_err, tolerance)
 
 
 # Builds a timed karaoke chart (seconds + absolute MIDI) from one of KARAOKE_SONGS

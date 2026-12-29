@@ -322,140 +322,24 @@ static func evaluate_technique(
 	var pitch_std_cents: float = float(hist_stats["pitch_std_cents"])
 	var rms_cv: float = float(hist_stats["rms_cv"])
 
-	match instrument_id:
-		MusicTheory.INSTRUMENT_VIOLIN, MusicTheory.INSTRUMENT_CELLO:
-			if rms >= 0.22 and (aperiodicity >= 0.18 or noise_ratio >= 2.2 or clip_ratio >= 0.015):
-				return _make_result(
-					"bow_too_hard",
-					"warn",
-					"LIGHTER BOW",
-					"Pressing a bit hard — lighten your bow weight for a smooth, warm tone!",
-					UITheme.RED
-				)
-			if rms >= SILENCE_RMS_GATE and rms < 0.045 and (noise_ratio >= 1.9 or aperiodicity >= 0.16):
-				return _make_result(
-					"bow_too_light",
-					"hint",
-					"SINK BOW",
-					"A bit airy — sink gentle arm weight into the string!",
-					UITheme.BLUE
-				)
-			if pitch_std_cents > 18.0 or rms_cv >= 0.32:
-				return _make_result(
-					"unsteady_bow",
-					"hint",
-					"STEADY BOW",
-					"Keep a smooth, even bow speed from frog to tip!",
-					UITheme.ORANGE
-				)
+	var ctx: Dictionary = {
+		"detected": detected,
+		"midi_float": midi_float,
+		"cents": cents,
+		"rms": rms,
+		"clip_ratio": clip_ratio,
+		"noise_ratio": noise_ratio,
+		"aperiodicity": aperiodicity,
+		"harmonic_brightness": harmonic_brightness,
+		"pitch_std_cents": pitch_std_cents,
+		"rms_cv": rms_cv,
+		"silence_gate": SILENCE_RMS_GATE,
+	}
 
-		MusicTheory.INSTRUMENT_FLUTE, MusicTheory.INSTRUMENT_DIZI:
-			if detected and target_midi >= 0 and midi_float >= 0.0 and absf(midi_float - float(target_midi + 12)) <= 1.2:
-				return _make_result(
-					"overblow_octave",
-					"warn",
-					"SOFTER AIR",
-					"Blowing too hard (jumped an octave!) — relax and use a warmer, gentler airstream!",
-					UITheme.ORANGE
-				)
-			if rms >= 0.24 or clip_ratio >= 0.015 or (detected and harmonic_brightness >= 1.45 and cents > 16.0):
-				return _make_result(
-					"blowing_too_hard",
-					"warn",
-					"GENTLER BREATH",
-					"Blowing a bit too hard — soften your breath so the note stays warm and in tune!",
-					UITheme.RED
-				)
-			if (noise_ratio >= 2.1 or aperiodicity >= 0.18) and rms >= SILENCE_RMS_GATE and rms < 0.16:
-				return _make_result(
-					"breathy_air",
-					"hint",
-					"FOCUS AIR",
-					"A bit breathy — aim a narrow, steady airstream across the blow hole!",
-					UITheme.BLUE
-				)
-
-		MusicTheory.INSTRUMENT_TRUMPET:
-			if detected and target_midi >= 0 and midi_float >= 0.0:
-				var semi_above: float = midi_float - float(target_midi)
-				if semi_above >= 4.2 and semi_above <= 13.5:
-					return _make_result(
-						"high_partial",
-						"warn",
-						"RELAX LIPS",
-						"High harmonic partial — loosen your lips and blow warmer air!",
-						UITheme.ORANGE
-					)
-			if clip_ratio >= 0.015 or (rms >= 0.26 and harmonic_brightness >= 1.8):
-				return _make_result(
-					"blowing_too_hard",
-					"warn",
-					"EASE UP",
-					"Blasting a bit hard — relax your embouchure for a rich golden brass tone!",
-					UITheme.RED
-				)
-			if rms >= SILENCE_RMS_GATE and rms < 0.05 and aperiodicity >= 0.16:
-				return _make_result(
-					"weak_buzz",
-					"hint",
-					"STEADY AIR",
-					"Support your lip buzz with a steady tummy breath!",
-					UITheme.BLUE
-				)
-
-		MusicTheory.INSTRUMENT_GUITAR, MusicTheory.INSTRUMENT_UKULELE:
-			if aperiodicity >= 0.18 and noise_ratio >= 2.0 and rms >= SILENCE_RMS_GATE:
-				return _make_result(
-					"fret_buzz",
-					"warn",
-					"FRET BUZZ",
-					"Hearing string buzz — press firmly right behind the fret wire!",
-					UITheme.RED
-				)
-			if detected and target_midi >= 0 and midi_float >= 0.0 and cents >= 16.0 and cents <= 45.0 and rms >= 0.06:
-				return _make_result(
-					"pressing_too_hard",
-					"hint",
-					"LIGHTER FINGER",
-					"Pressing a bit too hard (bent sharp) — relax your fretting finger!",
-					UITheme.ORANGE
-				)
-
-		MusicTheory.INSTRUMENT_VOICE:
-			if clip_ratio >= 0.015 or (rms >= 0.30 and harmonic_brightness >= 1.5):
-				return _make_result(
-					"pushing_voice",
-					"warn",
-					"EASY BREATH",
-					"Singing a bit loudly/strained — relax your throat and let the voice float!",
-					UITheme.RED
-				)
-			if rms >= SILENCE_RMS_GATE and rms < 0.055 and (noise_ratio >= 2.1 or aperiodicity >= 0.18):
-				return _make_result(
-					"breathy_voice",
-					"hint",
-					"DEEPER BREATH",
-					"A bit breathy — take a deeper belly breath for a clear, steady tone!",
-					UITheme.BLUE
-				)
-			if pitch_std_cents > 20.0:
-				return _make_result(
-					"shaky_pitch",
-					"hint",
-					"STEADY TONE",
-					"Hold the center of the note smoothly!",
-					UITheme.ORANGE
-				)
-
-		MusicTheory.INSTRUMENT_PIANO:
-			if clip_ratio >= 0.02:
-				return _make_result(
-					"too_loud",
-					"warn",
-					"SOFTER TOUCH",
-					"Very loud/clipping — try a lighter touch on the keys!",
-					UITheme.ORANGE
-				)
+	var mod: InstrumentModule = InstrumentRegistry.get_module(instrument_id)
+	var mod_result: Dictionary = mod.evaluate_technique(target_midi, ctx)
+	if not mod_result.is_empty():
+		return mod_result
 
 	if not detected:
 		return _make_result(
