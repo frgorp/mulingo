@@ -165,6 +165,27 @@ var _echo_mic_hold: float = 0.0
 var _echo_pills: Array[PanelContainer] = []
 var _echo_bowed: BowedStringWidget
 
+# Singing "Key Anchor": plays Do–Mi–Sol–Do on the exercise's home root so singers never hunt cold
+var _key_anchor_btn: Button
+var _key_anchor_root: int = -1
+var _anchor_mic_mute_until_msec: int = 0
+
+# Optional Beat-Synced Timing Guide inside Play-From-Staff (staff_play_phrase) — never penalizes!
+const PHRASE_BEAT_BPM := 76.0
+const PHRASE_MIC_ONSET_LAG_SEC := 0.32
+var _phrase_beat_on: bool = false
+var _phrase_beat_running: bool = false
+var _phrase_beat_pos: float = -4.0 # 4-beat count-in
+var _phrase_beat_last_tick: int = -99
+var _phrase_timing_hits: int = 0
+var _phrase_timing_total: int = 0
+var _phrase_beat_btn: Button
+var _phrase_timing_chip: PanelContainer
+var _phrase_timing_lbl: Label
+
+# Practiced skills this session ({concept_id, kind, label, correct, strength}) for LessonSummaryView
+var _session_skills: Array[Dictionary] = []
+
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -317,6 +338,7 @@ func start_session(
 	_missed_exercises.clear()
 	_missed_ex_indices.clear()
 	_in_mistake_review = false
+	_session_skills.clear()
 	if _review_pill != null:
 		_review_pill.visible = false
 	_summary_overlay.visible = false
@@ -438,6 +460,15 @@ func _build_ui() -> void:
 	_hint_btn.pressed.connect(func(): _hint_lbl.visible = not _hint_lbl.visible)
 	audio_row.add_child(_hint_btn)
 
+	_key_anchor_btn = Button.new()
+	_key_anchor_btn.text = "Key Anchor"
+	_key_anchor_btn.tooltip_text = "Hear Do – Mi – Sol – Do in this exercise's home key before you sing"
+	_key_anchor_btn.custom_minimum_size = Vector2(0, 46)
+	UITheme.style_button(_key_anchor_btn, UITheme.YELLOW, UITheme.YELLOW_SHADOW, UITheme.TEXT_DARK, 15, 14)
+	_key_anchor_btn.visible = false
+	_key_anchor_btn.pressed.connect(play_key_anchor)
+	audio_row.add_child(_key_anchor_btn)
+
 	_sight_read_btn = Button.new()
 	_sight_read_btn.text = "Hide Keys & Cues"
 	_sight_read_btn.custom_minimum_size = Vector2(0, 46)
@@ -502,6 +533,7 @@ func _exit_session() -> void:
 	_combo_metro_on = false
 	_chord_mic_active = false
 	_echo_active = false
+	_phrase_beat_running = false
 	_ex_token += 1
 	MicPitchEngine.stop_listening()
 	AudioEngine.stop_all()
@@ -606,6 +638,15 @@ func _show_exercise() -> void:
 	_echo_mic_hold = 0.0
 	_echo_pills.clear()
 	_echo_bowed = null
+	_phrase_beat_running = false
+	_phrase_beat_btn = null
+	_phrase_timing_chip = null
+	_phrase_timing_lbl = null
+	_phrase_timing_hits = 0
+	_phrase_timing_total = 0
+	_key_anchor_root = -1
+	if _key_anchor_btn != null:
+		_key_anchor_btn.visible = false
 
 	for c in _stage_box.get_children():
 		c.queue_free()
@@ -636,6 +677,7 @@ func _show_exercise() -> void:
 	var ex_type: String = str(ex.get("type", "multiple_choice"))
 	_refresh_sight_read_btn()
 	_hint_btn.visible = true
+	_refresh_key_anchor(ex, ex_type)
 	_sight_read_btn.visible = ex_type in [
 		"piano_find", "piano_chord_build", "guitar_chord_build", "ukulele_chord_build",
 		"chord_progression", "scale_play", "bowed_play_along", "wind_brass_play",
@@ -908,6 +950,10 @@ func _mount_staff_play_phrase(ex: Dictionary) -> void:
 	if key_sig != "C" and MusicTheory.KEY_SIGNATURES.has(key_sig):
 		var klbl: String = str(MusicTheory.KEY_SIGNATURES[key_sig].get("label", key_sig))
 		meta_row.add_child(UITheme.make_pill("Key: %s" % klbl, UITheme.GOLD_TINT, UITheme.ORANGE_SHADOW, 12))
+
+	# Optional Beat Guide (staff-reading tiers only; Singing keeps its own vocal pitch lane timing)
+	if nmode != MusicTheory.NOTATION_PITCH_BAR_ONLY:
+		_mount_phrase_beat_controls(meta_row)
 
 	if nmode == MusicTheory.NOTATION_PITCH_BAR_ONLY:
 		# Tier 3: Singing ONLY -> Vocal Pitch Bar + Full Pitch Meter (NO sheet music staff!)
@@ -1208,6 +1254,8 @@ func _on_phrase_note_input(midi: int, source: String) -> void:
 	var target_midi: int = _phrase_notes[_phrase_step]
 	var matched: bool = (midi == target_midi) or ((not _phrase_exact_octave) and posmod(midi, 12) == posmod(target_midi, 12))
 	if matched:
+		if _phrase_beat_running:
+			_register_phrase_timing(source, _phrase_step)
 		AppState.record_note_attempt(target_midi, true, _instrument_id)
 		if _active_piano != null:
 			_active_piano.highlight_wrong.clear()
@@ -1223,7 +1271,10 @@ func _on_phrase_note_input(midi: int, source: String) -> void:
 		if _phrase_step >= _phrase_notes.size():
 			_phrase_active = false
 			MicPitchEngine.stop_listening()
-			_handle_answer(true, "Sight-reading star! You read and played all %d notes straight from the staff!" % _phrase_notes.size())
+			if _phrase_beat_on and _phrase_timing_total > 0:
+				_handle_answer(true, "Great sight-reading! %d%% on beat! You played all %d notes straight from the staff!" % [get_phrase_on_beat_percent(), _phrase_notes.size()])
+			else:
+				_handle_answer(true, "Sight-reading star! You read and played all %d notes straight from the staff!" % _phrase_notes.size())
 			return
 		var next_m: int = _phrase_notes[_phrase_step]
 		if _phrase_progress_lbl != null:
@@ -2793,6 +2844,21 @@ func _mount_mic_vocal_glide(ex: Dictionary) -> void:
 
 
 func _process(delta: float) -> void:
+	# Optional Beat Guide pulse for Play-From-Staff phrases (4-beat count-in, then steady beat tracker)
+	if _phrase_beat_running:
+		if not _phrase_active or _answered_current:
+			_phrase_beat_running = false
+		elif is_visible_in_tree() and not _showing_teach_card:
+			_phrase_beat_pos += delta * PHRASE_BEAT_BPM / 60.0
+			var ptick: int = int(floor(_phrase_beat_pos))
+			if ptick > _phrase_beat_last_tick:
+				_phrase_beat_last_tick = ptick
+				AudioEngine.play_click(posmod(ptick, 4) == 0)
+				if ptick < 0:
+					_set_phrase_timing_chip("Count-In %d" % (ptick + 5), UITheme.TEXT_MUTED, UITheme.BG_SUBTLE)
+				elif ptick == 0 and _phrase_timing_total == 0:
+					_set_phrase_timing_chip("Play on the beat!", UITheme.ORANGE_SHADOW, UITheme.GOLD_TINT)
+
 	# Optional metronome click for Chord Combinations
 	if _combo_metro_on and not _answered_current and is_visible_in_tree():
 		_combo_metro_accum += delta
@@ -2829,6 +2895,9 @@ func _process(delta: float) -> void:
 
 func _on_mic_pitch(info: Dictionary) -> void:
 	if _answered_current or _showing_teach_card:
+		return
+	# Ignore the mic while the Key Anchor cadence is sounding so Mulingo never "hears itself".
+	if _anchor_mic_mute_until_msec > 0 and Time.get_ticks_msec() < _anchor_mic_mute_until_msec:
 		return
 
 	if _phrase_active and _phrase_step < _phrase_notes.size() and MusicTheory.get_notation_mode(_phrase_instrument) != MusicTheory.NOTATION_PITCH_BAR_ONLY:
@@ -3584,6 +3653,206 @@ func _record_skill_concepts(ex: Dictionary, is_correct: bool) -> void:
 		return
 	for sc in _skill_concepts_for(ex):
 		AppState.record_skill_attempt(str(sc["id"]), str(sc["kind"]), str(sc["label"]), is_correct, sc["meta"] as Dictionary, _instrument_id)
+		_track_session_skill(str(sc["id"]), str(sc["kind"]), str(sc["label"]), is_correct)
+
+
+# Appends/updates {concept_id, kind, label, correct, strength} for the post-lesson summary.
+func _track_session_skill(cid: String, kind: String, label: String, is_correct: bool) -> void:
+	if cid.is_empty():
+		return
+	var strength: float = 0.5
+	if AppState.has_method("_get_effective_skill_memory"):
+		var sm: Dictionary = AppState._get_effective_skill_memory(AppState.get_active_profile(), _instrument_id)
+		if sm.has(cid) and typeof(sm[cid]) == TYPE_DICTIONARY:
+			strength = clampf(float((sm[cid] as Dictionary).get("strength", 0.5)), 0.0, 1.0)
+	for e in _session_skills:
+		if str(e.get("concept_id", "")) == cid:
+			e["correct"] = is_correct
+			e["strength"] = strength
+			e["attempts"] = int(e.get("attempts", 1)) + 1
+			if is_correct:
+				e["hits"] = int(e.get("hits", 0)) + 1
+			return
+	_session_skills.append({
+		"concept_id": cid,
+		"kind": kind,
+		"label": label,
+		"correct": is_correct,
+		"strength": strength,
+		"attempts": 1,
+		"hits": 1 if is_correct else 0,
+	})
+
+
+func get_session_skills() -> Array[Dictionary]:
+	return _session_skills.duplicate(true)
+
+
+# --- Singing Key Anchor (Do–Mi–Sol–Do tonal cadence on the exercise's home root) ---
+
+func _is_key_anchor_exercise(ex_type: String) -> bool:
+	if _instrument_id != MusicTheory.INSTRUMENT_VOICE:
+		return false
+	return ex_type in ["mic_pitch_match", "mic_melody_sing", "mic_vocal_glide", "echo_play"]
+
+
+func _key_anchor_root_for(ex: Dictionary, ex_type: String) -> int:
+	if ex.has("home_midi"):
+		return int(ex["home_midi"])
+	if ex_type == "mic_vocal_glide":
+		return int(ex.get("start_midi", 60))
+	if ex.has("target_midi"):
+		return int(ex["target_midi"])
+	var tm: Array = ex.get("target_midis", [])
+	if not tm.is_empty():
+		# Beginner vocal phrases are anchored on Do from below -> lowest phrase note.
+		var lo: int = int(tm[0])
+		for m in tm:
+			lo = mini(lo, int(m))
+		return lo
+	return 60
+
+
+func _refresh_key_anchor(ex: Dictionary, ex_type: String) -> void:
+	if _key_anchor_btn == null:
+		return
+	var show_it: bool = _is_key_anchor_exercise(ex_type)
+	_key_anchor_root = _key_anchor_root_for(ex, ex_type) if show_it else -1
+	_key_anchor_btn.visible = show_it
+
+
+func is_key_anchor_visible() -> bool:
+	return _key_anchor_btn != null and _key_anchor_btn.visible
+
+
+func get_key_anchor_root() -> int:
+	return _key_anchor_root
+
+
+func play_key_anchor() -> void:
+	if _key_anchor_root < 0 or _answered_current:
+		return
+	_anchor_mic_mute_until_msec = Time.get_ticks_msec() + 1300
+	_mic_ignore_until_msec = maxi(_mic_ignore_until_msec, _anchor_mic_mute_until_msec)
+	VocalCoachAnalyzer.play_tonal_anchor(_key_anchor_root)
+
+
+# --- Optional Beat-Synced Timing Guide for Play-From-Staff phrases ---
+
+func is_phrase_beat_guide_on() -> bool:
+	return _phrase_beat_on
+
+
+func set_phrase_beat_guide(enabled: bool) -> void:
+	_phrase_beat_on = enabled
+	_refresh_phrase_beat_controls()
+	if enabled and _phrase_active and not _answered_current:
+		_start_phrase_beat()
+	elif not enabled:
+		_phrase_beat_running = false
+
+
+func is_phrase_beat_running() -> bool:
+	return _phrase_beat_running
+
+
+func get_phrase_on_beat_percent() -> int:
+	if _phrase_timing_total <= 0:
+		return 0
+	return int(round(100.0 * float(_phrase_timing_hits) / float(_phrase_timing_total)))
+
+
+# Classifies an onset (in beats, 0 = first downbeat after the count-in) against the nearest grid point.
+static func classify_beat_timing(beat_pos: float, subdivision: float = 1.0) -> String:
+	var sub: float = maxf(0.25, subdivision)
+	var tol: float = minf(0.22, sub * 0.4)
+	if beat_pos < -tol:
+		return "early"
+	var nearest: float = round(beat_pos / sub) * sub
+	var err: float = beat_pos - nearest
+	if absf(err) <= tol:
+		return "on_beat"
+	return "early" if err < 0.0 else "late"
+
+
+func _mount_phrase_beat_controls(row: HFlowContainer) -> void:
+	_phrase_beat_btn = Button.new()
+	_phrase_beat_btn.custom_minimum_size = Vector2(0, 44)
+	_phrase_beat_btn.focus_mode = Control.FOCUS_NONE
+	_phrase_beat_btn.tooltip_text = "Optional metronome pulse — timing feedback never costs hearts!"
+	_phrase_beat_btn.pressed.connect(func():
+		AudioEngine.play_sfx_tap()
+		set_phrase_beat_guide(not _phrase_beat_on)
+	)
+	row.add_child(_phrase_beat_btn)
+
+	_phrase_timing_chip = UITheme.make_pill("Count-In", UITheme.BG_SUBTLE, UITheme.TEXT_MUTED, 13)
+	_phrase_timing_chip.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_phrase_timing_lbl = _phrase_timing_chip.get_child(0) as Label
+	row.add_child(_phrase_timing_chip)
+
+	_refresh_phrase_beat_controls()
+	if _phrase_beat_on:
+		_start_phrase_beat()
+
+
+func _refresh_phrase_beat_controls() -> void:
+	if _phrase_beat_btn != null and is_instance_valid(_phrase_beat_btn):
+		if _phrase_beat_on:
+			_phrase_beat_btn.text = "Beat Guide: ON (%d BPM)" % int(PHRASE_BEAT_BPM)
+			UITheme.style_button(_phrase_beat_btn, UITheme.YELLOW, UITheme.YELLOW_SHADOW, UITheme.TEXT_DARK, 14, 14)
+		else:
+			_phrase_beat_btn.text = "Beat Guide: OFF"
+			UITheme.style_soft_button(_phrase_beat_btn, UITheme.BG_SUBTLE, UITheme.TEXT_MUTED, 14, 14)
+	if _phrase_timing_chip != null and is_instance_valid(_phrase_timing_chip):
+		_phrase_timing_chip.visible = _phrase_beat_on
+
+
+func _start_phrase_beat() -> void:
+	_phrase_beat_running = true
+	_phrase_beat_pos = -4.0
+	_phrase_beat_last_tick = -99
+	_phrase_timing_hits = 0
+	_phrase_timing_total = 0
+	_set_phrase_timing_chip("Count-In", UITheme.TEXT_MUTED, UITheme.BG_SUBTLE)
+
+
+func _set_phrase_timing_chip(text: String, fg: Color, bg: Color) -> void:
+	if _phrase_timing_lbl == null or not is_instance_valid(_phrase_timing_lbl):
+		return
+	_phrase_timing_lbl.text = text
+	_phrase_timing_lbl.add_theme_color_override("font_color", fg)
+	if _phrase_timing_chip != null and is_instance_valid(_phrase_timing_chip):
+		var sb: StyleBox = _phrase_timing_chip.get_theme_stylebox("panel")
+		if sb is StyleBoxFlat:
+			var nsb: StyleBoxFlat = (sb as StyleBoxFlat).duplicate() as StyleBoxFlat
+			nsb.bg_color = bg
+			_phrase_timing_chip.add_theme_stylebox_override("panel", nsb)
+
+
+# Scores the current note's onset vs. the Beat Guide grid (eighth-note onsets use a half-beat grid).
+func _register_phrase_timing(source: String, step_idx: int) -> String:
+	var bp: float = _phrase_beat_pos
+	if source == "mic":
+		bp -= PHRASE_MIC_ONSET_LAG_SEC * PHRASE_BEAT_BPM / 60.0
+	var onset: float = 0.0
+	for j in range(mini(step_idx, _phrase_durations.size())):
+		onset += _phrase_durations[j]
+	var frac: float = onset - floor(onset)
+	var sub: float = 1.0
+	if frac > 0.01 and frac < 0.99:
+		sub = 0.5 if absf(frac - 0.5) < 0.01 else 0.25
+	var verdict: String = classify_beat_timing(bp, sub)
+	_phrase_timing_total += 1
+	match verdict:
+		"on_beat":
+			_phrase_timing_hits += 1
+			_set_phrase_timing_chip("ON BEAT!", UITheme.GREEN_SHADOW, UITheme.SAGE_TINT)
+		"early":
+			_set_phrase_timing_chip("EARLY", UITheme.BLUE_SHADOW, UITheme.SKY_TINT)
+		_:
+			_set_phrase_timing_chip("LATE", UITheme.ORANGE_SHADOW, UITheme.GOLD_TINT)
+	return verdict
 
 
 func _attach_tone_coach_pill(parent: Control) -> ToneCoachPill:
@@ -3606,6 +3875,7 @@ func _handle_answer(is_correct: bool, detail_msg: String) -> void:
 	_combo_metro_on = false
 	_chord_mic_active = false
 	_echo_active = false
+	_phrase_beat_running = false
 	if _active_tone_pill != null:
 		_active_tone_pill.reset()
 	MicPitchEngine.stop_listening()
@@ -3710,5 +3980,6 @@ func _show_summary(outcome: Dictionary, accuracy: float, total_xp: int) -> void:
 		"instrument_id": _instrument_id,
 		"is_daily_pitch": _is_daily_pitch,
 		"viewport_width": _effective_width(),
+		"session_skills": _session_skills.duplicate(true),
 	})
 	_summary_card = _summary_overlay.get_summary_card()

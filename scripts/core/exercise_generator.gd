@@ -41,6 +41,8 @@ static func generate_for_lesson(
 			return _gen_basics_simple_melodies(instrument_id, timbre, home)
 		"basics_pitch_match":
 			return _gen_pitch_match_mix(instrument_id, timbre, home)
+		"ear_echo_play":
+			return _gen_ear_echo_play(instrument_id, vocal_range_id)
 		"world_east_asian":
 			return _gen_world_scale_lesson(["chinese_gong", "japanese_hirajoshi", "japanese_yo"], instrument_id, timbre)
 		"world_hijaz_raga":
@@ -2322,6 +2324,83 @@ static func _make_skill_concept(concept_id: String, kind: String, label: String,
 		"label": label,
 		"meta": meta.duplicate(true),
 	}
+
+
+# Guided Curriculum "Ear-to-Instrument Echo" lesson: 4 progressive Call-and-Response cards
+# (2-note step -> 3-note stepwise motif -> 3-note triad arpeggio -> 4-note melody phrase),
+# anchored on the active instrument's comfortable home root (or the singer's vocal range).
+# Card 0 carries a Teach-First micro-card; Voice cards NEVER carry a staff "clef" (3-Tier Policy).
+static func _gen_ear_echo_play(instrument_id: String, vocal_range_id: String = "soprano") -> Array[Dictionary]:
+	var mod: InstrumentModule = InstrumentRegistry.get_module(instrument_id)
+	var timbre: String = mod.get_timbre()
+	var is_voice: bool = (mod.get_notation_mode() == MusicTheory.NOTATION_PITCH_BAR_ONLY)
+	var rng: Vector2i = get_comfort_range(instrument_id, vocal_range_id)
+	var root: int = _review_root(instrument_id, vocal_range_id, rng)
+	var sc: Array[int] = MusicTheory.get_scale_midis(root, "major", false)
+	while sc.size() < 8:
+		sc.append(root + 12)
+	var verb: String = "sing" if is_voice else "play"
+	var where: String = "with your voice" if is_voice else "on your %s" % mod.get_display_name()
+
+	var plans: Array[Dictionary] = [
+		{
+			"notes": [sc[0], sc[1]] as Array[int],
+			"prompt": "Echo 1: Step Up! Listen to 2 notes, then %s them back %s!" % [verb, where],
+			"hint": "The 2nd note is one small step HIGHER than the first (Do → Re). Picture a tiny stair going up!",
+		},
+		{
+			"notes": [sc[2], sc[1], sc[0]] as Array[int],
+			"prompt": "Echo 2: Walk Down Home! Listen to 3 stepping notes, then %s them back!" % verb,
+			"hint": "Three neighbor steps sliding DOWN to home (Mi → Re → Do) — just like Hot Cross Buns!",
+		},
+		{
+			"notes": [sc[0], sc[2], sc[4]] as Array[int],
+			"prompt": "Echo 3: Triad Skips! Listen to 3 notes leaping up, then %s them back!" % verb,
+			"hint": "These notes SKIP upward (Do → Mi → Sol) — a bright Major triad. Each jump skips one note!",
+		},
+		{
+			"notes": [sc[4], sc[2], sc[1], sc[0]] as Array[int],
+			"prompt": "Echo 4: Melody Phrase! Listen to the 4-note tune, then %s it back %s!" % [verb, where],
+			"hint": "Starts high, skips down, then steps home (Sol → Mi → Re → Do). Hum it once in your head first!",
+		},
+	]
+
+	var out: Array[Dictionary] = []
+	for i in range(plans.size()):
+		var plan: Dictionary = plans[i]
+		var p_notes: Array[int] = plan["notes"]
+		var ex: Dictionary = _build_echo_play_ex(instrument_id, p_notes, str(plan["prompt"]), str(plan["hint"]), rng)
+		ex["echo_stage"] = i
+		# Tonal home (Do) after any octave fitting — used by the Singing "Key Anchor" button.
+		var fitted: Array = ex["target_midis"] as Array
+		ex["home_midi"] = root + (int(fitted[0]) - p_notes[0]) if not fitted.is_empty() else root
+		if is_voice:
+			ex.erase("clef")
+		out.append(ex)
+
+	if not out.is_empty():
+		var demo: Array = (out[2]["target_midis"] as Array).duplicate()
+		var teach: Dictionary = {
+			"title": "Train Your Ear: Listen, Picture the Direction, Then Echo Back!",
+			"body": (
+				"Great musicians copy what they hear! First listen closely, then ask: did the notes go UP, DOWN, or stay the same? Do they STEP to a neighbor or SKIP? Then %s it right back %s — tap Replay any time!" % [verb, where]
+			),
+			"midis": demo,
+			"key_signature": "C" if is_voice else _echo_key_for_root(int(demo[0])),
+			"time_signature": "",
+			"rhythm_symbol": "",
+			"timbre": timbre,
+		}
+		if not is_voice:
+			teach["clef"] = mod.get_default_clef()
+		out[0]["teach_card"] = teach
+	return out
+
+
+static func _echo_key_for_root(root_midi: int) -> String:
+	var by_pc: Dictionary = {0: "C", 7: "G", 2: "D", 9: "A", 5: "F", 10: "Bb", 3: "Eb"}
+	var k: String = str(by_pc.get(posmod(root_midi, 12), "C"))
+	return k if MusicTheory.KEY_SIGNATURES.has(k) else "C"
 
 
 # Builds a clean Call-and-Response "Play Back What You Hear" card (2–4 notes, comfortable range).
