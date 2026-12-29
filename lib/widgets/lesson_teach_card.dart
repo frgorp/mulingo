@@ -1,0 +1,578 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import '../core/music_theory.dart';
+import '../core/ui_theme.dart';
+import '../instruments/instrument_registry.dart';
+import '../services/audio_engine.dart';
+import '../state/app_state.dart';
+import 'mascot_widget.dart';
+import 'nav_icon_widget.dart';
+import 'staff_widget.dart';
+
+/// Warm storybook Teach-First micro-card (1:1 port of Godot `LessonTeachCard`).
+///
+/// Introduces a concept visually (mini [StaffWidget] — or, for Singing, a rose
+/// vocal note-journey strip with NO staff) and aurally (`Hear Example` + tactile
+/// clickable note pills) before the learner performs the exercise.
+///
+/// Every note pill is a button: tapping it sounds that exact pitch in the
+/// lesson's timbre via [AudioEngine.playNote] and glows warmly for
+/// [noteFlashDuration] (the matching staff notehead highlights too).
+///
+/// Recognised `teachCard` keys: `title`, `body`, `concept` / `badge`,
+/// `bullets` / `takeaways`, `midis` / `demo_notes`, `clef`, `key_signature`,
+/// `time_signature`, `rhythm_symbol`, `timbre`.
+class LessonTeachCard extends StatefulWidget {
+  const LessonTeachCard({
+    super.key,
+    required this.teachCard,
+    this.exercise = const <String, dynamic>{},
+    this.instrumentId,
+    this.colorStaff = true,
+    this.showMascot = true,
+    this.wrapInCard = true,
+    this.onContinue,
+  });
+
+  final Map<String, dynamic> teachCard;
+  final Map<String, dynamic> exercise;
+
+  /// Instrument used for the 3-tier notation policy (defaults to the active one).
+  final String? instrumentId;
+  final bool colorStaff;
+  final bool showMascot;
+  final bool wrapInCard;
+  final VoidCallback? onContinue;
+
+  static const Duration noteFlashDuration = Duration(milliseconds: 380);
+  static const String continueLabel = "GOT IT — LET'S PLAY →";
+
+  /// Flat spelling (`Db4`, `Bb3`...) for black keys when the key prefers flats.
+  static String flatSpelling(int midi, String fallback) {
+    const flatNames = {1: 'Db', 3: 'Eb', 6: 'Gb', 8: 'Ab', 10: 'Bb'};
+    final pc = ((midi % 12) + 12) % 12;
+    final name = flatNames[pc];
+    if (name == null) return fallback;
+    return '$name${(midi / 12).floor() - 1}';
+  }
+
+  /// True when the card must render the vocal pitch strip instead of a staff.
+  static bool isVoiceOnlyCard(
+    Map<String, dynamic> tc,
+    Map<String, dynamic> ex,
+    String instrumentId,
+  ) {
+    final rhythm = '${tc['rhythm_symbol'] ?? ''}';
+    if (rhythm.isNotEmpty) return false;
+    final timbre = '${tc['timbre'] ?? ex['timbre'] ?? ''}';
+    return instrumentId == MusicTheory.instrumentVoice ||
+        timbre == 'voice' ||
+        '${ex['type'] ?? ''}'.startsWith('mic_') ||
+        MusicTheory.getNotationMode(instrumentId) ==
+            MusicTheory.notationPitchBarOnly;
+  }
+
+  @override
+  State<LessonTeachCard> createState() => LessonTeachCardState();
+}
+
+class _NotePillData {
+  _NotePillData(this.midi, this.label, this.staffIndex);
+  final int midi;
+  final String label;
+  final int staffIndex;
+  bool lit = false;
+  int serial = 0;
+}
+
+class LessonTeachCardState extends State<LessonTeachCard> {
+  final List<_NotePillData> _pills = [];
+  final List<Timer> _timers = [];
+  int _staffHighlight = -1;
+
+  late String _instrumentId;
+  late String _timbre;
+  late List<int> _midis;
+  late bool _voiceOnly;
+  late bool _preferFlats;
+  Color _accent = UITheme.blue;
+  Color _accentShadow = UITheme.blueShadow;
+
+  /// Note pill MIDIs in display order (tests / screens).
+  List<int> get notePillMidis => [for (final p in _pills) p.midi];
+  bool get isVoiceOnly => _voiceOnly;
+  int get staffHighlightIndex => _staffHighlight;
+  bool isNotePillLit(int index) =>
+      index >= 0 && index < _pills.length && _pills[index].lit;
+
+  @override
+  void initState() {
+    super.initState();
+    _configure();
+  }
+
+  @override
+  void didUpdateWidget(covariant LessonTeachCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.teachCard != widget.teachCard ||
+        oldWidget.exercise != widget.exercise ||
+        oldWidget.instrumentId != widget.instrumentId) {
+      _cancelTimers();
+      _configure();
+    }
+  }
+
+  @override
+  void dispose() {
+    _cancelTimers();
+    super.dispose();
+  }
+
+  void _cancelTimers() {
+    for (final t in _timers) {
+      t.cancel();
+    }
+    _timers.clear();
+  }
+
+  void _configure() {
+    final tc = widget.teachCard;
+    final ex = widget.exercise;
+    _instrumentId = widget.instrumentId ?? AppState.instance.activeInstrument;
+    final instTimbre =
+        '${MusicTheory.instruments[_instrumentId]?['timbre'] ?? 'piano'}';
+    _timbre = '${tc['timbre'] ?? ex['timbre'] ?? instTimbre}';
+    final rawMidis = tc['midis'] ?? tc['demo_notes'] ?? const [];
+    _midis = [
+      if (rawMidis is List)
+        for (final m in rawMidis)
+          if (m is num) m.toInt(),
+    ];
+    final keySig = '${tc['key_signature'] ?? 'C'}';
+    _preferFlats =
+        MusicTheory.keySignatures[keySig]?['prefer_flats'] == true;
+    _voiceOnly = LessonTeachCard.isVoiceOnlyCard(tc, ex, _instrumentId);
+    if (_voiceOnly && _timbre != 'voice' && _instrumentId == MusicTheory.instrumentVoice) {
+      _timbre = 'voice';
+    }
+    final rhythm = '${tc['rhythm_symbol'] ?? ''}';
+
+    _pills.clear();
+    _staffHighlight = -1;
+    if (_voiceOnly) {
+      _accent = UITheme.rose;
+      _accentShadow = UITheme.roseShadow;
+      for (int i = 0; i < _midis.length; i++) {
+        final m = _midis[i];
+        if (m <= 0) continue;
+        _pills.add(_NotePillData(
+          m,
+          '${MusicTheory.midiToSolfege(m)} · ${MusicTheory.midiToFullName(m)}',
+          -1,
+        ));
+      }
+    } else {
+      final mod = InstrumentRegistry.getModuleByTimbre(_timbre) ??
+          InstrumentRegistry.getModuleOrNull(_instrumentId);
+      _accent = mod?.color ?? UITheme.blue;
+      _accentShadow = mod != null ? UITheme.darken(mod.color, 0.25) : UITheme.blueShadow;
+      if (rhythm.isEmpty) {
+        final seen = <int>{};
+        for (int i = 0; i < _midis.length; i++) {
+          final m = _midis[i];
+          if (m <= 0 || seen.contains(m)) continue;
+          seen.add(m);
+          var label = MusicTheory.midiToFullName(m);
+          if (_preferFlats) label = LessonTeachCard.flatSpelling(m, label);
+          _pills.add(_NotePillData(m, label, i));
+        }
+      }
+    }
+  }
+
+  /// Plays the whole demo phrase (or a C4 reference when no notes are given).
+  void playExample() {
+    AudioEngine.instance.stopAll();
+    if (_midis.isNotEmpty) {
+      AudioEngine.instance
+          .playMelody(_midis, stepSec: 0.46, timbre: _timbre, noteDuration: 0.42);
+    } else {
+      AudioEngine.instance.playNote(60, duration: 0.8, timbre: _timbre);
+    }
+  }
+
+  /// Sounds the tapped note pill with a brief warm highlight. Returns the MIDI
+  /// note played (or -1 for an invalid index).
+  int pressNotePill(int index) {
+    if (index < 0 || index >= _pills.length) return -1;
+    final pill = _pills[index];
+    AudioEngine.instance
+        .playNote(pill.midi, duration: 0.9, timbre: _timbre, volume: 0.88);
+    pill.serial++;
+    final serial = pill.serial;
+    setState(() {
+      pill.lit = true;
+      if (pill.staffIndex >= 0) _staffHighlight = pill.staffIndex;
+    });
+    _timers.add(Timer(LessonTeachCard.noteFlashDuration, () {
+      if (!mounted || pill.serial != serial) return;
+      setState(() {
+        pill.lit = false;
+        if (_staffHighlight == pill.staffIndex) _staffHighlight = -1;
+      });
+    }));
+    return pill.midi;
+  }
+
+  void _onStaffNoteTapped(int index, int midi) {
+    final pIdx = _pills.indexWhere((p) => p.midi == midi);
+    if (pIdx >= 0) {
+      pressNotePill(pIdx);
+    } else {
+      AudioEngine.instance
+          .playNote(midi, duration: 0.9, timbre: _timbre, volume: 0.88);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(builder: (context, constraints) {
+      final w = constraints.maxWidth.isFinite
+          ? constraints.maxWidth
+          : MediaQuery.sizeOf(context).width;
+      final smallMob = w < UITheme.breakpointSmallPhone;
+      final isMob = w < UITheme.breakpointMobile;
+      final content = _buildContent(smallMob, isMob);
+      if (!widget.wrapInCard) return content;
+      return StorybookCard(
+        radius: 22,
+        padding: EdgeInsets.symmetric(
+          horizontal: smallMob ? 14 : 22,
+          vertical: smallMob ? 14 : 18,
+        ),
+        child: content,
+      );
+    });
+  }
+
+  Widget _buildContent(bool smallMob, bool isMob) {
+    final tc = widget.teachCard;
+    final title = '${tc['title'] ?? 'Quick Lesson'}';
+    final body = '${tc['body'] ?? ''}';
+    final keySig = '${tc['key_signature'] ?? 'C'}';
+    final timeSig = '${tc['time_signature'] ?? ''}';
+    final concept = '${tc['concept'] ?? tc['badge'] ?? ''}'.trim();
+    final rawBullets = tc['bullets'] ?? tc['takeaways'] ?? const [];
+    final bullets = [
+      if (rawBullets is List)
+        for (final b in rawBullets)
+          if ('$b'.trim().isNotEmpty) '$b'.trim(),
+    ];
+    final gap = smallMob ? 10.0 : 12.0;
+
+    final pills = Wrap(
+      spacing: 8,
+      runSpacing: 6,
+      children: [
+        const StorybookPill(
+          text: 'LEARN FIRST',
+          backgroundColor: UITheme.skyTint,
+          textColor: UITheme.blueShadow,
+        ),
+        if (concept.isNotEmpty)
+          StorybookPill(
+            text: concept.toUpperCase(),
+            backgroundColor: UITheme.tintSurface(_accent, 0.84),
+            textColor: _accentShadow,
+          ),
+        if (keySig != 'C' && MusicTheory.keySignatures.containsKey(keySig))
+          StorybookPill(
+            text: 'Key: ${MusicTheory.keySignatures[keySig]!['label']}',
+            backgroundColor: UITheme.goldTint,
+            textColor: UITheme.orangeShadow,
+          ),
+        if (timeSig.isNotEmpty)
+          StorybookPill(
+            text: '$timeSig Time',
+            backgroundColor: UITheme.bgSubtle,
+            textColor: UITheme.textMuted,
+          ),
+      ],
+    );
+
+    final heading = Text(
+      title,
+      style: UITheme.displayStyle(size: (smallMob || isMob) ? 21 : 23),
+    );
+
+    final children = <Widget>[];
+    if (widget.showMascot) {
+      children.add(Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          MascotWidget(
+            mood: 'idle',
+            size: smallMob ? 56 : 66,
+            tappable: false,
+          ),
+          SizedBox(width: smallMob ? 10 : 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [pills, const SizedBox(height: 8), heading],
+            ),
+          ),
+        ],
+      ));
+    } else {
+      children
+        ..add(pills)
+        ..add(SizedBox(height: gap))
+        ..add(heading);
+    }
+
+    if (body.isNotEmpty) {
+      children
+        ..add(SizedBox(height: gap))
+        ..add(Text(
+          body,
+          style: UITheme.bodyStyle(size: 16, color: UITheme.textMuted, height: 1.35),
+        ));
+    }
+
+    if (bullets.isNotEmpty) {
+      children.add(SizedBox(height: gap));
+      for (final b in bullets) {
+        children.add(Padding(
+          padding: const EdgeInsets.only(bottom: 4),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: 8,
+                height: 8,
+                margin: const EdgeInsets.only(top: 7, right: 10),
+                decoration: BoxDecoration(color: _accent, shape: BoxShape.circle),
+              ),
+              Expanded(
+                child: Text(b, style: UITheme.bodyStyle(size: 15, height: 1.35)),
+              ),
+            ],
+          ),
+        ));
+      }
+    }
+
+    children.add(SizedBox(height: gap));
+    if (_voiceOnly) {
+      children.add(_buildVocalStrip());
+    } else {
+      children.add(_buildStaff(smallMob, isMob));
+      if (_pills.isNotEmpty) {
+        children
+          ..add(const SizedBox(height: 10))
+          ..add(_buildInstrumentPills(smallMob));
+      }
+    }
+
+    children
+      ..add(SizedBox(height: gap + 2))
+      ..add(_buildActions(smallMob));
+
+    return Column(
+      key: const Key('teach_card_root'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: children,
+    );
+  }
+
+  Widget _buildVocalStrip() {
+    final pillWidgets = <Widget>[];
+    for (int i = 0; i < _pills.length; i++) {
+      pillWidgets.add(_notePill(i));
+      if (i < _pills.length - 1) {
+        pillWidgets.add(SizedBox(
+          height: 44,
+          child: Center(
+            child: Text('→',
+                style: UITheme.bodyBoldStyle(size: 15, color: UITheme.roseShadow)),
+          ),
+        ));
+      }
+    }
+    return Container(
+      key: const Key('teach_vocal_strip'),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF9EEF2),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: Color.lerp(UITheme.rose, UITheme.borderHairline, 0.45)!,
+          width: 1.2,
+        ),
+      ),
+      child: pillWidgets.isEmpty
+          ? Text(
+              'Relax your shoulders, take a low gentle belly breath, and let your voice glide smoothly!',
+              textAlign: TextAlign.center,
+              style: UITheme.bodyStyle(size: 15, color: UITheme.roseShadow),
+            )
+          : Wrap(
+              alignment: WrapAlignment.center,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 6,
+              runSpacing: 6,
+              children: pillWidgets,
+            ),
+    );
+  }
+
+  Widget _buildStaff(bool smallMob, bool isMob) {
+    final tc = widget.teachCard;
+    final clef = '${tc['clef'] ?? 'treble'}';
+    final h = clef == 'grand' ? 178.0 : (smallMob ? 136.0 : (isMob ? 146.0 : 166.0));
+    return Container(
+      key: const Key('teach_staff'),
+      decoration: BoxDecoration(
+        color: StaffEngraving.paper,
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: UITheme.borderSoft, width: 1.5),
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+      child: StaffWidget(
+        midis: _midis,
+        clef: clef,
+        keySignature: '${tc['key_signature'] ?? 'C'}',
+        timeSignature: '${tc['time_signature'] ?? ''}',
+        preferFlats: _preferFlats,
+        colorNotes: widget.colorStaff,
+        rhythmSymbol: '${tc['rhythm_symbol'] ?? ''}',
+        highlightIndex: _staffHighlight,
+        tappable: _pills.isNotEmpty,
+        onNoteTapped: _onStaffNoteTapped,
+        height: h,
+      ),
+    );
+  }
+
+  Widget _buildInstrumentPills(bool smallMob) {
+    return Wrap(
+      key: const Key('teach_note_pills'),
+      alignment: WrapAlignment.center,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 8,
+      runSpacing: 6,
+      children: [
+        if (smallMob)
+          Tooltip(
+            message: 'Tap a note to hear it',
+            child: SizedBox(
+              width: 22,
+              height: 44,
+              child: Center(
+                child: NavIconWidget('sound_on', size: 20, color: _accentShadow),
+              ),
+            ),
+          )
+        else
+          SizedBox(
+            height: 44,
+            child: Center(
+              child: Text('Tap to hear:',
+                  style: UITheme.bodyStyle(size: 14, color: UITheme.textMuted)),
+            ),
+          ),
+        for (int i = 0; i < _pills.length; i++) _notePill(i),
+      ],
+    );
+  }
+
+  Widget _notePill(int i) {
+    final p = _pills[i];
+    final lit = p.lit;
+    return Tooltip(
+      message: 'Tap to hear ${MusicTheory.midiToFullName(p.midi)}',
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          key: Key('teach_note_pill_$i'),
+          borderRadius: BorderRadius.circular(999),
+          onTap: () => pressNotePill(i),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 90),
+            constraints: const BoxConstraints(minWidth: 48, minHeight: 44),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              color: lit ? _accent : UITheme.bgSurface,
+              borderRadius: BorderRadius.circular(999),
+              border: Border(
+                top: BorderSide(color: lit ? _accentShadow : _accentShadow.withValues(alpha: 0.28), width: 1.1),
+                left: BorderSide(color: lit ? _accentShadow : _accentShadow.withValues(alpha: 0.28), width: 1.1),
+                right: BorderSide(color: lit ? _accentShadow : _accentShadow.withValues(alpha: 0.28), width: 1.1),
+                bottom: BorderSide(
+                    color: lit ? _accentShadow : _accentShadow.withValues(alpha: 0.28),
+                    width: lit ? 3 : 1.1),
+              ),
+              boxShadow: lit
+                  ? [BoxShadow(color: _accent.withValues(alpha: 0.35), blurRadius: 10)]
+                  : null,
+            ),
+            child: Center(
+              widthFactor: 1,
+              child: Text(
+                p.label,
+                maxLines: 1,
+                style: UITheme.displayStyle(
+                  size: 15,
+                  color: lit ? Colors.white : _accentShadow,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildActions(bool smallMob) {
+    final hear = StorybookSoftButton(
+      key: const Key('teach_hear_btn'),
+      label: 'Hear Example',
+      onPressed: playExample,
+      tintBg: UITheme.skyTint,
+      textColor: UITheme.blueShadow,
+      fontSize: 16,
+      height: 50,
+      expand: smallMob,
+      leading: const NavIconWidget('sound_on', size: 18, color: UITheme.blueShadow),
+    );
+    final go = StorybookButton(
+      key: const Key('teach_continue_btn'),
+      label: LessonTeachCard.continueLabel,
+      onPressed: widget.onContinue,
+      fillColor: UITheme.green,
+      shadowColor: UITheme.greenShadow,
+      fontSize: 17,
+      height: smallMob ? 56 : 54,
+      expand: smallMob,
+    );
+    if (smallMob) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [hear, const SizedBox(height: 10), go],
+      );
+    }
+    return Wrap(
+      alignment: WrapAlignment.center,
+      spacing: 12,
+      runSpacing: 10,
+      children: [
+        ConstrainedBox(constraints: const BoxConstraints(minWidth: 176), child: hear),
+        ConstrainedBox(constraints: const BoxConstraints(minWidth: 264), child: go),
+      ],
+    );
+  }
+}
