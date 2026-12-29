@@ -1,0 +1,164 @@
+{
+  "piano": [
+    {
+      "midi": 36,
+      "path": "res://assets/audio/samples/piano/piano_36.ogg"
+    },
+    {
+      "midi": 48,
+      "path": "res://assets/audio/samples/piano/piano_48.ogg"
+    },
+    {
+      "midi": 60,
+      "path": "res://assets/audio/samples/piano/piano_60.ogg"
+    },
+    {
+      "midi": 72,
+      "path": "res://assets/audio/samples/piano/piano_72.ogg"
+    },
+    {
+      "midi": 84,
+      "path": "res://assets/audio/samples/piano/piano_84.ogg"
+    }
+  ],
+  "guitar": [
+    {
+      "midi": 40,
+      "path": "res://assets/audio/samples/guitar/guitar_40.ogg"
+    },
+    {
+      "midi": 48,
+      "path": "res://assets/audio/samples/guitar/guitar_48.ogg"
+    },
+    {
+      "midi": 55,
+      "path": "res://assets/audio/samples/guitar/guitar_55.ogg"
+    },
+    {
+      "midi": 64,
+      "path": "res://assets/audio/samples/guitar/guitar_64.ogg"
+    }
+  ],
+  "ukulele": [
+    {
+      "midi": 60,
+      "path": "res://assets/audio/samples/ukulele/ukulele_60.ogg"
+    },
+    {
+      "midi": 67,
+      "path": "res://assets/audio/samples/ukulele/ukulele_67.ogg"
+    },
+    {
+      "midi": 74,
+      "path": "res://assets/audio/samples/ukulele/ukulele_74.ogg"
+    }
+  ],
+  "violin": [
+    {
+      "midi": 55,
+      "path": "res://assets/audio/samples/violin/violin_55.ogg"
+    },
+    {
+      "midi": 62,
+      "path": "res://assets/audio/samples/violin/violin_62.ogg"
+    },
+    {
+      "midi": 69,
+      "path": "res://assets/audio/samples/violin/violin_69.ogg"
+    },
+    {
+      "midi": 76,
+      "path": "res://assets/audio/samples/violin/violin_76.ogg"
+    }
+  ],
+  "cello": [
+    {
+      "midi": 36,
+      "path": "res://assets/audio/samples/cello/cello_36.ogg"
+    },
+    {
+      "midi": 43,
+      "path": "res://assets/audio/samples/cello/cello_43.ogg"
+    },
+    {
+      "midi": 50,
+      "path": "res://assets/audio/samples/cello/cello_50.ogg"
+    },
+    {
+      "midi": 57,
+      "path": "res://assets/audio/samples/cello/cello_57.ogg"
+    }
+  ],
+  "flute": [
+    {
+      "midi": 60,
+      "path": "res://assets/audio/samples/flute/flute_60.ogg"
+    },
+    {
+      "midi": 67,
+      "path": "res://assets/audio/samples/flute/flute_67.ogg"
+    },
+    {
+      "midi": 74,
+      "path": "res://assets/audio/samples/flute/flute_74.ogg"
+    },
+    {
+      "midi": 81,
+      "path": "res://assets/audio/samples/flute/flute_81.ogg"
+    }
+  ],
+  "dizi": [
+    {
+      "midi": 62,
+      "path": "res://assets/audio/samples/dizi/dizi_62.ogg"
+    },
+    {
+      "midi": 69,
+      "path": "res://assets/audio/samples/dizi/dizi_69.ogg"
+    },
+    {
+      "midi": 76,
+      "path": "res://assets/audio/samples/dizi/dizi_76.ogg"
+    },
+    {
+      "midi": 83,
+      "path": "res://assets/audio/samples/dizi/dizi_83.ogg"
+    }
+  ],
+  "trumpet": [
+    {
+      "midi": 58,
+      "path": "res://assets/audio/samples/trumpet/trumpet_58.ogg"
+    },
+    {
+      "midi": 65,
+      "path": "res://assets/audio/samples/trumpet/trumpet_65.ogg"
+    },
+    {
+      "midi": 72,
+      "path": "res://assets/audio/samples/trumpet/trumpet_72.ogg"
+    }
+  ],
+  "voice": [
+    {
+      "midi": 48,
+      "path": "res://assets/audio/samples/voice/voice_48.ogg"
+    },
+    {
+      "midi": 55,
+      "path": "res://assets/audio/samples/voice/voice_55.ogg"
+    },
+    {
+      "midi": 60,
+      "path": "res://assets/audio/samples/voice/voice_60.ogg"
+    },
+    {
+      "midi": 67,
+      "path": "res://assets/audio/samples/voice/voice_67.ogg"
+    },
+    {
+      "midi": 72,
+      "path": "res://assets/audio/samples/voice/voice_72.ogg"
+    }
+  ]
+}

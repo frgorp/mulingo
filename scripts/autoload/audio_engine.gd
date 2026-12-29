@@ -1,38 +1,177 @@
 extends Node
 
-# Procedural polyphonic audio synthesizer using AudioStreamGenerator.
-# Synthesizes Piano, Guitar (Karplus-Strong plucked string), Voice/Flute pitch reference,
-# Marimba, Metronome clicks, and playful gamification SFX with zero external audio assets.
+# Hybrid polyphonic audio engine combining:
+#   1. Native C++ AudioStreamPlayer voice pool (SAMPLE_POOL_SIZE) for studio OGG Vorbis
+#      multisamples loaded via ResourceLoader from res://assets/audio/samples/manifest.json.
+#   2. Procedural AudioStreamGenerator fallback for percussion (kick/snare/hihat),
+#      marimba SFX, bass, metronome clicks, and any dynamically registered custom
+#      InstrumentModule without bundled OGG samples (e.g. a 10th custom instrument!).
+#
+# Designed for low-processor battery efficiency: idles completely (0 silence push loops,
+# _process disabled) whenever no voices or scheduled notes are active.
 
 signal mix_changed(levels: Dictionary)
 
 const MIX_RATE := 22050.0
 const MAX_VOICES := 16
+const SAMPLE_POOL_SIZE := 16
+const SAMPLE_MANIFEST_PATH := "res://assets/audio/samples/manifest.json"
+const GEN_BUFFER_LEN := 0.08
+const GEN_IDLE_STOP_SEC := 0.14
+const SAMPLE_GAIN_SCALE := 0.92
+const MIN_GAIN_DB := -80.0
 
 var melody_volume: float = 1.0
 var backing_volume: float = 0.85
 var metronome_volume: float = 0.85
 
+# Native C++ multisample pool state
+var _sample_bank: Dictionary = {} # timbre -> Array[Dictionary] ({midi, path, stream, length})
+var _loaded_sample_count: int = 0
+var _sample_slots: Array[Dictionary] = []
+var _active_sample_count: int = 0
+
+# Procedural AudioStreamGenerator fallback state (started lazily on demand)
 var _player: AudioStreamPlayer
 var _playback: AudioStreamGeneratorPlayback
+var _gen_active: bool = false
+var _gen_idle_sec: float = 0.0
+var _gen_flushed_tail: bool = false
+var _silence_buf: PackedVector2Array = PackedVector2Array()
+var _mix_buf: PackedVector2Array = PackedVector2Array()
+
 var _voices: Array[Dictionary] = []
 var _scheduled: Array[Dictionary] = []
-var _time_sec := 0.0
-var _muted := false
+var _time_sec: float = 0.0
+var _muted: bool = false
 var _rng := RandomNumberGenerator.new()
 
 
 func _ready() -> void:
 	_rng.randomize()
+
+	_silence_buf.resize(512)
+	_silence_buf.fill(Vector2.ZERO)
+
+	# Native C++ AudioStreamPlayer voice pool for OGG Vorbis multisamples
+	for i in range(SAMPLE_POOL_SIZE):
+		var sp := AudioStreamPlayer.new()
+		sp.name = "SampleVoice%d" % i
+		sp.bus = &"Master"
+		add_child(sp)
+		_sample_slots.append({
+			"player": sp,
+			"active": false,
+			"age": 0.0,
+			"duration": 0.0,
+			"release_sec": 0.09,
+			"raw_velocity": 1.0,
+			"channel": "melody",
+			"timbre": "",
+			"midi": 0,
+			"started_at": 0.0,
+			"stream_eff_len": 2.0,
+			"observed_playing": false,
+		})
+
+	_load_sample_bank()
+
+	# Procedural fallback generator (kept stopped while idle to save CPU/battery)
 	_player = AudioStreamPlayer.new()
+	_player.name = "ProceduralSynth"
 	var gen := AudioStreamGenerator.new()
 	gen.mix_rate = MIX_RATE
-	gen.buffer_length = 0.08
+	gen.buffer_length = GEN_BUFFER_LEN
 	_player.stream = gen
 	_player.bus = &"Master"
 	add_child(_player)
-	_player.play()
-	_playback = _player.get_stream_playback() as AudioStreamGeneratorPlayback
+
+	set_process(false)
+
+
+func _exit_tree() -> void:
+	stop_all()
+	for slot in _sample_slots:
+		var sp: AudioStreamPlayer = slot.get("player", null) as AudioStreamPlayer
+		if sp != null:
+			sp.stop()
+			sp.stream = null
+	if _player != null:
+		_player.stop()
+		_player.stream = null
+	_sample_slots.clear()
+	_sample_bank.clear()
+	_loaded_sample_count = 0
+
+
+func _load_sample_bank() -> void:
+	_sample_bank.clear()
+	_loaded_sample_count = 0
+
+	var parsed: Variant = null
+	if ResourceLoader.exists(SAMPLE_MANIFEST_PATH):
+		var res: Resource = ResourceLoader.load(SAMPLE_MANIFEST_PATH)
+		if res is JSON:
+			parsed = (res as JSON).data
+	if parsed == null and FileAccess.file_exists(SAMPLE_MANIFEST_PATH):
+		var f := FileAccess.open(SAMPLE_MANIFEST_PATH, FileAccess.READ)
+		if f != null:
+			parsed = JSON.parse_string(f.get_as_text())
+			f.close()
+
+	if not (parsed is Dictionary):
+		return
+
+	var manifest: Dictionary = parsed as Dictionary
+	for raw_timbre in manifest.keys():
+		var timbre: String = str(raw_timbre).strip_edges()
+		var raw_entries: Variant = manifest[raw_timbre]
+		if timbre.is_empty() or not (raw_entries is Array):
+			continue
+		var loaded_entries: Array[Dictionary] = []
+		for raw_item in (raw_entries as Array):
+			if not (raw_item is Dictionary):
+				continue
+			var item: Dictionary = raw_item as Dictionary
+			var sample_path: String = str(item.get("path", "")).strip_edges()
+			var root_midi: int = int(item.get("midi", -1))
+			if sample_path.is_empty() or root_midi < 0:
+				continue
+			if not ResourceLoader.exists(sample_path):
+				continue
+			var stream_res: Resource = ResourceLoader.load(sample_path)
+			if stream_res is AudioStream:
+				var stream: AudioStream = stream_res as AudioStream
+				var stream_len: float = stream.get_length()
+				if stream_len <= 0.0:
+					stream_len = 2.0
+				loaded_entries.append({
+					"midi": root_midi,
+					"path": sample_path,
+					"stream": stream,
+					"length": stream_len,
+				})
+				_loaded_sample_count += 1
+		if not loaded_entries.is_empty():
+			loaded_entries.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+				return int(a["midi"]) < int(b["midi"])
+			)
+			_sample_bank[timbre] = loaded_entries
+
+
+func uses_sampled_audio(timbre: String) -> bool:
+	if not _sample_bank.has(timbre):
+		return false
+	var entries: Variant = _sample_bank[timbre]
+	return entries is Array and not (entries as Array).is_empty()
+
+
+func get_loaded_sample_count() -> int:
+	return _loaded_sample_count
+
+
+func get_active_voice_count() -> int:
+	return _active_sample_count + _voices.size()
 
 
 func set_muted(value: bool) -> void:
@@ -47,16 +186,19 @@ func is_muted() -> bool:
 
 func set_melody_volume(v: float) -> void:
 	melody_volume = clampf(v, 0.0, 1.2)
+	_refresh_active_sample_volumes()
 	mix_changed.emit(get_mix_levels())
 
 
 func set_backing_volume(v: float) -> void:
 	backing_volume = clampf(v, 0.0, 1.2)
+	_refresh_active_sample_volumes()
 	mix_changed.emit(get_mix_levels())
 
 
 func set_metronome_volume(v: float) -> void:
 	metronome_volume = clampf(v, 0.0, 1.2)
+	_refresh_active_sample_volumes()
 	mix_changed.emit(get_mix_levels())
 
 
@@ -69,20 +211,35 @@ func get_mix_levels() -> Dictionary:
 
 
 func is_playing_audio() -> bool:
-	return not _voices.is_empty() or not _scheduled.is_empty()
+	return _active_sample_count > 0 or not _voices.is_empty() or not _scheduled.is_empty()
 
 
 func stop_all() -> void:
+	for slot in _sample_slots:
+		if bool(slot["active"]):
+			var sp: AudioStreamPlayer = slot["player"] as AudioStreamPlayer
+			if sp != null and sp.playing:
+				sp.stop()
+			slot["active"] = false
+			slot["observed_playing"] = false
+	_active_sample_count = 0
+
 	_voices.clear()
 	_scheduled.clear()
+	_stop_generator()
+	set_process(false)
 
 
 func play_note(midi: int, duration: float = 0.85, timbre: String = "piano", velocity: float = 0.85) -> void:
 	if _muted or midi < 21 or midi > 108:
 		return
-	var channel_vol: float = backing_volume if timbre == "bass" else melody_volume
+	var channel: String = _channel_for_timbre(timbre)
+	var channel_vol: float = _volume_for_channel(channel)
 	var scaled_vel: float = velocity * channel_vol
 	if scaled_vel <= 0.001:
+		return
+	if uses_sampled_audio(timbre):
+		_play_sampled_note(midi, duration, timbre, velocity, channel)
 		return
 	var freq := MusicTheory.midi_to_freq(float(midi))
 	_spawn_voice(freq, duration, timbre, scaled_vel)
@@ -186,6 +343,177 @@ func play_sfx_fanfare() -> void:
 	_schedule_note(0.54, 79, 0.9, "piano", 0.6)
 
 
+func _channel_for_timbre(timbre: String) -> String:
+	if timbre == "bass" or timbre == "kick" or timbre == "snare" or timbre == "hihat":
+		return "backing"
+	if timbre == "click":
+		return "metronome"
+	return "melody"
+
+
+func _volume_for_channel(channel: String) -> float:
+	if channel == "backing":
+		return backing_volume
+	if channel == "metronome":
+		return metronome_volume
+	return melody_volume
+
+
+func _gain_to_db(linear_gain: float) -> float:
+	if linear_gain <= 0.0001:
+		return MIN_GAIN_DB
+	return maxf(MIN_GAIN_DB, linear_to_db(linear_gain * SAMPLE_GAIN_SCALE))
+
+
+func _release_sec_for_timbre(timbre: String, dur: float) -> float:
+	var base_rel: float = 0.13 if (timbre == "piano" or timbre == "guitar" or timbre == "ukulele") else 0.095
+	return minf(base_rel, maxf(0.035, dur * 0.40))
+
+
+func _find_nearest_sample(timbre: String, midi: int) -> Dictionary:
+	var entries: Array = _sample_bank.get(timbre, [])
+	if entries.is_empty():
+		return {}
+	var best: Dictionary = entries[0] as Dictionary
+	var best_dist: int = absi(midi - int(best["midi"]))
+	for i in range(1, entries.size()):
+		var cand: Dictionary = entries[i] as Dictionary
+		var dist: int = absi(midi - int(cand["midi"]))
+		if dist < best_dist:
+			best = cand
+			best_dist = dist
+	return best
+
+
+func _acquire_sample_slot() -> Dictionary:
+	# 1. Prefer an inactive voice slot
+	for slot in _sample_slots:
+		if not bool(slot["active"]):
+			return slot
+
+	# 2. Otherwise prefer a voice already in release fade-out (oldest release first)
+	var steal_slot: Dictionary = _sample_slots[0]
+	var found_releasing: bool = false
+	var oldest_time: float = INF
+	for slot in _sample_slots:
+		var in_release: bool = float(slot["age"]) >= float(slot["duration"])
+		var started: float = float(slot["started_at"])
+		if in_release:
+			if not found_releasing or started < oldest_time:
+				found_releasing = true
+				oldest_time = started
+				steal_slot = slot
+		elif not found_releasing and started < oldest_time:
+			oldest_time = started
+			steal_slot = slot
+
+	# Deactivate stolen slot before reuse
+	if bool(steal_slot["active"]):
+		var sp: AudioStreamPlayer = steal_slot["player"] as AudioStreamPlayer
+		if sp != null and sp.playing:
+			sp.stop()
+		steal_slot["active"] = false
+		_active_sample_count = maxi(0, _active_sample_count - 1)
+	return steal_slot
+
+
+func _play_sampled_note(midi: int, duration: float, timbre: String, raw_velocity: float, channel: String) -> void:
+	var entry: Dictionary = _find_nearest_sample(timbre, midi)
+	if entry.is_empty():
+		var freq := MusicTheory.midi_to_freq(float(midi))
+		_spawn_voice(freq, duration, timbre, raw_velocity * _volume_for_channel(channel))
+		return
+
+	var stream: AudioStream = entry["stream"] as AudioStream
+	var root_midi: int = int(entry["midi"])
+	var pitch_scale: float = clampf(pow(2.0, float(midi - root_midi) / 12.0), 0.25, 4.0)
+	var dur: float = maxf(0.04, duration)
+	var rel_sec: float = _release_sec_for_timbre(timbre, dur)
+
+	var slot: Dictionary = _acquire_sample_slot()
+	var sp: AudioStreamPlayer = slot["player"] as AudioStreamPlayer
+	if sp == null:
+		return
+
+	sp.stop()
+	sp.stream = stream
+	sp.pitch_scale = pitch_scale
+	var gain: float = clampf(raw_velocity * _volume_for_channel(channel), 0.0, 1.44)
+	sp.volume_db = _gain_to_db(gain)
+	sp.play()
+
+	slot["active"] = true
+	slot["age"] = 0.0
+	slot["duration"] = dur
+	slot["release_sec"] = rel_sec
+	slot["raw_velocity"] = raw_velocity
+	slot["channel"] = channel
+	slot["timbre"] = timbre
+	slot["midi"] = midi
+	slot["started_at"] = _time_sec
+	slot["stream_eff_len"] = maxf(0.10, float(entry["length"]) / pitch_scale)
+	slot["observed_playing"] = sp.playing
+	_active_sample_count += 1
+	set_process(true)
+
+
+func _refresh_active_sample_volumes() -> void:
+	if _active_sample_count <= 0:
+		return
+	for slot in _sample_slots:
+		if not bool(slot["active"]):
+			continue
+		_apply_slot_envelope_volume(slot)
+
+
+func _apply_slot_envelope_volume(slot: Dictionary) -> void:
+	var sp: AudioStreamPlayer = slot["player"] as AudioStreamPlayer
+	if sp == null:
+		return
+	var age: float = float(slot["age"])
+	var dur: float = float(slot["duration"])
+	var rel: float = maxf(0.01, float(slot["release_sec"]))
+	var env: float = 1.0
+	if age > dur:
+		var t_rel: float = clampf((age - dur) / rel, 0.0, 1.0)
+		# Smooth quadratic amplitude curve -> natural perceptual dB fade-out
+		env = (1.0 - t_rel) * (1.0 - t_rel)
+	var gain: float = float(slot["raw_velocity"]) * _volume_for_channel(str(slot["channel"])) * env
+	sp.volume_db = _gain_to_db(gain)
+
+
+func _update_sample_voices(delta: float) -> void:
+	if _active_sample_count <= 0:
+		return
+	var active_now: int = 0
+	for slot in _sample_slots:
+		if not bool(slot["active"]):
+			continue
+		var sp: AudioStreamPlayer = slot["player"] as AudioStreamPlayer
+		var age: float = float(slot["age"]) + delta
+		slot["age"] = age
+
+		var dur: float = float(slot["duration"])
+		var rel: float = float(slot["release_sec"])
+		var eff_len: float = float(slot["stream_eff_len"])
+
+		if sp != null and sp.playing:
+			slot["observed_playing"] = true
+
+		var finished_naturally: bool = bool(slot["observed_playing"]) and (sp == null or not sp.playing)
+		if age >= dur + rel or age >= eff_len + 0.02 or finished_naturally:
+			if sp != null and sp.playing:
+				sp.stop()
+			slot["active"] = false
+			slot["observed_playing"] = false
+			continue
+
+		if age > dur:
+			_apply_slot_envelope_volume(slot)
+		active_now += 1
+	_active_sample_count = active_now
+
+
 func _schedule_note(delay_sec: float, midi: int, duration: float, timbre: String, velocity: float) -> void:
 	_scheduled.append({
 		"trigger_time": _time_sec + delay_sec,
@@ -194,6 +522,29 @@ func _schedule_note(delay_sec: float, midi: int, duration: float, timbre: String
 		"timbre": timbre,
 		"velocity": velocity,
 	})
+	set_process(true)
+
+
+func _ensure_generator_playing() -> void:
+	if _player == null:
+		return
+	_gen_idle_sec = 0.0
+	_gen_flushed_tail = false
+	if not _gen_active or not _player.playing:
+		_player.play()
+		_playback = _player.get_stream_playback() as AudioStreamGeneratorPlayback
+		_gen_active = true
+	elif _playback == null:
+		_playback = _player.get_stream_playback() as AudioStreamGeneratorPlayback
+
+
+func _stop_generator() -> void:
+	if _player != null and _player.playing:
+		_player.stop()
+	_playback = null
+	_gen_active = false
+	_gen_idle_sec = 0.0
+	_gen_flushed_tail = false
 
 
 func _spawn_voice(freq: float, duration: float, timbre: String, velocity: float) -> void:
@@ -215,12 +566,14 @@ func _spawn_voice(freq: float, duration: float, timbre: String, velocity: float)
 		mod.init_voice(voice, freq, MIX_RATE, _rng)
 
 	_voices.append(voice)
+	_ensure_generator_playing()
+	set_process(true)
 
 
 func _process(delta: float) -> void:
 	_time_sec += delta
 
-	# Flush scheduled note triggers
+	# 1. Flush scheduled note triggers
 	var idx := _scheduled.size() - 1
 	while idx >= 0:
 		var ev: Dictionary = _scheduled[idx]
@@ -229,26 +582,48 @@ func _process(delta: float) -> void:
 			_scheduled.remove_at(idx)
 		idx -= 1
 
-	if _playback == null:
-		return
+	# 2. Advance native C++ sampled voice envelopes & release fade-outs
+	_update_sample_voices(delta)
 
-	var frames_available := _playback.get_frames_available()
-	if frames_available <= 0:
-		return
+	# 3. Synthesize procedural fallback voices ONLY when active (zero endless silence loops!)
+	if not _voices.is_empty():
+		_gen_idle_sec = 0.0
+		_gen_flushed_tail = false
+		if _playback != null:
+			var frames_available := _playback.get_frames_available()
+			if frames_available > 0:
+				_render_procedural_buffer(frames_available)
+	elif _gen_active:
+		# Flush a single silence tail once so the generator buffer drains cleanly, then stop it.
+		if not _gen_flushed_tail and _playback != null:
+			var frames_avail := _playback.get_frames_available()
+			if frames_avail > 0:
+				var flush_n: int = mini(frames_avail, _silence_buf.size())
+				if flush_n == _silence_buf.size():
+					_playback.push_buffer(_silence_buf)
+				else:
+					_playback.push_buffer(_silence_buf.slice(0, flush_n))
+			_gen_flushed_tail = true
+		_gen_idle_sec += delta
+		if _gen_idle_sec >= GEN_IDLE_STOP_SEC:
+			_stop_generator()
 
-	if _voices.is_empty():
-		for _i in range(frames_available):
-			_playback.push_frame(Vector2.ZERO)
-		return
+	# 4. Park _process completely when idle so low_processor_mode draws near-zero CPU/battery
+	if _scheduled.is_empty() and _voices.is_empty() and _active_sample_count == 0 and not _gen_active:
+		set_process(false)
 
+
+func _render_procedural_buffer(frames_available: int) -> void:
+	if _mix_buf.size() != frames_available:
+		_mix_buf.resize(frames_available)
 	var dt := 1.0 / MIX_RATE
-	for _f in range(frames_available):
+	for f in range(frames_available):
 		var mix := 0.0
 		var v_i := _voices.size() - 1
 		while v_i >= 0:
 			var v: Dictionary = _voices[v_i]
-			var age: float = v["age"]
-			var dur: float = v["duration"]
+			var age: float = float(v["age"])
+			var dur: float = float(v["duration"])
 			if age >= dur:
 				_voices.remove_at(v_i)
 				v_i -= 1
@@ -259,9 +634,10 @@ func _process(delta: float) -> void:
 			v["age"] = age + dt
 			v_i -= 1
 
-		# Soft clip to keep chords clean and warm
+		# Soft clip to keep procedural chords clean and warm
 		var out := tanh(mix * 0.55)
-		_playback.push_frame(Vector2(out, out))
+		_mix_buf[f] = Vector2(out, out)
+	_playback.push_buffer(_mix_buf)
 
 
 func _sample_voice(v: Dictionary, age: float, dur: float, dt: float) -> float:
