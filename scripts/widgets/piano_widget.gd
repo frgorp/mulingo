@@ -3,6 +3,7 @@ extends Control
 
 # Interactive custom-drawn Piano Keyboard widget (mouse, touch, and PC keyboard friendly).
 # Supports single-note tapping, multi-note chord building, Boomwhacker kid colors, and guide dots.
+# Scales fluidly from compact 360px mobile screens up to 1280x800 tablets and 1440x900+ desktops.
 
 signal note_pressed(midi: int)
 signal selection_changed(selected_midis: Array)
@@ -33,7 +34,9 @@ const PC_KEY_MAP := {
 
 
 func _ready() -> void:
-	custom_minimum_size = Vector2(320, 165)
+	var min_h := custom_minimum_size.y if custom_minimum_size.y > 0.0 else 160.0
+	custom_minimum_size = Vector2(0, min_h)
+	size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	resized.connect(_rebuild_layout)
 	_rebuild_layout()
@@ -143,10 +146,11 @@ func _rebuild_layout() -> void:
 	if white_midis.is_empty():
 		return
 
-	var pad := 6.0
+	var pad := 4.0 if size.x < 380.0 else 6.0
 	var avail_w := maxf(10.0, size.x - pad * 2.0)
 	var avail_h := maxf(10.0, size.y - pad * 2.0)
 	var white_w := avail_w / float(white_midis.size())
+	var key_gap := 0.75 if white_w < 22.0 else 1.5
 	var black_w := white_w * 0.62
 	var black_h := avail_h * 0.58
 
@@ -157,7 +161,7 @@ func _rebuild_layout() -> void:
 		white_x_by_midi[m] = rx
 		_white_rects.append({
 			"midi": m,
-			"rect": Rect2(rx + 1.5, pad, white_w - 3.0, avail_h),
+			"rect": Rect2(rx + key_gap, pad, maxf(4.0, white_w - key_gap * 2.0), avail_h),
 		})
 
 	for m in range(start_midi, end_midi + 1):
@@ -179,15 +183,18 @@ func _draw() -> void:
 	# Outer warm walnut wood piano chassis
 	var bg_rect := Rect2(Vector2.ZERO, size)
 	draw_rect(bg_rect, Color("#3B2E28"), true)
-	draw_rect(bg_rect, Color("#261D19"), false, 3.0)
+	draw_rect(bg_rect, Color("#261D19"), false, 2.5)
 
-	var font := ThemeDB.fallback_font
+	var font: Font = UITheme.get_body_bold_font()
+	if font == null:
+		font = ThemeDB.fallback_font
 	var pulse := 0.5 + 0.5 * sin(_pulse_time * 5.0)
 
 	# Draw white keys
 	for wk in _white_rects:
 		var m: int = int(wk["midi"])
 		var r: Rect2 = wk["rect"]
+		var wk_w := r.size.x
 		var is_pressed := _pressed_timers.has(m)
 		var is_selected := selected_midis.has(m)
 		var note_col := MusicTheory.midi_to_color(m)
@@ -203,26 +210,47 @@ func _draw() -> void:
 			fill = Color("#EFE7D6")
 
 		draw_rect(r, fill, true)
+		var lip_h := 5.0 if r.size.y < 140.0 else 7.0
+		var strip_h := 5.0 if wk_w < 22.0 else 7.0
+		var strip_inset := 1.0 if wk_w < 22.0 else 3.0
 		# Key shadow bottom lip
-		draw_rect(Rect2(r.position.x, r.end.y - 7.0, r.size.x, 7.0), Color("#E0D5C1"), true)
+		draw_rect(Rect2(r.position.x, r.end.y - lip_h, wk_w, lip_h), Color("#E0D5C1"), true)
 		if color_keys:
-			draw_rect(Rect2(r.position.x + 3.0, r.end.y - 14.0, r.size.x - 6.0, 7.0), note_col, true)
-		draw_rect(r, Color("#CBBDA6"), false, 1.5)
+			draw_rect(Rect2(r.position.x + strip_inset, r.end.y - lip_h - strip_h, maxf(2.0, wk_w - strip_inset * 2.0), strip_h), note_col, true)
+		draw_rect(r, Color("#CBBDA6"), false, 1.0 if wk_w < 22.0 else 1.5)
 
 		if is_selected:
-			draw_rect(r.grow(-2.0), note_col, false, 3.5)
+			draw_rect(r.grow(-1.5 if wk_w < 22.0 else -2.0), note_col, false, 2.5 if wk_w < 22.0 else 3.5)
 
 		if guide_midis.has(m) and not is_selected:
-			var dot_pos := Vector2(r.position.x + r.size.x * 0.5, r.end.y - 44.0)
-			draw_circle(dot_pos, 9.0 + pulse * 3.0, Color(note_col.r, note_col.g, note_col.b, 0.35))
-			draw_circle(dot_pos, 7.0, note_col)
+			var dot_r := clampf(wk_w * 0.24, 3.2, 7.0)
+			var halo_r := dot_r + 1.8 + pulse * clampf(wk_w * 0.08, 0.8, 3.0)
+			var dot_y := r.end.y - (36.0 if wk_w < 22.0 else 44.0)
+			var dot_pos := Vector2(r.position.x + wk_w * 0.5, dot_y)
+			draw_circle(dot_pos, halo_r, Color(note_col.r, note_col.g, note_col.b, 0.35))
+			draw_circle(dot_pos, dot_r, note_col)
 
 		if show_labels and font != null:
 			var is_c := (posmod(m, 12) == 0)
-			var lbl := MusicTheory.midi_to_full_name(m) if is_c else MusicTheory.midi_to_note_name(m)
-			var fsize := clampi(int(r.size.x * (0.31 if is_c else 0.36)), 10, 15)
-			var text_pos := Vector2(r.position.x + r.size.x * 0.5 - float(lbl.length()) * float(fsize) * 0.30, r.end.y - 20.0)
-			draw_string(font, text_pos, lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, fsize, UITheme.RED if is_c else UITheme.TEXT_DARK)
+			if wk_w >= 13.0 or is_c:
+				var lbl := MusicTheory.midi_to_full_name(m) if (is_c and wk_w >= 16.0) else MusicTheory.midi_to_note_name(m)
+				var fsize := 9
+				if wk_w >= 26.0:
+					fsize = clampi(int(wk_w * (0.31 if is_c else 0.36)), 10, 15)
+				elif wk_w >= 16.0:
+					fsize = clampi(int(wk_w * (0.40 if is_c else 0.48)), 8, 11)
+				else:
+					fsize = 8
+				var label_y := r.end.y - (lip_h + strip_h + 5.0 if color_keys else lip_h + 6.0)
+				draw_string(
+					font,
+					Vector2(r.position.x, label_y),
+					lbl,
+					HORIZONTAL_ALIGNMENT_CENTER,
+					wk_w,
+					fsize,
+					UITheme.RED if is_c else UITheme.TEXT_DARK
+				)
 
 	# Draw black keys
 	for bk in _black_rects:
@@ -243,10 +271,13 @@ func _draw() -> void:
 			fill = Color("#3D4E6B")
 
 		draw_rect(r, fill, true)
-		draw_rect(Rect2(r.position.x + 2.0, r.position.y + 2.0, r.size.x - 4.0, r.size.y - 10.0), fill.lightened(0.1), true)
-		draw_rect(r, Color("#111722"), false, 1.5)
+		if r.size.x > 6.0 and r.size.y > 14.0:
+			draw_rect(Rect2(r.position.x + 1.5, r.position.y + 2.0, r.size.x - 3.0, r.size.y - 10.0), fill.lightened(0.1), true)
+		draw_rect(r, Color("#111722"), false, 1.0 if r.size.x < 14.0 else 1.5)
 
 		if guide_midis.has(m) and not is_selected:
-			var dot_pos := Vector2(r.position.x + r.size.x * 0.5, r.end.y - 16.0)
-			draw_circle(dot_pos, 7.0 + pulse * 2.5, Color(note_col.r, note_col.g, note_col.b, 0.5))
-			draw_circle(dot_pos, 5.5, Color.WHITE)
+			var bdot_r := clampf(r.size.x * 0.28, 2.4, 5.5)
+			var bhalo_r := bdot_r + 1.4 + pulse * clampf(r.size.x * 0.10, 0.6, 2.2)
+			var dot_pos := Vector2(r.position.x + r.size.x * 0.5, r.end.y - maxf(10.0, bdot_r * 2.4))
+			draw_circle(dot_pos, bhalo_r, Color(note_col.r, note_col.g, note_col.b, 0.5))
+			draw_circle(dot_pos, bdot_r, Color.WHITE)
