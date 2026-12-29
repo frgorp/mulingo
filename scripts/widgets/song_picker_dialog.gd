@@ -1,8 +1,8 @@
 class_name SongPickerDialog
 extends Control
 
-# Clean Full-Screen Modal Picker Dialog for Songs, Pop Hits, Duet Pieces & Cultural Scales!
-# Keeps the main play screen spacious & calm instead of cluttering the top with walls of song buttons.
+# Responsive Full-Screen Modal Picker Dialog for Songs, Pop Hits, Duet Pieces & Cultural Scales.
+# Adapts cleanly across Desktop (1440x900), Tablet (1280x800), and Mobile (412x915) with zero overflow.
 
 signal item_selected(item_id: String)
 signal import_requested
@@ -12,7 +12,11 @@ var _mode: String = "songbook" # "songbook", "pop", "duet", "world"
 var _current_id: String = ""
 var _level_filter: int = 0
 var _region_filter: String = "all"
+var _last_card_w: float = 0.0
+var _last_cols: int = 2
 
+var _card: PanelContainer
+var _hdr_box: BoxContainer
 var _title_lbl: Label
 var _sub_lbl: Label
 var _import_btn: Button
@@ -26,15 +30,18 @@ func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	visible = false
 	_build_ui()
+	resized.connect(_update_responsive_layout)
+	_update_responsive_layout()
 
 
 func open_for_songbook(current_song_id: String) -> void:
 	_mode = "songbook"
 	_current_id = current_song_id
-	_title_lbl.text = "Choose a Song (%d Songs Across Levels & Cultures)" % SongbookCatalog.get_all_songs().size()
+	_title_lbl.text = "Choose a Song (%d Songs)" % SongbookCatalog.get_all_songs().size()
 	_sub_lbl.text = "Filter by skill level or world culture — or import your own sheet music photo!"
 	_import_btn.visible = true
 	_filter_box.visible = true
+	_update_responsive_layout()
 	_refresh_filter_styles()
 	_rebuild_cards()
 	visible = true
@@ -44,9 +51,10 @@ func open_for_pop(current_song_id: String) -> void:
 	_mode = "pop"
 	_current_id = current_song_id
 	_title_lbl.text = "Choose a Pop Band Song"
-	_sub_lbl.text = "Full multi-section Verse / Pre-Chorus / Chorus pop arrangements with live drums & bass!"
+	_sub_lbl.text = "Multi-section Verse / Pre-Chorus / Chorus pop arrangements with live drums & bass!"
 	_import_btn.visible = false
 	_filter_box.visible = false
+	_update_responsive_layout()
 	_rebuild_cards()
 	visible = true
 
@@ -55,9 +63,10 @@ func open_for_duet(current_song_id: String) -> void:
 	_mode = "duet"
 	_current_id = current_song_id
 	_title_lbl.text = "Choose a Duet Piece (%d Duets)" % DuetCatalog.SONGS.size()
-	_sub_lbl.text = "Two-part arrangements (plus Free Jam!) where each player picks their own instrument & difficulty!"
+	_sub_lbl.text = "Two-part arrangements (plus Free Jam!) with independent instruments & difficulty."
 	_import_btn.visible = false
 	_filter_box.visible = false
+	_update_responsive_layout()
 	_rebuild_cards()
 	visible = true
 
@@ -65,17 +74,18 @@ func open_for_duet(current_song_id: String) -> void:
 func open_for_world_scales(current_scale_id: String) -> void:
 	_mode = "world"
 	_current_id = current_scale_id
-	_title_lbl.text = "Choose a World Cultural Scale (9 Traditions)"
-	_sub_lbl.text = "Explore authentic musical scales from China, Japan, India, Middle East, Spain, Ireland & Jazz/Blues!"
+	_title_lbl.text = "World Cultural Scales (9 Traditions)"
+	_sub_lbl.text = "Explore authentic scales from China, Japan, India, Middle East, Spain, Ireland & Blues."
 	_import_btn.visible = false
 	_filter_box.visible = false
+	_update_responsive_layout()
 	_rebuild_cards()
 	visible = true
 
 
 func _build_ui() -> void:
 	var backdrop := ColorRect.new()
-	backdrop.color = Color(0.12, 0.10, 0.16, 0.50)
+	backdrop.color = Color(0.14, 0.12, 0.10, 0.50)
 	backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	backdrop.gui_input.connect(func(ev: InputEvent):
 		if ev is InputEventMouseButton and ev.pressed:
@@ -89,49 +99,56 @@ func _build_ui() -> void:
 	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(center)
 
-	var card := PanelContainer.new()
-	card.custom_minimum_size = Vector2(980, 610)
-	card.add_theme_stylebox_override("panel", UITheme.make_panel_style(UITheme.BG_CARD, UITheme.BLUE, 22, 3, 6))
-	center.add_child(card)
+	_card = PanelContainer.new()
+	_card.add_theme_stylebox_override("panel", UITheme.make_card_style(UITheme.BG_SURFACE, UITheme.BORDER_SOFT, 22, true))
+	center.add_child(_card)
 
 	var root_v := VBoxContainer.new()
+	root_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	root_v.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	root_v.add_theme_constant_override("separation", 10)
-	card.add_child(root_v)
+	_card.add_child(root_v)
 
-	# Header Row
-	var hdr := HBoxContainer.new()
-	hdr.add_theme_constant_override("separation", 10)
-	root_v.add_child(hdr)
+	# Responsive Header Row (stacks vertically on mobile < 680px)
+	_hdr_box = BoxContainer.new()
+	_hdr_box.vertical = false
+	_hdr_box.add_theme_constant_override("separation", 10)
+	root_v.add_child(_hdr_box)
 
 	var tv := VBoxContainer.new()
 	tv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	tv.add_theme_constant_override("separation", 2)
-	hdr.add_child(tv)
+	_hdr_box.add_child(tv)
 
-	_title_lbl = UITheme.make_label("Choose a Song", 21, UITheme.TEXT_DARK)
+	_title_lbl = UITheme.make_heading("Choose a Song", 20, UITheme.TEXT_DARK)
 	tv.add_child(_title_lbl)
 	_sub_lbl = UITheme.make_label("", 13, UITheme.TEXT_MUTED)
 	tv.add_child(_sub_lbl)
 
+	var act_row := HBoxContainer.new()
+	act_row.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	act_row.add_theme_constant_override("separation", 8)
+	_hdr_box.add_child(act_row)
+
 	_import_btn = Button.new()
 	_import_btn.text = "+ Import Sheet Photo"
-	_import_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	UITheme.style_button(_import_btn, UITheme.PURPLE, UITheme.PURPLE_SHADOW, Color.WHITE, 13)
+	_import_btn.custom_minimum_size = Vector2(0, 38)
+	UITheme.style_button(_import_btn, UITheme.PURPLE, UITheme.PURPLE_SHADOW, Color.WHITE, 13, 12)
 	_import_btn.pressed.connect(func():
 		visible = false
 		import_requested.emit()
 	)
-	hdr.add_child(_import_btn)
+	act_row.add_child(_import_btn)
 
 	var close_btn := Button.new()
 	close_btn.text = "Close"
-	close_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	UITheme.style_outline_button(close_btn, UITheme.BORDER_SOFT, UITheme.TEXT_MUTED, 14)
+	close_btn.custom_minimum_size = Vector2(76, 38)
+	UITheme.style_soft_button(close_btn, UITheme.BG_SUBTLE, UITheme.TEXT_DARK, 13, 12)
 	close_btn.pressed.connect(func():
 		visible = false
 		closed.emit()
 	)
-	hdr.add_child(close_btn)
+	act_row.add_child(close_btn)
 
 	# Songbook Filters (only shown in "songbook" mode)
 	_filter_box = VBoxContainer.new()
@@ -140,12 +157,14 @@ func _build_ui() -> void:
 
 	var lv_row := HFlowContainer.new()
 	lv_row.add_theme_constant_override("h_separation", 6)
-	lv_row.add_theme_constant_override("v_separation", 5)
+	lv_row.add_theme_constant_override("v_separation", 6)
 	_filter_box.add_child(lv_row)
-	for lv in [[0, "All Levels"], [1, "Lv 1: First Songs"], [2, "Lv 2: Folk & Fun"], [3, "Lv 3: World & Pop"], [4, "Lv 4: Showpieces"]]:
+	for raw_lv in [[0, "All Levels"], [1, "Lv 1: First Songs"], [2, "Lv 2: Folk & Fun"], [3, "Lv 3: World & Pop"], [4, "Lv 4: Showpieces"]]:
+		var lv: Array = raw_lv
 		var lnum: int = int(lv[0])
 		var lb := Button.new()
 		lb.text = str(lv[1])
+		lb.custom_minimum_size = Vector2(0, 34)
 		lb.pressed.connect(func():
 			_level_filter = lnum
 			_refresh_filter_styles()
@@ -156,12 +175,14 @@ func _build_ui() -> void:
 
 	var reg_row := HFlowContainer.new()
 	reg_row.add_theme_constant_override("h_separation", 6)
-	reg_row.add_theme_constant_override("v_separation", 5)
+	reg_row.add_theme_constant_override("v_separation", 6)
 	_filter_box.add_child(reg_row)
-	for reg in SongbookCatalog.REGION_FILTERS:
+	for raw_reg in SongbookCatalog.REGION_FILTERS:
+		var reg: Dictionary = raw_reg
 		var rid: String = str(reg["id"])
 		var rb := Button.new()
 		rb.text = str(reg["label"])
+		rb.custom_minimum_size = Vector2(0, 34)
 		rb.pressed.connect(func():
 			_region_filter = rid
 			_refresh_filter_styles()
@@ -170,8 +191,9 @@ func _build_ui() -> void:
 		_region_btns[rid] = rb
 		reg_row.add_child(rb)
 
-	# Scrollable 2-Column Item Cards Grid
+	# Scrollable Responsive Item Cards Grid (2-col >= 720px, 1-col < 720px)
 	var scroll := ScrollContainer.new()
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	root_v.add_child(scroll)
@@ -184,22 +206,48 @@ func _build_ui() -> void:
 	scroll.add_child(_cards_grid)
 
 
+func _update_responsive_layout() -> void:
+	if _card == null:
+		return
+	var vp := size
+	if vp.x <= 1.0 or vp.y <= 1.0:
+		vp = get_viewport_rect().size
+	if vp.x <= 1.0 or vp.y <= 1.0:
+		vp = Vector2(1280.0, 800.0)
+
+	var card_w := minf(maxf(280.0, vp.x - 24.0), 960.0)
+	var card_h := minf(maxf(360.0, vp.y - 24.0), 620.0)
+	_card.custom_minimum_size = Vector2(card_w, card_h)
+
+	if _hdr_box != null:
+		_hdr_box.vertical = (vp.x < 680.0)
+
+	var new_cols := 2 if vp.x >= 720.0 else 1
+	var width_changed := absf(card_w - _last_card_w) > 24.0
+	var cols_changed := (new_cols != _last_cols)
+	_last_card_w = card_w
+	_last_cols = new_cols
+
+	if _cards_grid != null:
+		_cards_grid.columns = new_cols
+		if visible and (cols_changed or width_changed):
+			_rebuild_cards()
+
+
 func _refresh_filter_styles() -> void:
-	for lv in _level_btns.keys():
-		var b: Button = _level_btns[lv]
-		if int(lv) == _level_filter:
-			UITheme.style_button(b, UITheme.RED, UITheme.RED_SHADOW, Color.WHITE, 12, 10)
-		else:
-			UITheme.style_outline_button(b, UITheme.BORDER_SOFT, UITheme.TEXT_DARK, 12)
-	for rid in _region_btns.keys():
-		var b: Button = _region_btns[rid]
-		if rid == _region_filter:
-			UITheme.style_button(b, UITheme.BLUE, UITheme.BLUE_SHADOW, Color.WHITE, 12, 10)
-		else:
-			UITheme.style_outline_button(b, UITheme.BORDER_SOFT, UITheme.TEXT_DARK, 12)
+	for key in _level_btns.keys():
+		var lv: int = int(key)
+		var b: Button = _level_btns[lv] as Button
+		UITheme.style_segmented_button(b, lv == _level_filter, UITheme.RED, 12)
+	for key in _region_btns.keys():
+		var rid: String = str(key)
+		var b: Button = _region_btns[rid] as Button
+		UITheme.style_segmented_button(b, rid == _region_filter, UITheme.BLUE, 12)
 
 
 func _rebuild_cards() -> void:
+	if _cards_grid == null:
+		return
 	for c in _cards_grid.get_children():
 		c.queue_free()
 
@@ -208,7 +256,8 @@ func _rebuild_cards() -> void:
 		if songs.is_empty():
 			_cards_grid.add_child(UITheme.make_label("No songs match this filter yet — try 'All Cultures' or click '+ Import Sheet Photo'!", 14, UITheme.TEXT_MUTED))
 			return
-		for s in songs:
+		for raw_s in songs:
+			var s: Dictionary = raw_s
 			var sid := str(s["id"])
 			var lv := int(s["level"])
 			var stars := AppState.get_lesson_stars("songbook_" + sid)
@@ -225,7 +274,8 @@ func _rebuild_cards() -> void:
 				st_str if stars > 0 else ""
 			)
 	elif _mode == "pop":
-		for s in PopSongCatalog.SONGS:
+		for raw_s in PopSongCatalog.SONGS:
+			var s: Dictionary = raw_s
 			var sid := str(s["id"])
 			_add_picker_card(
 				sid,
@@ -236,7 +286,8 @@ func _rebuild_cards() -> void:
 				""
 			)
 	elif _mode == "duet":
-		for s in DuetCatalog.SONGS:
+		for raw_s in DuetCatalog.SONGS:
+			var s: Dictionary = raw_s
 			var sid := str(s["id"])
 			_add_picker_card(
 				sid,
@@ -247,14 +298,16 @@ func _rebuild_cards() -> void:
 				""
 			)
 	elif _mode == "world":
-		for wid in MusicTheory.WORLD_SCALE_ORDER:
+		for raw_wid in MusicTheory.WORLD_SCALE_ORDER:
+			var wid: String = str(raw_wid)
 			var ws: Dictionary = MusicTheory.WORLD_SCALES[wid]
+			var ws_col: Color = ws["color"] as Color
 			_add_picker_card(
-				str(wid),
+				wid,
 				str(ws["name"]),
 				"%s  ·  %s" % [str(ws["culture"]), str(ws["formula"])],
 				str(ws["culture"]).substr(0, 3).to_upper(),
-				ws["color"],
+				ws_col,
 				""
 			)
 
@@ -269,12 +322,13 @@ func _add_picker_card(
 ) -> void:
 	var is_sel := (item_id == _current_id)
 	var btn := Button.new()
+	btn.text = ""
 	btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	btn.custom_minimum_size = Vector2(430, 68)
+	btn.custom_minimum_size = Vector2(0, 68)
 	if is_sel:
-		UITheme.style_button(btn, Color("#F6EFE2"), badge_col, UITheme.TEXT_DARK, 14, 14)
+		UITheme.style_button(btn, badge_col.lerp(UITheme.BG_SURFACE, 0.88), badge_col, UITheme.TEXT_DARK, 14, 14)
 	else:
-		UITheme.style_outline_button(btn, UITheme.BORDER_SOFT, UITheme.TEXT_DARK, 14)
+		UITheme.style_outline_button(btn, UITheme.BORDER_HAIRLINE, UITheme.TEXT_DARK, 14)
 
 	var mg := MarginContainer.new()
 	mg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -301,23 +355,49 @@ func _add_picker_card(
 	tv.add_theme_constant_override("separation", 2)
 	hb.add_child(tv)
 
-	var t_lbl := UITheme.make_label(title, 15, UITheme.TEXT_DARK)
+	# Compute exact safe text budget so titles & subtitles trim with clean ellipsis instead of clipping
+	var cols := maxi(1, _cards_grid.columns)
+	var card_w := _last_card_w if _last_card_w > 100.0 else 920.0
+	var inner_grid_w := card_w - 36.0 - 16.0
+	var col_w := (inner_grid_w - float(cols - 1) * 10.0) / float(cols)
+	var right_reserve := 0.0
+	if not right_txt.is_empty():
+		right_reserve = 56.0
+	elif is_sel:
+		right_reserve = 74.0
+	var avail_text_w := maxf(110.0, col_w - 20.0 - 54.0 - 10.0 - right_reserve - 8.0)
+
+	var title_font := UITheme.get_display_font()
+	var t_lbl := Label.new()
+	t_lbl.text = _ellipsize(title, title_font, 15, avail_text_w)
 	t_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
-	t_lbl.clip_text = true
+	t_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	t_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	t_lbl.add_theme_font_override("font", title_font)
+	t_lbl.add_theme_font_size_override("font_size", 15)
+	t_lbl.add_theme_color_override("font_color", UITheme.TEXT_DARK)
 	tv.add_child(t_lbl)
 
-	var s_lbl := UITheme.make_label(subtitle, 11, UITheme.TEXT_MUTED)
+	var sub_font := UITheme.get_body_font()
+	var s_lbl := Label.new()
+	s_lbl.text = _ellipsize(subtitle, sub_font, 11, avail_text_w)
 	s_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
-	s_lbl.clip_text = true
+	s_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	s_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	s_lbl.add_theme_font_override("font", sub_font)
+	s_lbl.add_theme_font_size_override("font_size", 11)
+	s_lbl.add_theme_color_override("font_color", UITheme.TEXT_MUTED)
 	tv.add_child(s_lbl)
 
 	if not right_txt.is_empty():
-		var r_lbl := UITheme.make_label(right_txt, 14, UITheme.YELLOW_SHADOW)
+		var r_lbl := Label.new()
+		r_lbl.text = right_txt
 		r_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
 		r_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		r_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		r_lbl.add_theme_font_override("font", UITheme.get_display_font())
+		r_lbl.add_theme_font_size_override("font_size", 14)
+		r_lbl.add_theme_color_override("font_color", UITheme.YELLOW_SHADOW)
 		hb.add_child(r_lbl)
 	elif is_sel:
 		var a_pill := UITheme.make_pill("PLAYING", badge_col, Color.WHITE, 10)
@@ -331,3 +411,21 @@ func _add_picker_card(
 		item_selected.emit(chosen)
 	)
 	_cards_grid.add_child(btn)
+
+
+static func _ellipsize(text: String, font: Font, font_size: int, max_width: float) -> String:
+	if font == null or max_width <= 8.0 or text.is_empty():
+		return text
+	if font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x <= max_width:
+		return text
+	var ell := "…"
+	var lo := 0
+	var hi := text.length()
+	while lo < hi:
+		var mid := int((lo + hi + 1) / 2)
+		var cand := text.substr(0, mid).strip_edges(false, true) + ell
+		if font.get_string_size(cand, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x <= max_width:
+			lo = mid
+		else:
+			hi = mid - 1
+	return text.substr(0, maxi(1, lo)).strip_edges(false, true) + ell

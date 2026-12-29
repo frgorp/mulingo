@@ -1,41 +1,86 @@
 extends Control
 
 # Main application shell for Mulingo:
-# - Responsive layout adapting smoothly across Desktop (Windows/macOS/Linux) and Android (Portrait/Tablet)
-# - Top HUD bar: Kid Profile switcher, Active Instrument badge, Streak, XP, Gems, Mute toggle
-# - Bottom Navigation Bar: Learn Map, Daily Pitch, Practice Studio, Badges
-# - Full-screen overlays for Lesson Sessions & Kid Profile Picker + Celebration Confetti!
+# - Responsive 5-destination navigation shell:
+#     * Tablet (>= 880px) & Desktop (>= 1240px): Left Navigation Rail + Slim Top HUD Bar
+#     * Mobile (< 880px): Compact Top HUD Bar + 5-tab Bottom Navigation Bar
+# - Consolidated Hubs: Learn, Songs (Songbook/Pop/Karaoke/Duet), Practice (Daily Pitch/Studio),
+#   Create (Theory/Composer/World Scales), Progress (Badges & Mastery)
+# - Responsive Instrument Switcher Popover, Onboarding, Lesson, Profile, Song Picker & OMR Modals
+# - Desktop keyboard shortcuts (1-5 to switch destinations, Esc to dismiss instrument popover)
+
+const NAV_DESTINATIONS := [
+	{"id": "learn", "label": "Learn", "icon": "learn", "accent": UITheme.GREEN},
+	{"id": "songs", "label": "Songs", "icon": "songs", "accent": UITheme.RED},
+	{"id": "practice", "label": "Practice", "icon": "practice", "accent": UITheme.BLUE},
+	{"id": "create", "label": "Create", "icon": "create", "accent": UITheme.TEAL},
+	{"id": "progress", "label": "Progress", "icon": "progress", "accent": UITheme.ORANGE},
+]
 
 var _active_nav: String = "learn"
+
+# Shell layout containers
+var _side_rail: PanelContainer
+var _rail_profile_btn: Button
+var _rail_avatar: AvatarBadgeWidget
+var _rail_profile_lbl: Label
+
+var _top_bar: PanelContainer
+var _top_hb: HBoxContainer
 var _profile_btn: Button
+var _top_avatar: AvatarBadgeWidget
+var _top_profile_lbl: Label
+
 var _inst_btn: Button
 var _inst_btn_icon: InstrumentIconWidget
 var _inst_btn_lbl: Label
+
 var _inst_popover: Control
 var _inst_popover_card: PanelContainer
+var _inst_popover_scroll: ScrollContainer
 var _inst_popover_list: GridContainer
-var _streak_lbl: Label
-var _xp_lbl: Label
-var _gems_lbl: Label
-var _mute_btn: Button
 
+var _xp_pill: PanelContainer
+var _xp_icon: NavIconWidget
+var _xp_lbl: Label
+
+var _streak_pill: PanelContainer
+var _streak_icon: NavIconWidget
+var _streak_lbl: Label
+
+var _gems_pill: PanelContainer
+var _gems_icon: NavIconWidget
+var _gems_lbl: Label
+
+var _mute_btn: Button
+var _mute_icon: NavIconWidget
+
+var _content_scroll: ScrollContainer
 var _content_margin: MarginContainer
+var _bottom_bar: PanelContainer
+
+# Screens (preserving all member variable names for tests & screenshot harness)
 var _learn_screen: LearnPathScreen
 var _songs_hub: SongsHubScreen
-var _pop_screen: PopStageScreen
 var _songbook_screen: SongbookScreen
-var _daily_screen: DailyPitchScreen
-var _theory_screen: TheoryScreen
-var _duet_screen: DuetScreen
+var _pop_screen: PopStageScreen
 var _karaoke_screen: KaraokeScreen
+var _duet_screen: DuetScreen
+var _practice_hub: PracticeHubScreen
+var _daily_screen: DailyPitchScreen
 var _studio_screen: PracticeStudioScreen
+var _theory_screen: TheoryScreen
 var _badges_screen: BadgesScreen
-var _nav_btns: Dictionary = {}
 
+# Nav button registries keyed by canonical destination id ("learn", "songs", "practice", "create", "progress")
+var _nav_btns: Dictionary = {}        # id -> {rail_btn, rail_icon, rail_lbl, bot_btn, bot_icon, bot_lbl, accent, icon_id}
+
+# Full-screen overlays & dialogs
 var _lesson_overlay: LessonSessionScreen
 var _profile_overlay: ProfileScreen
 var _song_picker_dialog: SongPickerDialog
 var _import_dialog: SheetMusicImportDialog
+var _onboarding_overlay: OnboardingOverlay
 var _picker_target: String = "" # "songbook", "pop", "duet", "world"
 var _confetti: CelebrationParticles
 
@@ -44,10 +89,60 @@ func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_build_shell()
 	AppState.state_changed.connect(_refresh_hud_and_screens)
-	resized.connect(_update_responsive_width)
-	_update_responsive_width()
+	resized.connect(_update_responsive_layout)
+	_update_responsive_layout()
 	_select_nav("learn")
 	_refresh_hud_and_screens()
+
+	# Show first-run welcome onboarding on fresh profiles (never in headless tests or when suppressed)
+	if not AppState.is_onboarding_completed() \
+		and DisplayServer.get_name() != "headless" \
+		and not OS.get_cmdline_user_args().has("--no-onboarding"):
+		_onboarding_overlay.open()
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not (event is InputEventKey):
+		return
+	var kev := event as InputEventKey
+	if not kev.pressed or kev.echo:
+		return
+	if kev.ctrl_pressed or kev.alt_pressed or kev.meta_pressed:
+		return
+
+	if kev.keycode == KEY_ESCAPE and _inst_popover != null and _inst_popover.visible:
+		_inst_popover.visible = false
+		get_viewport().set_input_as_handled()
+		return
+
+	var focus_owner := get_viewport().gui_get_focus_owner()
+	if focus_owner is LineEdit or focus_owner is TextEdit:
+		return
+	if _has_blocking_overlay_visible():
+		return
+
+	var target_nav := ""
+	match kev.keycode:
+		KEY_1:
+			target_nav = "learn"
+		KEY_2:
+			target_nav = "songs"
+		KEY_3:
+			target_nav = "practice"
+		KEY_4:
+			target_nav = "create"
+		KEY_5:
+			target_nav = "progress"
+	if not target_nav.is_empty():
+		_select_nav(target_nav)
+		get_viewport().set_input_as_handled()
+
+
+func _has_blocking_overlay_visible() -> bool:
+	for ov in [_lesson_overlay, _profile_overlay, _song_picker_dialog, _import_dialog, _onboarding_overlay]:
+		if ov != null and ov.visible:
+			return true
+	return false
 
 
 func _build_shell() -> void:
@@ -56,91 +151,373 @@ func _build_shell() -> void:
 	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(bg)
 
+	var root_hb := HBoxContainer.new()
+	root_hb.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	root_hb.add_theme_constant_override("separation", 0)
+	add_child(root_hb)
+
+	# --- LEFT NAVIGATION RAIL (Tablet >= 880px & Desktop >= 1240px) ---
+	_build_side_rail(root_hb)
+
+	# --- MAIN COLUMN: SLIM TOP BAR + CONTENT SCROLL + MOBILE BOTTOM BAR ---
 	var main_v := VBoxContainer.new()
-	main_v.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	main_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	main_v.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	main_v.add_theme_constant_override("separation", 0)
-	add_child(main_v)
+	root_hb.add_child(main_v)
 
-	# --- TOP HUD BAR ---
-	var top_bar := PanelContainer.new()
-	top_bar.add_theme_stylebox_override("panel", UITheme.make_panel_style(UITheme.BG_CARD, UITheme.BORDER_SOFT, 0, 0, 2))
-	main_v.add_child(top_bar)
+	_build_top_bar(main_v)
+	_build_content_area(main_v)
+	_build_bottom_bar(main_v)
+	_build_instrument_popover()
+	_build_overlays()
 
-	var top_hb := HBoxContainer.new()
-	top_hb.add_theme_constant_override("separation", 10)
-	top_bar.add_child(top_hb)
 
-	var brand := UITheme.make_label("MULINGO", 22, UITheme.RED)
-	brand.autowrap_mode = TextServer.AUTOWRAP_OFF
-	top_hb.add_child(brand)
+func _build_side_rail(parent: Control) -> void:
+	_side_rail = PanelContainer.new()
+	_side_rail.custom_minimum_size = Vector2(172, 0)
+	_side_rail.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	var rail_sb := StyleBoxFlat.new()
+	rail_sb.bg_color = UITheme.BG_SURFACE
+	rail_sb.border_color = UITheme.BORDER_HAIRLINE
+	rail_sb.border_width_right = 1
+	rail_sb.content_margin_left = 12
+	rail_sb.content_margin_right = 12
+	rail_sb.content_margin_top = 16
+	rail_sb.content_margin_bottom = 14
+	_side_rail.add_theme_stylebox_override("panel", rail_sb)
+	parent.add_child(_side_rail)
 
+	var rail_v := VBoxContainer.new()
+	rail_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rail_v.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	rail_v.add_theme_constant_override("separation", 6)
+	_side_rail.add_child(rail_v)
+
+	# Brand header
+	var brand_pad := MarginContainer.new()
+	brand_pad.add_theme_constant_override("margin_left", 6)
+	brand_pad.add_theme_constant_override("margin_right", 4)
+	brand_pad.add_theme_constant_override("margin_bottom", 10)
+	rail_v.add_child(brand_pad)
+
+	var brand_v := VBoxContainer.new()
+	brand_v.add_theme_constant_override("separation", 1)
+	brand_pad.add_child(brand_v)
+
+	var brand_lbl := UITheme.make_heading("MULINGO", 22, UITheme.RED)
+	brand_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
+	brand_v.add_child(brand_lbl)
+
+	var tag_lbl := UITheme.make_label("Music Studio", 12, UITheme.TEXT_MUTED)
+	tag_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
+	brand_v.add_child(tag_lbl)
+
+	# 5 vertical destination buttons
+	for raw_item in NAV_DESTINATIONS:
+		var item: Dictionary = raw_item
+		var nid: String = str(item["id"])
+		var accent: Color = item["accent"] as Color
+		var icon_id: String = str(item["icon"])
+
+		var btn := Button.new()
+		btn.text = ""
+		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		btn.custom_minimum_size = Vector2(0, 48)
+		btn.pressed.connect(func(): _select_nav(nid))
+		rail_v.add_child(btn)
+
+		var pad := MarginContainer.new()
+		pad.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		pad.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		pad.add_theme_constant_override("margin_left", 10)
+		pad.add_theme_constant_override("margin_right", 10)
+		btn.add_child(pad)
+
+		var hb := HBoxContainer.new()
+		hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		hb.add_theme_constant_override("separation", 10)
+		pad.add_child(hb)
+
+		var ic := NavIconWidget.new()
+		ic.set_icon(icon_id, UITheme.TEXT_MUTED, 20.0)
+		ic.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		hb.add_child(ic)
+
+		var lbl := Label.new()
+		lbl.text = str(item["label"])
+		lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
+		lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		lbl.add_theme_font_override("font", UITheme.get_display_medium_font())
+		lbl.add_theme_font_size_override("font_size", 15)
+		lbl.add_theme_color_override("font_color", UITheme.TEXT_MUTED)
+		hb.add_child(lbl)
+
+		_nav_btns[nid] = {
+			"rail_btn": btn,
+			"rail_icon": ic,
+			"rail_lbl": lbl,
+			"bot_btn": null,
+			"bot_icon": null,
+			"bot_lbl": null,
+			"accent": accent,
+			"icon_id": icon_id,
+		}
+
+	var rail_spacer := Control.new()
+	rail_spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	rail_v.add_child(rail_spacer)
+
+	var div := ColorRect.new()
+	div.color = UITheme.BORDER_HAIRLINE
+	div.custom_minimum_size = Vector2(0, 1)
+	rail_v.add_child(div)
+
+	# Bottom Profile & Settings row button
+	_rail_profile_btn = Button.new()
+	_rail_profile_btn.text = ""
+	_rail_profile_btn.tooltip_text = "Profiles & Settings"
+	_rail_profile_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_rail_profile_btn.custom_minimum_size = Vector2(0, 52)
+	UITheme.style_nav_button(_rail_profile_btn, false, UITheme.BLUE)
+	_rail_profile_btn.pressed.connect(_open_profile_screen)
+	rail_v.add_child(_rail_profile_btn)
+
+	var rp_pad := MarginContainer.new()
+	rp_pad.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	rp_pad.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	rp_pad.add_theme_constant_override("margin_left", 6)
+	rp_pad.add_theme_constant_override("margin_right", 6)
+	_rail_profile_btn.add_child(rp_pad)
+
+	var rp_hb := HBoxContainer.new()
+	rp_hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	rp_hb.add_theme_constant_override("separation", 8)
+	rp_pad.add_child(rp_hb)
+
+	_rail_avatar = AvatarBadgeWidget.new()
+	_rail_avatar.set_avatar("pip", 32.0)
+	_rail_avatar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	rp_hb.add_child(_rail_avatar)
+
+	_rail_profile_lbl = Label.new()
+	_rail_profile_lbl.text = "Player"
+	_rail_profile_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_rail_profile_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_rail_profile_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_rail_profile_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_rail_profile_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_rail_profile_lbl.add_theme_font_override("font", UITheme.get_display_font())
+	_rail_profile_lbl.add_theme_font_size_override("font_size", 14)
+	_rail_profile_lbl.add_theme_color_override("font_color", UITheme.TEXT_DARK)
+	rp_hb.add_child(_rail_profile_lbl)
+
+	var gear := NavIconWidget.new()
+	gear.set_icon("settings", UITheme.TEXT_MUTED, 16.0)
+	gear.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	rp_hb.add_child(gear)
+
+
+func _build_top_bar(parent: Control) -> void:
+	_top_bar = PanelContainer.new()
+	_top_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_top_bar.add_theme_stylebox_override("panel", _make_top_bar_style(false))
+	parent.add_child(_top_bar)
+
+	_top_hb = HBoxContainer.new()
+	_top_hb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_top_hb.add_theme_constant_override("separation", 8)
+	_top_bar.add_child(_top_hb)
+
+	# Compact Profile button (shown on compact/mobile < 880px when Left Rail is hidden)
 	_profile_btn = Button.new()
-	_profile_btn.text = "Player"
-	UITheme.style_outline_button(_profile_btn, UITheme.BORDER_SOFT, UITheme.TEXT_DARK, 14)
+	_profile_btn.text = ""
+	_profile_btn.tooltip_text = "Profiles & Settings"
+	_profile_btn.custom_minimum_size = Vector2(40, 38)
+	_profile_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	UITheme.style_soft_button(_profile_btn, UITheme.BG_SUBTLE, UITheme.TEXT_DARK, 13, 14)
 	_profile_btn.pressed.connect(_open_profile_screen)
-	top_hb.add_child(_profile_btn)
+	_top_hb.add_child(_profile_btn)
 
-	# Duolingo-style compact Instrument Flag Picker right in the top HUD bar!
+	var pb_hb := HBoxContainer.new()
+	pb_hb.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	pb_hb.alignment = BoxContainer.ALIGNMENT_CENTER
+	pb_hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pb_hb.add_theme_constant_override("separation", 6)
+	_profile_btn.add_child(pb_hb)
+
+	_top_avatar = AvatarBadgeWidget.new()
+	_top_avatar.set_avatar("pip", 28.0)
+	_top_avatar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	pb_hb.add_child(_top_avatar)
+
+	_top_profile_lbl = Label.new()
+	_top_profile_lbl.text = "Player"
+	_top_profile_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_top_profile_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_top_profile_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_top_profile_lbl.add_theme_font_override("font", UITheme.get_display_font())
+	_top_profile_lbl.add_theme_font_size_override("font_size", 13)
+	_top_profile_lbl.add_theme_color_override("font_color", UITheme.TEXT_DARK)
+	_top_profile_lbl.visible = false
+	pb_hb.add_child(_top_profile_lbl)
+
+	# Duolingo-style compact Instrument Switcher pill
 	_inst_btn = Button.new()
-	_inst_btn.custom_minimum_size = Vector2(128, 38)
+	_inst_btn.text = ""
+	_inst_btn.custom_minimum_size = Vector2(138, 38)
+	_inst_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_inst_btn.tooltip_text = "Switch Instrument"
 	UITheme.style_outline_button(_inst_btn, UITheme.BORDER_SOFT, UITheme.TEXT_DARK, 14)
 	_inst_btn.pressed.connect(_toggle_instrument_popover)
-	top_hb.add_child(_inst_btn)
+	_top_hb.add_child(_inst_btn)
+
+	var ib_pad := MarginContainer.new()
+	ib_pad.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	ib_pad.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ib_pad.add_theme_constant_override("margin_left", 8)
+	ib_pad.add_theme_constant_override("margin_right", 8)
+	ib_pad.add_theme_constant_override("margin_top", 2)
+	ib_pad.add_theme_constant_override("margin_bottom", 3)
+	_inst_btn.add_child(ib_pad)
 
 	var ib_hb := HBoxContainer.new()
-	ib_hb.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	ib_hb.alignment = BoxContainer.ALIGNMENT_CENTER
+	ib_hb.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	ib_hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	ib_hb.add_theme_constant_override("separation", 7)
-	_inst_btn.add_child(ib_hb)
+	ib_hb.add_theme_constant_override("separation", 6)
+	ib_pad.add_child(ib_hb)
 
 	_inst_btn_icon = InstrumentIconWidget.new()
 	_inst_btn_icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	ib_hb.add_child(_inst_btn_icon)
 
-	_inst_btn_lbl = UITheme.make_label("Piano ▾", 14, UITheme.TEXT_DARK)
+	_inst_btn_lbl = Label.new()
+	_inst_btn_lbl.text = "Piano ▾"
 	_inst_btn_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_inst_btn_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_inst_btn_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_inst_btn_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_inst_btn_lbl.add_theme_font_override("font", UITheme.get_display_font())
+	_inst_btn_lbl.add_theme_font_size_override("font_size", 14)
+	_inst_btn_lbl.add_theme_color_override("font_color", UITheme.TEXT_DARK)
 	ib_hb.add_child(_inst_btn_lbl)
 
 	var spacer := Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	top_hb.add_child(spacer)
+	_top_hb.add_child(spacer)
 
-	var streak_p := UITheme.make_pill("Streak 0", UITheme.ORANGE, Color.WHITE, 13)
-	_streak_lbl = streak_p.get_child(0) as Label
-	top_hb.add_child(streak_p)
+	# Daily Goal XP pill
+	var xp_pack := _make_hud_pill("xp", UITheme.YELLOW_SHADOW, "0/50 XP", UITheme.GOLD_TINT, UITheme.TEXT_DARK)
+	_xp_pill = xp_pack["pill"] as PanelContainer
+	_xp_icon = xp_pack["icon"] as NavIconWidget
+	_xp_lbl = xp_pack["label"] as Label
+	_top_hb.add_child(_xp_pill)
 
-	var xp_p := UITheme.make_pill("0 XP", UITheme.YELLOW, UITheme.TEXT_DARK, 13)
-	_xp_lbl = xp_p.get_child(0) as Label
-	top_hb.add_child(xp_p)
+	# Streak pill
+	var st_pack := _make_hud_pill("streak", UITheme.ORANGE, "0", Color("#FDF1E8"), UITheme.ORANGE_SHADOW)
+	_streak_pill = st_pack["pill"] as PanelContainer
+	_streak_icon = st_pack["icon"] as NavIconWidget
+	_streak_lbl = st_pack["label"] as Label
+	_top_hb.add_child(_streak_pill)
 
-	var gems_p := UITheme.make_pill("25 Gems", UITheme.BLUE, Color.WHITE, 13)
-	_gems_lbl = gems_p.get_child(0) as Label
-	top_hb.add_child(gems_p)
+	# Gems pill (hidden on compact mobile < 640px for zero crowding)
+	var gm_pack := _make_hud_pill("gems", UITheme.BLUE, "25", UITheme.SKY_TINT, UITheme.BLUE_SHADOW)
+	_gems_pill = gm_pack["pill"] as PanelContainer
+	_gems_icon = gm_pack["icon"] as NavIconWidget
+	_gems_lbl = gm_pack["label"] as Label
+	_top_hb.add_child(_gems_pill)
 
+	# Sound toggle icon button (40x40 tablet/desktop, 38x38 mobile)
 	_mute_btn = Button.new()
-	_mute_btn.text = "SFX ON"
-	UITheme.style_outline_button(_mute_btn, UITheme.BORDER_SOFT, UITheme.TEXT_MUTED, 13)
+	_mute_btn.text = ""
+	_mute_btn.tooltip_text = "Toggle Sound"
+	_mute_btn.custom_minimum_size = Vector2(40, 40)
+	_mute_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	UITheme.style_soft_button(_mute_btn, UITheme.BG_SUBTLE, UITheme.TEXT_DARK, 13, 12)
 	_mute_btn.pressed.connect(_toggle_mute)
-	top_hb.add_child(_mute_btn)
+	_top_hb.add_child(_mute_btn)
 
-	# --- SCROLLABLE RESPONSIVE CONTENT ---
-	var scroll := ScrollContainer.new()
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	main_v.add_child(scroll)
+	var mute_center := CenterContainer.new()
+	mute_center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	mute_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_mute_btn.add_child(mute_center)
+
+	_mute_icon = NavIconWidget.new()
+	_mute_icon.set_icon("sound_off" if AudioEngine.is_muted() else "sound_on", UITheme.TEXT_MUTED if AudioEngine.is_muted() else UITheme.TEXT_DARK, 18.0)
+	mute_center.add_child(_mute_icon)
+
+
+func _make_top_bar_style(mobile: bool) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = UITheme.BG_SURFACE
+	sb.border_color = UITheme.BORDER_HAIRLINE
+	sb.border_width_bottom = 1
+	sb.content_margin_left = 8 if mobile else 14
+	sb.content_margin_right = 8 if mobile else 14
+	sb.content_margin_top = 6 if mobile else 7
+	sb.content_margin_bottom = 6 if mobile else 7
+	return sb
+
+
+func _make_hud_pill(icon_id: String, icon_col: Color, text: String, bg: Color, text_col: Color) -> Dictionary:
+	var pc := PanelContainer.new()
+	pc.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = bg
+	sb.border_color = Color(icon_col.r, icon_col.g, icon_col.b, 0.22)
+	sb.set_border_width_all(1)
+	sb.set_corner_radius_all(999)
+	sb.anti_aliasing = true
+	sb.content_margin_left = 10
+	sb.content_margin_right = 10
+	sb.content_margin_top = 5
+	sb.content_margin_bottom = 5
+	pc.add_theme_stylebox_override("panel", sb)
+
+	var hb := HBoxContainer.new()
+	hb.alignment = BoxContainer.ALIGNMENT_CENTER
+	hb.add_theme_constant_override("separation", 5)
+	pc.add_child(hb)
+
+	var ic := NavIconWidget.new()
+	ic.set_icon(icon_id, icon_col, 15.0)
+	ic.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	hb.add_child(ic)
+
+	var lbl := Label.new()
+	lbl.text = text
+	lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
+	lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	lbl.add_theme_font_override("font", UITheme.get_display_font())
+	lbl.add_theme_font_size_override("font_size", 13)
+	lbl.add_theme_color_override("font_color", text_col)
+	hb.add_child(lbl)
+
+	return {"pill": pc, "icon": ic, "label": lbl}
+
+
+func _build_content_area(parent: Control) -> void:
+	# --- SCROLLABLE CONTENT AREA ---
+	_content_scroll = ScrollContainer.new()
+	_content_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_content_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_content_scroll.clip_contents = true
+	# SHOW_NEVER prevents a wide child screen from inflating main_v and shoving Top/Bottom bars off-screen on mobile!
+	_content_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
+	parent.add_child(_content_scroll)
 
 	var center := CenterContainer.new()
 	center.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	scroll.add_child(center)
+	_content_scroll.add_child(center)
 
 	_content_margin = MarginContainer.new()
-	_content_margin.add_theme_constant_override("margin_left", 20)
-	_content_margin.add_theme_constant_override("margin_right", 20)
-	_content_margin.add_theme_constant_override("margin_top", 14)
+	_content_margin.add_theme_constant_override("margin_left", 14)
+	_content_margin.add_theme_constant_override("margin_right", 14)
+	_content_margin.add_theme_constant_override("margin_top", 12)
 	_content_margin.add_theme_constant_override("margin_bottom", 18)
 	center.add_child(_content_margin)
 
@@ -148,16 +525,23 @@ func _build_shell() -> void:
 	screens_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_content_margin.add_child(screens_box)
 
+	# 1. Learn
 	_learn_screen = LearnPathScreen.new()
+	_learn_screen.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_learn_screen.start_lesson.connect(_launch_lesson)
 	_learn_screen.start_daily_pitch.connect(func(): _launch_daily_pitch("mixed"))
 	screens_box.add_child(_learn_screen)
 
+	# 2. Songs Hub (Songbook + Pop Band + Karaoke + Duet)
 	_songs_hub = SongsHubScreen.new()
+	_songs_hub.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_songs_hub.celebration_requested.connect(func(): _confetti.burst())
 	screens_box.add_child(_songs_hub)
-	_pop_screen = _songs_hub.pop_screen
 	_songbook_screen = _songs_hub.songbook_screen
+	_pop_screen = _songs_hub.pop_screen
+	_karaoke_screen = _songs_hub.karaoke_screen
+	_duet_screen = _songs_hub.duet_screen
+
 	_songbook_screen.choose_song_requested.connect(func(cur_id: String):
 		_picker_target = "songbook"
 		_song_picker_dialog.open_for_songbook(cur_id)
@@ -170,12 +554,22 @@ func _build_shell() -> void:
 		_picker_target = "pop"
 		_song_picker_dialog.open_for_pop(cur_id)
 	)
+	_duet_screen.choose_duet_requested.connect(func(cur_id: String):
+		_picker_target = "duet"
+		_song_picker_dialog.open_for_duet(cur_id)
+	)
 
-	_daily_screen = DailyPitchScreen.new()
-	_daily_screen.launch_daily_pitch.connect(_launch_daily_pitch)
-	screens_box.add_child(_daily_screen)
+	# 3. Practice Hub (Daily Pitch + Free Studio)
+	_practice_hub = PracticeHubScreen.new()
+	_practice_hub.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_practice_hub.launch_daily_pitch.connect(_launch_daily_pitch)
+	screens_box.add_child(_practice_hub)
+	_daily_screen = _practice_hub.daily_screen
+	_studio_screen = _practice_hub.studio_screen
 
+	# 4. Create (Theory Track + World Cultural Scales + Melody Composer)
 	_theory_screen = TheoryScreen.new()
+	_theory_screen.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_theory_screen.start_theory_lesson.connect(_launch_lesson)
 	_theory_screen.choose_world_scale_requested.connect(func(cur_id: String):
 		_picker_target = "world"
@@ -184,62 +578,84 @@ func _build_shell() -> void:
 	_theory_screen.celebration_requested.connect(func(): _confetti.burst())
 	screens_box.add_child(_theory_screen)
 
-	_duet_screen = DuetScreen.new()
-	_duet_screen.choose_duet_requested.connect(func(cur_id: String):
-		_picker_target = "duet"
-		_song_picker_dialog.open_for_duet(cur_id)
-	)
-	_duet_screen.celebration_requested.connect(func(): _confetti.burst())
-	screens_box.add_child(_duet_screen)
-
-	_karaoke_screen = KaraokeScreen.new()
-	_karaoke_screen.celebration_requested.connect(func(): _confetti.burst())
-	screens_box.add_child(_karaoke_screen)
-
-	_studio_screen = PracticeStudioScreen.new()
-	screens_box.add_child(_studio_screen)
-
+	# 5. Progress (Badges, Daily Rhythm & Instrument Mastery)
 	_badges_screen = BadgesScreen.new()
+	_badges_screen.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	if _badges_screen.has_signal("open_profile_requested"):
+		_badges_screen.connect("open_profile_requested", _open_profile_screen)
+	if _badges_screen.has_signal("practice_instrument_requested"):
+		_badges_screen.connect("practice_instrument_requested", _on_practice_instrument_requested)
 	screens_box.add_child(_badges_screen)
 
-	# --- BOTTOM NAVIGATION BAR ---
-	var bottom_bar := PanelContainer.new()
-	bottom_bar.add_theme_stylebox_override("panel", UITheme.make_panel_style(UITheme.BG_CARD, UITheme.BORDER_SOFT, 0, 2, 0))
-	main_v.add_child(bottom_bar)
+
+func _build_bottom_bar(parent: Control) -> void:
+	_bottom_bar = PanelContainer.new()
+	_bottom_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var bot_sb := StyleBoxFlat.new()
+	bot_sb.bg_color = UITheme.BG_SURFACE
+	bot_sb.border_color = UITheme.BORDER_HAIRLINE
+	bot_sb.border_width_top = 1
+	bot_sb.content_margin_left = 6
+	bot_sb.content_margin_right = 6
+	bot_sb.content_margin_top = 5
+	bot_sb.content_margin_bottom = 5
+	_bottom_bar.add_theme_stylebox_override("panel", bot_sb)
+	parent.add_child(_bottom_bar)
 
 	var nav_hb := HBoxContainer.new()
+	nav_hb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	nav_hb.alignment = BoxContainer.ALIGNMENT_CENTER
-	nav_hb.add_theme_constant_override("separation", 10)
-	bottom_bar.add_child(nav_hb)
+	nav_hb.add_theme_constant_override("separation", 4)
+	_bottom_bar.add_child(nav_hb)
 
-	var nav_items := [
-		{"id": "learn", "label": "Learn", "color": UITheme.GREEN, "shadow": UITheme.GREEN_SHADOW},
-		{"id": "pop", "label": "Songs", "color": UITheme.YELLOW, "shadow": UITheme.YELLOW_SHADOW},
-		{"id": "daily", "label": "Daily", "color": UITheme.BLUE, "shadow": UITheme.BLUE_SHADOW},
-		{"id": "theory", "label": "Theory", "color": UITheme.TEAL, "shadow": UITheme.TEAL_SHADOW},
-		{"id": "duet", "label": "Duet", "color": UITheme.RED, "shadow": UITheme.RED_SHADOW},
-		{"id": "karaoke", "label": "Karaoke", "color": UITheme.ROSE, "shadow": UITheme.ROSE_SHADOW},
-		{"id": "studio", "label": "Studio", "color": UITheme.PURPLE, "shadow": UITheme.PURPLE_SHADOW},
-		{"id": "badges", "label": "Badges", "color": UITheme.ORANGE, "shadow": UITheme.ORANGE_SHADOW},
-	]
-	for item in nav_items:
+	for raw_item in NAV_DESTINATIONS:
+		var item: Dictionary = raw_item
+		var nid: String = str(item["id"])
+		var icon_id: String = str(item["icon"])
+
 		var b := Button.new()
-		b.text = item["label"]
+		b.text = ""
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.custom_minimum_size = Vector2(0, 50)
-		var nid: String = item["id"]
 		b.pressed.connect(func(): _select_nav(nid))
-		_nav_btns[nid] = {"btn": b, "color": item["color"], "shadow": item["shadow"]}
 		nav_hb.add_child(b)
 
-	# --- COMPACT INSTRUMENT PICKER POPOVER (Duolingo language-flag style) ---
+		var vb := VBoxContainer.new()
+		vb.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		vb.alignment = BoxContainer.ALIGNMENT_CENTER
+		vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		vb.add_theme_constant_override("separation", 2)
+		b.add_child(vb)
+
+		var ic := NavIconWidget.new()
+		ic.set_icon(icon_id, UITheme.TEXT_MUTED, 18.0)
+		ic.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		vb.add_child(ic)
+
+		var lbl := Label.new()
+		lbl.text = str(item["label"])
+		lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
+		lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		lbl.add_theme_font_override("font", UITheme.get_display_medium_font())
+		lbl.add_theme_font_size_override("font_size", 11)
+		lbl.add_theme_color_override("font_color", UITheme.TEXT_MUTED)
+		vb.add_child(lbl)
+
+		var entry: Dictionary = _nav_btns[nid]
+		entry["bot_btn"] = b
+		entry["bot_icon"] = ic
+		entry["bot_lbl"] = lbl
+
+
+func _build_instrument_popover() -> void:
 	_inst_popover = Control.new()
 	_inst_popover.visible = false
 	add_child(_inst_popover)
 	_inst_popover.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 	var backdrop := ColorRect.new()
-	backdrop.color = Color(0.1, 0.14, 0.22, 0.25)
+	backdrop.color = Color(0.14, 0.12, 0.10, 0.30)
 	backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	backdrop.gui_input.connect(func(ev: InputEvent):
 		if ev is InputEventMouseButton and ev.pressed:
@@ -249,25 +665,46 @@ func _build_shell() -> void:
 
 	_inst_popover_card = PanelContainer.new()
 	_inst_popover_card.position = Vector2(180, 58)
-	_inst_popover_card.custom_minimum_size = Vector2(590, 0)
-	_inst_popover_card.add_theme_stylebox_override("panel", UITheme.make_panel_style(Color.WHITE, UITheme.BORDER_SOFT, 18, 2, 5))
+	_inst_popover_card.add_theme_stylebox_override(
+		"panel",
+		UITheme.make_card_style(UITheme.BG_SURFACE, UITheme.BORDER_SOFT, 18, true)
+	)
 	_inst_popover.add_child(_inst_popover_card)
 
 	var pop_v := VBoxContainer.new()
+	pop_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	pop_v.add_theme_constant_override("separation", 8)
 	_inst_popover_card.add_child(pop_v)
 
-	var pop_hdr := UITheme.make_label("Switch Instrument (9 Instruments)", 15, UITheme.TEXT_MUTED)
+	var hdr_row := HBoxContainer.new()
+	hdr_row.add_theme_constant_override("separation", 8)
+	pop_v.add_child(hdr_row)
+
+	var pop_hdr := UITheme.make_heading("Switch Instrument", 16, UITheme.TEXT_DARK)
 	pop_hdr.autowrap_mode = TextServer.AUTOWRAP_OFF
-	pop_v.add_child(pop_hdr)
+	pop_hdr.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	pop_hdr.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	hdr_row.add_child(pop_hdr)
+
+	var count_pill := UITheme.make_pill("9 Instruments", UITheme.BG_SUBTLE, UITheme.TEXT_MUTED, 11)
+	count_pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	hdr_row.add_child(count_pill)
+
+	_inst_popover_scroll = ScrollContainer.new()
+	_inst_popover_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_inst_popover_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_inst_popover_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	pop_v.add_child(_inst_popover_scroll)
 
 	_inst_popover_list = GridContainer.new()
 	_inst_popover_list.columns = 2
+	_inst_popover_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_inst_popover_list.add_theme_constant_override("h_separation", 8)
-	_inst_popover_list.add_theme_constant_override("v_separation", 6)
-	pop_v.add_child(_inst_popover_list)
+	_inst_popover_list.add_theme_constant_override("v_separation", 8)
+	_inst_popover_scroll.add_child(_inst_popover_list)
 
-	# --- FULL-SCREEN OVERLAYS ---
+
+func _build_overlays() -> void:
 	_lesson_overlay = LessonSessionScreen.new()
 	_lesson_overlay.visible = false
 	_lesson_overlay.session_closed.connect(func(_done: bool):
@@ -284,6 +721,8 @@ func _build_shell() -> void:
 		_profile_overlay.visible = false
 		_refresh_hud_and_screens()
 	)
+	if _profile_overlay.has_signal("quick_setup_requested"):
+		_profile_overlay.connect("quick_setup_requested", _open_onboarding)
 	add_child(_profile_overlay)
 	_profile_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
@@ -297,64 +736,201 @@ func _build_shell() -> void:
 
 	_import_dialog = SheetMusicImportDialog.new()
 	_import_dialog.song_imported.connect(func(song: Dictionary):
-		_select_nav("pop")
+		_select_nav("songs")
 		_songs_hub.select_mode("songbook")
 		_songbook_screen._select_song(str(song["id"]))
 		_confetti.burst()
 	)
 	add_child(_import_dialog)
 
+	_onboarding_overlay = OnboardingOverlay.new()
+	_onboarding_overlay.completed.connect(func(_inst_id: String):
+		_refresh_hud_and_screens()
+	)
+	_onboarding_overlay.skipped.connect(func():
+		_refresh_hud_and_screens()
+	)
+	add_child(_onboarding_overlay)
+	_onboarding_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
 	_confetti = CelebrationParticles.new()
 	add_child(_confetti)
 	_confetti.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 
-func _update_responsive_width() -> void:
-	if _content_margin == null:
+func _update_responsive_layout() -> void:
+	var vp := size
+	if vp.x <= 1.0 or vp.y <= 1.0:
+		vp = get_viewport_rect().size
+	if vp.x <= 1.0 or vp.y <= 1.0:
+		vp = Vector2(1280.0, 800.0)
+
+	var is_desktop := UITheme.is_desktop(vp.x)
+	var is_compact := UITheme.is_compact(vp.x)
+	var is_mobile := UITheme.is_mobile(vp.x)
+
+	# 1. Left Rail vs Bottom Nav Bar
+	var rail_w := 0.0
+	if _side_rail != null:
+		_side_rail.visible = not is_compact
+		if not is_compact:
+			rail_w = 196.0 if is_desktop else 172.0
+			_side_rail.custom_minimum_size = Vector2(rail_w, 0)
+	if _bottom_bar != null:
+		_bottom_bar.visible = is_compact
+
+	# 2. Top Bar density & visibility
+	if _top_bar != null:
+		_top_bar.add_theme_stylebox_override("panel", _make_top_bar_style(is_mobile))
+	if _top_hb != null:
+		_top_hb.add_theme_constant_override("separation", 5 if is_mobile else 8)
+	if _profile_btn != null:
+		_profile_btn.visible = is_compact
+		var show_top_name := is_compact and not is_mobile
+		if _top_profile_lbl != null:
+			_top_profile_lbl.visible = show_top_name
+		_profile_btn.custom_minimum_size = Vector2(116 if show_top_name else 38, 38)
+	if _inst_btn != null:
+		_inst_btn.custom_minimum_size = Vector2(118 if is_mobile else 142, 38)
+	if _inst_btn_icon != null:
+		_inst_btn_icon.custom_minimum_size = Vector2(26, 19) if is_mobile else Vector2(32, 22)
+	if _inst_btn_lbl != null:
+		_inst_btn_lbl.add_theme_font_size_override("font_size", 13 if is_mobile else 14)
+	if _gems_pill != null:
+		_gems_pill.visible = not is_mobile
+	if _mute_btn != null:
+		_mute_btn.custom_minimum_size = Vector2(38, 38) if is_mobile else Vector2(40, 40)
+
+	_apply_pill_density(_xp_pill, _xp_lbl, is_mobile)
+	_apply_pill_density(_streak_pill, _streak_lbl, is_mobile)
+	_apply_pill_density(_gems_pill, _gems_lbl, is_mobile)
+
+	# 3. Centered Responsive Content Width (leaves safe room for vertical scrollbar!)
+	if _content_margin != null:
+		var avail_w := maxf(300.0, vp.x - rail_w)
+		if is_mobile:
+			_content_margin.add_theme_constant_override("margin_left", 8)
+			_content_margin.add_theme_constant_override("margin_right", 8)
+			_content_margin.add_theme_constant_override("margin_top", 8)
+			_content_margin.add_theme_constant_override("margin_bottom", 12)
+			var mob_w := maxf(296.0, avail_w - 12.0)
+			_content_margin.custom_minimum_size = Vector2(mob_w, 0)
+		else:
+			_content_margin.add_theme_constant_override("margin_left", 14)
+			_content_margin.add_theme_constant_override("margin_right", 14)
+			_content_margin.add_theme_constant_override("margin_top", 12)
+			_content_margin.add_theme_constant_override("margin_bottom", 18)
+			var target_w := minf(maxf(320.0, avail_w - 24.0), 1160.0)
+			_content_margin.custom_minimum_size = Vector2(target_w, 0)
+
+	# 4. Update HUD text formatting (e.g., compact "35/50" vs "35/50 XP", ellipsized rail name)
+	_refresh_hud_text_only()
+
+	# 5. Re-fit Instrument Popover if open
+	if _inst_popover != null and _inst_popover.visible:
+		_rebuild_instrument_popover()
+		_position_instrument_popover()
+
+
+func _apply_pill_density(pill: PanelContainer, lbl: Label, is_mobile: bool) -> void:
+	if pill == null or lbl == null:
 		return
-	# Tablet-first wide canvas (up to 1140px on tablets/desktop; gracefully shrinks for phones)
-	var target_w := minf(maxf(340.0, size.x - 24.0), 1140.0)
-	_content_margin.custom_minimum_size = Vector2(target_w, 0)
+	var sb := pill.get_theme_stylebox("panel") as StyleBoxFlat
+	if sb != null:
+		sb.content_margin_left = 7 if is_mobile else 10
+		sb.content_margin_right = 7 if is_mobile else 10
+		sb.content_margin_top = 4 if is_mobile else 5
+		sb.content_margin_bottom = 4 if is_mobile else 5
+	lbl.add_theme_font_size_override("font_size", 12 if is_mobile else 13)
 
 
 func _toggle_instrument_popover() -> void:
 	_inst_popover.visible = not _inst_popover.visible
 	if _inst_popover.visible:
 		_rebuild_instrument_popover()
-		var anchor_x := clampf(_inst_btn.global_position.x, 12.0, maxf(12.0, size.x - 610.0))
-		var anchor_y := _inst_btn.global_position.y + _inst_btn.size.y + 8.0
-		_inst_popover_card.position = Vector2(anchor_x, anchor_y)
+		_position_instrument_popover()
+
+
+func _position_instrument_popover() -> void:
+	if _inst_popover_card == null or _inst_popover_scroll == null:
+		return
+	var vp := size
+	if vp.x <= 1.0 or vp.y <= 1.0:
+		vp = get_viewport_rect().size
+	if vp.x <= 1.0 or vp.y <= 1.0:
+		vp = Vector2(1280.0, 800.0)
+
+	var pop_w := minf(maxf(280.0, vp.x - 24.0), 580.0)
+	var cols := 2 if pop_w >= 540.0 else 1
+	_inst_popover_list.columns = cols
+
+	var anchor_y := 56.0
+	var anchor_x := 12.0
+	if _inst_btn != null:
+		anchor_y = clampf(_inst_btn.global_position.y + _inst_btn.size.y + 8.0, 48.0, maxf(48.0, vp.y - 260.0))
+		anchor_x = clampf(_inst_btn.global_position.x, 12.0, maxf(12.0, vp.x - pop_w - 12.0))
+
+	var max_card_h := maxf(240.0, minf(vp.y - anchor_y - 16.0, 440.0))
+	var rows := int(ceil(float(MusicTheory.INSTRUMENT_ORDER.size()) / float(cols)))
+	var ideal_list_h := float(rows) * 54.0 + float(maxi(0, rows - 1)) * 8.0 + 4.0
+	var scroll_h := minf(ideal_list_h, maxf(160.0, max_card_h - 66.0))
+
+	_inst_popover_scroll.custom_minimum_size = Vector2(0, scroll_h)
+	_inst_popover_card.custom_minimum_size = Vector2(pop_w, 0)
+	_inst_popover_card.size = Vector2(pop_w, scroll_h + 64.0)
+	_inst_popover_card.position = Vector2(anchor_x, anchor_y)
 
 
 func _rebuild_instrument_popover() -> void:
 	for c in _inst_popover_list.get_children():
 		c.queue_free()
-	var active_inst := AppState.get_active_instrument()
-	for iid in MusicTheory.INSTRUMENT_ORDER:
-		var inst_key: String = str(iid)
-		var info: Dictionary = MusicTheory.INSTRUMENTS[inst_key]
-		var is_sel: bool = (inst_key == active_inst)
-		var row_btn := Button.new()
-		row_btn.custom_minimum_size = Vector2(285, 52)
-		if is_sel:
-			UITheme.style_button(row_btn, Color("#F6EFE2"), info["color"], UITheme.TEXT_DARK, 15, 14)
-		else:
-			UITheme.style_outline_button(row_btn, UITheme.BORDER_SOFT, UITheme.TEXT_DARK, 15)
 
-		var hb := HBoxContainer.new()
-		hb.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-		hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		hb.add_theme_constant_override("separation", 10)
+	var vp := size
+	if vp.x <= 1.0:
+		vp = get_viewport_rect().size
+	if vp.x <= 1.0:
+		vp = Vector2(1280.0, 800.0)
+	var pop_w := minf(maxf(280.0, vp.x - 24.0), 580.0)
+	var cols := 2 if pop_w >= 540.0 else 1
+	_inst_popover_list.columns = cols
+
+	# Compute exact safe text width per column so taglines truncate cleanly with ellipsis and never clip mid-letter
+	var inner_card_w := pop_w - 36.0 - (12.0 if cols == 1 else 0.0)
+	var col_w := (inner_card_w - float(cols - 1) * 8.0) / float(cols)
+	var active_inst := AppState.get_active_instrument()
+	var tag_font := UITheme.get_body_font()
+
+	for raw_iid in MusicTheory.INSTRUMENT_ORDER:
+		var inst_key: String = str(raw_iid)
+		var info: Dictionary = MusicTheory.INSTRUMENTS[inst_key]
+		var inst_col: Color = info["color"] as Color
+		var is_sel: bool = (inst_key == active_inst)
+
+		var row_btn := Button.new()
+		row_btn.text = ""
+		row_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row_btn.custom_minimum_size = Vector2(0, 54)
+		if is_sel:
+			var sel_bg := inst_col.lerp(UITheme.BG_SURFACE, 0.88)
+			UITheme.style_button(row_btn, sel_bg, inst_col, UITheme.TEXT_DARK, 14, 14)
+		else:
+			UITheme.style_outline_button(row_btn, UITheme.BORDER_HAIRLINE, UITheme.TEXT_DARK, 14)
+
 		var mg := MarginContainer.new()
 		mg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		mg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		mg.add_theme_constant_override("margin_left", 10)
 		mg.add_theme_constant_override("margin_right", 10)
-		mg.add_child(hb)
 		row_btn.add_child(mg)
 
+		var hb := HBoxContainer.new()
+		hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		hb.add_theme_constant_override("separation", 10)
+		mg.add_child(hb)
+
 		var ic := InstrumentIconWidget.new()
-		ic.set_instrument(iid)
+		ic.set_instrument(inst_key)
+		ic.custom_minimum_size = Vector2(34, 24)
 		ic.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		hb.add_child(ic)
 
@@ -365,24 +941,35 @@ func _rebuild_instrument_popover() -> void:
 		tv.add_theme_constant_override("separation", 1)
 		hb.add_child(tv)
 
-		var nm := UITheme.make_label(str(info["name"]), 15, UITheme.TEXT_DARK)
+		var nm := Label.new()
+		nm.text = str(info["name"])
 		nm.autowrap_mode = TextServer.AUTOWRAP_OFF
 		nm.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		nm.add_theme_font_override("font", UITheme.get_display_font())
+		nm.add_theme_font_size_override("font_size", 14)
+		nm.add_theme_color_override("font_color", UITheme.TEXT_DARK)
 		tv.add_child(nm)
 
-		var tag := UITheme.make_label(str(info["tagline"]), 11, UITheme.TEXT_MUTED)
+		var badge_reserve := 66.0 if is_sel else 0.0
+		var max_tag_w := maxf(80.0, col_w - 20.0 - 34.0 - 10.0 - badge_reserve - 6.0)
+		var tag := Label.new()
+		tag.text = _ellipsize(str(info["tagline"]), tag_font, 11, max_tag_w)
 		tag.autowrap_mode = TextServer.AUTOWRAP_OFF
-		tag.clip_text = true
+		tag.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		tag.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		tag.add_theme_font_override("font", tag_font)
+		tag.add_theme_font_size_override("font_size", 11)
+		tag.add_theme_color_override("font_color", UITheme.TEXT_MUTED)
 		tv.add_child(tag)
 
 		if is_sel:
-			var chk := UITheme.make_pill("ACTIVE", info["color"], Color.WHITE, 11)
+			var chk := UITheme.make_pill("ACTIVE", inst_col, Color.WHITE, 10)
 			chk.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 			chk.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			hb.add_child(chk)
 
-		var chosen_id: String = iid
+		var chosen_id: String = inst_key
+		var chosen_timbre: String = str(info["timbre"])
 		row_btn.pressed.connect(func():
 			AppState.set_active_instrument(chosen_id)
 			var sample_midi := 60
@@ -398,9 +985,9 @@ func _rebuild_instrument_popover() -> void:
 				sample_midi = 74
 			elif chosen_id == MusicTheory.INSTRUMENT_TRUMPET:
 				sample_midi = 65
-			AudioEngine.play_note(sample_midi, 0.45, str(info["timbre"]))
+			AudioEngine.play_note(sample_midi, 0.45, chosen_timbre)
 			_inst_popover.visible = false
-			if _active_nav == "studio":
+			if _active_nav == "practice" and _practice_hub.get_active_mode() == "studio":
 				_studio_screen.select_studio_tab(chosen_id)
 			_refresh_hud_and_screens()
 		)
@@ -408,61 +995,202 @@ func _rebuild_instrument_popover() -> void:
 
 
 func _select_nav(nav_id: String) -> void:
-	_inst_popover.visible = false
-	_songs_hub.stop_all()
-	_daily_screen.stop_mic_test()
-	_theory_screen.stop_all()
-	_duet_screen.stop_duet()
-	_karaoke_screen.stop_karaoke()
-	_studio_screen.stop_all_mics()
-	_active_nav = nav_id
+	if _inst_popover != null:
+		_inst_popover.visible = false
+	_stop_all_screens()
 
-	_learn_screen.visible = (nav_id == "learn")
-	_songs_hub.visible = (nav_id == "pop")
-	_daily_screen.visible = (nav_id == "daily")
-	_theory_screen.visible = (nav_id == "theory")
-	_duet_screen.visible = (nav_id == "duet")
-	_karaoke_screen.visible = (nav_id == "karaoke")
-	_studio_screen.visible = (nav_id == "studio")
-	_badges_screen.visible = (nav_id == "badges")
+	# Normalize legacy & new destination IDs into the 5 canonical hubs
+	var dest := nav_id
+	var songs_submode := ""
+	var practice_submode := ""
+	match nav_id:
+		"learn":
+			dest = "learn"
+		"songs", "pop":
+			dest = "songs"
+		"karaoke":
+			dest = "songs"
+			songs_submode = "karaoke"
+		"duet":
+			dest = "songs"
+			songs_submode = "duet"
+		"practice", "daily":
+			dest = "practice"
+			practice_submode = "daily"
+		"studio":
+			dest = "practice"
+			practice_submode = "studio"
+		"create", "theory":
+			dest = "create"
+		"progress", "badges":
+			dest = "progress"
+		_:
+			dest = "learn"
 
-	if nav_id == "studio":
-		_studio_screen.select_studio_tab(AppState.get_active_instrument())
-	elif nav_id == "pop":
-		_songs_hub.refresh()
+	_active_nav = dest
 
-	for nid in _nav_btns.keys():
-		var entry: Dictionary = _nav_btns[nid]
-		var btn: Button = entry["btn"]
-		if nid == nav_id:
-			var tcol := UITheme.TEXT_DARK if nid == "pop" else Color.WHITE
-			UITheme.style_button(btn, entry["color"], entry["shadow"], tcol, 14)
+	_learn_screen.visible = (dest == "learn")
+	_songs_hub.visible = (dest == "songs")
+	_practice_hub.visible = (dest == "practice")
+	_theory_screen.visible = (dest == "create")
+	_badges_screen.visible = (dest == "progress")
+
+	if dest == "songs":
+		if not songs_submode.is_empty():
+			_songs_hub.select_mode(songs_submode)
 		else:
-			UITheme.style_outline_button(btn, UITheme.BORDER_SOFT, UITheme.TEXT_DARK, 14)
+			_songs_hub.refresh()
+	elif dest == "practice":
+		if not practice_submode.is_empty():
+			_practice_hub.select_mode(practice_submode)
+		if _practice_hub.get_active_mode() == "studio":
+			_studio_screen.select_studio_tab(AppState.get_active_instrument())
 
+	if _content_scroll != null:
+		_content_scroll.scroll_vertical = 0
+
+	_update_nav_button_styles()
 	_refresh_hud_and_screens()
 
 
-func _refresh_hud_and_screens() -> void:
+func _update_nav_button_styles() -> void:
+	for key in _nav_btns.keys():
+		var nid: String = str(key)
+		var entry: Dictionary = _nav_btns[nid]
+		var active := (nid == _active_nav)
+		var accent: Color = entry["accent"] as Color
+		var icon_id: String = str(entry["icon_id"])
+		var fg_col := accent.darkened(0.18) if active else UITheme.TEXT_MUTED
+		var icon_col := accent if active else UITheme.TEXT_MUTED
+
+		var rail_btn: Button = entry["rail_btn"] as Button
+		var rail_icon: NavIconWidget = entry["rail_icon"] as NavIconWidget
+		var rail_lbl: Label = entry["rail_lbl"] as Label
+		if rail_btn != null:
+			UITheme.style_nav_button(rail_btn, active, accent)
+			if not active:
+				var r_norm := rail_btn.get_theme_stylebox("normal") as StyleBoxFlat
+				if r_norm != null:
+					r_norm.set_border_width_all(0)
+		if rail_icon != null:
+			rail_icon.set_icon(icon_id, icon_col, 20.0)
+		if rail_lbl != null:
+			rail_lbl.add_theme_color_override("font_color", fg_col)
+			rail_lbl.add_theme_font_override("font", UITheme.get_display_font() if active else UITheme.get_display_medium_font())
+
+		var bot_btn: Button = entry["bot_btn"] as Button
+		var bot_icon: NavIconWidget = entry["bot_icon"] as NavIconWidget
+		var bot_lbl: Label = entry["bot_lbl"] as Label
+		if bot_btn != null:
+			UITheme.style_nav_button(bot_btn, active, accent)
+			# Tighter horizontal padding on mobile bottom tabs so 5 labels fit cleanly at 360px
+			for st_name in ["normal", "hover", "pressed", "focus", "disabled"]:
+				var sb := bot_btn.get_theme_stylebox(st_name) as StyleBoxFlat
+				if sb != null:
+					sb.content_margin_left = 4
+					sb.content_margin_right = 4
+					sb.content_margin_top = 4
+					sb.content_margin_bottom = 4
+					if not active and st_name == "normal":
+						sb.set_border_width_all(0)
+		if bot_icon != null:
+			bot_icon.set_icon(icon_id, icon_col, 18.0)
+		if bot_lbl != null:
+			bot_lbl.add_theme_color_override("font_color", fg_col)
+			bot_lbl.add_theme_font_override("font", UITheme.get_display_font() if active else UITheme.get_display_medium_font())
+
+
+func _refresh_hud_text_only() -> void:
 	var p := AppState.get_active_profile()
-	var av := AppState.get_avatar_info(str(p.get("avatar", "pip")))
+	var player_name := str(p.get("name", "Player"))
+	var av_id := str(p.get("avatar", "pip"))
 	var inst_id := AppState.get_active_instrument()
 	var inst_info: Dictionary = MusicTheory.INSTRUMENTS.get(inst_id, MusicTheory.INSTRUMENTS[MusicTheory.INSTRUMENT_PIANO])
+	var inst_col: Color = inst_info["color"] as Color
 
-	_profile_btn.text = "[%s] %s" % [av["glyph"], str(p.get("name", "Player"))]
-	_inst_btn_icon.set_instrument(inst_id)
-	_inst_btn_lbl.text = "%s ▾" % str(inst_info["name"])
-	UITheme.style_outline_button(_inst_btn, inst_info["color"], UITheme.TEXT_DARK, 14)
+	var vp_w := size.x if size.x > 1.0 else get_viewport_rect().size.x
+	if vp_w <= 1.0:
+		vp_w = 1280.0
+	var is_mobile := UITheme.is_mobile(vp_w)
+	var is_desktop := UITheme.is_desktop(vp_w)
 
-	_streak_lbl.text = "Streak %d" % int(p.get("streak", 0))
-	_xp_lbl.text = "%d XP" % int(p.get("xp", 0))
-	_gems_lbl.text = "%d Gems" % int(p.get("gems", 0))
+	if _rail_avatar != null:
+		_rail_avatar.set_avatar(av_id, 32.0)
+	if _rail_profile_lbl != null:
+		var max_rail_name_w := 102.0 if is_desktop else 76.0
+		_rail_profile_lbl.text = _ellipsize(player_name, UITheme.get_display_font(), 14, max_rail_name_w)
 
-	_learn_screen.refresh()
-	_songs_hub.refresh()
-	_daily_screen.refresh()
-	_theory_screen.refresh_theory_path()
-	_badges_screen.refresh()
+	if _top_avatar != null:
+		_top_avatar.set_avatar(av_id, 28.0)
+	if _top_profile_lbl != null:
+		_top_profile_lbl.text = _ellipsize(player_name, UITheme.get_display_font(), 13, 66.0)
+
+	if _inst_btn_icon != null:
+		_inst_btn_icon.set_instrument(inst_id)
+	if _inst_btn_lbl != null:
+		_inst_btn_lbl.text = "%s ▾" % str(inst_info["name"])
+	if _inst_btn != null:
+		UITheme.style_outline_button(_inst_btn, inst_col, UITheme.TEXT_DARK, 13 if is_mobile else 14)
+
+	var today_xp := AppState.get_today_xp()
+	var daily_goal := AppState.get_daily_xp_goal()
+	var goal_done := AppState.is_daily_goal_complete()
+	if _xp_lbl != null:
+		_xp_lbl.text = ("%d/%d" % [today_xp, daily_goal]) if is_mobile else ("%d/%d XP" % [today_xp, daily_goal])
+	if _xp_icon != null and _xp_pill != null:
+		var xp_col := UITheme.GREEN if goal_done else UITheme.YELLOW_SHADOW
+		var xp_bg := UITheme.SAGE_TINT if goal_done else UITheme.GOLD_TINT
+		_xp_icon.set_icon("check" if goal_done else "xp", xp_col, 15.0)
+		var xp_sb := _xp_pill.get_theme_stylebox("panel") as StyleBoxFlat
+		if xp_sb != null:
+			xp_sb.bg_color = xp_bg
+			xp_sb.border_color = Color(xp_col.r, xp_col.g, xp_col.b, 0.28)
+		_xp_lbl.add_theme_color_override("font_color", UITheme.GREEN_SHADOW if goal_done else UITheme.TEXT_DARK)
+
+	if _streak_lbl != null:
+		_streak_lbl.text = "%d" % int(p.get("streak", 0))
+	if _gems_lbl != null:
+		_gems_lbl.text = "%d" % int(p.get("gems", 0))
+
+	_refresh_mute_icon()
+
+
+func _refresh_hud_and_screens() -> void:
+	_refresh_hud_text_only()
+
+	if _learn_screen != null:
+		_learn_screen.refresh()
+	if _songs_hub != null:
+		_songs_hub.refresh()
+	if _practice_hub != null:
+		_practice_hub.refresh()
+	if _theory_screen != null:
+		_theory_screen.refresh_theory_path()
+	if _badges_screen != null:
+		_badges_screen.refresh()
+
+
+func _refresh_mute_icon() -> void:
+	if _mute_icon == null or _mute_btn == null:
+		return
+	var muted := AudioEngine.is_muted()
+	_mute_icon.set_icon("sound_off" if muted else "sound_on", UITheme.RED if muted else UITheme.TEXT_DARK, 18.0)
+	UITheme.style_soft_button(
+		_mute_btn,
+		Color("#FCEEEA") if muted else UITheme.BG_SUBTLE,
+		UITheme.RED if muted else UITheme.TEXT_DARK,
+		13,
+		12
+	)
+
+
+func _stop_all_screens() -> void:
+	if _songs_hub != null:
+		_songs_hub.stop_all()
+	if _practice_hub != null:
+		_practice_hub.stop_all()
+	if _theory_screen != null:
+		_theory_screen.stop_all()
 
 
 func _on_picker_item_selected(item_id: String) -> void:
@@ -477,29 +1205,33 @@ func _on_picker_item_selected(item_id: String) -> void:
 			_theory_screen._select_world_scale(item_id)
 
 
+func _on_practice_instrument_requested(instrument_id: String) -> void:
+	if MusicTheory.INSTRUMENTS.has(instrument_id):
+		AppState.set_active_instrument(instrument_id)
+	_select_nav("learn")
+
+
 func _open_profile_screen() -> void:
-	_songs_hub.stop_all()
-	_daily_screen.stop_mic_test()
-	_theory_screen.stop_all()
-	_duet_screen.stop_duet()
-	_karaoke_screen.stop_karaoke()
-	_studio_screen.stop_all_mics()
+	_stop_all_screens()
 	_profile_overlay.refresh()
 	_profile_overlay.visible = true
 
 
+func _open_onboarding() -> void:
+	_stop_all_screens()
+	if _profile_overlay != null:
+		_profile_overlay.visible = false
+	if _onboarding_overlay != null:
+		_onboarding_overlay.open()
+
+
 func _toggle_mute() -> void:
 	AudioEngine.set_muted(not AudioEngine.is_muted())
-	_mute_btn.text = "MUTED" if AudioEngine.is_muted() else "SFX ON"
+	_refresh_mute_icon()
 
 
 func _launch_lesson(lesson: Dictionary) -> void:
-	_songs_hub.stop_all()
-	_daily_screen.stop_mic_test()
-	_theory_screen.stop_all()
-	_duet_screen.stop_duet()
-	_karaoke_screen.stop_karaoke()
-	_studio_screen.stop_all_mics()
+	_stop_all_screens()
 	var inst_id := AppState.get_active_instrument()
 	var exs := ExerciseGenerator.generate_for_lesson(lesson, inst_id, AppState.get_vocal_range_id())
 	_lesson_overlay.visible = true
@@ -515,12 +1247,7 @@ func _launch_lesson(lesson: Dictionary) -> void:
 
 
 func _launch_daily_pitch(mode: String) -> void:
-	_songs_hub.stop_all()
-	_daily_screen.stop_mic_test()
-	_theory_screen.stop_all()
-	_duet_screen.stop_duet()
-	_karaoke_screen.stop_karaoke()
-	_studio_screen.stop_all_mics()
+	_stop_all_screens()
 	var inst_id := AppState.get_active_instrument()
 	var exs := ExerciseGenerator.generate_daily_pitch(mode, inst_id, AppState.get_vocal_range_id())
 	var xp := 55 if mode == "mic" else (50 if mode == "mixed" else 45)
@@ -534,3 +1261,21 @@ func _launch_daily_pitch(mode: String) -> void:
 		20,
 		inst_id
 	)
+
+
+static func _ellipsize(text: String, font: Font, font_size: int, max_width: float) -> String:
+	if font == null or max_width <= 8.0 or text.is_empty():
+		return text
+	if font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x <= max_width:
+		return text
+	var ell := "…"
+	var lo := 0
+	var hi := text.length()
+	while lo < hi:
+		var mid := int((lo + hi + 1) / 2)
+		var cand := text.substr(0, mid).strip_edges(false, true) + ell
+		if font.get_string_size(cand, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x <= max_width:
+			lo = mid
+		else:
+			hi = mid - 1
+	return text.substr(0, maxi(1, lo)).strip_edges(false, true) + ell
