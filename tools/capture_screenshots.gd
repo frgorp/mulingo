@@ -283,24 +283,24 @@ func _capture_all_screens() -> void:
 			await _capture("05_songs_picker_dialog")
 			picker.visible = false
 
-	# 6. Practice / Daily Pitch
+	# 6. Practice -> Daily Pitch
 	if _should_capture("daily_pitch"):
 		_dismiss_all_overlays()
-		_select_main_nav(["daily", "practice"])
+		_select_main_nav(["practice", "daily"])
 		_select_practice_submode("daily")
 		_reset_scroll()
 		await _capture("06_daily_pitch")
 
-	# 7. Practice / Studio (Piano)
+	# 7. Practice -> Free Studio (Piano)
 	if _should_capture("practice_studio"):
 		_dismiss_all_overlays()
 		AppState.set_active_instrument(MusicTheory.INSTRUMENT_PIANO)
-		_select_main_nav(["studio", "practice"])
+		_select_main_nav(["practice", "studio"])
 		_select_practice_submode("studio")
 		_reset_scroll()
 		await _capture("07_practice_studio")
 
-	# 8. Create / Theory Melody Composer
+	# 8. Create -> Melody Composer
 	if _should_capture("theory_composer"):
 		_dismiss_all_overlays()
 		_select_main_nav(["create", "theory"])
@@ -308,7 +308,7 @@ func _capture_all_screens() -> void:
 		_reset_scroll()
 		await _capture("08_theory_composer")
 
-	# 9. Create / Theory World Scales
+	# 9. Create -> World Scales
 	if _should_capture("theory_world_scales"):
 		_dismiss_all_overlays()
 		_select_main_nav(["create", "theory"])
@@ -316,21 +316,19 @@ func _capture_all_screens() -> void:
 		_reset_scroll()
 		await _capture("09_theory_world_scales")
 
-	# 10. Duet Mode
+	# 10. Songs -> Duet (2P)
 	if _should_capture("duet_mode"):
 		_dismiss_all_overlays()
-		_select_main_nav(["duet", "songs", "practice"])
+		_select_main_nav(["songs", "duet"])
 		_select_songs_submode("duet")
-		_select_practice_submode("duet")
 		_reset_scroll()
 		await _capture("10_duet_mode")
 
-	# 11. Karaoke Mode
+	# 11. Songs -> Karaoke
 	if _should_capture("karaoke_mode"):
 		_dismiss_all_overlays()
-		_select_main_nav(["karaoke", "songs", "practice"])
+		_select_main_nav(["songs", "karaoke"])
 		_select_songs_submode("karaoke")
-		_select_practice_submode("karaoke")
 		_reset_scroll()
 		await _capture("11_karaoke_mode")
 
@@ -371,14 +369,30 @@ func _capture_all_screens() -> void:
 			_dismiss_all_overlays()
 		AppState.set_active_instrument(MusicTheory.INSTRUMENT_PIANO)
 
-	# 16. Optional Onboarding Overlay (if present after Wave 2)
+	# 16. Optional Onboarding Overlay
 	if _should_capture("onboarding"):
 		var ob = _main.get("_onboarding_overlay")
 		if ob != null and ob is Control:
 			_dismiss_all_overlays()
-			ob.visible = true
+			if ob.has_method("open"):
+				ob.call("open")
+			else:
+				ob.visible = true
 			await _capture("16_onboarding")
 			ob.visible = false
+
+	if _screen_filter.has("onboarding_step2"):
+		var ob2 = _main.get("_onboarding_overlay")
+		if ob2 != null and ob2 is Control:
+			_dismiss_all_overlays()
+			if ob2.has_method("open"):
+				ob2.call("open")
+			else:
+				ob2.visible = true
+			if ob2.has_method("set_step"):
+				ob2.call("set_step", 2)
+			await _capture("16b_onboarding_step2")
+			ob2.visible = false
 
 	# Extra README 3-tier notation shots (Cello = Staff + Thin Pitch Bar, Singing = Pitch Bar Only)
 	if _profile == "readme" or _screen_filter.has("songbook_cello"):

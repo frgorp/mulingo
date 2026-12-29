@@ -39,6 +39,8 @@ var _bowed_strings_flow: HFlowContainer
 var _wind_pane: VBoxContainer
 var _wind_staff: StaffWidget
 var _wind_widget: WindFingeringWidget
+var _wind_tone_pill: ToneCoachPill
+var _wind_target_midi: int = 62
 var _wind_mic_btn: Button
 var _wind_mic_on := false
 var _wind_info_lbl: Label
@@ -47,6 +49,8 @@ var _wind_notes_flow: HFlowContainer
 var _trumpet_pane: VBoxContainer
 var _trumpet_staff: StaffWidget
 var _trumpet_widget: TrumpetValveWidget
+var _trumpet_tone_pill: ToneCoachPill
+var _trumpet_target_midi: int = 65
 var _trumpet_mic_btn: Button
 var _trumpet_mic_on := false
 var _trumpet_info_lbl: Label
@@ -615,6 +619,13 @@ func _build_wind_pane() -> void:
 	ctrl_row.add_child(hear_sc)
 
 	# Set-pitch wind studio: Standard Staff notation + Fingering diagram (NO pitch bar!)
+	# Calm 1-line ToneCoachPill appears while Live Note Mic is active for live breath/overblow coaching.
+	_wind_tone_pill = ToneCoachPill.new()
+	_wind_tone_pill.auto_hide_when_good = false
+	_wind_tone_pill.visible = false
+	_wind_tone_pill.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	cv.add_child(_wind_tone_pill)
+
 	_wind_staff = StaffWidget.new()
 	_wind_staff.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_wind_staff.color_notes = AppState.get_color_keys_enabled()
@@ -636,8 +647,9 @@ func _build_wind_pane() -> void:
 func _refresh_wind_pane(inst_id: String) -> void:
 	_wind_widget.set_instrument(inst_id)
 	var notes := [69, 71, 74, 76, 78, 79, 81, 83, 86] if inst_id == MusicTheory.INSTRUMENT_DIZI else [62, 64, 65, 67, 69, 71, 72, 74, 76, 79, 81, 84]
-	_wind_widget.set_target_note(notes[0])
-	_wind_staff.show_notes([notes[0]], "treble")
+	_wind_target_midi = int(notes[0])
+	_wind_widget.set_target_note(_wind_target_midi)
+	_wind_staff.show_notes([_wind_target_midi], "treble")
 
 	for c in _wind_notes_flow.get_children():
 		c.queue_free()
@@ -652,6 +664,7 @@ func _refresh_wind_pane(inst_id: String) -> void:
 		UITheme.style_button(b, col, sh, Color.WHITE, 14)
 		b.pressed.connect(func():
 			AudioEngine.play_note(mv, 1.0, inst_id, 0.9)
+			_wind_target_midi = mv
 			_wind_widget.set_target_note(mv)
 			_wind_staff.show_notes([mv], "treble")
 			_wind_info_lbl.text = "Note: %s (%s) — %.1f Hz" % [MusicTheory.midi_to_full_name(mv), MusicTheory.midi_to_solfege(mv), MusicTheory.midi_to_freq(float(mv))]
@@ -695,6 +708,13 @@ func _build_trumpet_pane() -> void:
 	ctrl_row.add_child(blues_btn)
 
 	# Set-pitch brass studio: Standard Staff notation + 3-Valve diagram (NO pitch bar!)
+	# Calm 1-line ToneCoachPill appears while Live Note Mic is active for lip-partial/air coaching.
+	_trumpet_tone_pill = ToneCoachPill.new()
+	_trumpet_tone_pill.auto_hide_when_good = false
+	_trumpet_tone_pill.visible = false
+	_trumpet_tone_pill.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	cv.add_child(_trumpet_tone_pill)
+
 	_trumpet_staff = StaffWidget.new()
 	_trumpet_staff.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_trumpet_staff.color_notes = AppState.get_color_keys_enabled()
@@ -723,6 +743,7 @@ func _build_trumpet_pane() -> void:
 		UITheme.style_button(b, Color("#D4952A"), Color("#9E6B15"), Color.WHITE, 14)
 		b.pressed.connect(func():
 			AudioEngine.play_note(mv, 0.95, "trumpet", 0.9)
+			_trumpet_target_midi = mv
 			_trumpet_widget.set_target_note(mv, true)
 			_trumpet_staff.show_notes([mv], "treble")
 			_trumpet_info_lbl.text = "Concert %s (%s) — %.1f Hz" % [MusicTheory.midi_to_full_name(mv), MusicTheory.midi_to_solfege(mv), MusicTheory.midi_to_freq(float(mv))]
@@ -863,8 +884,14 @@ func stop_all_mics() -> void:
 		_bowed_mic_btn.text = "Start Live Intonation Mic"
 	if _wind_mic_btn != null:
 		_wind_mic_btn.text = "Start Live Note Mic"
+	if _wind_tone_pill != null:
+		_wind_tone_pill.reset()
+		_wind_tone_pill.visible = false
 	if _trumpet_mic_btn != null:
 		_trumpet_mic_btn.text = "Start Live Note Mic"
+	if _trumpet_tone_pill != null:
+		_trumpet_tone_pill.reset()
+		_trumpet_tone_pill.visible = false
 
 
 func _toggle_voice_mic() -> void:
@@ -891,6 +918,9 @@ func _toggle_wind_mic() -> void:
 	else:
 		_wind_mic_on = true
 		_wind_mic_btn.text = "Stop Mic"
+		if _wind_tone_pill != null:
+			_wind_tone_pill.reset()
+			_wind_tone_pill.visible = true
 		MicPitchEngine.start_listening()
 
 
@@ -900,6 +930,9 @@ func _toggle_trumpet_mic() -> void:
 	else:
 		_trumpet_mic_on = true
 		_trumpet_mic_btn.text = "Stop Mic"
+		if _trumpet_tone_pill != null:
+			_trumpet_tone_pill.reset()
+			_trumpet_tone_pill.visible = true
 		MicPitchEngine.start_listening()
 
 
@@ -911,11 +944,15 @@ func _on_pitch_updated(info: Dictionary) -> void:
 		_bowed_meter.feed_pitch(info)
 		_bowed_board.feed_live_pitch(info)
 	elif _wind_mic_on and _wind_pane.visible:
+		if _wind_tone_pill != null:
+			_wind_tone_pill.feed_pitch(_active_tab, _wind_target_midi, info)
 		if bool(info.get("detected", false)):
 			var heard_m := int(round(float(info.get("midi_float", 60.0))))
 			_wind_staff.show_notes([heard_m], "treble")
 			_wind_info_lbl.text = "Mic heard: %s (%s) — %.1f Hz" % [str(info.get("full_name", "--")), MusicTheory.midi_to_solfege(heard_m), float(info.get("freq", 0.0))]
 	elif _trumpet_mic_on and _trumpet_pane.visible:
+		if _trumpet_tone_pill != null:
+			_trumpet_tone_pill.feed_pitch(MusicTheory.INSTRUMENT_TRUMPET, _trumpet_target_midi, info)
 		if bool(info.get("detected", false)):
 			var heard_m := int(round(float(info.get("midi_float", 60.0))))
 			_trumpet_staff.show_notes([heard_m], "treble")
