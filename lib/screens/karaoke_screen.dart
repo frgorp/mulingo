@@ -159,6 +159,7 @@ class KaraokeScreenState extends State<KaraokeScreen> with SingleTickerProviderS
   Map<String, dynamic> _chart = {};
   List<Map<String, dynamic>> _events = [];
   bool _playing = false;
+  bool _previewing = false;
   double _playTime = 0.0;
   double _speed = 1.0;
   bool _guideVoice = true;
@@ -231,6 +232,7 @@ class KaraokeScreenState extends State<KaraokeScreen> with SingleTickerProviderS
   // Public API (SongsHubScreen GlobalKey + tests)
   // ===========================================================================
   bool get isPlaying => _playing;
+  bool get isPreviewing => _previewing;
   bool get isCoachingMode => _coachingMode;
   double get playTime => _playTime;
   double get speed => _speed;
@@ -300,8 +302,9 @@ class KaraokeScreenState extends State<KaraokeScreen> with SingleTickerProviderS
     AppState.instance.removeListener(_onAppStateChanged);
     unawaited(_micSub?.cancel());
     _micSub = null;
-    if (_playing || _micStartedByUs) {
+    if (_playing || _previewing || _micStartedByUs) {
       _playing = false;
+      _previewing = false;
       _stopMicAndAudio();
     }
     _ticker.dispose();
@@ -346,7 +349,7 @@ class KaraokeScreenState extends State<KaraokeScreen> with SingleTickerProviderS
   }
 
   void _onAppStateChanged() {
-    if (_disposed || _playing || _coachingMode) return;
+    if (_disposed || _playing || _previewing || _coachingMode) return;
     final curVr = AppState.instance.vocalRangeId;
     final curSig = _computeRangeSig();
     if (_lastVocalRangeId.isNotEmpty && curVr != _lastVocalRangeId && _isCurrentBuiltin) {
@@ -409,10 +412,15 @@ class KaraokeScreenState extends State<KaraokeScreen> with SingleTickerProviderS
   }
 
   int _guessSongRoot(List<Map<String, dynamic>> raw) {
+    final explicitTonic = _chart['tonic_midi'];
+    if (explicitTonic is num && explicitTonic.toInt() > 0) {
+      return explicitTonic.toInt();
+    }
     if (_isCurrentBuiltin && raw.isNotEmpty) {
       final vr = MusicTheory.getVocalRange(
           _lastVocalRangeId.isNotEmpty ? _lastVocalRangeId : AppState.instance.vocalRangeId);
-      return vr['home_midi'] as int;
+      final tonicSemi = (_chart['tonic_semi'] as num?)?.toInt() ?? 0;
+      return (vr['home_midi'] as int) + tonicSemi;
     }
     if (raw.isEmpty) return 60;
     // Imported charts: melodies almost always resolve home on their final note
@@ -421,7 +429,7 @@ class KaraokeScreenState extends State<KaraokeScreen> with SingleTickerProviderS
 
   /// 1-tap Do–Mi–Sol–Do anchor in the sung key; the mic ignores itself while it sounds.
   void playKeyAnchor() {
-    if (_playing) return;
+    if (_playing || _previewing) return;
     _keyAnchorPlays++;
     MicPitchEngine.instance.suppressForMs(1150);
     VocalCoachAnalyzer.playTonalAnchor(keyAnchorRoot);
@@ -521,6 +529,7 @@ class KaraokeScreenState extends State<KaraokeScreen> with SingleTickerProviderS
     _lane.configureKaraoke(_events,
         windowSec: KaraokeScreen.windowPast + KaraokeScreen.windowFuture);
     _lane.clearCoachHint();
+    _meter.tonicMidi = keyAnchorRoot;
     if (_events.isNotEmpty) _setMeterTarget(_evMidi(_events.first));
     if (notify) _safeSetState();
   }
@@ -553,14 +562,40 @@ class KaraokeScreenState extends State<KaraokeScreen> with SingleTickerProviderS
     teardownLiveAudio(stopMic: stopMic, stopAudio: true);
   }
 
-  /// Stops singing (safe to call anytime, idempotent).
+  /// Stops singing or preview (safe to call anytime, idempotent).
   void stopKaraoke() {
-    final was = _playing;
+    final was = _playing || _previewing;
     _playing = false;
+    _previewing = false;
     if (_ticker.isActive) _ticker.stop();
     _stopMicAndAudio();
     _lane.clearCoachHint();
     if (was) _safeSetState();
+  }
+
+  void togglePreview() {
+    if (_previewing) {
+      stopKaraoke();
+    } else {
+      startPreview();
+    }
+  }
+
+  void startPreview() {
+    if (_events.isEmpty) return;
+    stopKaraoke();
+    _previewing = true;
+    _lastTriggeredIdx = -1;
+    _lane.clearTrail();
+    _lane.clearCoachHint();
+    _coachVisible = false;
+    _playTime = isPhraseLoopActive ? _phraseLoopStart(_phrases[_phraseIdx]) : 0.0;
+    _lane.setPlayheadTime(_playTime);
+    final firstEv = isPhraseLoopActive ? _events[_phrases[_phraseIdx]['first'] as int] : _events.first;
+    _playLyrics.value = ('Previewing melody...', _evLyric(firstEv));
+    _lastElapsed = Duration.zero;
+    if (!_ticker.isActive) _ticker.start();
+    _safeSetState();
   }
 
   void togglePlay() {
@@ -568,6 +603,7 @@ class KaraokeScreenState extends State<KaraokeScreen> with SingleTickerProviderS
       stopKaraoke();
       return;
     }
+    if (_previewing) stopKaraoke();
     if (_events.isEmpty) return;
     _playing = true;
     _playTime = 0.0;
@@ -614,8 +650,21 @@ class KaraokeScreenState extends State<KaraokeScreen> with SingleTickerProviderS
   void _onTick(Duration elapsed) {
     final dt = ((elapsed - _lastElapsed).inMicroseconds / 1e6).clamp(0.0, 0.1).toDouble();
     _lastElapsed = elapsed;
-    if (!_playing) return;
+    if (!_playing && !_previewing) return;
     _playTime += dt * _speed;
+
+    if (_previewing) {
+      _updatePreviewFrame();
+      final endTime = isPhraseLoopActive
+          ? (_phrases[_phraseIdx]['end'] as double) + KaraokeScreen.phraseLoopTailSec
+          : ((_chart['total_duration'] as num?) ?? 10.0).toDouble();
+      if (_playTime >= endTime) {
+        stopKaraoke();
+        _playTime = isPhraseLoopActive ? _phraseLoopStart(_phrases[_phraseIdx]) : 0.0;
+        _lane.setPlayheadTime(_playTime);
+      }
+      return;
+    }
 
     // Phrase Looper: past the selected phrase's last note -> rewind to its count-in
     if (isPhraseLoopActive) {
@@ -628,6 +677,28 @@ class KaraokeScreenState extends State<KaraokeScreen> with SingleTickerProviderS
 
     final total = ((_chart['total_duration'] as num?) ?? 10.0).toDouble();
     if (_playTime >= total) _finishKaraokeRun();
+  }
+
+  void _updatePreviewFrame() {
+    _lane.setPlayheadTime(_playTime);
+    final activeIdx = _activeEventForTime(_playTime);
+    if (activeIdx >= 0) {
+      final ev = _events[activeIdx];
+      final midi = _evMidi(ev);
+      _setMeterTarget(midi);
+      if (activeIdx != _lastTriggeredIdx) {
+        _lastTriggeredIdx = activeIdx;
+        AudioEngine.instance.playNote(midi,
+            duration: math.min(1.6, _evDur(ev) / _speed), timbre: 'voice', volume: 0.78);
+      }
+      final cur =
+          'Preview: ${_evLyric(ev)}   [${MusicTheory.midiToFullName(midi)} · ${MusicTheory.midiToMovableSolfege(midi, keyAnchorRoot)}]';
+      final lastAllowed = isPhraseLoopActive ? (_phrases[_phraseIdx]['last'] as int) : _events.length - 1;
+      final nxt = activeIdx < lastAllowed
+          ? 'Next: ${_evLyric(_events[activeIdx + 1])}'
+          : 'Preview finishing...';
+      _playLyrics.value = (cur, nxt);
+    }
   }
 
   void _updatePlaybackFrame() {
@@ -799,6 +870,7 @@ class KaraokeScreenState extends State<KaraokeScreen> with SingleTickerProviderS
   }
 
   void setPhraseLoop(bool enabled, [int phraseIdx = 0]) {
+    if (_previewing) stopKaraoke();
     final on = enabled && _phrases.isNotEmpty;
     final int newIdx = phraseIdx.clamp(0, math.max(0, _phrases.length - 1)).toInt();
     if (on != _phraseLoop || newIdx != _phraseIdx) _phraseLoopsDone = 0;
@@ -1444,7 +1516,7 @@ class KaraokeScreenState extends State<KaraokeScreen> with SingleTickerProviderS
               borderRadius: BorderRadius.circular(14),
               border: Border.all(color: UITheme.purple, width: 1),
             ),
-            child: _playing
+            child: (_playing || _previewing)
                 ? ValueListenableBuilder<(String, String)>(
                     valueListenable: _playLyrics,
                     builder: (context, l, _) => _lyricTexts(l, smallMob),
@@ -1533,10 +1605,34 @@ class KaraokeScreenState extends State<KaraokeScreen> with SingleTickerProviderS
       onPressed: togglePlay,
       fillColor: _playing ? UITheme.red : UITheme.green,
       shadowColor: _playing ? UITheme.redShadow : UITheme.greenShadow,
-      fontSize: smallMob ? 17 : 16,
+      fontSize: smallMob ? 16 : 16,
       height: smallMob ? 54 : 48,
       expand: smallMob,
+      padding: EdgeInsets.symmetric(horizontal: smallMob ? 8 : 16, vertical: 8),
     );
+    final previewBtn = _previewing
+        ? StorybookButton(
+            key: const Key('karaoke_preview_btn'),
+            label: 'Stop Preview',
+            onPressed: togglePreview,
+            fillColor: UITheme.orange,
+            shadowColor: UITheme.orangeShadow,
+            fontSize: smallMob ? 14 : 14,
+            height: smallMob ? 54 : 48,
+            expand: smallMob,
+            padding: EdgeInsets.symmetric(horizontal: smallMob ? 6 : 14, vertical: 8),
+          )
+        : StorybookSoftButton(
+            key: const Key('karaoke_preview_btn'),
+            label: 'Hear Piece',
+            onPressed: togglePreview,
+            tintBg: UITheme.goldTint,
+            textColor: UITheme.orangeShadow,
+            fontSize: smallMob ? 14 : 14,
+            height: smallMob ? 54 : 48,
+            expand: smallMob,
+            padding: EdgeInsets.symmetric(horizontal: smallMob ? 6 : 14, vertical: 8),
+          );
     final speedBtn = softPill('karaoke_speed_btn', _speedLabel(smallMob), toggleSpeed, UITheme.skyTint, UITheme.blueShadow);
     final guideBtn = softPill(
       'karaoke_guide_btn',
@@ -1597,7 +1693,11 @@ class KaraokeScreenState extends State<KaraokeScreen> with SingleTickerProviderS
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          playBtn,
+          Row(children: [
+            Expanded(flex: 3, child: playBtn),
+            const SizedBox(width: 8),
+            Expanded(flex: 2, child: previewBtn),
+          ]),
           const SizedBox(height: 7),
           Row(children: [
             Expanded(child: speedBtn),
@@ -1632,7 +1732,15 @@ class KaraokeScreenState extends State<KaraokeScreen> with SingleTickerProviderS
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          ConstrainedBox(constraints: const BoxConstraints(minWidth: 168), child: playBtn),
+          Wrap(
+            spacing: 10,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              ConstrainedBox(constraints: const BoxConstraints(minWidth: 168), child: playBtn),
+              previewBtn,
+            ],
+          ),
           const SizedBox(height: 10),
           Wrap(spacing: 10, runSpacing: 10, children: [speedBtn, guideBtn, keyBtn]),
           const SizedBox(height: 10),
@@ -1651,6 +1759,7 @@ class KaraokeScreenState extends State<KaraokeScreen> with SingleTickerProviderS
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
         ConstrainedBox(constraints: const BoxConstraints(minWidth: 168), child: playBtn),
+        previewBtn,
         speedBtn,
         guideBtn,
         keyBtn,

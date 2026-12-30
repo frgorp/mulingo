@@ -260,13 +260,14 @@ class MainShellState extends State<MainShell> {
       instrumentId: inst,
       vocalRangeId: vr,
     );
+    final xp = mode == 'mic' ? 55 : (mode == 'ear' ? 45 : 50);
     setState(() {
       _showProfile = false;
       _activeLesson = {
         'id': 'daily_pitch_$mode',
         'title': 'Daily Pitch Training',
         'subtitle': '2-minute ear & intonation boost',
-        'xp': 30,
+        'xp': xp,
         'gems': 15,
       };
       _activeLessonInstrument = inst;

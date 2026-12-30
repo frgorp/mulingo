@@ -5,11 +5,17 @@ import 'package:flutter/material.dart';
 
 import '../core/music_theory.dart';
 import '../core/ui_theme.dart';
+import '../data/exercise_generator.dart';
+import '../dsp/acoustic_coach.dart';
 import '../dsp/vocal_coach_analyzer.dart';
+import '../instruments/instrument_registry.dart';
 import '../services/audio_engine.dart';
 import '../services/mic_pitch_engine.dart';
 import '../state/app_state.dart';
 import '../widgets/mascot_widget.dart';
+import '../widgets/pitch_meter_widget.dart';
+import '../widgets/staff_widget.dart';
+import '../widgets/tone_coach_pill.dart';
 import '../widgets/vocal_pitch_lane_widget.dart';
 import 'navigation_callbacks.dart';
 import 'screen_helpers.dart';
@@ -129,11 +135,16 @@ class DailyPitchScreenState extends State<DailyPitchScreen> {
 
   final VocalPitchLaneController _lane = VocalPitchLaneController();
   final VocalCoachAnalyzer _coach = VocalCoachAnalyzer();
+  final PitchMeterController _instMeter = PitchMeterController(toleranceCents: 22);
+  final ToneCoachController _instTone = ToneCoachController();
   StreamSubscription<Map<String, dynamic>>? _pitchSub;
   Timer? _timer;
   final Stopwatch _clock = Stopwatch()..start();
   int _lastPitchMs = 0;
 
+  String _builtInst = '';
+  int _instRefMidi = 60;
+  int _instHeardMidi = -1;
   bool _testingMic = false;
   String _micMode = ''; // '', tuner, detect_range, siren_warmup, guided_warmup
   bool _laneVisible = false;
@@ -179,9 +190,14 @@ class DailyPitchScreenState extends State<DailyPitchScreen> {
   String get labLastPlayed => _labLastPlayed;
   VocalPitchLaneController get laneController => _lane;
 
+  String get _activeInst => AppState.instance.activeInstrument;
+  bool get _isVoice => MusicTheory.getNotationMode(_activeInst) == MusicTheory.notationPitchBarOnly;
+
   @override
   void initState() {
     super.initState();
+    _builtInst = _activeInst;
+    _syncInstrumentRef(resetRef: true);
     _lane.onAllCompleted = _onGlideCompleted;
     _pitchSub = MicPitchEngine.instance.pitchStream.listen(_onPitchUpdated);
     AppState.instance.addListener(_onAppStateChanged);
@@ -199,17 +215,42 @@ class DailyPitchScreenState extends State<DailyPitchScreen> {
     }
     _lane.onAllCompleted = null;
     _lane.dispose();
+    _instMeter.dispose();
+    _instTone.dispose();
     super.dispose();
+  }
+
+  void _syncInstrumentRef({bool resetRef = false}) {
+    final inst = _activeInst;
+    final mod = InstrumentRegistry.getModule(inst);
+    if (resetRef || !mod.studioDemoNotes.contains(_instRefMidi)) {
+      _instRefMidi = mod.studioDemoNotes.isNotEmpty ? mod.studioDemoNotes.first : 60;
+    }
+    _instHeardMidi = -1;
+    _instMeter.preferFlats = mod.preferFlats;
+    _instMeter.setTargetMidi(_instRefMidi, instrumentId: inst);
   }
 
   void _onAppStateChanged() {
     if (!mounted) return;
+    if (_activeInst != _builtInst) {
+      _builtInst = _activeInst;
+      stopMicTest();
+      _syncInstrumentRef(resetRef: true);
+      _statusText = '';
+    }
     setState(() {});
   }
 
   /// Public refresh hook used by PracticeHubScreen.
   void refresh() {
     if (!mounted) return;
+    if (_activeInst != _builtInst) {
+      _builtInst = _activeInst;
+      stopMicTest();
+      _syncInstrumentRef(resetRef: true);
+      _statusText = '';
+    }
     if (_micMode.isEmpty) _configureIdleLane();
     setState(() {});
   }
@@ -254,6 +295,8 @@ class DailyPitchScreenState extends State<DailyPitchScreen> {
     _calibSilenceSec = 0.0;
     _calibLowMidi = -1.0;
     _lane.clearCoachHint();
+    _instTone.reset();
+    _instHeardMidi = -1;
     _sirenRemaining = 0.0;
     _sirenNextDelay = 0.0;
     _warmupStage = 0;
@@ -265,34 +308,54 @@ class DailyPitchScreenState extends State<DailyPitchScreen> {
     if (mounted) setState(() {});
   }
 
-  void _startListening() {
-    MicPitchEngine.instance.startListening(instrumentId: MusicTheory.instrumentVoice);
+  void _startListening([String? instrumentId]) {
+    MicPitchEngine.instance.startListening(instrumentId: instrumentId ?? MusicTheory.instrumentVoice);
   }
 
   void toggleMicTest() {
     if (_micMode == 'tuner') {
-      _coach.flush();
-      final finalSum = _coach.summarize();
-      stopMicTest();
-      setState(() {
-        if (finalSum['valid'] == true) {
-          _showCoachTip(finalSum, 'Vocal Coach');
-        } else {
-          _statusText = '';
-        }
-      });
+      if (_isVoice) {
+        _coach.flush();
+        final finalSum = _coach.summarize();
+        stopMicTest();
+        setState(() {
+          if (finalSum['valid'] == true) {
+            _showCoachTip(finalSum, 'Vocal Coach');
+          } else {
+            _statusText = '';
+          }
+        });
+      } else {
+        stopMicTest();
+        setState(() => _statusText = '');
+      }
       return;
     }
     stopMicTest();
     _micMode = 'tuner';
     _testingMic = true;
-    _coach.reset();
-    _coachTick = 0.0;
     _lastPitchMs = 0;
-    _configureIdleLane();
-    _laneVisible = true;
-    _setStatus('Live Mic Active — sing or hum any note to see your glowing pitch curve!', UITheme.textMuted);
-    _startListening();
+    if (_isVoice) {
+      _coach.reset();
+      _coachTick = 0.0;
+      _configureIdleLane();
+      _laneVisible = true;
+      _setStatus('Live Mic Active — sing or hum any note to see your glowing pitch curve!', UITheme.textMuted);
+      _startListening(MusicTheory.instrumentVoice);
+    } else {
+      final inst = _activeInst;
+      final mod = InstrumentRegistry.getModule(inst);
+      _instTone.reset();
+      _instHeardMidi = -1;
+      _instMeter.preferFlats = mod.preferFlats;
+      _instMeter.setTargetMidi(_instRefMidi, instrumentId: inst);
+      _laneVisible = false;
+      _setStatus(
+        'Live ${mod.displayName} Mic Active — play ${MusicTheory.midiToFullName(_instRefMidi, preferFlats: mod.preferFlats)} or any note to check pitch & tone!',
+        UITheme.textMuted,
+      );
+      _startListening(inst);
+    }
     setState(() {});
   }
 
@@ -353,6 +416,7 @@ class DailyPitchScreenState extends State<DailyPitchScreen> {
     app.setPersonalVocalRange(lo, hi);
     AudioEngine.instance.playSfx('correct');
     final vr = MusicTheory.getVocalRange(app.vocalRangeId);
+    MicPitchEngine.instance.suppressForMs(700);
     AudioEngine.instance.playNote(vr['home_midi'] as int, duration: 0.65, timbre: 'voice');
     _configureIdleLane();
     setState(() {
@@ -399,12 +463,14 @@ class DailyPitchScreenState extends State<DailyPitchScreen> {
         ..clear()
         ..addAll(List<double>.filled(DailyPitchScreen.detectSampleCount, midi.toDouble()));
       _calibLowMidi = midi.toDouble();
+      MicPitchEngine.instance.suppressForMs(550);
       AudioEngine.instance.playNote(midi, duration: 0.5, timbre: 'voice');
       setState(() => _setCalibrationStep(2));
     } else if (_calibStep == 2) {
       _calibHigh
         ..clear()
         ..add(midi.toDouble());
+      MicPitchEngine.instance.suppressForMs(550);
       AudioEngine.instance.playNote(midi, duration: 0.5, timbre: 'voice');
       finishRangeCalibration();
     }
@@ -420,22 +486,46 @@ class DailyPitchScreenState extends State<DailyPitchScreen> {
     _setStatus('$prefix · ${summary['badge'] ?? ''}: ${summary['tip'] ?? ''}', col);
   }
 
-  int get keyAnchorRoot => MusicTheory.getVocalRange(AppState.instance.vocalRangeId)['home_midi'] as int;
+  int get keyAnchorRoot {
+    if (_isVoice) {
+      return MusicTheory.getVocalRange(AppState.instance.vocalRangeId)['home_midi'] as int;
+    }
+    return _instRefMidi;
+  }
 
   void playKeyAnchor() {
     final root = keyAnchorRoot;
-    VocalCoachAnalyzer.playTonalAnchor(root);
-    if (_micMode.isEmpty) {
+    MicPitchEngine.instance.suppressForMs(1150);
+    if (_isVoice) {
+      VocalCoachAnalyzer.playTonalAnchor(root);
+      if (_micMode.isEmpty) {
+        setState(() => _setStatus(
+              'Key Anchor: ${MusicTheory.midiToFullName(root)} home key (Do–Mi–Sol–Do) — now hum your home Do!',
+              UITheme.yellowShadow,
+            ));
+      }
+    } else {
+      final mod = InstrumentRegistry.getModule(_activeInst);
+      final notes = [root, root + 4, root + 7, root + 12];
+      final rng = ExerciseGenerator.getComfortRange(_activeInst);
+      final safeNotes = [for (final n in notes) n <= rng.max ? n : n - 12];
+      AudioEngine.instance.playMelody(safeNotes, stepSec: 0.24, timbre: mod.timbre, noteDuration: 0.36);
       setState(() => _setStatus(
-            'Key Anchor: ${MusicTheory.midiToFullName(root)} home key (Do–Mi–Sol–Do) — now hum your home Do!',
+            'Reference Anchor: ${MusicTheory.midiToFullName(root, preferFlats: mod.preferFlats)} on ${mod.displayName}!',
             UITheme.yellowShadow,
           ));
     }
   }
 
   void _playReference() {
-    final vr = MusicTheory.getVocalRange(AppState.instance.vocalRangeId);
-    AudioEngine.instance.playNote(vr['home_midi'] as int, duration: 1.1, timbre: 'voice');
+    MicPitchEngine.instance.suppressForMs(1150);
+    if (_isVoice) {
+      final vr = MusicTheory.getVocalRange(AppState.instance.vocalRangeId);
+      AudioEngine.instance.playNote(vr['home_midi'] as int, duration: 1.1, timbre: 'voice');
+    } else {
+      final mod = InstrumentRegistry.getModule(_activeInst);
+      AudioEngine.instance.playNote(_instRefMidi, duration: 1.1, timbre: mod.timbre, volume: 0.88);
+    }
   }
 
   void _pickRange(String rid) {
@@ -444,6 +534,7 @@ class DailyPitchScreenState extends State<DailyPitchScreen> {
     if (app.getPersonalVocalRange()['calibrated'] == true) app.clearPersonalVocalRange();
     app.setVocalRangeId(rid);
     final rinfo = MusicTheory.vocalRanges[rid]!;
+    MicPitchEngine.instance.suppressForMs(650);
     AudioEngine.instance.playNote(rinfo['home_midi'] as int, duration: 0.6, timbre: 'voice');
     if (_micMode == 'siren_warmup') {
       _configureNextSirenGlide();
@@ -483,6 +574,7 @@ class DailyPitchScreenState extends State<DailyPitchScreen> {
     final span = intervals[_sirenCyclesDone % intervals.length];
     final spanLabel = span == 4 ? 'Gentle 3rd' : (span == 7 ? 'Smooth 5th' : 'Full Octave');
     _lane.configureSiren(home, home + span, home);
+    MicPitchEngine.instance.suppressForMs(850);
     AudioEngine.instance.playMelody([home, home + span, home], stepSec: 0.24, timbre: 'voice', noteDuration: 0.22);
     _setStatus(
       'Siren Warm-Up (${_sirenRemaining.ceil()}s left · $_sirenCyclesDone glides) — $spanLabel: '
@@ -571,6 +663,7 @@ class DailyPitchScreenState extends State<DailyPitchScreen> {
     final engine = AudioEngine.instance;
     if (_warmupStage == 1) {
       _lane.configureSiren(h, h + 5, h);
+      MicPitchEngine.instance.suppressForMs(950);
       engine.playMelody(targets, stepSec: 0.28, timbre: 'voice', noteDuration: 0.26);
       _setStatus(
         "1/3: Siren Glide — slide a smooth 'Woo' ${MusicTheory.midiToFullName(h)} → "
@@ -579,6 +672,7 @@ class DailyPitchScreenState extends State<DailyPitchScreen> {
       );
     } else if (_warmupStage == 2) {
       _lane.configureTargets(targets, holdSec: 0.45);
+      MicPitchEngine.instance.suppressForMs(1900);
       engine.playMelody(targets, stepSec: 0.36, timbre: 'voice', noteDuration: 0.32);
       _setStatus(
         '2/3: 5-Note Solfège Wake-Up — sing Do–Re–Mi–Re–Do (${MusicTheory.midiToFullName(h)} → '
@@ -587,6 +681,7 @@ class DailyPitchScreenState extends State<DailyPitchScreen> {
       );
     } else {
       _lane.configureTargets(targets, holdSec: DailyPitchScreen.warmupHoldSec);
+      MicPitchEngine.instance.suppressForMs(1150);
       engine.playNote(h + 7, duration: 1.1, timbre: 'voice', volume: 0.7);
       _setStatus(
         '3/3: Steady Resonance Hold — hold Sol (${MusicTheory.midiToFullName(h + 7)}) in the green zone for 1.5s',
@@ -692,11 +787,39 @@ class DailyPitchScreenState extends State<DailyPitchScreen> {
   }
 
   void _onPitchUpdated(Map<String, dynamic> info) {
-    if (!mounted || !_testingMic || !_laneVisible) return;
-    _lane.feedPitch(info, 0.05);
-    final dt = _pitchFrameDt();
+    if (!mounted || !_testingMic) return;
     final detected = info['detected'] == true;
     final midiF = (info['midi_float'] as num?)?.toDouble() ?? -1.0;
+
+    if (!_isVoice && _micMode == 'tuner') {
+      final inst = _activeInst;
+      final mod = InstrumentRegistry.getModule(inst);
+      final hist = info['acoustic_history'];
+      _instTone.feedAdvice(ToneCoachAdvice.fromMap(
+          AcousticCoach.evaluate(inst, _instRefMidi, info, hist is List ? hist : const [])));
+      if (mod.notationMode == MusicTheory.notationStaffAndThinPitch) {
+        _instMeter.feedPitch(info);
+      }
+      if (detected && midiF >= 0) {
+        final heard = midiF.round();
+        final name = MusicTheory.midiToFullName(heard, preferFlats: mod.preferFlats);
+        final cents = MusicTheory.signedCentsError(midiF, _instRefMidi);
+        final inTune = cents.abs() <= 25.0;
+        setState(() {
+          _instHeardMidi = heard;
+          _setStatus(
+            'Heard: $name (${MusicTheory.midiToSolfege(heard)})'
+            '${inTune ? ' — Right on target!' : ' — Target ${MusicTheory.midiToFullName(_instRefMidi, preferFlats: mod.preferFlats)}'}',
+            inTune ? UITheme.greenShadow : UITheme.blueShadow,
+          );
+        });
+      }
+      return;
+    }
+
+    if (!_laneVisible) return;
+    _lane.feedPitch(info, 0.05);
+    final dt = _pitchFrameDt();
 
     if (_micMode == 'detect_range') {
       if (detected) setState(() => _onCalibrationSample(midiF, dt));
@@ -724,19 +847,41 @@ class DailyPitchScreenState extends State<DailyPitchScreen> {
   // Ear Lab
   // ---------------------------------------------------------------------------
 
+  int _clampedLabRoot(int maxSpan) {
+    final inst = _activeInst;
+    final rng = ExerciseGenerator.getComfortRange(inst, vocalRangeId: AppState.instance.vocalRangeId);
+    var root = _labRoot;
+    while (root + maxSpan > rng.max && root - 12 >= rng.min) {
+      root -= 12;
+    }
+    while (root < rng.min && root + 12 + maxSpan <= rng.max) {
+      root += 12;
+    }
+    final maxRoot = math.max(rng.min, rng.max - maxSpan);
+    return root.clamp(rng.min, maxRoot);
+  }
+
   void playInterval(int semis) {
-    final root = _labRoot;
-    AudioEngine.instance.playMelody([root, root + semis], stepSec: 0.55, timbre: 'piano', noteDuration: 0.6);
-    AudioEngine.instance.playChord([root, root + semis], duration: 1.0, timbre: 'piano');
+    final mod = InstrumentRegistry.getModule(_activeInst);
+    final root = _clampedLabRoot(semis);
+    final melTimbre = mod.timbre;
+    final chordTimbre = (mod.isChordInstrument || mod.supportsTwoHand) ? mod.timbre : 'piano';
+    AudioEngine.instance.playMelody([root, root + semis], stepSec: 0.55, timbre: melTimbre, noteDuration: 0.6);
+    AudioEngine.instance.playChord([root, root + semis], duration: 1.0, timbre: chordTimbre);
     setState(() => _labLastPlayed = 'interval:$semis');
   }
 
   void playChordQuality(String id) {
-    final entry = MusicTheory.chordQualityLab.firstWhere((c) => c['id'] == id, orElse: () => MusicTheory.chordQualityLab.first);
+    final mod = InstrumentRegistry.getModule(_activeInst);
+    final entry =
+        MusicTheory.chordQualityLab.firstWhere((c) => c['id'] == id, orElse: () => MusicTheory.chordQualityLab.first);
     final semis = (entry['semis'] as List).map((e) => (e as num).toInt()).toList();
-    final midis = [for (final s in semis) _labRoot + s];
-    AudioEngine.instance.playArpeggio(midis, stepSec: 0.18, timbre: 'piano', noteDuration: 0.5);
-    AudioEngine.instance.playChord(midis, duration: 1.5, timbre: 'piano', strumStep: 0.0);
+    final maxSpan = semis.isEmpty ? 7 : semis.reduce(math.max);
+    final chordTimbre = (mod.isChordInstrument || mod.supportsTwoHand) ? mod.timbre : 'piano';
+    final root = (mod.isChordInstrument || mod.supportsTwoHand) ? _clampedLabRoot(maxSpan) : _labRoot;
+    final midis = [for (final s in semis) root + s];
+    AudioEngine.instance.playArpeggio(midis, stepSec: 0.18, timbre: chordTimbre, noteDuration: 0.5);
+    AudioEngine.instance.playChord(midis, duration: 1.5, timbre: chordTimbre, strumStep: 0.0);
     setState(() => _labLastPlayed = 'chord:$id');
   }
 
@@ -898,8 +1043,16 @@ class DailyPitchScreenState extends State<DailyPitchScreen> {
 
   Widget _modeCard(Map<String, dynamic> m, bool narrow, {bool fillHeight = false}) {
     final color = m['color'] as Color;
+    final id = m['id'] as String;
+    var title = m['title'] as String;
+    var desc = m['desc'] as String;
+    if (!_isVoice && id == 'mic') {
+      final mod = InstrumentRegistry.getModule(_activeInst);
+      title = 'Live Mic & ${mod.displayName} Pitch';
+      desc = 'Play ${mod.displayName} notes into your mic for live pitch & tone coaching! (+55 XP)';
+    }
     return StorybookCard(
-      key: Key('daily_mode_${m['id']}'),
+      key: Key('daily_mode_$id'),
       radius: narrow ? 16 : 18,
       padding: _cardPad(narrow),
       child: Column(
@@ -917,20 +1070,20 @@ class DailyPitchScreenState extends State<DailyPitchScreen> {
             ),
           ),
           const SizedBox(height: 10),
-          Text(m['title'] as String, style: UITheme.displayStyle(size: narrow ? 21 : 18)),
+          Text(title, style: UITheme.displayStyle(size: narrow ? 21 : 18)),
           const SizedBox(height: 6),
-          Text(m['desc'] as String, style: UITheme.bodyStyle(size: narrow ? 15 : 14, color: UITheme.textMuted)),
+          Text(desc, style: UITheme.bodyStyle(size: narrow ? 15 : 14, color: UITheme.textMuted)),
           const SizedBox(height: 10),
           if (fillHeight) const Spacer(),
           StorybookButton(
-            key: Key('daily_start_${m['id']}'),
+            key: Key('daily_start_$id'),
             label: m['btn'] as String,
             fillColor: color,
             shadowColor: m['shadow'] as Color,
             fontSize: narrow ? 17 : 14,
             height: narrow ? 54 : 48,
             expand: true,
-            onPressed: () => _launchMode(m['id'] as String),
+            onPressed: () => _launchMode(id),
           ),
         ],
       ),
@@ -938,6 +1091,7 @@ class DailyPitchScreenState extends State<DailyPitchScreen> {
   }
 
   Widget _buildMicCard(double w, bool narrow) {
+    if (!_isVoice) return _buildInstrumentMicCard(w, narrow);
     final app = AppState.instance;
     final btnH = narrow ? 48.0 : 44.0;
     final fs = narrow ? 15.0 : 14.0;
@@ -1112,6 +1266,142 @@ class DailyPitchScreenState extends State<DailyPitchScreen> {
               key: const Key('daily_tuner_lane'),
               controller: _lane,
               height: narrow ? 215 : 195,
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  /// Non-voice Live Mic & Instrument Check obeying the 3-Tier Notation Policy:
+  /// - Set-pitch instruments: StaffWidget (with displayOctaveShift) + ToneCoachPill (NO pitch bar!)
+  /// - Violin / Cello: StaffWidget + ToneCoachPill + sleek thin PitchMeterWidget
+  /// - NEVER VocalPitchLaneWidget!
+  Widget _buildInstrumentMicCard(double w, bool narrow) {
+    final inst = _activeInst;
+    final mod = InstrumentRegistry.getModule(inst);
+    final isThinPitch = mod.notationMode == MusicTheory.notationStaffAndThinPitch;
+    final btnH = narrow ? 48.0 : 44.0;
+    final fs = narrow ? 15.0 : 14.0;
+    final tunerOn = _micMode == 'tuner';
+    final demoNotes = mod.studioDemoNotes.isNotEmpty ? mod.studioDemoNotes : const [60, 62, 64, 67, 72];
+    final staffMidi = (tunerOn && _instHeardMidi >= 0) ? _instHeardMidi : _instRefMidi;
+    final testCols = w < 720.0 ? 1 : 3;
+
+    final actionBtns = <Widget>[
+      StorybookButton(
+        key: const Key('daily_mic_test'),
+        label: tunerOn ? 'Stop Mic Check' : 'Test My Microphone',
+        fillColor: tunerOn ? UITheme.red : mod.color,
+        shadowColor: tunerOn ? UITheme.redShadow : mod.accentColor,
+        fontSize: fs,
+        height: btnH,
+        expand: true,
+        onPressed: toggleMicTest,
+      ),
+      StorybookSoftButton(
+        key: const Key('daily_reference_note'),
+        label: 'Play ${MusicTheory.midiToFullName(_instRefMidi, preferFlats: mod.preferFlats)}',
+        tintBg: UITheme.purpleTint,
+        textColor: UITheme.purpleShadow,
+        fontSize: fs,
+        height: btnH,
+        expand: true,
+        onPressed: _playReference,
+      ),
+      StorybookSoftButton(
+        key: const Key('daily_key_anchor'),
+        label: 'Play Tuning Anchor',
+        tintBg: UITheme.goldTint,
+        textColor: UITheme.yellowShadow,
+        fontSize: fs,
+        height: btnH,
+        expand: true,
+        onPressed: playKeyAnchor,
+      ),
+    ];
+
+    return StorybookCard(
+      key: const Key('daily_mic_card'),
+      radius: narrow ? 16 : 18,
+      padding: _cardPad(narrow),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'Live Mic & ${mod.displayName} Check',
+            style: UITheme.displayStyle(size: narrow ? 20 : 19),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Pick a reference note on ${mod.displayName}, hear it in authentic timbre, and test your microphone!',
+            style: UITheme.bodyStyle(size: narrow ? 14 : 13, color: UITheme.textMuted),
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final m in demoNotes)
+                StorybookSegmentedButton(
+                  key: Key('daily_inst_ref_$m'),
+                  label: MusicTheory.midiToFullName(m, preferFlats: mod.preferFlats),
+                  active: m == _instRefMidi,
+                  accent: mod.color,
+                  fontSize: 13,
+                  height: 40,
+                  onPressed: () {
+                    setState(() {
+                      _instRefMidi = m;
+                      _instHeardMidi = -1;
+                    });
+                    _instMeter.setTargetMidi(m, instrumentId: inst);
+                    MicPitchEngine.instance.suppressForMs(850);
+                    AudioEngine.instance.playNote(m, duration: 0.9, timbre: mod.timbre, volume: 0.88);
+                  },
+                ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          storybookGrid(actionBtns, testCols),
+          if (_statusText.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Text(
+              _statusText,
+              key: const Key('daily_mic_status'),
+              style: UITheme.bodyStyle(size: narrow ? 15 : 14, color: _statusColor),
+            ),
+          ],
+          const SizedBox(height: 10),
+          staffPaperFrame(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+            child: StaffWidget(
+              key: const Key('daily_inst_staff'),
+              midis: [staffMidi],
+              clef: mod.defaultClef,
+              keySignature: inst == MusicTheory.instrumentDizi ? 'D' : 'C',
+              preferFlats: mod.preferFlats,
+              displayOctaveShift: mod.writtenStaffMidiOffset,
+              colorNotes: AppState.instance.colorKeysEnabled,
+              showNoteNames: true,
+              height: 122,
+            ),
+          ),
+          if (isThinPitch) ...[
+            const SizedBox(height: 8),
+            PitchMeterWidget(
+              key: const Key('daily_thin_meter'),
+              controller: _instMeter,
+              thinMode: true,
+            ),
+          ],
+          if (tunerOn) ...[
+            const SizedBox(height: 8),
+            ToneCoachPill(
+              key: const Key('daily_tone_coach'),
+              controller: _instTone,
+              autoHideWhenGood: false,
+              compact: narrow,
             ),
           ],
         ],

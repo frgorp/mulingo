@@ -81,6 +81,14 @@ class SightReadingSprintScreen extends StatefulWidget {
     final useBass = clef == 'bass' || (clef == 'grand' && midi < 60);
     if (useBass) {
       switch (midi) {
+        case 36:
+          return '2 ledger lines below Bass staff — Open C string on Cello (C2)!';
+        case 38:
+          return 'Just below the 1st ledger line under Bass staff (D2).';
+        case 40:
+          return '1st ledger line below Bass staff (E2).';
+        case 41:
+          return 'Space right below Bass Line 1 (G2) -> F2.';
         case 43:
           return 'Bass Line 1 (Good Boys Do Fine Always -> G).';
         case 45:
@@ -101,11 +109,25 @@ class SightReadingSprintScreen extends StatefulWidget {
           return 'Bass Line 5 (top line -> A).';
         case 59:
           return 'Just above the top Bass line -> B3.';
+        case 60:
+          return 'Middle C sits on the 1st ledger line above the Bass staff (C4)!';
         default:
           return 'Count from F3 (line 4 between the Bass dots)!';
       }
     }
     switch (midi) {
+      case 52:
+        return '3 ledger lines below Treble staff (written E3)!';
+      case 53:
+        return 'Below the 2nd ledger line under Treble staff (written F3).';
+      case 55:
+        return 'Space right below the 2nd ledger line under Treble staff (G3)!';
+      case 57:
+        return '2nd ledger line below Treble staff (A3)!';
+      case 58:
+        return 'Space right below Middle C ledger line with a flat (Bb3)!';
+      case 59:
+        return 'Space right below the Middle C ledger line (B3)!';
       case 60:
         return 'Middle C sits on its own ledger line below Treble!';
       case 62:
@@ -122,16 +144,28 @@ class SightReadingSprintScreen extends StatefulWidget {
         return 'Treble Line 3 (Every Good Boy Does Fine -> B).';
       case 72:
         return 'Treble Space 3 (F-A-C-E -> C).';
+      case 73:
+        return 'Treble Space 3 (C5) raised a half step -> C♯5 / D♭5!';
       case 74:
         return 'Treble Line 4 (Every Good Boy Does Fine -> D).';
       case 76:
         return 'Treble Space 4 (F-A-C-E -> E).';
       case 77:
         return 'Treble Line 5 (Every Good Boy Does Fine -> F).';
+      case 78:
+        return 'Treble Line 5 (F5) raised a half step -> F♯5 / G♭5!';
       case 79:
         return 'G5 sits right on top of the 5th Treble line!';
       case 81:
-        return 'A5 sits on the first ledger line above Treble!';
+        return 'A5 sits on the 1st ledger line above Treble!';
+      case 83:
+        return 'B5 sits right above the 1st ledger line (A5) above Treble!';
+      case 84:
+        return 'C6 sits on the 2nd ledger line above Treble!';
+      case 85:
+        return '2nd ledger line above Treble (C6) raised a half step -> C♯6!';
+      case 86:
+        return 'D6 sits right on top of the 2nd ledger line (C6) above Treble!';
       default:
         return 'Use Treble spaces F-A-C-E and lines E-G-B-D-F!';
     }
@@ -200,6 +234,7 @@ class SightReadingSprintScreenState extends State<SightReadingSprintScreen> {
   double _micCooldown = 0.0;
   String _flashKind = ''; // 'hit' | 'miss' | ''
   String _builtInstrument = '';
+  String _lastVocalRangeSig = '';
   int _currentTargetMidi = 60;
   double _lastWidth = 1280.0;
   bool _tickerEnabled = true;
@@ -278,9 +313,19 @@ class SightReadingSprintScreenState extends State<SightReadingSprintScreen> {
     super.dispose();
   }
 
+  String _vocalRangeSig() {
+    final app = AppState.instance;
+    final pr = app.getPersonalVocalRange();
+    return '${app.vocalRangeId}:${pr['calibrated']}:${pr['low']}:${pr['high']}';
+  }
+
   void _onAppStateChanged() {
     if (!mounted) return;
-    if (AppState.instance.activeInstrument != _builtInstrument) refresh();
+    final isVoice = _module(_inst).notationMode == MusicTheory.notationPitchBarOnly;
+    if (AppState.instance.activeInstrument != _builtInstrument ||
+        (isVoice && _vocalRangeSig() != _lastVocalRangeSig)) {
+      refresh();
+    }
   }
 
   void _onMidiDevicesChanged() {
@@ -312,7 +357,8 @@ class SightReadingSprintScreenState extends State<SightReadingSprintScreen> {
   void refresh() {
     if (!mounted) return;
     final inst = _inst;
-    if (inst != _builtInstrument) {
+    final isVoice = _module(inst).notationMode == MusicTheory.notationPitchBarOnly;
+    if (inst != _builtInstrument || (isVoice && _vocalRangeSig() != _lastVocalRangeSig)) {
       if (_isRunning) stopSprint();
       setState(() => _rebuildForInstrument(inst));
     } else {
@@ -322,9 +368,12 @@ class SightReadingSprintScreenState extends State<SightReadingSprintScreen> {
 
   void startSprint([String mode = 'sprint']) {
     final inst = _inst;
+    final isVoice = _module(inst).notationMode == MusicTheory.notationPitchBarOnly;
     setState(() {
       _mode = mode == 'weak' ? 'weak' : 'sprint';
-      if (inst != _builtInstrument) _rebuildForInstrument(inst);
+      if (inst != _builtInstrument || (isVoice && _vocalRangeSig() != _lastVocalRangeSig)) {
+        _rebuildForInstrument(inst);
+      }
       _isRunning = true;
       _timeRemaining = SightReadingSprintScreen.sprintDurationSec;
       _elapsedSec = 0.0;
@@ -340,21 +389,31 @@ class SightReadingSprintScreenState extends State<SightReadingSprintScreen> {
 
       final weak = AppState.instance.getWeakNotes(inst, limit: 6);
       final count = _mode == 'weak' ? SightReadingSprintScreen.weakDrillCount : 24;
-      _cards = ExerciseGenerator.generateSightReadingSprint(inst, weakMidis: weak, count: count);
+      _cards = _fitCardsForInstrument(
+          inst, ExerciseGenerator.generateSightReadingSprint(inst, weakMidis: weak, count: count));
       _cardIdx = 0;
       _summaryVisible = false;
       _displayCurrentCard();
 
+      if (isVoice && !_micEnabled) {
+        _micEnabled = true;
+        MicPitchEngine.instance.startListening(instrumentId: inst);
+      }
+
       if (_mode == 'weak') {
         _setFeedback(
-          'Weak Notes Focus — take your time and build rock-solid recognition!',
+          isVoice
+              ? 'Weak Notes Focus — sing each target pitch steadily into your mic!'
+              : 'Weak Notes Focus — take your time and build rock-solid recognition!',
           UITheme.skyTint,
           UITheme.blue,
           UITheme.blueShadow,
         );
       } else {
         _setFeedback(
-          'Go! Read each black-ink note as fast as you can — tap, press A–G, or play MIDI!',
+          isVoice
+              ? 'Sing Fast! Match each target pitch with your voice (or tap Simulate Pitch in a quiet room)!'
+              : 'Go! Read each black-ink note as fast as you can — tap, press A–G, or play MIDI!',
           UITheme.sageTint,
           UITheme.green,
           UITheme.greenShadow,
@@ -408,9 +467,37 @@ class SightReadingSprintScreenState extends State<SightReadingSprintScreen> {
 
   bool get _isSmallMobile => _lastWidth < SightReadingSprintScreen.smallMobileBreakpoint;
 
+  bool get _isVoice => _module(_inst).notationMode == MusicTheory.notationPitchBarOnly;
+
+  List<Map<String, dynamic>> _fitCardsForInstrument(String inst, List<Map<String, dynamic>> raw) {
+    if (_module(inst).notationMode != MusicTheory.notationPitchBarOnly) return raw;
+    final rng = ExerciseGenerator.getComfortRange(
+      MusicTheory.instrumentVoice,
+      vocalRangeId: AppState.instance.vocalRangeId,
+    );
+    return [
+      for (final card in raw)
+        () {
+          final copy = Map<String, dynamic>.from(card);
+          var m = (copy['target_midi'] as num?)?.toInt() ?? rng.min;
+          while (m < rng.min) {
+            m += 12;
+          }
+          while (m > rng.max) {
+            m -= 12;
+          }
+          copy['target_midi'] = m.clamp(rng.min, rng.max);
+          return copy;
+        }(),
+    ];
+  }
+
   void _rebuildForInstrument(String inst) {
     _builtInstrument = inst;
+    _lastVocalRangeSig = _vocalRangeSig();
+    final mod = _module(inst);
     if (!_supportsInstrumentUnderneath(inst)) _useInstrumentInput = false;
+    _pitchCtrl.preferFlats = mod.preferFlats;
     _pitchCtrl.setTargetMidi(_currentTargetMidi, instrumentId: inst);
     _toneCtrl.reset();
     _heardText.value = 'HEARD: --';
@@ -421,10 +508,13 @@ class SightReadingSprintScreenState extends State<SightReadingSprintScreen> {
 
   void _preparePreviewQueue(String inst) {
     final weak = AppState.instance.getWeakNotes(inst, limit: 6);
-    _cards = ExerciseGenerator.generateSightReadingSprint(
+    _cards = _fitCardsForInstrument(
       inst,
-      weakMidis: weak,
-      count: SightReadingSprintScreen.weakDrillCount,
+      ExerciseGenerator.generateSightReadingSprint(
+        inst,
+        weakMidis: weak,
+        count: SightReadingSprintScreen.weakDrillCount,
+      ),
     );
     _cardIdx = 0;
   }
@@ -434,7 +524,8 @@ class SightReadingSprintScreenState extends State<SightReadingSprintScreen> {
     if (_cards.isEmpty) _preparePreviewQueue(inst);
     if (_cardIdx >= _cards.length) {
       final weak = AppState.instance.getWeakNotes(inst, limit: 6);
-      _cards.addAll(ExerciseGenerator.generateSightReadingSprint(inst, weakMidis: weak, count: 16));
+      _cards.addAll(_fitCardsForInstrument(
+          inst, ExerciseGenerator.generateSightReadingSprint(inst, weakMidis: weak, count: 16)));
     }
     return _cards[_cardIdx];
   }
@@ -629,7 +720,7 @@ class SightReadingSprintScreenState extends State<SightReadingSprintScreen> {
         'detected': detected,
       };
     }
-    if (mode == MusicTheory.notationStaffOnly) {
+    if (mode != MusicTheory.notationPitchBarOnly) {
       final hist = (info['acoustic_history'] as List?) ?? const [];
       _toneCtrl.feedAdvice(ToneCoachAdvice.fromMap(AcousticCoach.evaluate(inst, _currentTargetMidi, info, hist)));
     }
@@ -697,7 +788,7 @@ class SightReadingSprintScreenState extends State<SightReadingSprintScreen> {
     final targetMidi = (card['target_midi'] as num?)?.toInt() ?? 60;
     final clef = (card['clef'] ?? mod.sprintClef).toString();
     final timbre = (card['timbre'] ?? mod.timbre).toString();
-    final fullName = MusicTheory.midiToFullName(targetMidi);
+    final fullName = MusicTheory.midiToFullName(targetMidi, preferFlats: mod.preferFlats);
     final solfege = MusicTheory.midiToSolfege(targetMidi);
 
     _attempts += 1;
@@ -716,6 +807,7 @@ class SightReadingSprintScreenState extends State<SightReadingSprintScreen> {
       _score += 1;
       _streak += 1;
       _bestStreak = math.max(_bestStreak, _streak);
+      if (_micEnabled) MicPitchEngine.instance.suppressForMs(400);
       AudioEngine.instance.playNote(targetMidi, duration: 0.32, timbre: timbre, volume: 0.78);
       AudioEngine.instance.playSfx('correct');
       _triggerStageFlash('hit');
@@ -731,7 +823,19 @@ class SightReadingSprintScreenState extends State<SightReadingSprintScreen> {
       _missedCounts[targetMidi] = (_missedCounts[targetMidi] ?? 0) + 1;
       AudioEngine.instance.playSfx('wrong');
       _triggerStageFlash('miss');
-      final mnem = SightReadingSprintScreen.noteMnemonic(targetMidi, clef);
+      final String mnem;
+      if (mod.notationMode == MusicTheory.notationPitchBarOnly) {
+        final vr = ExerciseGenerator.getComfortRange(
+          MusicTheory.instrumentVoice,
+          vocalRangeId: AppState.instance.vocalRangeId,
+        );
+        final mid = (vr.min + vr.max) * 0.5;
+        mnem = targetMidi >= mid
+            ? 'Lift your soft palate with steady warm air to center $fullName ($solfege)!'
+            : 'Relax your throat and support from your belly to ground $fullName ($solfege)!';
+      } else {
+        mnem = SightReadingSprintScreen.noteMnemonic(targetMidi + mod.writtenStaffMidiOffset, clef);
+      }
       _setFeedback(
         'Not $givenLabel — that was $fullName ($solfege). $mnem',
         _missTint,
@@ -841,7 +945,26 @@ class SightReadingSprintScreenState extends State<SightReadingSprintScreen> {
   }
 
   void _playCurrentTargetNote() {
+    if (_micEnabled) MicPitchEngine.instance.suppressForMs(800);
     AudioEngine.instance.playNote(_currentTargetMidi, duration: 0.75, timbre: _module(_inst).timbre, volume: 0.85);
+  }
+
+  void _simulateVoicePitch() {
+    if (!_isRunning) startSprint(_mode);
+    final midi = _currentTargetMidi;
+    MicPitchEngine.instance.suppressForMs(650);
+    final sim = {
+      'active': true,
+      'detected': true,
+      'midi_float': midi.toDouble(),
+      'full_name': MusicTheory.midiToFullName(midi),
+      'cents': 0.0,
+      'rms': 0.12,
+    };
+    _laneCtrl.feedPitch(sim, 0.05);
+    _pitchCtrl.feedPitch(sim);
+    _heardText.value = 'HEARD: ${MusicTheory.midiToFullName(midi)}';
+    _gradeMidiAnswer(midi, false);
   }
 
   void _toggleMicListen() {
@@ -909,9 +1032,10 @@ class SightReadingSprintScreenState extends State<SightReadingSprintScreen> {
     final small = _isSmallMobile;
     final narrow = _lastWidth < SightReadingSprintScreen.narrowBreakpoint;
     final inst = _inst;
+    final mod = _module(inst);
     final best = _bestScores[inst] ?? 0;
     final weak = AppState.instance.getWeakNotes(inst, limit: 4);
-    final weakNames = weak.map(MusicTheory.midiToFullName).toList();
+    final weakNames = [for (final m in weak) MusicTheory.midiToFullName(m, preferFlats: mod.preferFlats)];
     final midi = MidiInputEngine.instance;
     final hdrPillFs = small ? 13.0 : 12.0;
 
@@ -925,6 +1049,14 @@ class SightReadingSprintScreenState extends State<SightReadingSprintScreen> {
           key: const Key('sprint_title'),
           style: UITheme.displayStyle(size: 21),
         ),
+        if (_isVoice)
+          fitPill(const StorybookPill(
+            key: Key('sprint_voice_mode_pill'),
+            text: 'Pitch Sprint (Sing Fast!)',
+            backgroundColor: UITheme.roseTint,
+            textColor: UITheme.roseShadow,
+            fontSize: 12,
+          )),
         _buildModeTray(),
       ],
     );
@@ -1303,8 +1435,8 @@ class SightReadingSprintScreenState extends State<SightReadingSprintScreen> {
 
     final card = _currentCard();
     final clef = (card['clef'] ?? mod.sprintClef).toString();
-    final keySig = (card['key_signature'] ?? 'C').toString();
-    final preferFlats = card['prefer_flats'] == true;
+    final keySig = (card['key_signature'] ?? (inst == MusicTheory.instrumentDizi ? 'D' : 'C')).toString();
+    final preferFlats = card['prefer_flats'] == true || mod.preferFlats;
     final isThin = notationMode == MusicTheory.notationStaffAndThinPitch;
     final staffH = isThin ? 126.0 : (clef == 'grand' || mod.supportsGrandStaff ? 174.0 : 138.0);
 
@@ -1321,6 +1453,7 @@ class SightReadingSprintScreenState extends State<SightReadingSprintScreen> {
             clef: clef,
             keySignature: keySig,
             preferFlats: preferFlats,
+            displayOctaveShift: mod.writtenStaffMidiOffset,
             colorNotes: false,
             showNoteNames: false,
             highlightIndex: 0,
@@ -1329,11 +1462,12 @@ class SightReadingSprintScreenState extends State<SightReadingSprintScreen> {
           ),
         ),
         if (isThin) ...[
-          // Violin & Cello: sleek thin pitch bar alongside black-ink staff!
+          // Violin & Cello: sleek thin pitch bar (spoiler-free!) alongside black-ink staff!
           const SizedBox(height: 8),
-          PitchMeterWidget(controller: _pitchCtrl, thinMode: true),
-        ] else if (_micEnabled) ...[
-          // Set-Pitch: NEVER a pitch bar — only a calm Tone Coach tip while the mic listens.
+          PitchMeterWidget(controller: _pitchCtrl, thinMode: true, hideTargetName: true),
+        ],
+        if (_micEnabled) ...[
+          // Tone Coach tip while the mic listens (for both set-pitch and bowed strings).
           const SizedBox(height: 8),
           ToneCoachPill(controller: _toneCtrl, autoHideWhenGood: true, compact: small),
         ],
@@ -1433,10 +1567,44 @@ class SightReadingSprintScreenState extends State<SightReadingSprintScreen> {
   }
 
   Widget _buildInputBox() {
+    if (_isVoice) {
+      return KeyedSubtree(
+        key: const Key('sprint_input_box'),
+        child: _buildVoiceInput(),
+      );
+    }
     final showInst = isUsingInstrumentInput;
     return KeyedSubtree(
       key: const Key('sprint_input_box'),
       child: showInst ? _buildInstrumentInput() : _buildNotePad(),
+    );
+  }
+
+  Widget _buildVoiceInput() {
+    final small = _isSmallMobile;
+    return Column(
+      key: const Key('sprint_voice_input'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        StorybookButton(
+          key: const Key('sprint_voice_simulate'),
+          label: 'Quiet Room: Simulate Pitch',
+          onPressed: _simulateVoicePitch,
+          fillColor: UITheme.rose,
+          shadowColor: UITheme.roseShadow,
+          fontSize: small ? 16 : 15,
+          height: small ? 52 : 48,
+          expand: true,
+        ),
+        const SizedBox(height: 10),
+        Text(
+          'Sing into your mic above, or tap the note pad in a quiet room:',
+          textAlign: TextAlign.center,
+          style: UITheme.bodyStyle(size: 13, color: UITheme.textMuted),
+        ),
+        const SizedBox(height: 6),
+        _buildNotePad(),
+      ],
     );
   }
 
@@ -1516,7 +1684,7 @@ class SightReadingSprintScreenState extends State<SightReadingSprintScreen> {
           instrumentId: inst,
           mode: FretboardMode.stringFind,
           startFret: 1,
-          numFrets: midi >= (isUke ? 74 : 68) ? 7 : 5,
+          numFrets: isUke ? 7 : 8,
           title: '',
           onStringFretTapped: _onFretboardNoteTapped,
           height: 214,
@@ -1626,12 +1794,24 @@ class SightReadingSprintScreenState extends State<SightReadingSprintScreen> {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            Align(
+              alignment: Alignment.center,
+              child: fitPill(const StorybookPill(
+                key: Key('sprint_trumpet_concert_pill'),
+                text: 'Concert Pitch (Bb Trumpet)',
+                backgroundColor: UITheme.goldTint,
+                textColor: UITheme.orangeShadow,
+                fontSize: 12,
+              )),
+            ),
+            const SizedBox(height: 6),
             TrumpetValveWidget(
               key: _trumpetKey,
               targetMidi: midi,
               mode: TrumpetValveWidget.modeInteractive,
               showGuide: false,
               hideTargetName: true,
+              autoPlayAudio: false,
               onNoteBlown: _onTrumpetBlown,
               height: 168,
             ),
@@ -1675,15 +1855,10 @@ class SightReadingSprintScreenState extends State<SightReadingSprintScreen> {
         );
       default:
         int lo = 48;
-        int hi = 79;
-        if (_lastWidth < SightReadingSprintScreen.narrowBreakpoint) {
-          if (midi < 60) {
-            lo = 48;
-            hi = 64;
-          } else {
-            lo = 60;
-            hi = 76;
-          }
+        int hi = math.max(79, midi);
+        if (_lastWidth < SightReadingSprintScreen.narrowBreakpoint && midi >= 60) {
+          lo = 60;
+          hi = math.max(79, midi);
         }
         return PianoWidget(
           key: _pianoKey,
