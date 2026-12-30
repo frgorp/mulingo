@@ -91,6 +91,8 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
   bool _bandOn = true;
   int _cueStage = AppState.cueStageGuided;
   bool _hideCues = false;
+  bool _optionsExpanded = false;
+  bool _wasMobile = false;
   String _builtInst = '';
   String _lastVocalRangeSig = '';
 
@@ -145,6 +147,7 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
   String get sectionMode => _sectionMode;
   double get bpm => _bpm;
   bool get bandOn => _bandOn;
+  bool get isOptionsExpanded => _optionsExpanded;
   bool get isPlaying => _isPlaying;
   bool get isPreviewing => _isPreviewing;
   bool get isPreparingAudio => _preparingAudio;
@@ -155,6 +158,11 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
 
   /// Current Key & Capo helper text shown in the capo pill.
   String get capoText => _capoText();
+
+  /// Slim 1-line summary shown on `< 560dp` phones when `⚙ Options ▾` is collapsed.
+  String get mobileOptionsSummary => _mobileSummaryText();
+
+  void setOptionsExpanded(bool expanded) => setState(() => _optionsExpanded = expanded);
 
   /// Unique chord symbols of the active chart (the Smart Chord Pads).
   List<String> get songChords => _uniqueSongChords();
@@ -320,11 +328,28 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
     final mod = InstrumentRegistry.getModule(inst);
     if (mod.supportsCapo) {
       final cap = MusicTheory.capoSuggestion(_transposeSemis, inst);
-      return '${cap['text']}'.replaceAll('->', '→');
+      final capo = (cap['capo'] as num?)?.toInt() ?? 0;
+      final shapeKey = '${cap['shape_key'] ?? 'C'}';
+      if (capo == 0) return 'No Capo · Key of $shapeKey shapes';
+      return 'Capo $capo → Key of $shapeKey shapes';
     }
     final kname = MusicTheory.transposeChordSymbol('C', _transposeSemis);
     final sign = _transposeSemis >= 0 ? '+' : '';
-    return 'Key of $kname ($sign$_transposeSemis semitones) — practice any pop key!';
+    return 'Key of $kname ($sign$_transposeSemis st)';
+  }
+
+  String _mobileSummaryText() {
+    final inst = AppState.instance.activeInstrument;
+    final mod = InstrumentRegistry.getModule(inst);
+    final kname = MusicTheory.transposeChordSymbol('C', _transposeSemis);
+    if (mod.supportsCapo) {
+      final cap = MusicTheory.capoSuggestion(_transposeSemis, inst);
+      final capo = (cap['capo'] as num?)?.toInt() ?? 0;
+      final capoTxt = capo > 0 ? 'Capo $capo' : 'No Capo';
+      return 'Key: $kname · $capoTxt · ${_bpm.round()} BPM';
+    }
+    final bandTag = _bandOn ? '' : ' · Band OFF';
+    return 'Key: $kname · ${_bpm.round()} BPM$bandTag';
   }
 
   // ===========================================================================
@@ -382,7 +407,7 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
       return baseShift + bestOct;
     }
     if (instId == MusicTheory.instrumentGuitar) {
-      return maxM > 76 ? baseShift - 12 : baseShift;
+      return maxM > 72 ? baseShift - 12 : baseShift;
     }
     if (instId == MusicTheory.instrumentFlute) {
       return (minM < 60 && maxM + 12 <= 88) ? baseShift + 12 : baseShift;
@@ -405,7 +430,7 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
     var m = rawMidi + (cachedShift ?? _chartMelodyShift(instId));
     switch (instId) {
       case MusicTheory.instrumentGuitar:
-        while (m > 76) {
+        while (m > 72) {
           m -= 12;
         }
         while (m < 40) {
@@ -1104,7 +1129,13 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
     return LayoutBuilder(builder: (context, constraints) {
       final w = constraints.maxWidth.isFinite ? constraints.maxWidth : MediaQuery.sizeOf(context).width;
       _width = w;
+      final mobile = w < PopStageScreen.chordPadMobileWidth;
+      if (mobile != _wasMobile) {
+        _wasMobile = mobile;
+        if (mobile) _optionsExpanded = false;
+      }
       final padH = w < 400 ? 10.0 : 14.0;
+      final vGap = mobile ? 4.0 : 10.0;
       return Focus(
         autofocus: true,
         onKeyEvent: _onKey,
@@ -1112,18 +1143,18 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
           key: const Key('pop_scroll'),
           child: StorybookCard(
             radius: 20,
-            padding: EdgeInsets.symmetric(horizontal: padH, vertical: 12),
+            padding: EdgeInsets.symmetric(horizontal: padH, vertical: mobile ? 6 : 12),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 _buildHeader(w),
-                const SizedBox(height: 10),
+                SizedBox(height: vGap),
                 _buildControls(w),
                 if (_preparingAudio) ...[
-                  const SizedBox(height: 8),
-                  audioLoadingBanner(label: _prepLabel, compact: w < 560.0),
+                  SizedBox(height: mobile ? 4 : 8),
+                  audioLoadingBanner(label: _prepLabel, compact: mobile),
                 ],
-                const SizedBox(height: 10),
+                SizedBox(height: vGap),
                 PopBandStageWidget(
                   key: const Key('pop_band_stage'),
                   bars: _bars,
@@ -1136,16 +1167,17 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
                   countInNum: _countInNum,
                   grooveHits: _hits,
                   hitFlashSerial: _hitFlashSerial,
+                  height: mobile ? 160.0 : null,
                 ),
                 if (_supportsToneCoach(AppState.instance.activeInstrument)) ...[
                   const SizedBox(height: 6),
-                  ToneCoachPill(controller: _tone, autoHideWhenGood: true, compact: w < 560.0),
+                  ToneCoachPill(controller: _tone, autoHideWhenGood: true, compact: mobile),
                 ],
                 if (_showResult) ...[
-                  const SizedBox(height: 10),
+                  SizedBox(height: vGap),
                   _buildResultCard(w),
                 ],
-                const SizedBox(height: 10),
+                SizedBox(height: vGap),
                 KeyedSubtree(
                   key: ValueKey('pop_inst_${AppState.instance.activeInstrument}_$_cueStage'),
                   child: _buildInstrumentStage(w),
@@ -1183,28 +1215,33 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
       mainAxisSize: MainAxisSize.min,
       children: [
         Text(
-          '${song['title']} — Pop Band Jam',
+          mobile ? '${song['title']}' : '${song['title']} — Pop Band Jam',
           key: const Key('pop_song_title'),
-          style: UITheme.displayStyle(size: mobile ? 18 : 19, color: UITheme.textDark, weight: FontWeight.w700),
+          maxLines: mobile ? 1 : 2,
+          overflow: TextOverflow.ellipsis,
+          style: UITheme.displayStyle(size: mobile ? 16.5 : 19, color: UITheme.textDark, weight: FontWeight.w700),
         ),
-        const SizedBox(height: 2),
-        Text(
-          '${song['vibe']} — $grooveName  |  $songTip',
-          style: UITheme.bodyStyle(size: 13, color: UITheme.textMuted),
-        ),
+        if (!mobile) ...[
+          const SizedBox(height: 2),
+          Text(
+            '${song['vibe']} — $grooveName  |  $songTip',
+            style: UITheme.bodyStyle(size: 13, color: UITheme.textMuted),
+          ),
+        ],
       ],
     );
 
     final chooseBtn = StorybookButton(
       key: const Key('pop_choose_song'),
-      label: 'Choose Pop Song (${PopSongCatalog.songs.length})',
-      trailing: const Icon(Icons.arrow_drop_down_rounded, color: Colors.white, size: 22),
+      label: mobile ? 'Songs (${PopSongCatalog.songs.length})' : 'Choose Pop Song (${PopSongCatalog.songs.length})',
+      trailing: const Icon(Icons.arrow_drop_down_rounded, color: Colors.white, size: 20),
       onPressed: _openSongPicker,
       fillColor: UITheme.blue,
       shadowColor: UITheme.blueShadow,
-      fontSize: 14,
-      height: mobile ? 48 : 42,
-      expand: mobile,
+      fontSize: mobile ? 13 : 14,
+      height: mobile ? 36 : 42,
+      expand: false,
+      padding: EdgeInsets.symmetric(horizontal: mobile ? 10 : 16, vertical: 5),
     );
     final previewBtn = (_isPreviewing || _preparingAudio)
         ? StorybookButton(
@@ -1214,9 +1251,9 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
             fillColor: UITheme.orange,
             shadowColor: UITheme.orangeShadow,
             fontSize: mobile ? 13.5 : 14,
-            height: mobile ? 50 : 42,
+            height: mobile ? 44 : 42,
             expand: mobile,
-            padding: EdgeInsets.symmetric(horizontal: mobile ? 8 : 14, vertical: 8),
+            padding: EdgeInsets.symmetric(horizontal: mobile ? 8 : 14, vertical: 5),
           )
         : StorybookSoftButton(
             key: const Key('pop_preview'),
@@ -1225,9 +1262,9 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
             tintBg: UITheme.goldTint,
             textColor: UITheme.orangeShadow,
             fontSize: mobile ? 13.5 : 14,
-            height: mobile ? 50 : 42,
+            height: mobile ? 44 : 42,
             expand: mobile,
-            padding: EdgeInsets.symmetric(horizontal: mobile ? 8 : 14, vertical: 8),
+            padding: EdgeInsets.symmetric(horizontal: mobile ? 8 : 14, vertical: 5),
           );
     final playBtn = ConstrainedBox(
       constraints: BoxConstraints(minWidth: mobile ? 0 : 166),
@@ -1239,9 +1276,9 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
         fillColor: _isPlaying ? UITheme.red : UITheme.green,
         shadowColor: _isPlaying ? UITheme.redShadow : UITheme.greenShadow,
         fontSize: mobile ? 13.5 : 14,
-        height: mobile ? 50 : 42,
+        height: mobile ? 44 : 42,
         expand: mobile,
-        padding: EdgeInsets.symmetric(horizontal: mobile ? 8 : 14, vertical: 8),
+        padding: EdgeInsets.symmetric(horizontal: mobile ? 8 : 14, vertical: 5),
       ),
     );
 
@@ -1249,15 +1286,17 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          titleCol,
-          const SizedBox(height: 10),
+          Row(children: [
+            Expanded(child: titleCol),
+            const SizedBox(width: 6),
+            chooseBtn,
+          ]),
+          const SizedBox(height: 4),
           Row(children: [
             Expanded(flex: 3, child: playBtn),
             const SizedBox(width: 8),
             Expanded(flex: 2, child: previewBtn),
           ]),
-          const SizedBox(height: 8),
-          chooseBtn,
         ],
       );
     }
@@ -1285,6 +1324,59 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
 
   // --- Row 2: Section, Key transposer, Capo pill, -8/BPM/+8, Band, Cues -----
   Widget _buildControls(double w) {
+    final mobile = w < PopStageScreen.chordPadMobileWidth;
+    final optionsToggle = mobile
+        ? StorybookSoftButton(
+            key: const Key('pop_options'),
+            label: _optionsExpanded ? '⚙ Options ▴' : '⚙ Options ▾',
+            onPressed: () {
+              setOptionsExpanded(!_optionsExpanded);
+              AudioEngine.instance.playSfx('tap');
+            },
+            tintBg: _optionsExpanded ? UITheme.skyTint : UITheme.bgSubtle,
+            textColor: _optionsExpanded ? UITheme.blueShadow : UITheme.textDark,
+            fontSize: 13,
+            height: 34,
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+          )
+        : null;
+    if (mobile && !_optionsExpanded) {
+      return Row(
+        children: [
+          Expanded(
+            child: InkWell(
+              key: const Key('pop_options_summary'),
+              borderRadius: BorderRadius.circular(999),
+              onTap: () {
+                setOptionsExpanded(true);
+                AudioEngine.instance.playSfx('tap');
+              },
+              child: Container(
+                height: 34,
+                alignment: Alignment.center,
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: UITheme.skyTint,
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(color: UITheme.blue.withValues(alpha: 0.25)),
+                ),
+                child: Text(
+                  _mobileSummaryText(),
+                  key: const Key('pop_capo_text'),
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: UITheme.bodyBoldStyle(size: 12, color: UITheme.blueShadow),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 6),
+          optionsToggle!,
+        ],
+      );
+    }
+
     final song = PopSongCatalog.getSong(_songId);
     final sectionItems = <DropdownMenuItem<String>>[
       const DropdownMenuItem(value: 'all', child: Text('Full Song')),
@@ -1307,7 +1399,7 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
     final keyGroup = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        _softBtn('−', () => stepKey(-1), key: const Key('pop_key_down'), width: 36),
+        _softBtn('−', () => stepKey(-1), key: const Key('pop_key_down'), width: 34),
         const SizedBox(width: 4),
         KeyedSubtree(
           key: const Key('pop_key'),
@@ -1325,7 +1417,7 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
           ),
         ),
         const SizedBox(width: 4),
-        _softBtn('+', () => stepKey(1), key: const Key('pop_key_up'), width: 36),
+        _softBtn('+', () => stepKey(1), key: const Key('pop_key_up'), width: 34),
       ],
     );
 
@@ -1333,7 +1425,7 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
     final capoPill = Container(
       key: const Key('pop_capo_pill'),
       constraints: const BoxConstraints(minHeight: 40),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+      padding: EdgeInsets.symmetric(horizontal: narrowCapo ? 12 : 10, vertical: 8),
       alignment: narrowCapo ? Alignment.center : null,
       decoration: BoxDecoration(
         color: UITheme.skyTint,
@@ -1351,18 +1443,18 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
     final bpmGroup = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        _softBtn('-8', () => adjustBpm(-8), key: const Key('pop_bpm_down'), width: 42),
-        const SizedBox(width: 6),
+        _softBtn('-8', () => adjustBpm(-8), key: const Key('pop_bpm_down'), width: 36),
+        const SizedBox(width: 4),
         StorybookPill(
           key: const Key('pop_bpm'),
           text: '${_bpm.round()} BPM',
           backgroundColor: const Color(0xFFEDE4D2),
           textColor: UITheme.textDark,
           fontSize: 12,
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 11),
         ),
-        const SizedBox(width: 6),
-        _softBtn('+8', () => adjustBpm(8), key: const Key('pop_bpm_up'), width: 42),
+        const SizedBox(width: 4),
+        _softBtn('+8', () => adjustBpm(8), key: const Key('pop_bpm_up'), width: 36),
       ],
     );
 
@@ -1386,22 +1478,36 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
             height: 40,
             fontSize: 13,
             radius: 12,
+            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
           );
 
-    if (narrowCapo) {
+    if (mobile || narrowCapo) {
       return Column(
+        key: const Key('pop_options_drawer'),
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Wrap(spacing: 8, runSpacing: 6, children: [sectionDd, keyGroup]),
+          if (optionsToggle != null) ...[
+            Row(
+              children: [
+                Expanded(child: sectionDd),
+                const SizedBox(width: 6),
+                optionsToggle,
+              ],
+            ),
+            const SizedBox(height: 6),
+            keyGroup,
+          ] else
+            Wrap(spacing: 6, runSpacing: 6, children: [sectionDd, keyGroup]),
           const SizedBox(height: 6),
           capoPill,
           const SizedBox(height: 6),
-          Wrap(spacing: 8, runSpacing: 6, children: [bpmGroup, bandBtn, if (cueBtn != null) cueBtn]),
+          Wrap(spacing: 6, runSpacing: 6, children: [bpmGroup, bandBtn, if (cueBtn != null) cueBtn]),
         ],
       );
     }
     return Wrap(
-      spacing: 8,
+      key: const Key('pop_controls_row'),
+      spacing: 6,
       runSpacing: 6,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [sectionDd, keyGroup, capoPill, bpmGroup, bandBtn, if (cueBtn != null) cueBtn],
@@ -1573,7 +1679,9 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
       }
       final tapBtn = StorybookButton(
         key: const Key('pop_tap_groove'),
-        label: nmode == MusicTheory.notationPitchBarOnly ? 'Quiet Room: Sing Current Note' : 'TAP GROOVE (SPACE)',
+        label: nmode == MusicTheory.notationPitchBarOnly
+            ? 'Quiet Room: Sing Current Note'
+            : (w < PopStageScreen.chordPadMobileWidth ? 'TAP GROOVE' : 'TAP GROOVE (SPACE)'),
         onPressed: nmode == MusicTheory.notationPitchBarOnly
             ? _quietRoomSingCurrent
             : () => triggerPlayerGrooveHit('D'),
@@ -1624,6 +1732,7 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
       children.add(_split(stack, piano, side, sideWidth: 295, gap: 12, sideExpands: false));
     } else if (inst == MusicTheory.instrumentGuitar || inst == MusicTheory.instrumentUkulele) {
       final isGuitar = inst == MusicTheory.instrumentGuitar;
+      final mobile = w < PopStageScreen.chordPadMobileWidth;
       final chordSym = '${b['chord']}';
       final baseChord = '${b['base_chord'] ?? chordSym}';
       final chordTable = isGuitar ? MusicTheory.guitarChords : MusicTheory.ukuleleChords;
@@ -1651,25 +1760,44 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
         title: title,
         showStringNames: guided,
         onStrumDirection: _onFretboardStrummed,
-        height: 196,
+        height: mobile ? 150 : 196,
       );
       final downCol = isGuitar ? UITheme.orange : UITheme.teal;
       final downShadow = isGuitar ? UITheme.orangeShadow : UITheme.tealShadow;
-      final side = Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _buildStaff(mod, inst, b, colors: staffColors, height: 112),
-          const SizedBox(height: 8),
-          _strumRow(
-            w,
-            _actionBtn('DOWN STRUM (Space)', downCol, downShadow, () => triggerPlayerGrooveHit('D'),
-                key: const Key('pop_strum_down'), icon: Icons.arrow_downward_rounded),
-            _actionBtn('UP STRUM (Up Arrow)', UITheme.blue, UITheme.blueShadow, () => triggerPlayerGrooveHit('U'),
-                key: const Key('pop_strum_up'), icon: Icons.arrow_upward_rounded),
-          ),
-        ],
+      final strumBtns = _strumRow(
+        w,
+        _actionBtn(
+          mobile ? 'DOWN STRUM' : 'DOWN STRUM (Space)',
+          downCol,
+          downShadow,
+          () => triggerPlayerGrooveHit('D'),
+          key: const Key('pop_strum_down'),
+          fontSize: mobile ? 13 : 14,
+          height: 48,
+          icon: Icons.arrow_downward_rounded,
+        ),
+        _actionBtn(
+          mobile ? 'UP STRUM' : 'UP STRUM (Up Arrow)',
+          UITheme.blue,
+          UITheme.blueShadow,
+          () => triggerPlayerGrooveHit('U'),
+          key: const Key('pop_strum_up'),
+          fontSize: mobile ? 13 : 14,
+          height: 48,
+          icon: Icons.arrow_upward_rounded,
+        ),
       );
-      children.add(_split(stack, board, side, sideWidth: 0, gap: 14, sideExpands: true));
+      final side = mobile
+          ? strumBtns
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _buildStaff(mod, inst, b, colors: staffColors, height: 112),
+                const SizedBox(height: 8),
+                strumBtns,
+              ],
+            );
+      children.add(_split(stack, board, side, sideWidth: 0, gap: mobile ? 5 : 14, sideExpands: true));
     } else if (inst == MusicTheory.instrumentViolin || inst == MusicTheory.instrumentCello) {
       // Variable bowed string: staff + THIN pitch bar + fingerboard.
       final main = Column(
@@ -1756,11 +1884,12 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
     final padInst = inst == MusicTheory.instrumentPiano ||
         inst == MusicTheory.instrumentGuitar ||
         inst == MusicTheory.instrumentUkulele;
+    final mobile = w < PopStageScreen.chordPadMobileWidth;
     if (padInst && _chordPadsAllowed()) {
       pads = true;
       children
-        ..add(const SizedBox(height: 8))
-        ..add(_buildChordPads());
+        ..add(SizedBox(height: mobile ? 5 : 8))
+        ..add(_buildChordPads(mobile));
     }
     if ((inst == MusicTheory.instrumentGuitar || inst == MusicTheory.instrumentUkulele) &&
         AppState.instance.practiceInputMode == AppState.practiceModeTouch) {
@@ -1789,28 +1918,24 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
       );
 
   Widget _strumRow(double w, Widget a, Widget b) {
-    if (w < PopStageScreen.stackStrumWidth) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [a, const SizedBox(height: 8), b],
-      );
-    }
-    return Row(children: [Expanded(child: a), const SizedBox(width: 10), Expanded(child: b)]);
+    final mobile = w < PopStageScreen.chordPadMobileWidth;
+    return Row(children: [Expanded(child: a), SizedBox(width: mobile ? 8 : 10), Expanded(child: b)]);
   }
 
   Widget _actionBtn(String label, Color fill, Color shadow, VoidCallback onPressed,
-      {Key? key, double fontSize = 14, double height = 50, IconData? icon}) {
+      {Key? key, double fontSize = 14, double height = 48, IconData? icon}) {
+    final mobile = _width < PopStageScreen.chordPadMobileWidth;
     return StorybookButton(
       key: key,
       label: label,
-      leading: icon != null ? Icon(icon, color: Colors.white, size: 18) : null,
+      leading: icon != null ? Icon(icon, color: Colors.white, size: mobile ? 16 : 18) : null,
       onPressed: onPressed,
       fillColor: fill,
       shadowColor: shadow,
       fontSize: fontSize,
       height: height,
       expand: true,
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+      padding: EdgeInsets.symmetric(horizontal: mobile ? 6 : 10, vertical: 8),
     );
   }
 
@@ -1905,8 +2030,48 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
     );
   }
 
-  Widget _buildChordPads() {
+  Widget _buildChordPads(bool mobile) {
     final active = '${_currentBar?['chord'] ?? ''}';
+    final padH = mobile ? 40.0 : 46.0;
+    final padFs = mobile ? 15.0 : 16.0;
+    final padR = padH * 0.5;
+    final padEdge = EdgeInsets.symmetric(horizontal: mobile ? 11 : 14, vertical: mobile ? 5 : 8);
+    final pads = [
+      for (final sym in _uniqueSongChords())
+        ConstrainedBox(
+          constraints: BoxConstraints(minWidth: mobile ? 52 : 62),
+          child: sym == active
+              ? StorybookButton(
+                  key: Key('pop_chord_pad_$sym'),
+                  label: sym,
+                  onPressed: () => tapChordPad(sym),
+                  fillColor: UITheme.orange,
+                  shadowColor: UITheme.orangeShadow,
+                  fontSize: padFs,
+                  radius: padR,
+                  height: padH,
+                  padding: padEdge,
+                )
+              : StorybookSoftButton(
+                  key: Key('pop_chord_pad_$sym'),
+                  label: sym,
+                  onPressed: () => tapChordPad(sym),
+                  tintBg: UITheme.bgSubtle,
+                  textColor: UITheme.textDark,
+                  fontSize: padFs,
+                  radius: padR,
+                  height: padH,
+                  padding: padEdge,
+                ),
+        ),
+    ];
+    if (mobile) {
+      return SingleChildScrollView(
+        key: const Key('pop_chord_pads'),
+        scrollDirection: Axis.horizontal,
+        child: Row(children: spacedWidgets(pads, gap: 6, axis: Axis.horizontal)),
+      );
+    }
     return Wrap(
       key: const Key('pop_chord_pads'),
       alignment: WrapAlignment.center,
@@ -1915,33 +2080,7 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
       runSpacing: 6,
       children: [
         Text('Chord Pads:', style: UITheme.bodyStyle(size: 13, color: UITheme.textMuted)),
-        for (final sym in _uniqueSongChords())
-          ConstrainedBox(
-            constraints: const BoxConstraints(minWidth: 62),
-            child: sym == active
-                ? StorybookButton(
-                    key: Key('pop_chord_pad_$sym'),
-                    label: sym,
-                    onPressed: () => tapChordPad(sym),
-                    fillColor: UITheme.orange,
-                    shadowColor: UITheme.orangeShadow,
-                    fontSize: 16,
-                    radius: 23,
-                    height: 46,
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                  )
-                : StorybookSoftButton(
-                    key: Key('pop_chord_pad_$sym'),
-                    label: sym,
-                    onPressed: () => tapChordPad(sym),
-                    tintBg: UITheme.bgSubtle,
-                    textColor: UITheme.textDark,
-                    fontSize: 16,
-                    radius: 23,
-                    height: 46,
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                  ),
-          ),
+        ...pads,
       ],
     );
   }

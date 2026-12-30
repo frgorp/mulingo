@@ -306,6 +306,7 @@ class NotationKit {
     required bool active,
     required String keySig,
     required bool preferFlats,
+    bool useColor = false,
     bool softHalo = false,
     bool dimmed = false,
     int displayOctaveShift = 0,
@@ -349,6 +350,7 @@ class NotationKit {
     for (int i = 0; i < steps.length; i++) {
       final int s = steps[i];
       final double ny = nyOf(s);
+      final Color headCol = useColor ? UITheme.darken(MusicTheory.midiToColor(midis[i]), 0.12) : col;
       double headX = nx;
       if (s == prevStep + 1 && !prevShifted) {
         headX = nx + (stemUp ? rx * 1.72 : -rx * 1.72);
@@ -357,35 +359,36 @@ class NotationKit {
         prevShifted = false;
       }
       prevStep = s;
-      drawNoteheadOval(c, Offset(headX, ny), rx, ry, col, !isHollow, st.hollowStroke);
+      drawNoteheadOval(c, Offset(headX, ny), rx, ry, headCol, !isHollow, st.hollowStroke);
       if (isDottedDur(dur)) {
         final double dotY = MusicTheory.posMod(s, 2) == 0 ? ny - gap * 0.22 : ny;
         c.drawCircle(Offset(math.max(nx, headX) + rx + (gap * 0.36).clamp(st.dotDxMin, st.dotDxMax), dotY),
-            (gap * 0.16).clamp(st.dotRMin, st.dotRMax).toDouble(), fill(col));
+            (gap * 0.16).clamp(st.dotRMin, st.dotRMax).toDouble(), fill(headCol));
       }
       final acc = accs[i];
       if (acc.isNotEmpty) {
         accSlot = (s - lastAccStep).abs() < 4 ? accSlot + 1 : 0;
         lastAccStep = s;
         final double ax = nx - gap * (st.accDx + accSlot * 0.84);
-        StaffEngraving.drawAccidental(c, acc, Offset(ax, ny), gap * (st.accSize - 0.04), col);
+        StaffEngraving.drawAccidental(c, acc, Offset(ax, ny), gap * (st.accSize - 0.04), headCol);
       }
     }
 
     if (!isWhole) {
+      final Color stemCol = useColor ? ink : col;
       double len = gap * (st.stemLen - 0.2);
       if (!stemUp && minStep <= 2) len = gap * 1.95;
       final double yBot = nyOf(minStep), yTop = nyOf(maxStep);
       if (stemUp) {
         final double sx = nx + rx * 0.88;
         final tip = Offset(sx, yTop - len);
-        line(c, Offset(sx, yBot), tip, col, st.stemW);
-        if (isEighth) StaffEngraving.drawEighthFlag(c, tip, -1.0, gap, col);
+        line(c, Offset(sx, yBot), tip, stemCol, st.stemW);
+        if (isEighth) StaffEngraving.drawEighthFlag(c, tip, -1.0, gap, stemCol);
       } else {
         final double sx = nx - rx * 0.88;
         final tip = Offset(sx, yBot + len);
-        line(c, Offset(sx, yTop), tip, col, st.stemW);
-        if (isEighth) StaffEngraving.drawEighthFlag(c, tip, 1.0, gap, col);
+        line(c, Offset(sx, yTop), tip, stemCol, st.stemW);
+        if (isEighth) StaffEngraving.drawEighthFlag(c, tip, 1.0, gap, stemCol);
       }
     }
   }
@@ -400,6 +403,7 @@ class NotationKit {
     required bool preferFlats,
     required bool softHalo,
     required bool dimmed,
+    bool useColor = false,
     int displayOctaveShift = 0,
     double restHaloScale = 1.05,
     double restHaloAlpha = 0.28,
@@ -413,6 +417,7 @@ class NotationKit {
       return;
     }
     if (it.midis.length >= 2) {
+      final bool perNoteColor = useColor && !dimmed && !it.isHit && it.ev['missed'] != true;
       drawStaffChord(c,
           st: st,
           midis: it.midis,
@@ -425,6 +430,7 @@ class NotationKit {
           active: it.isCur,
           keySig: keySig,
           preferFlats: preferFlats,
+          useColor: perNoteColor,
           softHalo: softHalo,
           dimmed: dimmed,
           displayOctaveShift: displayOctaveShift);
@@ -1428,9 +1434,16 @@ class _PlayAlongPainter extends CustomPainter {
     final double canvasH = math.max(104.0, h - canvasTop);
     final double staffLeft = m.staffLeft, staffRight = m.staffRight, trackX = m.trackX;
     final bool grand = clef == 'grand';
+    final double chordY = narrow ? canvasTop + (mob ? (h < 170.0 ? 14.0 : 18.0) : 15.0) : 15.0;
     double gap;
     if (mob) {
-      gap = grand ? (canvasH * 0.064).clamp(10.0, 11.5).toDouble() : (canvasH * 0.095).clamp(11.0, 14.5).toDouble();
+      if (grand) {
+        final double availTop = chordY + (h < 170.0 ? 2.0 : 4.0);
+        final double availBot = h - (showLabels ? (h < 170.0 ? 20.0 : 30.0) : 10.0);
+        gap = (math.max(54.0, availBot - availTop) / 10.4).clamp(6.8, 11.2).toDouble();
+      } else {
+        gap = (canvasH * 0.095).clamp(10.0, 14.5).toDouble();
+      }
     } else if (narrow) {
       gap = grand ? (canvasH * 0.056).clamp(8.5, 10.0).toDouble() : (canvasH * 0.088).clamp(10.5, 13.5).toDouble();
     } else {
@@ -1438,7 +1451,6 @@ class _PlayAlongPainter extends CustomPainter {
     }
     final double staffH = gap * 4.0;
     double topT = 0, botT = 0, topB = 0, botB = 0, topS = 0, botS = 0;
-    final double chordY = narrow ? canvasTop + (mob ? 18.0 : 15.0) : 15.0;
     final double clefCx = staffLeft + (narrow ? 11.0 : 18.0);
     final double ksX0 = staffLeft + (narrow ? 33.0 : 44.0);
     final double ksDx = narrow ? 7.0 : 11.0;
@@ -1446,10 +1458,10 @@ class _PlayAlongPainter extends CustomPainter {
     final Color lineCol = _ink.withValues(alpha: grand ? 0.72 : 0.76);
 
     if (grand) {
-      final double between = gap * (mob ? 1.75 : ((narrow || h < 196.0) ? 2.2 : 2.6));
+      final double between = gap * (mob ? (h < 170.0 ? 1.65 : 1.75) : ((narrow || h < 196.0) ? 2.2 : 2.6));
       final double total = staffH * 2.0 + between;
-      final double availTop = chordY + (mob ? 4.0 : (narrow ? 6.0 : 8.0));
-      final double availBot = h - (showLabels ? (mob ? 30.0 : 22.0) : 10.0);
+      final double availTop = chordY + (mob ? (h < 170.0 ? 2.0 : 4.0) : (narrow ? 6.0 : 8.0));
+      final double availBot = h - (showLabels ? (mob ? (h < 170.0 ? 20.0 : 30.0) : 22.0) : 10.0);
       topT = availTop + math.max(0.0, (availBot - availTop - total) * (mob ? 0.38 : 0.5));
       botT = topT + staffH;
       topB = botT + between;
@@ -1720,6 +1732,7 @@ class _PlayAlongPainter extends CustomPainter {
           preferFlats: c.preferFlats,
           softHalo: isLh,
           dimmed: dimmed,
+          useColor: useColor,
           displayOctaveShift: c.displayOctaveShift);
       if (it.isRest) continue;
       // Compact note name below the staff ONLY in Guided mode

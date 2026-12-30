@@ -75,6 +75,7 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
   // --- Constants -----------------------------------------------------------------
   static const double timingOnBeatWindow = 0.18; // beats
   static const double micLatencyCompSec = 0.06;
+  static const int trailingChordGraceMs = 180;
   static const int chunkBars = 2;
   static const List<double> chunkSpeedStages = [0.70, 0.85, 1.00];
   static const double chunkPassTarget = 0.85;
@@ -90,12 +91,21 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
   bool _hideCues = false;
   String _viewMode = 'scroll';
   String _handMode = 'both';
+  bool _userPickedHandMode = false;
+  bool _didInitResponsiveHand = false;
   bool _keyAuto = true;
   int _keyShift = 0;
   bool _micStandOn = false;
   bool _showVirtualInst = false;
   bool _optionsExpanded = false;
   bool _wasNarrow = false;
+
+  /// Optional monotonic millisecond clock override for deterministic tests.
+  @visibleForTesting
+  int Function()? testNowMs;
+  final Set<int> _graceMidis = {};
+  int _graceUntilMs = 0;
+  Map<String, dynamic>? _graceLhEvent;
 
   List<Map<String, dynamic>> _events = [];
   List<Map<String, dynamic>> _lhEvents = [];
@@ -192,6 +202,16 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
   void didChangeDependencies() {
     super.didChangeDependencies();
     _visible = TickerMode.valuesOf(context).enabled;
+    if (!_didInitResponsiveHand) {
+      _didInitResponsiveHand = true;
+      final w = MediaQuery.maybeSizeOf(context)?.width ?? 1280.0;
+      if (w < SongbookScreen.smallMobileBreakpoint &&
+          AppState.instance.practiceInputMode == AppState.practiceModeTouch &&
+          !_userPickedHandMode) {
+        _handMode = 'rh';
+        _lane.handFocus = 'rh';
+      }
+    }
   }
 
   @override
@@ -269,7 +289,9 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
   double get audioBeat => _audioBeat;
   double get currentBeat => _currentBeat;
   int get activeIdx => _activeIdx;
+  int get lhActiveIdx => _lhActiveIdx;
   int get hits => _hits;
+  int get totalMistakes => _barErrors.values.fold(0, (a, b) => a + b);
   int get keyShift => _keyShift;
   bool get keyAuto => _keyAuto;
   bool get isOptionsExpanded => _optionsExpanded;
@@ -314,6 +336,7 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
 
   void setHandMode(String mode) {
     final clean = mode.trim().toLowerCase();
+    _userPickedHandMode = true;
     _setState(() {
       _handMode = (clean == 'rh' || clean == 'lh' || clean == 'both') ? clean : 'both';
       _syncNotation();
@@ -795,9 +818,11 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
     _lhEvents = _lane.lhEvents;
     for (final ev in [..._events, ..._lhEvents]) {
       ev['hit'] = false;
+      ev['hit_midis'] = <int>[];
       ev['missed'] = false;
       ev['guide_played'] = false;
     }
+    _clearGraceWindow();
     _activeIdx = _skipRestsFrom(_events, 0);
     _lhActiveIdx = _skipRestsFrom(_lhEvents, 0);
     _hits = 0;
@@ -858,21 +883,107 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
     return idx < _events.length ? _events[idx] : null;
   }
 
+  int _nowMs() => testNowMs?.call() ?? _clock.elapsedMilliseconds;
+
+  void _clearGraceWindow() {
+    _graceMidis.clear();
+    _graceUntilMs = 0;
+    _graceLhEvent = null;
+  }
+
+  void _recordGraceWindow(Iterable<int> midis, {Map<String, dynamic>? lhEvent}) {
+    _graceMidis
+      ..clear()
+      ..addAll(midis);
+    _graceUntilMs = _nowMs() + trailingChordGraceMs;
+    _graceLhEvent = lhEvent;
+  }
+
+  static List<int> _hitMidisOf(Map<String, dynamic> ev) {
+    final raw = ev['hit_midis'];
+    if (raw is List<int>) return raw;
+    final list = <int>[
+      if (raw is List)
+        for (final r in raw)
+          if (r is num) r.toInt(),
+    ];
+    ev['hit_midis'] = list;
+    return list;
+  }
+
+  static List<int> _remainingMidis(Map<String, dynamic> ev) {
+    final targets = NotationKit.eventMidis(ev);
+    if (targets.length <= 1) return targets;
+    final hit = _hitMidisOf(ev);
+    final rem = [
+      for (final m in targets)
+        if (!hit.contains(m)) m,
+    ];
+    return rem.isEmpty ? targets : rem;
+  }
+
+  static bool _midiMatchesTarget(int playedMidi, int targetMidi, {required bool exactOctave}) {
+    if (playedMidi == targetMidi) return true;
+    if (exactOctave) return false;
+    return MusicTheory.posMod(playedMidi, 12) == MusicTheory.posMod(targetMidi, 12);
+  }
+
+  static int? _matchUnhitTarget(int playedMidi, Map<String, dynamic> ev, {required bool exactOctave}) {
+    final targets = NotationKit.eventMidis(ev);
+    final hit = _hitMidisOf(ev);
+    for (final t in targets) {
+      if (!hit.contains(t) && playedMidi == t) return t;
+    }
+    if (!exactOctave) {
+      for (final t in targets) {
+        if (!hit.contains(t) && MusicTheory.posMod(playedMidi, 12) == MusicTheory.posMod(t, 12)) {
+          return t;
+        }
+      }
+    }
+    return null;
+  }
+
+  static bool _matchesAlreadyHit(int playedMidi, Map<String, dynamic> ev, {required bool exactOctave}) {
+    final hit = _hitMidisOf(ev);
+    for (final t in hit) {
+      if (_midiMatchesTarget(playedMidi, t, exactOctave: exactOctave)) return true;
+    }
+    return false;
+  }
+
+  bool _consumeGraceMidi(int midi, {required bool exactOctave}) {
+    if (_graceMidis.isEmpty || _nowMs() > _graceUntilMs) return false;
+    final ok = _graceMidis.any((m) => _midiMatchesTarget(midi, m, exactOctave: exactOctave));
+    if (!ok) return false;
+    final lh = _graceLhEvent;
+    if (lh != null && lh['hit'] != true) {
+      final matched = _matchUnhitTarget(midi, lh, exactOctave: exactOctave);
+      if (matched != null) {
+        final hit = _hitMidisOf(lh);
+        if (!hit.contains(matched)) hit.add(matched);
+        final all = NotationKit.eventMidis(lh);
+        if (all.every(hit.contains)) lh['hit'] = true;
+      }
+    }
+    return true;
+  }
+
   List<int> _pianoGuides() {
     if (_cueStage != AppState.cueStageGuided) return const [];
     if (_isLhOnlyFocus) {
       final l = _skipRestsFrom(_lhEvents, _lhActiveIdx);
-      return l < _lhEvents.length ? NotationKit.eventMidis(_lhEvents[l]) : const [];
+      return l < _lhEvents.length ? _remainingMidis(_lhEvents[l]) : const [];
     }
     final cur = _currentEvent();
     if (cur == null) return const [];
-    final guides = [...NotationKit.eventMidis(cur)];
+    final guides = [..._remainingMidis(cur)];
     final tb = NotationKit.eventBeat(cur);
     if (_handMode == 'both' && _lhEvents.isNotEmpty) {
       for (final lh in _lhEvents) {
-        if (NotationKit.isRestEvent(lh)) continue;
+        if (NotationKit.isRestEvent(lh) || lh['hit'] == true) continue;
         if ((NotationKit.eventBeat(lh) - tb).abs() < 0.12) {
-          for (final m in NotationKit.eventMidis(lh)) {
+          for (final m in _remainingMidis(lh)) {
             if (!guides.contains(m)) guides.add(m);
           }
           break;
@@ -1023,6 +1134,7 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
     _preparingAudio = false;
     _liveMidiFloat = -1.0;
     _liveDetected = false;
+    _clearGraceWindow();
     _lane.isRunning = false;
     _lane.countInNum = 0;
     _tone.reset();
@@ -1058,10 +1170,12 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
       final eb = NotationKit.eventBeat(ev);
       if (eb >= startBeat - 0.02 && eb < endBeat + 0.02) {
         ev['hit'] = false;
+        ev['hit_midis'] = <int>[];
         ev['missed'] = false;
         ev['guide_played'] = false;
       }
     }
+    _clearGraceWindow();
     _activeIdx = _firstPlayableIndexAtBeat(_events, startBeat);
     _lhActiveIdx = _firstPlayableIndexAtBeat(_lhEvents, startBeat);
     final song = SongbookCatalog.getSong(_songId);
@@ -1432,17 +1546,27 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
       }
       final lhEv = _lhEvents[_lhActiveIdx];
       final targets = NotationKit.eventMidis(lhEv);
-      final ok = targets.any((t) => midi == t || MusicTheory.posMod(midi, 12) == MusicTheory.posMod(t, 12));
       final primary = targets.isNotEmpty ? targets.first : 48;
-      if (!ok) {
+      final matched = _matchUnhitTarget(midi, lhEv, exactOctave: false);
+      if (matched == null) {
+        if (_matchesAlreadyHit(midi, lhEv, exactOctave: false)) return;
+        if (_consumeGraceMidi(midi, exactOctave: false)) return;
         _recordMistake(lhEv, primary, countChunkWrong: true);
+        return;
+      }
+      final hitList = _hitMidisOf(lhEv);
+      if (!hitList.contains(matched)) hitList.add(matched);
+      app.recordNoteAttempt(matched, true);
+      if (!targets.every(hitList.contains)) {
+        _lane.triggerHit();
+        _syncActiveNoteGuides();
         return;
       }
       lhEv['hit'] = true;
       _hits++;
       _combo++;
-      app.recordNoteAttempt(primary, true);
       final lhBeat = NotationKit.eventBeat(lhEv);
+      _recordGraceWindow(targets);
       if (!_waitMode) gradeHitTiming(lhBeat);
       if (targets.length >= 2) audio.playChord(targets, duration: 0.65, timbre: 'piano', strumStep: 0.01);
       if (_waitMode && _bandOn) {
@@ -1480,48 +1604,90 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
     _activeIdx = _skipRestsFrom(_events, _activeIdx);
     if (_events.isEmpty || _activeIdx >= _events.length) return;
     final target = _events[_activeIdx];
-    final targetM = NotationKit.eventMidi(target);
+    final rhTargets = NotationKit.eventMidis(target);
+    final targetM = rhTargets.isNotEmpty ? rhTargets.first : NotationKit.eventMidi(target);
     final targetBeat = NotationKit.eventBeat(target);
-    bool ok = midi == targetM || MusicTheory.posMod(midi, 12) == MusicTheory.posMod(targetM, 12);
     final mod = InstrumentRegistry.getModule(_inst);
     final timbre = mod.timbre;
+    final bool twoHandBoth = mod.supportsTwoHand && _lhEvents.isNotEmpty && _handMode == 'both';
+    // Disable cross-register octave-agnostic matching in two-hand Both mode so
+    // a bass G2 never falsely skips a treble G4 beat.
+    final bool exactOctave = twoHandBoth;
 
-    if (!ok && mod.supportsTwoHand && _handMode == 'both' && _lhEvents.isNotEmpty) {
-      for (final lh in _lhEvents) {
-        if (NotationKit.isRestEvent(lh) || lh['hit'] == true) continue;
-        if ((NotationKit.eventBeat(lh) - targetBeat).abs() < 0.20) {
-          for (final lm in NotationKit.eventMidis(lh)) {
-            if (midi == lm || MusicTheory.posMod(midi, 12) == MusicTheory.posMod(lm, 12)) {
-              lh['hit'] = true;
-              app.recordNoteAttempt(lm, true);
+    final int? rhMatched = _matchUnhitTarget(midi, target, exactOctave: exactOctave);
+    if (rhMatched == null) {
+      if (twoHandBoth) {
+        for (final lh in _lhEvents) {
+          if (NotationKit.isRestEvent(lh)) continue;
+          if ((NotationKit.eventBeat(lh) - targetBeat).abs() >= 0.20) continue;
+          if (lh['hit'] != true) {
+            final lhMatched = _matchUnhitTarget(midi, lh, exactOctave: exactOctave);
+            if (lhMatched != null) {
+              final lhHit = _hitMidisOf(lh);
+              if (!lhHit.contains(lhMatched)) lhHit.add(lhMatched);
+              app.recordNoteAttempt(lhMatched, true);
+              if (NotationKit.eventMidis(lh).every(lhHit.contains)) {
+                lh['hit'] = true;
+              }
               _lane.triggerHit();
+              _syncActiveNoteGuides();
               return;
             }
           }
+          if (_matchesAlreadyHit(midi, lh, exactOctave: exactOctave)) return;
         }
       }
+      if (_matchesAlreadyHit(midi, target, exactOctave: exactOctave)) return;
+      if (_consumeGraceMidi(midi, exactOctave: exactOctave)) return;
+      _recordMistake(target, targetM, countChunkWrong: true);
+      return;
     }
 
-    if (!ok) {
-      _recordMistake(target, targetM, countChunkWrong: true);
+    final rhHit = _hitMidisOf(target);
+    if (!rhHit.contains(rhMatched)) rhHit.add(rhMatched);
+    app.recordNoteAttempt(rhMatched, true);
+    if (!rhTargets.every(rhHit.contains)) {
+      _lane.triggerHit();
+      _syncActiveNoteGuides();
       return;
     }
 
     target['hit'] = true;
     _hits++;
     _combo++;
-    app.recordNoteAttempt(targetM, true);
     if (!_waitMode) gradeHitTiming(targetBeat);
+
+    // Record simultaneous RH + LH chord pitches in a 180 ms trailing grace window
+    // so human simultaneous hand landings never register as false mistakes.
+    final graceMidis = <int>{...rhTargets};
+    Map<String, dynamic>? graceLh;
+    if (mod.supportsTwoHand && _lhEvents.isNotEmpty && (_handMode == 'both' || _handMode == 'rh')) {
+      for (final lh in _lhEvents) {
+        if (NotationKit.isRestEvent(lh)) continue;
+        if ((NotationKit.eventBeat(lh) - targetBeat).abs() < 0.20) {
+          graceMidis.addAll(NotationKit.eventMidis(lh));
+          if (lh['hit'] != true && graceLh == null) graceLh = lh;
+        }
+      }
+    }
+    _recordGraceWindow(graceMidis, lhEvent: _waitMode ? null : graceLh);
 
     if (_waitMode) {
       bool soundedLh = false;
-      if (mod.supportsTwoHand && _handMode == 'both' && _lhEvents.isNotEmpty) {
+      if (mod.supportsTwoHand &&
+          _lhEvents.isNotEmpty &&
+          (_handMode == 'both' || (_handMode == 'rh' && _bandOn))) {
         for (final lh in _lhEvents) {
           if (NotationKit.isRestEvent(lh)) continue;
           if ((NotationKit.eventBeat(lh) - targetBeat).abs() < 0.12) {
             if (lh['hit'] != true) {
+              final unhitLh = _remainingMidis(lh);
               lh['hit'] = true;
-              _playEventSound(lh, duration: 0.65, timbre: timbre, volume: 0.55, strumStep: 0.012);
+              if (unhitLh.length >= 2) {
+                audio.playChord(unhitLh, duration: 0.65, timbre: timbre, strumStep: 0.012);
+              } else if (unhitLh.length == 1) {
+                audio.playNote(unhitLh.first, duration: 0.65, timbre: timbre, volume: 0.55);
+              }
             }
             soundedLh = true;
             break;
@@ -1749,7 +1915,21 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
       final narrow = w < SongbookScreen.smallMobileBreakpoint;
       if (narrow != _wasNarrow) {
         _wasNarrow = narrow;
-        if (narrow) _optionsExpanded = false;
+        if (narrow) {
+          _optionsExpanded = false;
+          if (!_userPickedHandMode &&
+              AppState.instance.practiceInputMode == AppState.practiceModeTouch &&
+              _handMode == 'both') {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (!mounted || _userPickedHandMode) return;
+              setState(() {
+                _handMode = 'rh';
+                _syncNotation();
+              });
+              _syncActiveNoteGuides();
+            });
+          }
+        }
       }
       final gap = narrow ? 5.0 : 10.0;
       final children = <Widget>[
@@ -1807,37 +1987,39 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
         ? '${song['scale_tag'] ?? ''} · Great on $recName'
         : '${song['scale_tag'] ?? ''}  |  Great on $recName (playable on all '
             '${InstrumentRegistry.getAllIds().length} instruments) — ${song['story'] ?? ''}';
-    final showMeta = !(narrow && _isVoice);
+    final bool mobileActive = narrow && (_isPlaying || _demoPlaying);
+    final showMeta = !mobileActive && !(narrow && _isVoice);
     final titleCol = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
         Text(title,
             key: const Key('songbook_title'),
-            maxLines: 2,
+            maxLines: narrow ? 1 : 2,
             overflow: TextOverflow.ellipsis,
-            style: UITheme.displayStyle(size: narrow ? 20 : 19)),
+            style: UITheme.displayStyle(size: mobileActive ? 16 : (narrow ? 18 : 19))),
         if (showMeta) ...[
           const SizedBox(height: 2),
           Text(meta,
-              maxLines: narrow ? 2 : 3,
+              maxLines: narrow ? 1 : 3,
               overflow: TextOverflow.ellipsis,
-              style: UITheme.bodyStyle(size: narrow ? 14 : 13, color: UITheme.textMuted, height: 1.35)),
+              style: UITheme.bodyStyle(size: narrow ? 13 : 13, color: UITheme.textMuted, height: 1.3)),
         ],
       ],
     );
 
-    final btnH = narrow ? 48.0 : 42.0;
+    final btnH = narrow ? 44.0 : 42.0;
+    final playH = mobileActive ? 44.0 : (narrow ? 48.0 : 42.0);
     final choose = StorybookButton(
       key: const Key('songbook_choose'),
       label: narrow ? 'Songs ($count) ▾' : 'Choose Song ($count) ▾',
       onPressed: _openSongPicker,
       fillColor: UITheme.blue,
       shadowColor: UITheme.blueShadow,
-      fontSize: narrow ? 16 : 14,
+      fontSize: narrow ? 15 : 14,
       height: btnH,
       expand: narrow,
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
     );
     final import = StorybookSoftButton(
       key: const Key('songbook_import'),
@@ -1864,10 +2046,10 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
       onPressed: _togglePlay,
       fillColor: _isPlaying ? UITheme.red : UITheme.green,
       shadowColor: _isPlaying ? UITheme.redShadow : UITheme.greenShadow,
-      fontSize: narrow ? 17 : 14,
-      height: narrow ? 52 : 42,
+      fontSize: narrow ? 16 : 14,
+      height: playH,
       expand: narrow,
-      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
     );
     final demo = (_demoPlaying || _preparingAudio)
         ? StorybookButton(
@@ -1876,10 +2058,10 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
             onPressed: toggleDemo,
             fillColor: UITheme.orange,
             shadowColor: UITheme.orangeShadow,
-            fontSize: narrow ? 15 : 14,
-            height: narrow ? 52 : 42,
+            fontSize: narrow ? 14.5 : 14,
+            height: playH,
             expand: narrow,
-            padding: EdgeInsets.symmetric(horizontal: narrow ? 10 : 14, vertical: 8),
+            padding: EdgeInsets.symmetric(horizontal: narrow ? 10 : 14, vertical: 6),
           )
         : StorybookSoftButton(
             key: const Key('songbook_demo'),
@@ -1887,34 +2069,47 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
             onPressed: toggleDemo,
             tintBg: UITheme.goldTint,
             textColor: UITheme.orangeShadow,
-            fontSize: narrow ? 15 : 14,
-            height: narrow ? 52 : 42,
+            fontSize: narrow ? 14.5 : 14,
+            height: playH,
             expand: narrow,
-            padding: EdgeInsets.symmetric(horizontal: narrow ? 10 : 14, vertical: 8),
+            padding: EdgeInsets.symmetric(horizontal: narrow ? 10 : 14, vertical: 6),
           );
 
     if (narrow) {
       final options = StorybookSoftButton(
         key: const Key('songbook_options'),
-        label: _optionsExpanded ? '⚙ Options ▴' : '⚙ Options ▾',
+        label: mobileActive
+            ? (_optionsExpanded ? '⚙ ▴' : '⚙ ▾')
+            : (_optionsExpanded ? '⚙ Options ▴' : '⚙ Options ▾'),
         onPressed: () {
           setOptionsExpanded(!_optionsExpanded);
           AudioEngine.instance.playSfx('tap');
         },
         tintBg: _optionsExpanded ? UITheme.skyTint : UITheme.bgSubtle,
         textColor: _optionsExpanded ? UITheme.blueShadow : UITheme.textDark,
-        fontSize: 15,
-        height: 48,
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        fontSize: mobileActive ? 14 : 15,
+        height: mobileActive ? 36 : 44,
+        padding: EdgeInsets.symmetric(horizontal: mobileActive ? 10 : 12, vertical: 6),
       );
+      if (mobileActive) {
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(children: [Expanded(child: titleCol), const SizedBox(width: 6), options]),
+            const SizedBox(height: 5),
+            Row(children: [Expanded(child: play), const SizedBox(width: 8), Expanded(child: demo)]),
+          ],
+        );
+      }
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: [
           titleCol,
-          const SizedBox(height: 6),
+          const SizedBox(height: 5),
           Row(children: [Expanded(child: choose), const SizedBox(width: 8), options]),
-          const SizedBox(height: 6),
+          const SizedBox(height: 5),
           Row(children: [Expanded(child: play), const SizedBox(width: 8), Expanded(child: demo)]),
         ],
       );
@@ -1952,9 +2147,9 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
       onPressed: onTap,
       tintBg: tint,
       textColor: fg,
-      fontSize: narrow ? 15 : 13,
+      fontSize: narrow ? 15 : 12.5,
       height: narrow ? 46 : 38,
-      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 6),
+      padding: EdgeInsets.symmetric(horizontal: narrow ? 13 : 9, vertical: 6),
     );
   }
 
@@ -1983,7 +2178,7 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
       btns.add(_soft('songbook_hands', label,
           () => setHandMode(_handMode == 'both' ? 'rh' : (_handMode == 'rh' ? 'lh' : 'both')), tint, fg, narrow));
     }
-    final modeLabel = _stepByStepOn ? 'Mode: Step-by-Step' : (_waitMode ? 'Mode: Wait For Me' : 'Mode: Tempo');
+    final modeLabel = _stepByStepOn ? 'Mode: Step-by-Step' : (_waitMode ? 'Mode: Wait' : 'Mode: Tempo');
     btns.add(_soft(
         'songbook_mode',
         modeLabel,
@@ -2012,10 +2207,10 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
         key: const Key('songbook_cues'),
         cueStage: _cueStage,
         onPressed: _onCueBtn,
-        fontSize: narrow ? 15 : 13,
+        fontSize: narrow ? 15 : 12.5,
         height: narrow ? 46 : 38,
         radius: 12,
-        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 6),
+        padding: EdgeInsets.symmetric(horizontal: narrow ? 13 : 9, vertical: 6),
       ));
     }
     if (isVoice) {
@@ -2032,7 +2227,7 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
     }
     return Wrap(
       key: const Key('songbook_options_strip'),
-      spacing: 8,
+      spacing: narrow ? 8 : 5,
       runSpacing: 6,
       children: btns,
     );
@@ -2116,7 +2311,10 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
   double _laneHeight(bool narrow) {
     if (_isVoice) return narrow ? 220.0 : 176.0;
     final clef = _lane.activeClef;
-    var h = clef == 'grand' ? (narrow ? 206.0 : 190.0) : (narrow ? 184.0 : 166.0);
+    final isBowed = _inst == MusicTheory.instrumentViolin || _inst == MusicTheory.instrumentCello;
+    var h = clef == 'grand'
+        ? (narrow ? 155.0 : 190.0)
+        : (narrow ? (isBowed ? 152.0 : 162.0) : 166.0);
     if (isVirtualInstrumentCollapsed) h += narrow ? 76.0 : 96.0;
     return h;
   }
@@ -2130,6 +2328,7 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
         controller: _lane,
         displayOctaveShift: mod.writtenStaffMidiOffset,
         troubleBars: _troubleBars.toSet(),
+        compactSingleSystem: narrow && !isVirtualInstrumentCollapsed && !_hideCues,
         onBarTapped: _onPageBarTapped,
       );
     }
@@ -2281,7 +2480,7 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
             sightReadMode: !guided,
             showFingerTapes: guided,
             onNoteTapped: _handlePlayedMidi,
-            height: 196,
+            height: narrow ? 176 : 196,
           ),
         ]);
       case MusicTheory.instrumentGuitar:
@@ -2403,7 +2602,7 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
           guideMidis: _pianoGuides(),
           keyboardInputEnabled: true,
           onNotePressed: _handlePlayedMidi,
-          height: narrow ? null : 168,
+          height: narrow ? 174 : 168,
         );
     }
   }

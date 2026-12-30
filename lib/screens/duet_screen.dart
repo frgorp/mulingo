@@ -367,6 +367,8 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
   bool get _isFreeJam => _song['is_free_jam'] == true;
   int get _beatsPerBar => (_song['beats_per_bar'] as num?)?.toInt() ?? 4;
   double get _totalBeats => (_song['total_beats'] as num?)?.toDouble() ?? 16.0;
+  String get _timeSignature => '${_song['time_signature'] ?? '$_beatsPerBar/4'}';
+  String get _keySignature => '${_song['key_signature'] ?? 'C'}';
 
   void _selectSongInternal(String songId) {
     _stopDuetInternal();
@@ -795,7 +797,7 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
           return SingleChildScrollView(
             key: const Key('duet_scroll'),
             primary: false,
-            padding: const EdgeInsets.fromLTRB(0, 4, 0, 16),
+            padding: const EdgeInsets.fromLTRB(0, 4, 0, 8),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -877,6 +879,8 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
     final title = Text(
       'Duet: ${_song['title'] ?? ''}',
       key: const Key('duet_title'),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
       style: UITheme.displayStyle(size: compact ? 17 : 18),
     );
     final controls = Wrap(
@@ -892,7 +896,7 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
           shadowColor: UITheme.purpleShadow,
           fontSize: 13,
           height: ctlH,
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
         ),
         StorybookSoftButton(
           key: const Key('duet_bpm_down'),
@@ -902,7 +906,7 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
           textColor: UITheme.textDark,
           fontSize: 12,
           height: ctlH,
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
         ),
         StorybookPill(
           key: const Key('duet_bpm_pill'),
@@ -910,7 +914,7 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
           backgroundColor: const Color(0xFFEDE4D2),
           textColor: UITheme.textDark,
           fontSize: 12,
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 10),
         ),
         StorybookSoftButton(
           key: const Key('duet_bpm_up'),
@@ -920,7 +924,7 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
           textColor: UITheme.textDark,
           fontSize: 12,
           height: ctlH,
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
         ),
         StorybookSoftButton(
           key: const Key('duet_metro_btn'),
@@ -930,6 +934,7 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
           textColor: _metronomeOn ? UITheme.orangeShadow : UITheme.textMuted,
           fontSize: 12,
           height: ctlH,
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
         ),
         StorybookSoftButton(
           key: const Key('duet_guide_btn'),
@@ -939,6 +944,7 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
           textColor: _guideAudioOn ? UITheme.tealShadow : UITheme.textMuted,
           fontSize: 12,
           height: ctlH,
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
         ),
         if (!_isFreeJam)
           (_isPreviewing || _preparingAudio)
@@ -950,7 +956,7 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
                   shadowColor: UITheme.orangeShadow,
                   fontSize: 13,
                   height: ctlH,
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                  padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
                 )
               : StorybookSoftButton(
                   key: const Key('duet_preview_btn'),
@@ -960,19 +966,19 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
                   textColor: UITheme.orangeShadow,
                   fontSize: 13,
                   height: ctlH,
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                  padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
                 ),
         ConstrainedBox(
-          constraints: const BoxConstraints(minWidth: 142),
+          constraints: const BoxConstraints(minWidth: 130),
           child: StorybookButton(
             key: const Key('duet_play_btn'),
             label: _isPlaying ? '■ STOP DUET' : '▶ START DUET',
             onPressed: toggleDuet,
             fillColor: _isPlaying ? UITheme.red : UITheme.green,
             shadowColor: _isPlaying ? UITheme.redShadow : UITheme.greenShadow,
-            fontSize: 14,
+            fontSize: 13.5,
             height: ctlH,
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 6),
           ),
         ),
       ],
@@ -991,8 +997,11 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
           : Row(
               children: [
                 Expanded(child: title),
-                const SizedBox(width: 10),
-                controls,
+                const SizedBox(width: 8),
+                ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: math.max(300.0, w - 250.0)),
+                  child: controls,
+                ),
               ],
             ),
     );
@@ -1094,7 +1103,7 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
             key: Key('duet_p${p.num}_mascot'),
             companionId: p.mascotChar,
             mood: p.mood,
-            size: 84,
+            size: 56,
             tappable: false,
           ),
           const SizedBox(width: 8),
@@ -1251,11 +1260,23 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
         height: height,
       );
 
+  List<double> _upcomingDurations(_DuetPlayer p) {
+    final up = _nextPending(p, 4);
+    return up.isEmpty ? const [1.0] : [for (final e in up) ((e['dur'] as num?)?.toDouble() ?? 1.0)];
+  }
+
   Widget _staff(_DuetPlayer p, String clef, int fallback, double height, {bool blackInk = false}) {
+    final ks = MusicTheory.getKeySignatureInfo(_keySignature);
+    final preferFlats = p.module.preferFlats || ks['prefer_flats'] == true;
     return StaffWidget(
       key: Key('duet_p${p.num}_staff'),
       midis: _upcomingMidis(p, fallback),
+      durations: _upcomingDurations(p),
       clef: clef,
+      keySignature: _keySignature,
+      timeSignature: _timeSignature,
+      preferFlats: preferFlats,
+      displayOctaveShift: p.module.writtenStaffMidiOffset,
       colorNotes: blackInk ? false : AppState.instance.colorKeysEnabled,
       height: height,
     );
@@ -1306,7 +1327,7 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
             liveMidiFloat: p.liveMidiFloat,
             liveDetected: p.liveDetected,
             showFingerTapes: p.diff != 'hard',
-            height: 172,
+            height: 156,
             onNoteTapped: (m) => _onPlayerNoteInput(p.num, m, ''),
           ),
         ]);

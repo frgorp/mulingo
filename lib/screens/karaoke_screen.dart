@@ -58,6 +58,8 @@ class KaraokeScreen extends StatefulWidget {
   static const double phraseLoopTailSec = 0.2;
   static const double windowPast = 1.2;
   static const double windowFuture = 4.0;
+  static const double tabletWindowSec = windowPast + windowFuture;
+  static const double mobileWindowSec = 3.2;
 
   // ---------------------------------------------------------------------------
   // Pure phrase grouping (exposed for tests):
@@ -230,6 +232,7 @@ class KaraokeScreenState extends State<KaraokeScreen> with SingleTickerProviderS
   ValueListenable<bool>? _tickerModeNotifier;
   ValueNotifier<String?>? _pendingNotifier;
   double _width = 1280.0;
+  double _configuredWindowSec = KaraokeScreen.tabletWindowSec;
   bool _disposed = false;
 
   // ===========================================================================
@@ -259,6 +262,7 @@ class KaraokeScreenState extends State<KaraokeScreen> with SingleTickerProviderS
   bool get isCoachCardVisible => _coachVisible;
   bool get isTroubleDrillAvailable => _coachVisible && _drillVisible;
   int get troubleNoteCount => _coachTroubleList.length;
+  double get activeWindowSec => _configuredWindowSec;
   VocalPitchLaneController get laneController => _lane;
   PitchMeterController get meterController => _meter;
   int get songEntryCount => _songEntries.length;
@@ -286,10 +290,30 @@ class KaraokeScreenState extends State<KaraokeScreen> with SingleTickerProviderS
     }).catchError((_) {}));
   }
 
+  static double _windowSecForWidth(double w) =>
+      w < KaraokeScreen.smallMobileBreakpoint ? KaraokeScreen.mobileWindowSec : KaraokeScreen.tabletWindowSec;
+
+  void _syncLaneWindowForWidth(double w) {
+    final targetWin = _windowSecForWidth(w);
+    if ((targetWin - _configuredWindowSec).abs() < 0.01) return;
+    _configuredWindowSec = targetWin;
+    if (_events.isNotEmpty) {
+      final t = _playTime;
+      _lane.configureKaraoke(_events, windowSec: _configuredWindowSec);
+      _lane.tonicMidi = keyAnchorRoot;
+      _lane.setPlayheadTime(t);
+    }
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     _tickerModeNotifier = TickerMode.getNotifier(context);
+    final mqW = MediaQuery.maybeSizeOf(context)?.width;
+    if (mqW != null && mqW > 0 && !_playing && !_previewing) {
+      _width = mqW;
+      _syncLaneWindowForWidth(mqW);
+    }
   }
 
   @override
@@ -533,8 +557,9 @@ class KaraokeScreenState extends State<KaraokeScreen> with SingleTickerProviderS
     _phraseIdx = 0;
     _phraseLoopsDone = 0;
     _coachVisible = false;
-    _lane.configureKaraoke(_events,
-        windowSec: KaraokeScreen.windowPast + KaraokeScreen.windowFuture);
+    _configuredWindowSec = _windowSecForWidth(_width);
+    _lane.configureKaraoke(_events, windowSec: _configuredWindowSec);
+    _lane.tonicMidi = keyAnchorRoot;
     _lane.clearCoachHint();
     _meter.tonicMidi = keyAnchorRoot;
     if (_events.isNotEmpty) _setMeterTarget(_evMidi(_events.first));
@@ -579,7 +604,11 @@ class KaraokeScreenState extends State<KaraokeScreen> with SingleTickerProviderS
     _preparingAudio = false;
     if (_ticker.isActive) _ticker.stop();
     if (wasSounding) _stopMicAndAudio();
+    _lane.feedPitch({'detected': false, 'active': false}, 0.0);
+    _lane.tick(1.0);
+    _lane.clearTrail();
     _lane.clearCoachHint();
+    _meter.feedPitch({'detected': false, 'active': false});
     if (was) _safeSetState();
   }
 
@@ -764,7 +793,7 @@ class KaraokeScreenState extends State<KaraokeScreen> with SingleTickerProviderS
       final midi = _evMidi(ev);
       _setMeterTarget(midi);
       final cur =
-          '${_evLyric(ev)}   [${MusicTheory.midiToFullName(midi)} · ${MusicTheory.midiToSolfege(midi)}]';
+          '${_evLyric(ev)}   [${MusicTheory.midiToFullName(midi)} · ${MusicTheory.midiToMovableSolfege(midi, keyAnchorRoot)}]';
       String nxt;
       if (isPhraseLoopActive && activeIdx == _phrases[_phraseIdx]['last']) {
         nxt = 'Loop back: ${_evLyric(_events[_phrases[_phraseIdx]['first'] as int])}';
@@ -1246,6 +1275,13 @@ class KaraokeScreenState extends State<KaraokeScreen> with SingleTickerProviderS
       final w = constraints.hasBoundedWidth ? constraints.maxWidth : MediaQuery.sizeOf(context).width;
       _width = w;
       final smallMob = w < KaraokeScreen.smallMobileBreakpoint;
+      if (!_playing && !_previewing && (_windowSecForWidth(w) - _configuredWindowSec).abs() > 0.01) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || _disposed || _playing || _previewing) return;
+          _syncLaneWindowForWidth(_width);
+          setState(() {});
+        });
+      }
       final gap = smallMob ? 6.0 : 12.0;
       return SingleChildScrollView(
         key: const Key('karaoke_scroll'),
@@ -1268,7 +1304,7 @@ class KaraokeScreenState extends State<KaraokeScreen> with SingleTickerProviderS
     final compactHdr = w < 640.0;
     final left = Row(
       children: [
-        const MascotWidget(companionId: 'bramble', mood: 'singing', size: 60),
+        MascotWidget(companionId: 'bramble', mood: (_playing || _previewing) ? 'singing' : 'idle', size: 60),
         const SizedBox(width: 10),
         Expanded(
           child: Column(
@@ -1600,6 +1636,7 @@ class KaraokeScreenState extends State<KaraokeScreen> with SingleTickerProviderS
                           _lane,
                           loopPh['start'] as double,
                           loopPh['end'] as double,
+                          _configuredWindowSec,
                         ),
                       ),
                     ),
@@ -1662,10 +1699,10 @@ class KaraokeScreenState extends State<KaraokeScreen> with SingleTickerProviderS
       onPressed: togglePlay,
       fillColor: _playing ? UITheme.red : UITheme.green,
       shadowColor: _playing ? UITheme.redShadow : UITheme.greenShadow,
-      fontSize: smallMob ? 16 : 16,
+      fontSize: smallMob ? (_playing ? 14 : 16) : 16,
       height: smallMob ? 54 : 48,
       expand: smallMob,
-      padding: EdgeInsets.symmetric(horizontal: smallMob ? 8 : 16, vertical: 8),
+      padding: EdgeInsets.symmetric(horizontal: smallMob ? 6 : 16, vertical: 8),
     );
     final previewBtn = (_previewing || _preparingAudio)
         ? StorybookButton(
@@ -1742,8 +1779,20 @@ class KaraokeScreenState extends State<KaraokeScreen> with SingleTickerProviderS
         );
     final prevBtn = stepBtn('◀', -1, 'karaoke_loop_prev', 'Previous phrase');
     final nextBtn = stepBtn('▶', 1, 'karaoke_loop_next', 'Next phrase');
-    final quietBtn = softPill(
-        'karaoke_quiet_room_btn', 'Quiet Room: Sing Next', quietRoomSingNext, UITheme.sageTint, UITheme.greenShadow);
+    final quietBtn = smallMob
+        ? StorybookSoftButton(
+            key: const Key('karaoke_quiet_room_btn'),
+            label: 'Quiet Room: Sing Next',
+            onPressed: quietRoomSingNext,
+            tintBg: UITheme.sageTint,
+            textColor: UITheme.greenShadow,
+            fontSize: 13.5,
+            height: 54,
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+            expand: true,
+          )
+        : softPill(
+            'karaoke_quiet_room_btn', 'Quiet Room: Sing Next', quietRoomSingNext, UITheme.sageTint, UITheme.greenShadow);
     final hasPhrases = _phrases.isNotEmpty;
 
     if (smallMob) {
@@ -1751,9 +1800,9 @@ class KaraokeScreenState extends State<KaraokeScreen> with SingleTickerProviderS
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(children: [
-            Expanded(flex: 3, child: playBtn),
+            Expanded(flex: _playing ? 4 : 3, child: playBtn),
             const SizedBox(width: 8),
-            Expanded(flex: 2, child: previewBtn),
+            Expanded(flex: _playing ? 5 : 2, child: _playing ? quietBtn : previewBtn),
           ]),
           const SizedBox(height: 7),
           Row(children: [
@@ -1776,15 +1825,25 @@ class KaraokeScreenState extends State<KaraokeScreen> with SingleTickerProviderS
               Expanded(child: nextBtn),
             ]),
           ],
-          if (_playing) ...[const SizedBox(height: 7), quietBtn],
         ],
       );
     }
 
-    final loopGroup = [
-      if (hasPhrases) loopBtn,
-      if (hasPhrases && loopOn) ...[prevBtn, nextBtn],
-    ];
+    final Widget? loopCluster = hasPhrases
+        ? Row(
+            key: const Key('karaoke_loop_cluster'),
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              loopBtn,
+              if (loopOn) ...[
+                const SizedBox(width: 8),
+                prevBtn,
+                const SizedBox(width: 8),
+                nextBtn,
+              ],
+            ],
+          )
+        : null;
     if (w < 780.0) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1802,9 +1861,9 @@ class KaraokeScreenState extends State<KaraokeScreen> with SingleTickerProviderS
           Wrap(spacing: 10, runSpacing: 10, children: [speedBtn, guideBtn, keyBtn]),
           const SizedBox(height: 10),
           anchorBtn,
-          if (loopGroup.isNotEmpty) ...[
+          if (loopCluster != null) ...[
             const SizedBox(height: 10),
-            Wrap(spacing: 8, runSpacing: 8, children: loopGroup),
+            loopCluster,
           ],
           if (_playing) ...[const SizedBox(height: 10), quietBtn],
         ],
@@ -1821,7 +1880,7 @@ class KaraokeScreenState extends State<KaraokeScreen> with SingleTickerProviderS
         guideBtn,
         keyBtn,
         anchorBtn,
-        ...loopGroup,
+        if (loopCluster != null) loopCluster,
         if (_playing) quietBtn,
       ],
     );
@@ -1888,11 +1947,12 @@ class KaraokeScreenState extends State<KaraokeScreen> with SingleTickerProviderS
 
 /// Soft honey band over the looped phrase window, aligned with the karaoke lane's plot.
 class _LoopBandPainter extends CustomPainter {
-  _LoopBandPainter(this.lane, this.start, this.end) : super(repaint: lane);
+  _LoopBandPainter(this.lane, this.start, this.end, this.windowSec) : super(repaint: lane);
 
   final VocalPitchLaneController lane;
   final double start;
   final double end;
+  final double windowSec;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -1904,9 +1964,9 @@ class _LoopBandPainter extends CustomPainter {
     const bottomPad = 26.0;
     final plot = Rect.fromLTWH(leftPad, topPad, math.max(80.0, size.width - leftPad - rightPad),
         math.max(56.0, size.height - topPad - bottomPad));
-    const window = KaraokeScreen.windowPast + KaraokeScreen.windowFuture;
-    final nowX = plot.left + plot.width * (KaraokeScreen.windowPast / window);
-    final pxPerSec = plot.width / window;
+    const double pastFrac = KaraokeScreen.windowPast / KaraokeScreen.tabletWindowSec;
+    final nowX = plot.left + plot.width * pastFrac;
+    final pxPerSec = plot.width / math.max(2.0, windowSec);
     final t = lane.playheadTime;
     final x0 = math.max(plot.left, nowX + (start - t) * pxPerSec);
     final x1 = math.min(plot.right, nowX + (end - t) * pxPerSec);
@@ -1925,5 +1985,5 @@ class _LoopBandPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _LoopBandPainter old) =>
-      old.start != start || old.end != end || old.lane != lane;
+      old.start != start || old.end != end || old.windowSec != windowSec || old.lane != lane;
 }

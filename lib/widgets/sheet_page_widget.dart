@@ -202,6 +202,7 @@ class SheetPageWidget extends StatefulWidget {
     this.onBarTapped,
     this.onPageChanged,
     this.showPageControls = true,
+    this.compactSingleSystem = false,
     this.height,
   });
 
@@ -240,9 +241,15 @@ class SheetPageWidget extends StatefulWidget {
   final ValueChanged<int>? onBarTapped;
   final ValueChanged<int>? onPageChanged;
   final bool showPageControls;
+
+  /// When true on compact phones (`< 520dp`), caps the page to 1 system at
+  /// `~170px` height so a Piano/instrument underneath stays visible on-screen.
+  final bool compactSingleSystem;
   final double? height;
 
   static const double compactBreakpoint = 560.0;
+  static const double compactOneSystemBreakpoint = 520.0;
+  static const double compactMinHeight = 170.0;
   static const double singleMinHeight = 234.0;
   static const double grandMinHeight = 294.0;
 
@@ -387,7 +394,9 @@ class SheetPageWidgetState extends State<SheetPageWidget> with SingleTickerProvi
   // --- Public API ---------------------------------------------------------------------
 
   /// Layout of the page currently shown (null before the first layout).
-  SheetPageLayout? get pageInfo => _lastSize == Size.zero ? null : _computeLayout(_data(), _lastSize, _manualPage);
+  SheetPageLayout? get pageInfo => _lastSize == Size.zero
+      ? null
+      : _computeLayout(_data(), _lastSize, _manualPage, compactSingleSystem: widget.compactSingleSystem);
 
   int get currentPage => pageInfo?.page ?? 0;
   int get totalPages => pageInfo?.totalPages ?? 1;
@@ -434,18 +443,31 @@ class SheetPageWidgetState extends State<SheetPageWidget> with SingleTickerProvi
 
   // --- Layout calculator ----------------------------------------------------------------
 
-  static SheetPageLayout _computeLayout(_SheetData d, Size size, int? manualPage) {
+  static SheetPageLayout _computeLayout(
+    _SheetData d,
+    Size size,
+    int? manualPage, {
+    bool compactSingleSystem = false,
+  }) {
     final double w = size.width > 1 ? size.width : 960.0;
     final String clef = d.clef;
     final bool grand = clef == 'grand';
-    final double h = size.height > 1 ? size.height : (grand ? 294.0 : 234.0);
+    final bool ultraCompact = w < SheetPageWidget.compactOneSystemBreakpoint;
+    final double defaultH = (ultraCompact && (compactSingleSystem || grand))
+        ? SheetPageWidget.compactMinHeight
+        : (grand ? SheetPageWidget.grandMinHeight : SheetPageWidget.singleMinHeight);
+    final double h = size.height > 1 ? size.height : defaultH;
     final bool compact = w < SheetPageWidget.compactBreakpoint;
     final int barsPerSys = compact ? 2 : 4;
     final int bpb = d.bpb;
     final int totalBars = math.max(1, d.totalBars);
     final int totalSystems = math.max(1, (totalBars / barsPerSys).ceil());
     int maxSys = 2;
-    if (grand ? (h >= 420.0 && totalSystems >= 3) : (h >= 264.0 && totalSystems >= 3)) maxSys = 3;
+    if (ultraCompact && (compactSingleSystem || h < (grand ? 230.0 : 195.0))) {
+      maxSys = 1;
+    } else if (grand ? (h >= 420.0 && totalSystems >= 3) : (h >= 264.0 && totalSystems >= 3)) {
+      maxSys = 3;
+    }
     final int sysPerPage = math.min(maxSys, totalSystems);
     final int barsPerPage = barsPerSys * sysPerPage;
     final int totalPages = math.max(1, (totalBars / barsPerPage).ceil());
@@ -562,7 +584,11 @@ class SheetPageWidgetState extends State<SheetPageWidget> with SingleTickerProvi
     return LayoutBuilder(builder: (context, constraints) {
       final double w = constraints.hasBoundedWidth ? constraints.maxWidth : 960.0;
       final bool grand = _data().clef == 'grand';
-      double h = widget.height ?? (grand ? SheetPageWidget.grandMinHeight : SheetPageWidget.singleMinHeight);
+      final bool ultraCompact = w < SheetPageWidget.compactOneSystemBreakpoint;
+      final double fallbackH = (ultraCompact && (widget.compactSingleSystem || grand))
+          ? SheetPageWidget.compactMinHeight
+          : (grand ? SheetPageWidget.grandMinHeight : SheetPageWidget.singleMinHeight);
+      double h = widget.height ?? fallbackH;
       if (constraints.hasBoundedHeight) h = math.min(h, constraints.maxHeight);
       _lastSize = Size(w, h);
       final repaint = widget.controller == null
@@ -601,7 +627,8 @@ class _SheetPagePainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     if (size.width < 2 || size.height < 2) return;
     final d = s._data();
-    final l = SheetPageWidgetState._computeLayout(d, size, s._manualPage);
+    final l = SheetPageWidgetState._computeLayout(d, size, s._manualPage,
+        compactSingleSystem: s.widget.compactSingleSystem);
     canvas.save();
     canvas.clipRect(Offset.zero & size);
     canvas.drawRect(Offset.zero & size, Paint()..color = _paper);
@@ -964,6 +991,7 @@ class _SheetPagePainter extends CustomPainter {
           preferFlats: d.preferFlats,
           softHalo: isLh,
           dimmed: dimmed,
+          useColor: useColor,
           displayOctaveShift: d.displayOctaveShift,
           restHaloScale: 1.0,
           restHaloAlpha: 0.25);

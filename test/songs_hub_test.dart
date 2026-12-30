@@ -2,12 +2,15 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mulingo/core/bootstrap.dart';
+import 'package:mulingo/core/canvas_text.dart';
 import 'package:mulingo/core/music_theory.dart';
 import 'package:mulingo/core/ui_theme.dart';
 import 'package:mulingo/screens/duet_screen.dart';
 import 'package:mulingo/screens/karaoke_screen.dart';
+import 'package:mulingo/screens/main_shell.dart';
 import 'package:mulingo/screens/navigation_callbacks.dart';
 import 'package:mulingo/screens/pop_stage_screen.dart';
 import 'package:mulingo/screens/songbook_screen.dart';
@@ -16,8 +19,10 @@ import 'package:mulingo/services/audio_engine.dart';
 import 'package:mulingo/services/sheet_music_scanner.dart';
 import 'package:mulingo/services/youtube_importer.dart';
 import 'package:mulingo/state/app_state.dart';
+import 'package:mulingo/widgets/bowed_string_widget.dart';
 import 'package:mulingo/widgets/duet_timeline_widget.dart';
 import 'package:mulingo/widgets/guitar_fretboard_widget.dart';
+import 'package:mulingo/widgets/mascot_widget.dart';
 import 'package:mulingo/widgets/piano_widget.dart';
 import 'package:mulingo/widgets/pitch_meter_widget.dart';
 import 'package:mulingo/widgets/pop_band_stage_widget.dart';
@@ -61,11 +66,27 @@ void setInstrument(String id, {int cueStage = AppState.cueStageGuided}) {
   app.setPracticeInputMode(AppState.practiceModeTouch);
 }
 
+bool _fontsLoaded = false;
+
+Future<void> _loadBundledFonts() async {
+  if (_fontsLoaded) return;
+  _fontsLoaded = true;
+  final quicksand = FontLoader('Quicksand')
+    ..addFont(File('assets/fonts/Quicksand-Medium.ttf').readAsBytes().then((b) => ByteData.sublistView(b)))
+    ..addFont(File('assets/fonts/Quicksand-Bold.ttf').readAsBytes().then((b) => ByteData.sublistView(b)));
+  await quicksand.load();
+  final lato = FontLoader('Lato')
+    ..addFont(File('assets/fonts/Lato-Regular.ttf').readAsBytes().then((b) => ByteData.sublistView(b)))
+    ..addFont(File('assets/fonts/Lato-Bold.ttf').readAsBytes().then((b) => ByteData.sublistView(b)));
+  await lato.load();
+}
+
 void main() {
   late Directory tmpDir;
 
   setUpAll(() async {
     await MulingoBootstrap.initialize(testMode: true);
+    await _loadBundledFonts();
     tmpDir = Directory.systemTemp.createTempSync('songs_hub_test_');
     YouTubeImporter.storageDirOverride = tmpDir.path;
     SheetMusicScanner.storageDirOverride = tmpDir.path;
@@ -410,6 +431,164 @@ void main() {
       expect(st.songId, 'minuet_in_g');
       expect(pending.value, isNull);
     });
+
+    testWidgets('two-hand Hands: Both & Hands: LH per-pitch chord grading, exact octave & 180ms grace window',
+        (tester) async {
+      await pumpAt(tester, kTablet, const SongbookScreen());
+      final st = tester.state<SongbookScreenState>(find.byType(SongbookScreen));
+      var clockMs = 1000;
+      st.testNowMs = () => clockMs;
+
+      // minuet_in_g Bar 1: beat 0.0 RH = D5 (74), LH = [G2 (43), D3 (50)]; beat 1.0 RH = G4 (67).
+      st.selectSong('minuet_in_g');
+      st.setHandMode('both');
+      st.startSong();
+      await tester.pump();
+      expect(st.activeIdx, 0);
+      expect(st.totalMistakes, 0);
+
+      // 1. Cross-register exact-octave check: playing LH D3 (50) must NOT falsely skip RH D5 (74),
+      //    and playing only 1 of 2 LH pitches must NOT mark the LH chord hit=true.
+      st.playMidi(50);
+      expect(st.activeIdx, 0, reason: 'bass D3 must not skip treble D5 in Hands: Both');
+      expect(st.lhEvents[0]['hit'], isFalse, reason: 'LH [43, 50] still needs 43');
+      expect(st.lhEvents[0]['hit_midis'], [50]);
+      expect(st.totalMistakes, 0);
+
+      // 2. Completing the 2nd LH pitch marks LH hit=true while RH still waits for D5 (74).
+      st.playMidi(43);
+      expect(st.lhEvents[0]['hit'], isTrue);
+      expect(st.activeIdx, 0, reason: 'RH beat 0 still awaits D5');
+      expect(st.totalMistakes, 0);
+
+      // 3. Playing RH D5 (74) advances to beat 1.0 (G4 = 67).
+      st.playMidi(74);
+      expect(st.activeIdx, 1);
+      expect(st.totalMistakes, 0);
+
+      // 4. Advance clock past 180ms grace window: bass G2 (43) must NOT falsely skip treble G4 (67)!
+      clockMs += 250;
+      st.playMidi(43);
+      expect(st.activeIdx, 1, reason: 'bass G2 must never falsely skip treble G4 in Hands: Both');
+      expect(st.totalMistakes, 1, reason: 'out-of-window wrong octave is graded as mistake');
+
+      // 5. Trailing-chord 180ms grace window: restart, play RH 74 first, then LH 43 & 50 within 180ms.
+      st.startSong();
+      await tester.pump();
+      clockMs = 5000;
+      expect(st.totalMistakes, 0);
+      st.playMidi(74); // advances to beat 1.0 (G4 = 67)
+      expect(st.activeIdx, 1);
+      clockMs = 5040; // +40ms
+      st.playMidi(43); // bass G2 from simultaneous beat-0 chord -> absorbed, must NOT skip G4 or log mistake!
+      clockMs = 5120; // +120ms
+      st.playMidi(50); // bass D3 from simultaneous beat-0 chord -> absorbed, zero mistake!
+      expect(st.activeIdx, 1, reason: 'trailing chord pitches within 180ms must not skip beat 1');
+      expect(st.totalMistakes, 0, reason: 'trailing chord pitches within 180ms must not log mistakes');
+
+      // 6. After 180ms expires, a wrong note DOES log a mistake.
+      clockMs = 5250; // +250ms > 180ms
+      st.playMidi(50);
+      expect(st.totalMistakes, 1);
+
+      // 7. Hands: LH multi-note chord [43, 50] requires BOTH pitches before advancing!
+      st.stopSong();
+      st.setHandMode('lh');
+      st.startSong();
+      await tester.pump();
+      expect(st.lhActiveIdx, 0);
+      st.playMidi(43);
+      expect(st.lhEvents[0]['hit'], isFalse, reason: 'Hands: LH chord must not finish on 1st pitch');
+      expect(st.lhActiveIdx, 0);
+      st.playMidi(50);
+      expect(st.lhEvents[0]['hit'], isTrue);
+      expect(st.lhActiveIdx, 1);
+      expect(st.totalMistakes, 0);
+
+      // 8. Multi-note RH chord event requires all pitches before advancing.
+      st.stopSong();
+      st.setHandMode('both');
+      st.startSong();
+      await tester.pump();
+      st.events[0]['midis'] = [64, 67];
+      st.events[0]['midi'] = 64;
+      st.events[0]['hit_midis'] = <int>[];
+      st.playMidi(64);
+      expect(st.events[0]['hit'], isFalse, reason: 'RH chord must not finish on 1st pitch');
+      expect(st.activeIdx, 0);
+      st.playMidi(67);
+      expect(st.events[0]['hit'], isTrue);
+      expect(st.activeIdx, 1);
+      expect(st.totalMistakes, 0);
+
+      st.stopSong();
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('mobile 360x740 defaults to Hands: RH, trims scroll/page heights & compacts active header',
+        (tester) async {
+      await pumpAt(tester, kMobile, const SongbookScreen());
+      final st = tester.state<SongbookScreenState>(find.byType(SongbookScreen));
+      expect(st.handMode, 'rh', reason: '< 560dp touch mode defaults 2-hand songs to Hands: RH');
+
+      st.selectSong('minuet_in_g');
+      await tester.pump();
+      expect(tester.getSize(find.byKey(const Key('songbook_lane'))).height, closeTo(155.0, 2.0));
+      expect(find.byType(PianoWidget), findsOneWidget);
+      final pianoBottom = tester.getBottomLeft(find.byType(PianoWidget)).dy;
+      expect(pianoBottom, lessThanOrEqualTo(kMobile.height), reason: 'Piano visible on 360x740');
+
+      // Playing compacts mobile header controls further.
+      final laneTopIdle = tester.getTopLeft(find.byKey(const Key('songbook_lane'))).dy;
+      st.startSong();
+      await tester.pump();
+      final laneTopPlaying = tester.getTopLeft(find.byKey(const Key('songbook_lane'))).dy;
+      expect(laneTopPlaying, lessThan(laneTopIdle), reason: 'compact active mobile header reclaims space');
+      st.stopSong();
+      await tester.pump();
+
+      // Page View on mobile uses 1-system compact ~170px height so Piano stays visible.
+      st.setViewMode('page');
+      await tester.pump();
+      final pageSize = tester.getSize(find.byKey(const Key('songbook_page_view')));
+      expect(pageSize.height, closeTo(170.0, 6.0));
+      final pageState = tester.state<SheetPageWidgetState>(find.byKey(const Key('songbook_page_view')));
+      expect(pageState.pageInfo!.systemsPerPage, 1);
+      expect(tester.getBottomLeft(find.byType(PianoWidget)).dy, lessThanOrEqualTo(kMobile.height));
+
+      // Bowed mobile scroll height is trimmed to ~152px.
+      setInstrument(MusicTheory.instrumentViolin);
+      st.setViewMode('scroll');
+      await tester.pump();
+      expect(tester.getSize(find.byKey(const Key('songbook_lane'))).height, closeTo(152.0, 2.0));
+      expect(find.byType(BowedStringWidget), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('tablet 1280x800: all 9 Songbook option pills fit on 1 row with Mode: Wait', (tester) async {
+      await pumpAt(tester, const Size(1084, 676), const SongbookScreen());
+      final st = tester.state<SongbookScreenState>(find.byType(SongbookScreen));
+      st.selectSong('minuet_in_g');
+      await tester.pump();
+      expect(find.text('Mode: Wait'), findsOneWidget);
+      final keys = [
+        'songbook_view',
+        'songbook_hands',
+        'songbook_mode',
+        'songbook_countin',
+        'songbook_speed',
+        'songbook_loop',
+        'songbook_band',
+        'songbook_cues',
+        'songbook_micstand',
+      ];
+      final y0 = tester.getCenter(find.byKey(Key(keys.first))).dy;
+      for (final k in keys) {
+        final y = tester.getCenter(find.byKey(Key(k))).dy;
+        expect((y - y0).abs(), lessThan(2.0), reason: '$k must stay on row 1 without wrapping');
+      }
+      expect(tester.takeException(), isNull);
+    });
   });
 
   _popMain();
@@ -481,6 +660,7 @@ void _popMain() {
           (tester) async {
         _resetPopAppState(MusicTheory.instrumentPiano);
         final key = await _pumpPop(tester, entry.value);
+        final mobile = entry.value.width < PopStageScreen.chordPadMobileWidth;
         expect(tester.takeException(), isNull);
 
         expect(find.byType(PopBandStageWidget), findsOneWidget);
@@ -492,6 +672,13 @@ void _popMain() {
         expect(find.byKey(const Key('pop_chord_pads')), findsOneWidget);
         for (final sym in key.currentState!.songChords) {
           expect(find.byKey(Key('pop_chord_pad_$sym')), findsOneWidget);
+        }
+
+        if (mobile) {
+          expect(find.byKey(const Key('pop_options_summary')), findsOneWidget);
+          expect(find.byKey(const Key('pop_options_drawer')), findsNothing);
+          await _tapPop(tester, 'pop_options');
+          expect(find.byKey(const Key('pop_options_drawer')), findsOneWidget);
         }
 
         final before = _capoText(tester);
@@ -529,17 +716,32 @@ void _popMain() {
           (tester) async {
         _resetPopAppState(MusicTheory.instrumentGuitar);
         final key = await _pumpPop(tester, entry.value);
+        final mobile = entry.value.width < PopStageScreen.chordPadMobileWidth;
         expect(tester.takeException(), isNull);
 
         expect(find.byType(GuitarFretboardWidget), findsOneWidget);
-        expect(find.byType(StaffWidget), findsOneWidget);
+        expect(find.byType(StaffWidget), mobile ? findsNothing : findsOneWidget);
         expect(find.byType(PitchMeterWidget), findsNothing);
         expect(find.byKey(const Key('pop_chord_pads')), findsOneWidget);
         expect(find.byKey(const Key('pop_swipe_hint')), findsOneWidget);
 
-        expect(_capoText(tester), 'No Capo needed — play easy Key of C shapes!');
+        if (mobile) {
+          // Collapsed options summary shows concise Key/Capo/BPM and strips desktop strum hints.
+          expect(find.byKey(const Key('pop_options_summary')), findsOneWidget);
+          expect(find.text('DOWN STRUM'), findsOneWidget);
+          expect(find.text('UP STRUM'), findsOneWidget);
+          expect(find.textContaining('(Space)'), findsNothing);
+          expect(find.textContaining('(Up Arrow)'), findsNothing);
+          // Side-by-side Down/Up strum buttons on one 48px row.
+          final downRect = tester.getRect(find.byKey(const Key('pop_strum_down')));
+          final upRect = tester.getRect(find.byKey(const Key('pop_strum_up')));
+          expect((downRect.center.dy - upRect.center.dy).abs(), lessThan(2.0));
+          await _tapPop(tester, 'pop_options');
+        }
+
+        expect(_capoText(tester), 'No Capo · Key of C shapes');
         await _tapPop(tester, 'pop_key_up'); // D
-        expect(_capoText(tester), 'Capo Fret 2 → play easy Key of C shapes (C, G, Am, F)!');
+        expect(_capoText(tester), 'Capo 2 → Key of C shapes');
         await _tapPop(tester, 'pop_key_up'); // Eb
         await _tapPop(tester, 'pop_key_up'); // F
         await _tapPop(tester, 'pop_key_up'); // G
@@ -619,6 +821,7 @@ void _popMain() {
       // Violin in sight-read: staff + thin pitch bar.
       AppState.instance.setActiveInstrument(MusicTheory.instrumentViolin);
       await tester.pump(const Duration(milliseconds: 50));
+      await _tapPop(tester, 'pop_options');
       await _tapPop(tester, 'pop_cues');
       await _tapPop(tester, 'pop_cues');
       expect(AppState.instance.cueStage, AppState.cueStageSightRead);
@@ -626,6 +829,56 @@ void _popMain() {
       expect(find.byType(PitchMeterWidget), findsOneWidget);
       expect(key.currentState!.isPlaying, isFalse);
       await _settlePop(tester);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('mobile Pop Band: Options drawer summary + untruncated Am7/Fmaj7/Cadd9 + tablet 1-row controls + Guitar -12 fold',
+        (tester) async {
+      // 1. Compact mobile barW < 95 stacks Roman numeral so 7th chords never clip.
+      for (final pair in const [('Am7', 'vi7'), ('Fmaj7', 'IVmaj7'), ('Cadd9', 'Iadd9')]) {
+        final hdr = PopBandStageWidget.measureBarHeader(81.0, pair.$1, pair.$2, true);
+        expect(hdr.stacked, isTrue, reason: 'barW=81 < 95 must stack Roman numeral');
+        final textW = CanvasText.measure(pair.$1, size: hdr.chordFontSize, display: true).width;
+        expect(textW, lessThanOrEqualTo(hdr.chordMaxW + 0.5),
+            reason: '${pair.$1} must fit untruncated inside mobile bar');
+      }
+
+      // 2. Mobile 360x740 Guitar with Seaside Summer (Am7, Fmaj7, Cadd9) + Options drawer summary.
+      _resetPopAppState(MusicTheory.instrumentGuitar);
+      final mobKey = await _pumpPop(tester, const Size(360, 740));
+      mobKey.currentState!.selectSong('seaside_summer');
+      mobKey.currentState!.selectKey(2); // Key of D -> Capo 2
+      await tester.pump();
+      expect(mobKey.currentState!.isOptionsExpanded, isFalse);
+      expect(find.text('Key: D · Capo 2 · 98 BPM'), findsOneWidget);
+      expect(find.byType(StaffWidget), findsNothing, reason: 'hidden during mobile Guitar chord jam');
+      expect(find.byKey(const Key('pop_chord_pads')), findsOneWidget);
+      expect(find.byType(GuitarFretboardWidget), findsOneWidget);
+      // Verify Lead Sheet + Groove Strip + Fretboard + Strum + Chord Pads fit above mobile fold (<= 565dp).
+      final cardTop = tester.getTopLeft(find.byKey(const Key('pop_song_title'))).dy;
+      final padsBottom = tester.getBottomLeft(find.byKey(const Key('pop_chord_pads'))).dy;
+      expect(padsBottom - cardTop, lessThanOrEqualTo(555.0),
+          reason: 'Mobile Pop Band keeps Lead Sheet + Groove + Fretboard + Strum + Chord Pads above fold');
+      expect(tester.takeException(), isNull);
+
+      // 3. Tablet 1280x800 (1084dp inner width): all 6 controls stay on 1 crisp row & Guitar folds -12.
+      final tabKey = await _pumpPop(tester, const Size(1084, 676));
+      tabKey.currentState!.selectKey(2); // D -> Capo 2
+      await tester.pump();
+      final controlKeys = ['pop_section', 'pop_key', 'pop_capo_pill', 'pop_bpm', 'pop_band', 'pop_cues'];
+      final y0 = tester.getCenter(find.byKey(Key(controlKeys.first))).dy;
+      for (final k in controlKeys) {
+        final y = tester.getCenter(find.byKey(Key(k))).dy;
+        expect((y - y0).abs(), lessThan(2.0), reason: '$k must stay on row 1 at 1280x800');
+      }
+      // Guitar Pop melody in starlight_anthem (Chorus has D5 = 74 > 72) folds -12 so staff notes <= 72!
+      tabKey.currentState!.selectKey(0);
+      await tester.pump();
+      final staff = tester.widget<StaffWidget>(find.byKey(const Key('pop_staff')));
+      final soundingNotes = staff.midis.where((m) => m >= 0).toList();
+      expect(soundingNotes, isNotEmpty);
+      expect(soundingNotes.every((m) => m <= 72), isTrue,
+          reason: 'Guitar Pop melody folds -12 when maxM > 72 so written 8vb notes stay inside staff');
       expect(tester.takeException(), isNull);
     });
   });
@@ -899,6 +1152,68 @@ void _karaokeMain() {
     }
     expect(covered, evs.length);
     expect(KaraokeScreen.computePhrases(const []), isEmpty);
+  });
+
+  testWidgets('Karaoke Movable-Do consistency, clean Stop reset, loop cluster & mobile 3.2s window',
+      (tester) async {
+    // Alto voice range uses A3 (57) home root — Movable-Do differs from Fixed-Do!
+    AppState.instance.setVocalRangeId('alto');
+    addTearDown(() => AppState.instance.setVocalRangeId('soprano'));
+
+    final key = GlobalKey<KaraokeScreenState>();
+    await _pumpKaraoke(tester, const Size(1084, 676), key);
+    final st = key.currentState!;
+    expect(st.activeWindowSec, closeTo(5.2, 0.01));
+    expect(st.laneController.tonicMidi, st.keyAnchorRoot,
+        reason: 'lane tonicMidi must match keyAnchorRoot for Movable-Do');
+    expect(st.meterController.tonicMidi, st.keyAnchorRoot);
+
+    // Activate Loop Phrase: [loopBtn, prevBtn, nextBtn] stay on the SAME row (no ▶ orphan).
+    await _tapKey(tester, 'karaoke_loop_btn');
+    final loopY = tester.getCenter(find.byKey(const Key('karaoke_loop_btn'))).dy;
+    final prevY = tester.getCenter(find.byKey(const Key('karaoke_loop_prev'))).dy;
+    final nextY = tester.getCenter(find.byKey(const Key('karaoke_loop_next'))).dy;
+    expect((prevY - loopY).abs(), lessThan(2.0));
+    expect((nextY - loopY).abs(), lessThan(2.0));
+    await _tapKey(tester, 'karaoke_loop_btn');
+
+    // Sing first note via Quiet Room and verify lyric banner uses Movable-Do (matching lane & meter).
+    st.quietRoomSingNext();
+    await tester.pump();
+    final firstMidi = (st.events.first['midi'] as num).toInt();
+    final expectedSolfege = MusicTheory.midiToMovableSolfege(firstMidi, st.keyAnchorRoot);
+    final lyricCur = tester.widget<Text>(find.byKey(const Key('karaoke_lyric_current'))).data ?? '';
+    expect(lyricCur, contains('· $expectedSolfege]'));
+    expect(st.laneController.solfegeFor(firstMidi), expectedSolfege);
+    expect(st.meterController.formatSolfege(firstMidi), expectedSolfege);
+    expect(st.laneController.trail, isNotEmpty);
+
+    // Stop cleanly clears stale SPOT ON!, trail, voiceAlpha, coachHint, and meter detection.
+    st.stopKaraoke();
+    await tester.pump();
+    expect(st.laneController.trail, isEmpty);
+    expect(st.laneController.coachHint, isEmpty);
+    expect(st.laneController.voiceAlpha, 0.0);
+    expect(st.laneController.statusText, isNot(contains('SPOT ON!')));
+    expect(st.meterController.detected, isFalse);
+    await tester.pumpAndSettle();
+    await _unmount(tester);
+
+    // Mobile 360x740: tighter 3.2s scroll window + Quiet Room placed right beside STOP.
+    final mobKey = GlobalKey<KaraokeScreenState>();
+    await _pumpKaraoke(tester, _kMobile, mobKey);
+    final mst = mobKey.currentState!;
+    expect(mst.activeWindowSec, closeTo(3.2, 0.01));
+    await _tapKey(tester, 'karaoke_play_btn');
+    final stopRect = tester.getRect(find.byKey(const Key('karaoke_play_btn')));
+    final quietRect = tester.getRect(find.byKey(const Key('karaoke_quiet_room_btn')));
+    expect((stopRect.center.dy - quietRect.center.dy).abs(), lessThan(2.0),
+        reason: 'Quiet Room: Sing Next sits right beside STOP on mobile playback');
+    expect(quietRect.left, greaterThan(stopRect.right - 1.0));
+    mst.stopKaraoke();
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    await _unmount(tester);
   });
 }
 
@@ -1283,6 +1598,52 @@ void _duetMain() {
     final duetLag = 0.200 * (dKey.currentState!.bpm / 60.0);
     expect(dKey.currentState!.audioBeat - dKey.currentState!.currentBeat, closeTo(duetLag, 1e-4));
     dKey.currentState!.stopDuet();
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Duet 1280x800 fits inside MainShell with 0 vertical scroll, 56px mascots & 3/4 P2 bowed staff',
+      (tester) async {
+    tester.view.physicalSize = kDuetTablet;
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final shellKey = GlobalKey<MainShellState>();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: UITheme.buildThemeData(),
+        debugShowCheckedModeBanner: false,
+        home: MainShell(key: shellKey, initialTab: MulingoRouter.tabSongs, suppressAutoOnboarding: true),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 50));
+    shellKey.currentState!.openSongsSubtab(MulingoRouter.songsSubDuet);
+    await tester.pump(const Duration(milliseconds: 80));
+
+    // Mascots shrunk from 84px -> 56px.
+    final m1 = tester.widget<MascotWidget>(find.byKey(const Key('duet_p1_mascot')));
+    final m2 = tester.widget<MascotWidget>(find.byKey(const Key('duet_p2_mascot')));
+    expect(m1.size, 56.0);
+    expect(m2.size, 56.0);
+
+    // Default P1 Piano / P2 Ukulele fits at 1280x800 with 0 vertical scroll.
+    final scroll = tester.state<ScrollableState>(
+      find.descendant(of: find.byKey(const Key('duet_scroll')), matching: find.byType(Scrollable)),
+    );
+    expect(scroll.position.maxScrollExtent, 0.0, reason: 'Duet 1280x800 must fit with 0 vertical scroll');
+
+    // Switch P2 to Violin on 3/4 Koriko Seaside Waltz: real durations, timeSignature 3/4, keySignature C, still 0 scroll!
+    final duetState = shellKey.currentState!.songsHubKey.currentState!.duet!;
+    duetState.setPlayerInstrument(2, MusicTheory.instrumentViolin);
+    await tester.pump(const Duration(milliseconds: 50));
+
+    final p2Staff = tester.widget<StaffWidget>(find.byKey(const Key('duet_p2_staff')));
+    expect(p2Staff.timeSignature, '3/4');
+    expect(p2Staff.keySignature, 'C');
+    expect(p2Staff.durations, [3.0, 3.0, 3.0, 3.0]);
+    expect(scroll.position.maxScrollExtent, 0.0, reason: 'Duet P2 bowed 1280x800 fits with 0 vertical scroll');
+
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
   });

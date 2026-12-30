@@ -72,6 +72,35 @@ class PopBandStageWidget extends StatefulWidget {
 
   static double defaultHeightFor(double width) => width < compactBreakpoint ? 176.0 : 162.0;
 
+  /// Pure header layout metrics for one lead-sheet bar (shared by painter & tests).
+  /// When [barW] < 95 (compact mobile bars), stacks the Roman numeral underneath
+  /// the chord symbol so 7th/extended chords (`Am7`, `Fmaj7`, `Cadd9`) never clip.
+  static ({bool stacked, double chordFontSize, double chordMaxW, double tagW}) measureBarHeader(
+    double barW,
+    String chordTxt,
+    String romanTxt,
+    bool compact,
+  ) {
+    if (barW < 95.0) {
+      final double chordMaxW = (barW - 10.0).clamp(16.0, 400.0);
+      double chordSize = 16.0;
+      while (chordSize > 11.5 && CanvasText.measure(chordTxt, size: chordSize, display: true).width > chordMaxW) {
+        chordSize -= 0.5;
+      }
+      final double tagTextW = CanvasText.measure(romanTxt, size: 9.5).width;
+      final double tagW = math.min(math.max(24.0, barW - 12.0), math.max(26.0, tagTextW + 10.0));
+      return (stacked: true, chordFontSize: chordSize, chordMaxW: chordMaxW, tagW: tagW);
+    }
+    final double chordSize = compact ? 18.0 : 22.0;
+    final double tagFs = compact ? 10.0 : 12.0;
+    final double tagMinW = compact ? 30.0 : 40.0;
+    final double tagTextW = CanvasText.measure(romanTxt, size: tagFs).width;
+    final double tagW = math.min(math.max(tagMinW, tagTextW + 12), math.max(tagMinW, barW * 0.5));
+    final bool showTag = barW >= tagW + 34;
+    final double chordMaxW = (showTag ? barW - tagW - (compact ? 14.0 : 18.0) : barW - 16.0).clamp(10.0, 400.0);
+    return (stacked: false, chordFontSize: chordSize, chordMaxW: chordMaxW, tagW: tagW);
+  }
+
   /// Section ribbon color: Verse = sky blue, Pre-Chorus = twilight plum, Chorus = crimson.
   static Color sectionColor(String sectionName) {
     final s = sectionName.toUpperCase();
@@ -341,16 +370,15 @@ class _PopBandPainter extends CustomPainter {
     _roundBox(canvas, Rect.fromLTWH(stripX, topY, stripW, topH), _sheet, const Color(0xFFD7CBB5), 10, 1.5);
 
     // Subtle single-line rhythmic lead-sheet staff running across all 4 bars
-    final double slashY = topY + topH - (compact ? 15.0 : 19.0);
+    final bool stackedHeader = barW < 95.0;
+    final double slashY = stackedHeader ? topY + topH - 11.0 : topY + topH - (compact ? 15.0 : 19.0);
     canvas.drawLine(Offset(stripX + 10, slashY), Offset(stripX + stripW - 10, slashY),
         Paint()
           ..color = _ink.withValues(alpha: 0.25)
           ..strokeWidth = 1.5);
 
-    final double chordSize = compact ? 18.0 : 22.0;
-    final double tagFs = compact ? 10.0 : 12.0;
-    final double tagMinW = compact ? 30.0 : 40.0;
-    final double tagH = compact ? 18.0 : 22.0;
+    final double tagFs = stackedHeader ? 9.5 : (compact ? 10.0 : 12.0);
+    final double tagH = stackedHeader ? 14.5 : (compact ? 18.0 : 22.0);
 
     for (int i = 0; i < 4; i++) {
       final int bIdx = pageStart + i;
@@ -381,27 +409,42 @@ class _PopBandPainter extends CustomPainter {
       final String roman = '${b['roman'] ?? 'I'}';
       final String chordTxt = widget.hideCues ? roman : '${b['chord'] ?? 'C'}';
       final String romanTxt = widget.hideCues ? (compact ? 'Staff' : 'Read Staff') : roman;
+      final hdr = PopBandStageWidget.measureBarHeader(barW, chordTxt, romanTxt, compact);
 
-      // Big bold chord symbol + Nashville numeral tag on the top half of the measure
-      final double tagTextW = CanvasText.measure(romanTxt, size: tagFs).width;
-      final double tagW = math.min(math.max(tagMinW, tagTextW + 12), math.max(tagMinW, barW * 0.5));
-      final double tagLeft = bx + barW - tagW - (compact ? 6.0 : 10.0);
-      final bool showTag = barW >= tagW + 34;
-      final double chordMaxW = (showTag ? tagLeft - (bx + 8) : barW - 16).clamp(10.0, 400.0);
-      CanvasText.paintBaseline(canvas, chordTxt, bx + (compact ? 8.0 : 12.0), topY + (compact ? 27.0 : 34.0),
-          size: chordSize, color: isCur ? UITheme.redShadow : _ink, maxWidth: chordMaxW, display: true);
-      if (showTag) {
-        final tagR = Rect.fromLTWH(tagLeft, topY + (compact ? 8.0 : 12.0), tagW, tagH);
+      if (hdr.stacked) {
+        // Compact mobile bar (< 95dp): give the full bar width to the chord symbol
+        // and stack the Roman numeral cleanly beneath it above the slash strip.
+        CanvasText.paintBaseline(canvas, chordTxt, bx + 5.0, topY + 21.0,
+            size: hdr.chordFontSize,
+            color: isCur ? UITheme.redShadow : _ink,
+            maxWidth: hdr.chordMaxW,
+            align: TextAlign.center,
+            display: true);
+        final tagR = Rect.fromLTWH(bx + (barW - hdr.tagW) * 0.5, topY + 25.5, hdr.tagW, tagH);
         _roundBox(canvas, tagR, isCur ? const Color(0xFFF7DFAC) : const Color(0xFFEFE6D5),
-            const Color(0xFFD6C8AF), 6, 1);
-        CanvasText.paintBaseline(canvas, romanTxt, tagR.left + 2, tagR.top + tagH * 0.5 + 4,
+            const Color(0xFFD6C8AF), 5, 1);
+        CanvasText.paintBaseline(canvas, romanTxt, tagR.left + 2, tagR.top + tagH * 0.5 + 3.2,
             size: tagFs, color: UITheme.textDark, maxWidth: tagR.width - 4, align: TextAlign.center);
+      } else {
+        // Big bold chord symbol + Nashville numeral tag on the top half of the measure
+        final double tagLeft = bx + barW - hdr.tagW - (compact ? 6.0 : 10.0);
+        final bool showTag = barW >= hdr.tagW + 34;
+        final double chordMaxW = (showTag ? tagLeft - (bx + 8) : barW - 16).clamp(10.0, 400.0);
+        CanvasText.paintBaseline(canvas, chordTxt, bx + (compact ? 8.0 : 12.0), topY + (compact ? 27.0 : 34.0),
+            size: hdr.chordFontSize, color: isCur ? UITheme.redShadow : _ink, maxWidth: chordMaxW, display: true);
+        if (showTag) {
+          final tagR = Rect.fromLTWH(tagLeft, topY + (compact ? 8.0 : 12.0), hdr.tagW, tagH);
+          _roundBox(canvas, tagR, isCur ? const Color(0xFFF7DFAC) : const Color(0xFFEFE6D5),
+              const Color(0xFFD6C8AF), 6, 1);
+          CanvasText.paintBaseline(canvas, romanTxt, tagR.left + 2, tagR.top + tagH * 0.5 + 4,
+              size: tagFs, color: UITheme.textDark, maxWidth: tagR.width - 4, align: TextAlign.center);
+        }
       }
 
       // 4 diagonal rhythmic slashes ( /  /  /  / ) on the lead-sheet beat line
       final double slashPad = compact ? 8.0 : 22.0;
       final double slashSpan = (barW - slashPad * 2).clamp(28.0, 1000.0);
-      final double sh = compact ? 5.0 : 7.0;
+      final double sh = stackedHeader ? 4.0 : (compact ? 5.0 : 7.0);
       for (int beat = 0; beat < 4; beat++) {
         final double sx = bx + slashPad + (beat + 0.5) * (slashSpan / 4.0);
         final bool activeBeat = isCur && widget.isRunning && (widget.activeSlotIndex ~/ 2 == beat) &&
