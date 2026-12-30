@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:ui' show Color;
 
 import '../core/music_theory.dart';
@@ -56,7 +57,17 @@ class TrumpetModule extends InstrumentModule {
   // ===========================================================================
 
   @override
-  int songbookShift(List<dynamic> rawNotes) => 0;
+  int songbookShift(List<dynamic> rawNotes) {
+    final midis = InstrumentModule.pitchedMidis(rawNotes);
+    if (midis.isEmpty) return 0;
+    final lo = midis.reduce(math.min);
+    final hi = midis.reduce(math.max);
+    // Keep Bass-clef pieces (e.g. Bach Cello Prelude) inside Bb Trumpet playable range.
+    if (lo < 54 && hi + 12 <= 84) {
+      return 12;
+    }
+    return 0;
+  }
 
   @override
   int get popMelodyShift => 0;
@@ -172,6 +183,11 @@ class TrumpetModule extends InstrumentModule {
       'subtitle':
           'Interactive 3-valve piston trainer, lip partials, live tone coach & breath support, fanfares & Blues!',
       'color': const Color(0xFFD4952A),
+      'song_milestone': <String, dynamic>{
+        'mode': 'songbook',
+        'song_id': 'saints_marching',
+        'title': 'Milestone Song: When the Saints Go Marching In',
+      },
       'lessons': <Map<String, dynamic>>[
         {
           'id': 'trumpet_valve_basics',
@@ -254,14 +270,14 @@ class TrumpetModule extends InstrumentModule {
         };
         final tEx0 = _makeTrumpetEx(
           [58, 59, 60, 61, 62],
-          'Low Valve Combos: Concert Bb3 (0) -> B3 (1–2–3) -> C4 (1–3) -> Db4 (2–3) -> D4 (1–2)!',
+          'Low Valve Combos (Concert / Written): Bb3/C4 (0) → B3/Db4 (1–2–3) → C4/D4 (1–3) → Db4/Eb4 (2–3) → D4/E4 (1–2)!',
           true,
         );
         tEx0['teach_card'] = trumpetTeach;
         out.add(tEx0);
         out.add(_makeTrumpetEx(
           [63, 64, 65, 66, 69, 70],
-          'Middle & Upper Valve Combos: Concert Eb4 (1) -> E4 (2) -> F4 (0) -> Gb4 (2–3) -> A4 (2) -> Bb4 (0)!',
+          'Middle & Upper Valve Combos (Concert / Written): Eb4/F4 (1) → E4/Gb4 (2) → F4/G4 (0) → Gb4/Ab4 (2–3) → A4/B4 (2) → Bb4/C5 (0)!',
           true,
         ));
         out.add({
@@ -281,40 +297,55 @@ class TrumpetModule extends InstrumentModule {
         });
         break;
       case 'trumpet_lip_partials':
-        out.add(_makeTrumpetEx([58, 65, 70, 74],
-            'Zero-Valve Lip Slurs! Play Concert Bb3 -> F4 -> Bb4 -> D5 ALL OPEN!',
+        out.add(_makeTrumpetEx(
+            [58, 65, 70, 74],
+            'Zero-Valve Lip Slurs! Play Concert Bb3 → F4 → Bb4 → D5 (Written C4 → G4 → C5 → E5) ALL OPEN (0)!',
             false));
-        out.add(_makeTrumpetEx([65, 67, 69, 70, 72],
-            'Upper-Middle Trumpet Climb: Concert F4 -> G4 -> A4 -> Bb4 -> C5 (Written G4–D5)!',
+        out.add(_makeTrumpetEx(
+            [65, 67, 69, 70, 72],
+            'Upper-Middle Trumpet Climb: Concert F4 → G4 → A4 → Bb4 → C5 (Written G4 → A4 → B4 → C5 → D5)!',
             true));
-        out.add(_makeTrumpetEx([70, 65, 62, 58],
-            'Bold Brass Descending Arpeggio (Concert Bb4 -> F4 -> D4 -> Bb3)!',
+        out.add(_makeTrumpetEx(
+            [70, 65, 62, 58],
+            'Bold Brass Descending Arpeggio: Concert Bb4 → F4 → D4 → Bb3 (Written C5 → G4 → E4 → C4)!',
             false));
         break;
       case 'trumpet_fanfare_blues':
         final bluesSc =
             MusicTheory.getWorldScaleMidis('blues_scale', rootOverride: 60);
-        out.add(_makeTrumpetEx(bluesSc,
-            'Soulful Trumpet Blues Scale (C4 – Eb4 – F4 – Gb4 Blue Note – G4 – Bb4 – C5)!',
+        out.add(_makeTrumpetEx(
+            bluesSc,
+            'Soulful Trumpet Blues Scale: Concert C4 – Eb4 – F4 – Gb4 – G4 – Bb4 – C5 (Written D4 – F4 – G4 – Ab4 – A4 – C5 – D5)!',
+            false,
+            keySignature: 'C'));
+        out.add(_makeTrumpetEx(
+            [58, 65, 65, 70, 70, 74, 70],
+            'Hero Brass Pop Fanfare Hook: Concert Bb3 – F4 – Bb4 – D5 (Written C4 – G4 – C5 – E5)!',
             false));
-        out.add(_makeTrumpetEx([58, 65, 65, 70, 70, 74, 70],
-            'Hero Brass Pop Fanfare Hook (Concert Bb3 – F4 – Bb4 – D5)!', false));
-        out.add(_makeTrumpetEx([60, 63, 65, 66, 67, 65, 63, 60],
-            'Jazz & Pop Trumpet Blues Riff (C4 – Eb4 – F4 – Gb4 – G4)!', false));
+        out.add(_makeTrumpetEx(
+            [60, 63, 65, 66, 67, 65, 63, 60],
+            'Jazz & Pop Trumpet Blues Riff: Concert C4 – Eb4 – F4 – Gb4 – G4 (Written D4 – F4 – G4 – Ab4 – A4)!',
+            false,
+            keySignature: 'C'));
         break;
     }
     return out;
   }
 
   Map<String, dynamic> _makeTrumpetEx(
-      List<int> notes, String prompt, bool interactiveValves) {
+    List<int> notes,
+    String prompt,
+    bool interactiveValves, {
+    String keySignature = 'Bb',
+  }) {
     return {
       'type': 'wind_brass_play',
       'instrument_id': MusicTheory.instrumentTrumpet,
       'prompt': prompt,
       'hint':
-          'Press the matching Brass Valves (1, 2, 3) for Concert Bb/Eb spellings and match your lip buzz partial — or blow into your mic!',
+          'Staff shows Concert pitch; Valve diagram shows Written Bb Trumpet & piston combo (1, 2, 3) — match your lip buzz partial or blow into your mic!',
       'target_midis': notes,
+      'key_signature': keySignature,
       'interactive_valves': interactiveValves,
       'prefer_flats': true,
       'timbre': 'trumpet',

@@ -409,7 +409,7 @@ void main() {
         }
       }
       expect(DuetCatalog.adaptMidiForInstrument(84, 'cello'),
-          inInclusiveRange(38, 60));
+          inInclusiveRange(36, 59));
       expect(DuetCatalog.isChordInstrument('guitar'), isTrue);
       expect(DuetCatalog.isChordInstrument('flute'), isFalse);
       expect(DuetCatalog.getDifficultyInfo('bogus')['id'], 'medium');
@@ -886,6 +886,248 @@ void main() {
       expect(res['ok'], isFalse);
       expect('${res['message']}', isNot(contains(key)));
       expect(GeminiOmrClient.parseGeminiResponse('')['ok'], isFalse);
+    });
+  });
+
+  group('Cross-device audit regressions (MusicTheory, Songbook & Modules)', () {
+    test('Ukulele Pop chords (Cmaj7, Gadd9, D7, Bm7) have exact pitch classes & zero mid-song Capo jumps', () {
+      final expectedPcs = <String, Set<int>>{
+        'Cmaj7': {0, 4, 7, 11}, // C, E, G, B
+        'Gadd9': {7, 11, 2, 9}, // G, B, D, A
+        'D7': {2, 6, 9, 0}, // D, F#, A, C
+        'Bm7': {11, 2, 6, 9}, // B, D, F#, A
+      };
+      for (final entry in expectedPcs.entries) {
+        final sym = entry.key;
+        final chord = MusicTheory.ukuleleChords[sym];
+        expect(chord, isNotNull, reason: 'missing ukulele chord $sym');
+        final frets = (chord!['frets'] as List).cast<int>();
+        final fingers = (chord['fingers'] as List).cast<int>();
+        expect(frets.length, 4, reason: sym);
+        expect(fingers.length, 4, reason: sym);
+        for (var i = 0; i < 4; i++) {
+          expect(frets[i], inInclusiveRange(0, 4), reason: '$sym fret[$i]');
+          if (frets[i] == 0) {
+            expect(fingers[i], 0, reason: '$sym open string finger');
+          } else {
+            expect(fingers[i], inInclusiveRange(1, 4), reason: '$sym finger[$i]');
+          }
+        }
+        final midis = MusicTheory.ukuleleChordMidis(sym);
+        final pcs = midis.map((m) => MusicTheory.posMod(m, 12)).toSet();
+        expect(pcs, entry.value, reason: '$sym pitch classes ($midis)');
+      }
+
+      // Zero mid-song Capo jumps across all 5 Pop songs x 12 keys on Ukulele & Guitar!
+      for (final inst in [MusicTheory.instrumentUkulele, MusicTheory.instrumentGuitar]) {
+        final table = inst == MusicTheory.instrumentGuitar
+            ? MusicTheory.guitarChords
+            : MusicTheory.ukuleleChords;
+        for (final song in PopSongCatalog.songs) {
+          final sid = '${song['id']}';
+          for (var semis = 0; semis < 12; semis++) {
+            final cap = MusicTheory.capoSuggestion(semis, inst);
+            final expectedShift = (cap['shape_offset'] as num).toInt();
+            final expectedCapo = MusicTheory.posMod(semis - expectedShift, 12);
+            final bars = PopSongCatalog.buildChart(sid, semis);
+            for (final bar in bars) {
+              final baseChord = '${bar['base_chord']}';
+              final shape = MusicTheory.transposeChordSymbol(baseChord, expectedShift);
+              expect(table.containsKey(shape), isTrue,
+                  reason: '$inst $sid key+$semis base=$baseChord -> missing shape $shape (would cause capo jump!)');
+              final actualShift = table.containsKey(shape) ? expectedShift : 0;
+              final actualCapo = MusicTheory.posMod(semis - actualShift, 12);
+              expect(actualCapo, expectedCapo, reason: '$inst $sid key+$semis bar=$baseChord');
+            }
+          }
+        }
+      }
+    });
+
+    test('Concert Flute fingerings distinguish C4/C#4/D4, G/G#, and accurate 3rd octave (C6–C7)', () {
+      final c4 = MusicTheory.fluteFingering(60);
+      final cs4 = MusicTheory.fluteFingering(61);
+      final d4 = MusicTheory.fluteFingering(62);
+      expect(c4['foot_c'], isTrue);
+      expect(c4['foot_cs'], isFalse);
+      expect(cs4['foot_c'], isFalse);
+      expect(cs4['foot_cs'], isTrue);
+      expect(d4['foot_c'], isFalse);
+      expect(d4['foot_cs'], isFalse);
+      expect(c4, isNot(equals(d4)));
+
+      final g4 = MusicTheory.fluteFingering(67);
+      final gs4 = MusicTheory.fluteFingering(68);
+      final g5 = MusicTheory.fluteFingering(79);
+      final gs5 = MusicTheory.fluteFingering(80);
+      expect(g4['left_pinky_gs'], isFalse);
+      expect(gs4['left_pinky_gs'], isTrue);
+      expect(g5['left_pinky_gs'], isFalse);
+      expect(gs5['left_pinky_gs'], isTrue);
+      expect(g4, isNot(equals(gs4)));
+      expect(g5, isNot(equals(gs5)));
+
+      // 3rd-octave lookup table (>= 84): C6..E6 & distinct from 2nd octave.
+      final c5 = MusicTheory.fluteFingering(72);
+      final c6 = MusicTheory.fluteFingering(84);
+      final d5 = MusicTheory.fluteFingering(74);
+      final d6 = MusicTheory.fluteFingering(86);
+      final eb6 = MusicTheory.fluteFingering(87);
+      final e5 = MusicTheory.fluteFingering(76);
+      final e6 = MusicTheory.fluteFingering(88);
+
+      expect(c6['thumb'], isFalse);
+      expect(c6['left'], [true, true, true]);
+      expect(c6['right'], [true, false, false]);
+      expect(c6['pinky'], isTrue);
+      expect(c6['left'], isNot(equals(c5['left'])));
+
+      expect(d6['thumb'], isTrue);
+      expect(d6['left'], [false, true, true]);
+      expect(d6['right'], [false, false, false]);
+      expect(d6['pinky'], isFalse);
+      expect(d6['right'], isNot(equals(d5['right'])));
+
+      expect(eb6['left_pinky_gs'], isTrue);
+      expect(eb6['pinky'], isTrue);
+
+      expect(e6['thumb'], isTrue);
+      expect(e6['left'], [true, true, false]);
+      expect(e6['right'], [true, true, false]);
+      expect(e6['pinky'], isTrue);
+      expect(e6['left'], isNot(equals(e5['left'])));
+    });
+
+    test('World Scales quiz hints are non-spoilery', () {
+      const forbiddenByScale = <String, List<String>>{
+        'chinese_gong': ['chinese', 'china', 'dizi', 'jasmine'],
+        'japanese_hirajoshi': ['japanese', 'japan', 'koto', 'shakuhachi', 'hirajoshi'],
+        'japanese_yo': ['japanese', 'japan'],
+        'indian_bhairav': ['hindustani', 'indian', 'india', 'raga', 'bhairav'],
+        'indian_yaman': ['indian', 'india', 'raga', 'yaman'],
+        'arabic_hijaz': ['arabic', 'middle east', 'turkish', 'maqam', 'hijaz'],
+        'spanish_flamenco': ['spanish', 'spain', 'andalusian', 'flamenco'],
+        'blues_scale': ['african-american', 'blues', 'jazz', 'blue note'],
+        'celtic_dorian': ['irish', 'celtic', 'ireland', 'scotland', 'dorian'],
+      };
+      for (final entry in forbiddenByScale.entries) {
+        final story = '${MusicTheory.worldScales[entry.key]!['story']}'.toLowerCase();
+        expect(story, isNotEmpty, reason: entry.key);
+        for (final word in entry.value) {
+          expect(story.contains(word), isFalse,
+              reason: '${entry.key} story spoiled "$word": $story');
+        }
+      }
+    });
+
+    test('Cello Songbook has Bach Cello Prelude, comfortable Minuet in G, and fixed duetRange(36, 59)', () {
+      final bach = SongbookCatalog.getSong('bach_cello_prelude');
+      expect(bach['id'], 'bach_cello_prelude');
+      expect(bach['level'], 2);
+      expect(bach['key_signature'], 'G');
+      expect(bach['recommended_inst'], MusicTheory.instrumentCello);
+
+      final bachCelloEvs = SongbookCatalog.buildPlayableEvents('bach_cello_prelude', 'cello');
+      final bachMidis = [
+        for (final e in bachCelloEvs)
+          if (e['is_rest'] != true && (e['midi'] as int) >= 0) e['midi'] as int,
+      ];
+      expect(bachMidis.reduce(math.min), greaterThanOrEqualTo(43)); // G2
+      expect(bachMidis.reduce(math.max), lessThanOrEqualTo(62)); // D4
+
+      // Minuet in G on Cello drops cleanly into Bass clef (no 3-ledger-line G4=67!).
+      final minuetCelloEvs = SongbookCatalog.buildPlayableEvents('minuet_in_g', 'cello');
+      final minuetMidis = [
+        for (final e in minuetCelloEvs)
+          if (e['is_rest'] != true && (e['midi'] as int) >= 0) e['midi'] as int,
+      ];
+      expect(minuetMidis.reduce(math.min), greaterThanOrEqualTo(36)); // >= C2
+      expect(minuetMidis.reduce(math.max), lessThanOrEqualTo(59)); // <= B3 (never G4=67!)
+
+      // Cello duetRange(36, 59): C4(60) drops to C3(48) alongside D4(62)->D3(50).
+      final celloMod = InstrumentRegistry.getModule(MusicTheory.instrumentCello);
+      expect(celloMod.duetRange, const MidiRange(36, 59));
+      expect(celloMod.adaptDuetMidi(60), 48);
+      expect(celloMod.adaptDuetMidi(62), 50);
+      expect(celloMod.adaptDuetMidi(71), 59);
+    });
+
+    test('Violin/Cello key_signature, distinct Unit 2 milestones, Teach Cards & Voice fixes', () {
+      // Violin & Cello bowed exercises carry authentic key_signature.
+      final vMod = InstrumentRegistry.getModule(MusicTheory.instrumentViolin);
+      final vFirstPos = vMod.generateLessonExercises('violin_first_pos', 62);
+      expect(vFirstPos, isNotEmpty);
+      for (final ex in vFirstPos) {
+        expect(ex['key_signature'], 'D');
+      }
+      final cMod = InstrumentRegistry.getModule(MusicTheory.instrumentCello);
+      final cFirstPos = cMod.generateLessonExercises('cello_first_pos', 48);
+      expect(cFirstPos, isNotEmpty);
+      for (final ex in cFirstPos) {
+        expect(ex['key_signature'], 'G');
+      }
+      // Backward-compatible default keySignature = 'C' on makeBowedExercise.
+      final defaultBowed = vMod.makeBowedExercise([62, 64], 'Test', false, 72);
+      expect(defaultBowed['key_signature'], 'C');
+
+      // Every non-Voice instrument Unit 2 spotlight has a distinct milestone (not hot_cross_groove).
+      final catalogIds = SongbookCatalog.songs.map((s) => '${s['id']}').toSet();
+      for (final inst in kAllInstruments) {
+        if (inst == MusicTheory.instrumentVoice) continue;
+        final spot = InstrumentRegistry.getModule(inst).getSpotlightUnit();
+        final ms = spot['song_milestone'] as Map<String, dynamic>?;
+        expect(ms, isNotNull, reason: '$inst missing Unit 2 song_milestone');
+        final sid = '${ms!['song_id']}';
+        expect(catalogIds, contains(sid), reason: '$inst invalid song_id $sid');
+        expect(sid, isNot('hot_cross_groove'), reason: '$inst duplicates Unit 1 milestone');
+        expect(sid, isNot('ode_to_joy_song'), reason: '$inst duplicates Unit 3 milestone');
+      }
+      expect(
+        (InstrumentRegistry.getModule('piano').getSpotlightUnit()['song_milestone'] as Map)['song_id'],
+        'minuet_in_g',
+      );
+      expect(
+        (InstrumentRegistry.getModule('cello').getSpotlightUnit()['song_milestone'] as Map)['song_id'],
+        'bach_cello_prelude',
+      );
+
+      // Piano Teach Card on piano_chords_major + genuine Bass-clef staff_play_phrase in spotlight.
+      final pMod = InstrumentRegistry.getModule('piano');
+      final pChords = pMod.generateLessonExercises('piano_chords_major', 60);
+      expect(pChords.first['teach_card'], isA<Map>());
+      final pBass = pMod.generateLessonExercises('piano_left_hand_bass', 60);
+      expect(pBass, isNotEmpty);
+      expect(
+        pBass.any((e) => e['type'] == 'staff_play_phrase' && e['clef'] == 'bass' && e['force_black_ink'] == true),
+        isTrue,
+      );
+
+      // Guitar & Ukulele Chord-Diagram Teach Cards explain O/X/fingers 1-4.
+      for (final pair in [
+        ('guitar', 'guitar_chords_1'),
+        ('ukulele', 'ukulele_chords_1'),
+      ]) {
+        final exs = InstrumentRegistry.getModule(pair.$1).generateLessonExercises(pair.$2, 60);
+        final tc = exs.first['teach_card'] as Map<String, dynamic>?;
+        expect(tc, isNotNull, reason: '${pair.$2} missing Teach Card');
+        final body = '${tc!['body']}';
+        expect(body, contains('O'));
+        expect(body, contains('X'));
+        expect(body, contains('1'));
+        expect(body, contains('4'));
+      }
+
+      // Voice: no "star ring" in sing_warmup, uses "green pitch bar", and sing_agility_runs #3 != scales_major_play #1.
+      final voiceMod = InstrumentRegistry.getModule('voice');
+      final warmup = voiceMod.generateLessonExercises('sing_warmup', 60);
+      for (final ex in warmup) {
+        expect('${ex['prompt']}'.toLowerCase(), isNot(contains('star ring')));
+      }
+      expect(warmup.any((ex) => '${ex['prompt']}'.toLowerCase().contains('green pitch bar')), isTrue);
+
+      final agility = voiceMod.generateLessonExercises('sing_agility_runs', 60);
+      final majorScaleVoice = ExerciseGenerator.generateLesson('scales_major_play', instrumentId: 'voice');
+      expect(agility[3]['target_midis'], isNot(equals(majorScaleVoice[1]['target_midis'])));
     });
   });
 }

@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:ui' show Color;
 
 import '../core/music_theory.dart';
@@ -55,7 +56,13 @@ class ViolinModule extends InstrumentModule {
   // ===========================================================================
 
   @override
-  int songbookShift(List<dynamic> rawNotes) => 0;
+  int songbookShift(List<dynamic> rawNotes) {
+    final midis = InstrumentModule.pitchedMidis(rawNotes);
+    if (midis.isEmpty) return 0;
+    final lo = midis.reduce(math.min);
+    // Keep Bass-clef songs (like Bach Cello Prelude) above Violin's open G3 (55).
+    return lo < 55 ? 12 : 0;
+  }
 
   @override
   int get popMelodyShift => 0;
@@ -98,6 +105,11 @@ class ViolinModule extends InstrumentModule {
       'subtitle':
           'Live pitch meter, Suzuki finger tapes, teacher tips & optional metronome!',
       'color': const Color(0xFFC84B4B),
+      'song_milestone': <String, dynamic>{
+        'mode': 'songbook',
+        'song_id': 'twinkle_starlight',
+        'title': 'Milestone Song: Twinkle, Twinkle, Little Star',
+      },
       'lessons': <Map<String, dynamic>>[
         {
           'id': 'violin_open_strings',
@@ -211,30 +223,54 @@ class ViolinModule extends InstrumentModule {
           'rhythm_symbol': '',
           'timbre': 'violin',
         };
-        final fp0 = makeBowedExercise([62, 64, 66, 67],
-            'Violin D String (1st Position): D – E – F# – G!', false, 72);
+        final fp0 = makeBowedExercise(
+          [62, 64, 66, 67],
+          'Violin D String (1st Position): D – E – F# – G!',
+          false,
+          72,
+          keySignature: 'D',
+        );
         fp0['teach_card'] = firstPosTeach;
         return [
           fp0,
-          makeBowedExercise([69, 71, 73, 74],
-              'Violin A String (1st Position): A – B – C# – D!', false, 72),
-          makeBowedExercise([62, 64, 66, 67, 69],
-              'Climb cleanly across to open A: D – E – F# – G – A!', true, 76),
+          makeBowedExercise(
+            [69, 71, 73, 74],
+            'Violin A String (1st Position): A – B – C# – D!',
+            false,
+            72,
+            keySignature: 'D',
+          ),
+          makeBowedExercise(
+            [62, 64, 66, 67, 69],
+            'Climb cleanly across to open A: D – E – F# – G – A!',
+            true,
+            76,
+            keySignature: 'D',
+          ),
         ];
       case 'violin_play_along':
         return [
-          makeBowedExercise([62, 62, 69, 69, 71, 71, 69],
-              'Violin Play-Along: Twinkle (Part 1) — try Metronome mode!', true, 78),
           makeBowedExercise(
-              [67, 67, 66, 66, 64, 64, 62],
-              'Violin Play-Along: Twinkle (Part 2) — watch F# & E intonation!',
-              true,
-              78),
+            [62, 62, 69, 69, 71, 71, 69],
+            'Violin Play-Along: Twinkle (Part 1) — try Metronome mode!',
+            true,
+            78,
+            keySignature: 'D',
+          ),
           makeBowedExercise(
-              [66, 66, 67, 69, 69, 67, 66, 64, 62, 62, 64, 66, 64, 62, 62],
-              'Violin Play-Along: Ode to Joy in D Major (resolving cleanly home to D4)!',
-              true,
-              80),
+            [67, 67, 66, 66, 64, 64, 62],
+            'Violin Play-Along: Twinkle (Part 2) — watch F# & E intonation!',
+            true,
+            78,
+            keySignature: 'D',
+          ),
+          makeBowedExercise(
+            [66, 66, 67, 69, 69, 67, 66, 64, 62, 62, 64, 66, 64, 62, 62],
+            'Violin Play-Along: Ode to Joy in D Major (resolving cleanly home to D4)!',
+            true,
+            80,
+            keySignature: 'D',
+          ),
         ];
       default:
         return <Map<String, dynamic>>[];

@@ -59,8 +59,13 @@ class FluteModule extends InstrumentModule {
     final midis = InstrumentModule.pitchedMidis(rawNotes);
     if (midis.isEmpty) return 0;
     final lo = midis.reduce(math.min);
+    final hi = midis.reduce(math.max);
     // Keep songs above the Concert Flute C4 (MIDI 60) footjoint floor.
-    return lo < 60 ? 12 : 0;
+    var shift = 0;
+    while (lo + shift < 60 && hi + shift + 12 <= 96) {
+      shift += 12;
+    }
+    return shift;
   }
 
   @override
@@ -137,6 +142,11 @@ class FluteModule extends InstrumentModule {
       'subtitle':
           'Interactive key fingerings, breath-register coaching, live tone coach & Celtic melodies!',
       'color': const Color(0xFF5B8FA8),
+      'song_milestone': <String, dynamic>{
+        'mode': 'songbook',
+        'song_id': 'sakura_blossoms',
+        'title': 'Milestone Song: Sakura, Sakura (さくら)',
+      },
       'lessons': <Map<String, dynamic>>[
         {
           'id': 'flute_first_notes',
@@ -228,9 +238,11 @@ class FluteModule extends InstrumentModule {
         break;
       case 'flute_fingerings_2oct':
         out.add(_makeFluteEx([62, 64, 66, 67, 69, 71, 73, 74],
-            'Lower Register Flute: D4 Major Scale up to D5!'));
+            'Lower Register Flute: D4 Major Scale up to D5!',
+            keySignature: 'D'));
         out.add(_makeFluteEx([74, 76, 78, 79, 81, 83, 85, 86],
-            'Upper Register Flute: Focus faster air for the D5 Major Scale up to soaring D6!'));
+            'Upper Register Flute: Focus faster air for the D5 Major Scale up to soaring D6!',
+            keySignature: 'D'));
         out.add(_makeFluteEx([62, 74, 67, 79, 72, 84],
             'Flute Octave Slurs: Leap smoothly between Lower & Upper registers (D4–D5, G4–G5, Middle C5–C6)!'));
         break;
@@ -256,7 +268,11 @@ class FluteModule extends InstrumentModule {
     return out;
   }
 
-  Map<String, dynamic> _makeFluteEx(List<int> notes, String prompt) {
+  Map<String, dynamic> _makeFluteEx(
+    List<int> notes,
+    String prompt, {
+    String keySignature = 'C',
+  }) {
     return {
       'type': 'wind_brass_play',
       'instrument_id': MusicTheory.instrumentFlute,
@@ -264,6 +280,7 @@ class FluteModule extends InstrumentModule {
       'hint':
           'Match each note cleanly with steady breath, or tap the flute to practice fingerings quietly!',
       'target_midis': notes,
+      'key_signature': keySignature,
       'interactive_valves': false,
       'timbre': 'flute',
     };

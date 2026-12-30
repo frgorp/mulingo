@@ -317,9 +317,9 @@ class VoiceModule extends InstrumentModule {
         ];
       case 'sing_warmup':
         final warmupTeach = <String, dynamic>{
-          'title': 'Tall Posture & Relaxed Belly Breath',
+          'title': 'Vowel Shaping & Steady Pitch Control',
           'body':
-              'Stand or sit tall with relaxed shoulders and a soft, un-clenched jaw. Take a silent, deep belly breath (keep your shoulders down!), then sing or hum smoothly into the center of the green pitch zone.',
+              'Keep your shoulders dropped and jaw relaxed as you shape clear, open vowels ("Laaa", "Ohhh", "Miii"). Aim a calm, steady stream of air right into the center of the green pitch bar!',
           'midis': <int>[homeMidi, homeMidi + 2, homeMidi + 4, homeMidi + 5],
           'key_signature': 'C',
           'time_signature': '',
@@ -332,11 +332,11 @@ class VoiceModule extends InstrumentModule {
         return [
           w0,
           _makeMicNoteEx(homeMidi + 2,
-              "Step gently up and sing ${fn(homeMidi + 2)} ('Laaa')"),
+              "Round your vowel warmly and sing ${fn(homeMidi + 2)} ('Ohhh')"),
           _makeMicNoteEx(homeMidi + 4,
               "Smile bright and sing ${fn(homeMidi + 4)} ('Miii')"),
           _makeMicNoteEx(homeMidi + 5,
-              'Hold ${fn(homeMidi + 5)} smoothly until the star ring fills!'),
+              'Hold ${fn(homeMidi + 5)} smoothly until the green pitch bar fills!'),
         ];
       case 'sing_solfege':
         return [
@@ -421,17 +421,17 @@ class VoiceModule extends InstrumentModule {
           ),
           _makeMicMelodyEx(
             [
-              homeMidi,
-              homeMidi + 4,
-              homeMidi + 7,
               homeMidi + 12,
+              homeMidi + 9,
+              homeMidi + 7,
+              homeMidi + 9,
               homeMidi + 7,
               homeMidi + 4,
               homeMidi
             ],
-            'Star Octave Arpeggio: Do – Mi – Sol – High Do – Sol – Mi – Do!',
+            'Pop Octave Cascade: Float lightly down High Do – La – Sol – La – Sol – Mi – Do!',
             0.42,
-            'Lighten up right before High Do so the top note rings bright and effortless!',
+            'Start light and airy on High Do, bounce cleanly through the La–Sol turn, and land warmly on home Do!',
           ),
         ];
       case 'sing_pop_hooks':

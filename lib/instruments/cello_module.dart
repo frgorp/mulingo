@@ -60,6 +60,13 @@ class CelloModule extends InstrumentModule {
     final midis = InstrumentModule.pitchedMidis(rawNotes);
     if (midis.isEmpty) return -12;
     final lo = midis.reduce(math.min);
+    final hi = midis.reduce(math.max);
+    // High Treble-register pieces (e.g. Minuet in G F#4..G5, Canon in D F#4..F#5,
+    // Greensleeves G4..F5) drop two octaves into resonant Bass-clef range instead
+    // of climbing into 3-ledger-line 4th position (G4).
+    if (hi > 74 && lo >= 60 && lo - 24 >= 36) {
+      return -24;
+    }
     // Only transpose Treble-register melodies down an octave; preserve Bass-clef songs.
     return lo >= 52 ? -12 : 0;
   }
@@ -68,7 +75,7 @@ class CelloModule extends InstrumentModule {
   int get popMelodyShift => -12;
 
   @override
-  MidiRange get duetRange => const MidiRange(38, 60);
+  MidiRange get duetRange => const MidiRange(36, 59);
 
   @override
   MidiRange get sprintRange => const MidiRange(36, 60);
@@ -105,6 +112,11 @@ class CelloModule extends InstrumentModule {
       'subtitle':
           'Deep C–G–D–A strings, bass clef, finger tapes & optional metronome!',
       'color': const Color(0xFF6D5B8F),
+      'song_milestone': <String, dynamic>{
+        'mode': 'songbook',
+        'song_id': 'bach_cello_prelude',
+        'title': 'Milestone Song: Cello Suite No. 1 Prelude (Bach)',
+      },
       'lessons': <Map<String, dynamic>>[
         {
           'id': 'cello_open_strings',
@@ -218,30 +230,54 @@ class CelloModule extends InstrumentModule {
           'rhythm_symbol': '',
           'timbre': 'cello',
         };
-        final cf0 = makeBowedExercise([43, 45, 47, 48],
-            'Cello G String (1st Position): G – A – B – C!', false, 68);
+        final cf0 = makeBowedExercise(
+          [43, 45, 47, 48],
+          'Cello G String (1st Position): G – A – B – C!',
+          false,
+          68,
+          keySignature: 'G',
+        );
         cf0['teach_card'] = celloPosTeach;
         return [
           cf0,
-          makeBowedExercise([50, 52, 54, 55],
-              'Cello D String (1st Position): D – E – F# – G!', false, 68),
-          makeBowedExercise([50, 52, 54, 55, 57],
-              'Climb up to open A string: D – E – F# – G – A!', true, 72),
+          makeBowedExercise(
+            [50, 52, 54, 55],
+            'Cello D String (1st Position): D – E – F# – G!',
+            false,
+            68,
+            keySignature: 'G',
+          ),
+          makeBowedExercise(
+            [50, 52, 54, 55, 57],
+            'Climb up to open A string: D – E – F# – G – A!',
+            true,
+            72,
+            keySignature: 'G',
+          ),
         ];
       case 'cello_play_along':
         return [
           makeBowedExercise(
-              [54, 54, 55, 57, 57, 55, 54, 52],
-              'Cello Play-Along: Ode to Joy (Part 1) — turn on Metronome!',
-              true,
-              76),
+            [54, 54, 55, 57, 57, 55, 54, 52],
+            'Cello Play-Along: Ode to Joy (Part 1) — turn on Metronome!',
+            true,
+            76,
+            keySignature: 'D',
+          ),
           makeBowedExercise(
-              [50, 50, 52, 54, 54, 52, 52],
-              'Cello Play-Along: Ode to Joy (Part 2) — listen for clean intonation!',
-              true,
-              76),
-          makeBowedExercise([43, 43, 50, 50, 52, 52, 50],
-              'Cello Play-Along: Twinkle Theme on G & D strings!', true, 74),
+            [50, 50, 52, 54, 54, 52, 52],
+            'Cello Play-Along: Ode to Joy (Part 2) — listen for clean intonation!',
+            true,
+            76,
+            keySignature: 'D',
+          ),
+          makeBowedExercise(
+            [43, 43, 50, 50, 52, 52, 50],
+            'Cello Play-Along: Twinkle Theme on G & D strings!',
+            true,
+            74,
+            keySignature: 'G',
+          ),
         ];
       default:
         return <Map<String, dynamic>>[];

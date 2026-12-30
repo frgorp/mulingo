@@ -336,7 +336,7 @@ class MusicTheory {
       'formula': 'Gong(1) – Shang(2) – Jue(3) – Zhi(5) – Yu(6)',
       'signature_inst': instrumentDizi,
       'color': Color(0xFFC84B4B),
-      'story': 'The timeless 5-note foundation of Chinese Dizi, Guzheng, and Erhu music (like Jasmine Flower)! Zero half-steps make every leap sound serene and flowing.',
+      'story': 'A serene 5-note pentatonic scale with zero half-steps — open whole steps and smooth 3-semitone leaps create a flowing, peaceful garden mood.',
       'sample_melody': [62, 64, 66, 69, 71, 69, 66, 64, 62],
     },
     'japanese_hirajoshi': {
@@ -348,7 +348,7 @@ class MusicTheory {
       'formula': 'W – H – Maj3 – H – Maj3',
       'signature_inst': instrumentFlute,
       'color': Color(0xFFB85D7A),
-      'story': 'Classic Japanese Koto & Shakuhachi flute scale! Notice the haunting half-steps paired with wide open leaps — evocative of autumn temples and Ghibli forests.',
+      'story': 'A haunting 5-note scale pairing delicate half-steps with wide open major-3rd leaps — evoking quiet autumn lanterns and misty mountain forests.',
       'sample_melody': [62, 64, 65, 69, 70, 69, 65, 64, 62],
     },
     'japanese_yo': {
@@ -360,7 +360,7 @@ class MusicTheory {
       'formula': 'W – Min3 – W – W – Min3',
       'signature_inst': instrumentFlute,
       'color': Color(0xFF5A9367),
-      'story': 'Bright, joyful Japanese festival & folk song scale — widely used in traditional bamboo flute tunes and Studio Ghibli adventure themes!',
+      'story': 'A bright, joyful 5-note folk scale built from whole steps and minor-3rd leaps with zero half-steps — full of upbeat festival and adventure energy!',
       'sample_melody': [62, 64, 67, 69, 71, 74, 71, 69, 67, 62],
     },
     'indian_bhairav': {
@@ -372,7 +372,7 @@ class MusicTheory {
       'formula': 'Sa – komal Re – Ga – Ma – Pa – komal Dha – Ni – Sa',
       'signature_inst': instrumentViolin,
       'color': Color(0xFFD97E4A),
-      'story': 'One of the oldest Hindustani classical morning ragas! Its two dramatic 3-semitone leaps (komal Re -> Ga and komal Dha -> Ni) evoke the peaceful sunrise.',
+      'story': 'A meditative morning scale featuring TWO dramatic 3-semitone augmented-2nd leaps (between degrees 2–3 and 6–7) that evoke a peaceful golden sunrise.',
       'sample_melody': [60, 61, 64, 65, 67, 68, 71, 72, 68, 67, 64, 61, 60],
     },
     'indian_yaman': {
@@ -384,7 +384,7 @@ class MusicTheory {
       'formula': 'Sa – Re – Ga – tivra Ma(#4) – Pa – Dha – Ni – Sa',
       'signature_inst': instrumentFlute,
       'color': Color(0xFFE3A845),
-      'story': 'A beloved evening raga (sharing notes with Lydian mode!). The raised #4 (Tivra Ma) gives melodies a radiant, floating, starlit beauty.',
+      'story': 'A serene evening scale sharing notes with Lydian mode — listen for the signature raised #4 degree that gives melodies a radiant, floating, starlit glow.',
       'sample_melody': [60, 62, 64, 66, 67, 69, 71, 72, 69, 66, 64, 60],
     },
     'arabic_hijaz': {
@@ -396,7 +396,7 @@ class MusicTheory {
       'formula': 'H – Aug2(3H) – H – W – H – W – W',
       'signature_inst': instrumentFlute,
       'color': Color(0xFF6D5B8F),
-      'story': 'Iconic Arabic, Turkish & Mediterranean Maqam! That dramatic 3-semitone jump between the 2nd and 3rd notes creates an unmistakable expressive warmth.',
+      'story': 'Listen for the iconic half-step followed by a dramatic 3-semitone leap between degrees 2 and 3, paired with a warm minor-7th upper phrase!',
       'sample_melody': [62, 63, 66, 67, 69, 67, 66, 63, 62],
     },
     'spanish_flamenco': {
@@ -408,7 +408,7 @@ class MusicTheory {
       'formula': 'E – F – G# – A – B – C – D – E',
       'signature_inst': instrumentGuitar,
       'color': Color(0xFFC84B4B),
-      'story': 'The fiery heart of Andalusian Spanish Guitar! Alternating E Major and F Major chords over this scale produces instant Flamenco magic.',
+      'story': 'Fiery and rhythmic! Built with a spicy half-step right above the home note followed by an expressive 3-semitone leap — classic over alternating I and bII chords.',
       'sample_melody': [52, 53, 56, 57, 59, 60, 59, 57, 56, 53, 52],
     },
     'blues_scale': {
@@ -420,7 +420,7 @@ class MusicTheory {
       'formula': '1 – b3 – 4 – b5(Blue Note!) – 5 – b7 – 8',
       'signature_inst': instrumentTrumpet,
       'color': Color(0xFF4E89AE),
-      'story': 'Born from African-American Blues & Jazz heritage and essential to modern Pop & Rock! Adding the crunchy b5 Blue Note makes Trumpet, Guitar & Piano solos sing!',
+      'story': 'A soulful 6-note hexatonic scale with a minor 3rd, flat 7th, and a crunchy chromatic passing note (b5) right between the 4th and 5th degrees!',
       'sample_melody': [60, 63, 65, 66, 67, 70, 72, 70, 67, 66, 65, 63, 60],
     },
     'celtic_dorian': {
@@ -432,7 +432,7 @@ class MusicTheory {
       'formula': 'W – H – W – W – W – H – W (Bright 6th!)',
       'signature_inst': instrumentFlute,
       'color': Color(0xFF4A9894),
-      'story': 'The spirited sound of Irish tin whistles, flutes, and fiddles! Like natural minor, except its raised 6th degree gives jigs & reels a hopeful, adventurous sparkle.',
+      'story': 'Spirited and dance-like! Sounds similar to natural minor, except its bright raised 6th degree adds a hopeful, sunlit bounce to lively folk dances.',
       'sample_melody': [62, 64, 65, 67, 69, 71, 72, 74, 71, 69, 67, 65, 62],
     },
   };
@@ -509,6 +509,10 @@ class MusicTheory {
     'Bbm': {'name': 'Bb Minor', 'symbol': 'Bbm', 'quality': 'minor', 'frets': [3, 1, 1, 1], 'fingers': [3, 1, 1, 1], 'hint': 'Barre fret 1 across the top 3 strings and add ring finger on G-string fret 3!'},
     'Bm': {'name': 'B Minor', 'symbol': 'Bm', 'quality': 'minor', 'frets': [4, 2, 2, 2], 'fingers': [3, 1, 1, 1], 'hint': 'Slide Bbm up one fret: barre fret 2 across C-E-A and add G-string fret 4!'},
     'F#m': {'name': 'F# Minor', 'symbol': 'F#m', 'quality': 'minor', 'frets': [2, 1, 2, 0], 'fingers': [2, 1, 3, 0], 'hint': 'Start with A Major (2-1-0-0) and tuck finger 3 onto E-string fret 2!'},
+    'Cmaj7': {'name': 'C Major 7', 'symbol': 'Cmaj7', 'quality': 'major', 'frets': [0, 0, 0, 2], 'fingers': [0, 0, 0, 2], 'hint': 'Just 1 finger on A-string fret 2 (one fret down from C Major) for a dreamy shimmer!'},
+    'Gadd9': {'name': 'G add 9', 'symbol': 'Gadd9', 'quality': 'major', 'frets': [4, 2, 3, 0], 'fingers': [3, 1, 2, 0], 'hint': 'Press C-2, E-3, G-4 and let the open A string ring bright as the sparkling 9th!'},
+    'D7': {'name': 'D7 (Dominant 7)', 'symbol': 'D7', 'quality': 'major', 'frets': [2, 2, 2, 3], 'fingers': [1, 1, 1, 2], 'hint': 'Barre fret 2 with finger 1 and add finger 2 on A-string fret 3 — loves resolving home to G!'},
+    'Bm7': {'name': 'B Minor 7', 'symbol': 'Bm7', 'quality': 'minor', 'frets': [2, 2, 2, 2], 'fingers': [1, 1, 1, 1], 'hint': 'Easy 1-finger barre across all 4 strings at fret 2 for a silky modern pop Bm7!'},
   };
 
   static const Map<String, Map<String, dynamic>> chordProgressions = {
@@ -1229,28 +1233,92 @@ class MusicTheory {
     return out;
   }
 
+  // Authentic Boehm Concert Silver Flute 3rd-octave fingerings (C6=84 .. C7=96).
+  static const Map<int, Map<String, dynamic>> _fluteThirdOctaveTable = {
+    // C6: vented L1+L2+L3+R1+Eb
+    84: {'thumb': false, 'left': [true, true, true], 'right': [true, false, false], 'pinky': true, 'left_pinky_gs': false, 'note': ''},
+    // C#6: R1+R2+R3+Eb (stabilized 3rd-octave C#6)
+    85: {'thumb': false, 'left': [false, false, false], 'right': [true, true, true], 'pinky': true, 'left_pinky_gs': false, 'note': ''},
+    // D6: T+L2+L3 (no R keys, no Eb)
+    86: {'thumb': true, 'left': [false, true, true], 'right': [false, false, false], 'pinky': false, 'left_pinky_gs': false, 'note': ''},
+    // Eb6: all fingers + G# + Eb
+    87: {'thumb': true, 'left': [true, true, true], 'right': [true, true, true], 'pinky': true, 'left_pinky_gs': true, 'note': ' + Left Pinky G# key'},
+    // E6: T+L1+L2+R1+R2+Eb
+    88: {'thumb': true, 'left': [true, true, false], 'right': [true, true, false], 'pinky': true, 'left_pinky_gs': false, 'note': ''},
+    // F6: T+L1+L3+R1+Eb
+    89: {'thumb': true, 'left': [true, false, true], 'right': [true, false, false], 'pinky': true, 'left_pinky_gs': false, 'note': ''},
+    // F#6: T+L1+L3+R3+Eb
+    90: {'thumb': true, 'left': [true, false, true], 'right': [false, false, true], 'pinky': true, 'left_pinky_gs': false, 'note': ''},
+    // G6: L1+L2+L3+Eb (thumb off)
+    91: {'thumb': false, 'left': [true, true, true], 'right': [false, false, false], 'pinky': true, 'left_pinky_gs': false, 'note': ''},
+    // G#6: L2+L3+G#+Eb (thumb off)
+    92: {'thumb': false, 'left': [false, true, true], 'right': [false, false, false], 'pinky': true, 'left_pinky_gs': true, 'note': ' + Left Pinky G# key'},
+    // A6: T+L2+R1+Eb
+    93: {'thumb': true, 'left': [false, true, false], 'right': [true, false, false], 'pinky': true, 'left_pinky_gs': false, 'note': ''},
+    // Bb6: T+R1+Eb (+ 1st trill key)
+    94: {'thumb': true, 'left': [false, false, false], 'right': [true, false, false], 'pinky': true, 'left_pinky_gs': false, 'note': ' + 1st Trill key'},
+    // B6: T+L1+L3+R3 (+ 2nd trill key, no Eb)
+    95: {'thumb': true, 'left': [true, false, true], 'right': [false, false, true], 'pinky': false, 'left_pinky_gs': false, 'note': ' + 2nd Trill key'},
+    // C7: L1+L2+L3+G#+R1 (no Eb)
+    96: {'thumb': false, 'left': [true, true, true], 'right': [true, false, false], 'pinky': false, 'left_pinky_gs': true, 'note': ' + Left Pinky G# key'},
+  };
+
   static Map<String, dynamic> fluteFingering(int midi) {
+    if (midi >= 84) {
+      final entry = _fluteThirdOctaveTable[midi.clamp(84, 96)]!;
+      final leftPinkyGs = entry['left_pinky_gs'] as bool;
+      final noteSuffix = entry['note'] as String;
+      final octHint = 'Fast supported air$noteSuffix (3rd Octave)';
+      return {
+        'thumb': entry['thumb'] as bool,
+        'left': List<bool>.from(entry['left'] as List),
+        'right': List<bool>.from(entry['right'] as List),
+        'pinky': entry['pinky'] as bool,
+        'foot_c': false,
+        'foot_cs': false,
+        'left_pinky_gs': leftPinkyGs,
+        'high_oct': true,
+        'octave_hint': octHint,
+        'label': '${midiToFullName(midi)} — $octHint',
+      };
+    }
+
     final pc = posMod(midi, 12);
     final highOct = midi >= 74;
     bool thumb = true;
     List<bool> left = [true, true, true];
     List<bool> right = [true, true, true];
     bool pinky = true;
+    bool footC = false;
+    bool footCs = false;
+    bool leftPinkyGs = false;
 
     switch (pc) {
       case 0:
-        thumb = midi < 72;
-        left = midi >= 72 ? [true, false, false] : [true, true, true];
-        right = midi >= 72 ? [false, false, false] : [true, true, true];
-        pinky = midi >= 72;
-      case 1:
         if (midi < 72) {
-          // Low C#4 (61): all main fingers closed + footjoint C# key.
+          // Low C4 (60): all main keys closed + footjoint C roller (no Eb).
           thumb = true;
           left = [true, true, true];
           right = [true, true, true];
-          pinky = true;
+          pinky = false;
+          footC = true;
         } else {
+          // Middle C5 (72): L1 + Eb (thumb off).
+          thumb = false;
+          left = [true, false, false];
+          right = [false, false, false];
+          pinky = true;
+        }
+      case 1:
+        if (midi < 72) {
+          // Low C#4 (61): all main fingers closed + footjoint C# key (no Eb).
+          thumb = true;
+          left = [true, true, true];
+          right = [true, true, true];
+          pinky = false;
+          footCs = true;
+        } else {
+          // Middle C#5 (73): all open + Eb.
           thumb = false;
           left = [false, false, false];
           right = [false, false, false];
@@ -1268,8 +1336,10 @@ class MusicTheory {
       case 6:
         right = [false, false, true];
       case 7:
+        right = [false, false, false];
       case 8:
         right = [false, false, false];
+        leftPinkyGs = true;
       case 9:
         left = [true, true, false];
         right = [false, false, false];
@@ -1281,18 +1351,28 @@ class MusicTheory {
         right = [false, false, false];
     }
 
-    final isLowCSharp = pc == 1 && midi < 72;
-    final octHint = isLowCSharp
-        ? 'Warm gentle air + Foot C# key (Lower Register)'
-        : highOct
-            ? 'Focused fast air (Upper Register)'
-            : 'Warm gentle air (Lower Register)';
+    final String octHint;
+    if (footC) {
+      octHint = 'Warm gentle air + Foot C key (Lower Register)';
+    } else if (footCs) {
+      octHint = 'Warm gentle air + Foot C# key (Lower Register)';
+    } else if (leftPinkyGs) {
+      octHint = highOct
+          ? 'Focused fast air + Left Pinky G# key (Upper Register)'
+          : 'Warm gentle air + Left Pinky G# key (Lower Register)';
+    } else {
+      octHint = highOct
+          ? 'Focused fast air (Upper Register)'
+          : 'Warm gentle air (Lower Register)';
+    }
     return {
       'thumb': thumb,
       'left': left,
       'right': right,
       'pinky': pinky,
-      'foot_cs': isLowCSharp,
+      'foot_c': footC,
+      'foot_cs': footCs,
+      'left_pinky_gs': leftPinkyGs,
       'high_oct': highOct,
       'octave_hint': octHint,
       'label': '${midiToFullName(midi)} — $octHint',

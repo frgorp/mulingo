@@ -125,8 +125,13 @@ class PianoModule extends InstrumentModule {
       'id': 'unit_piano',
       'title': 'Piano Lab: Keys, Chords & Combos',
       'subtitle':
-          'Master keys, build triads, and switch smoothly through chord progressions!',
+          'Master keys, build triads, read Bass Clef left-hand patterns, and switch smoothly through chord progressions!',
       'color': UITheme.blue,
+      'song_milestone': <String, dynamic>{
+        'mode': 'songbook',
+        'song_id': 'minuet_in_g',
+        'title': 'Milestone Song: Minuet in G (Bach)',
+      },
       'lessons': <Map<String, dynamic>>[
         {
           'id': 'piano_keys_1',
@@ -166,6 +171,16 @@ class PianoModule extends InstrumentModule {
           'icon': 'CMB',
           'generator': 'piano_chord_combos',
         },
+        {
+          'id': 'piano_left_hand_bass',
+          'title': 'Left-Hand Bass Clef Patterns',
+          'subtitle':
+              'Read real Bass Clef phrases & waltz basslines to prepare for two-hand songs!',
+          'xp': 50,
+          'gems': 24,
+          'icon': 'BAS',
+          'generator': 'piano_left_hand_bass',
+        },
       ],
     };
   }
@@ -197,6 +212,7 @@ class PianoModule extends InstrumentModule {
         'piano_chords_major',
         'piano_chords_minor',
         'piano_chord_combos',
+        'piano_left_hand_bass',
       ];
 
   @override
@@ -206,11 +222,13 @@ class PianoModule extends InstrumentModule {
       case 'piano_keys':
         return _genPianoKeys();
       case 'piano_chords_major':
-        return _genPianoChords(const ['C', 'F', 'G']);
+        return _genPianoChords(const ['C', 'F', 'G'], isMajorIntro: true);
       case 'piano_chords_minor':
-        return _genPianoChords(const ['Am', 'Dm', 'Em', 'C']);
+        return _genPianoChords(const ['Am', 'Dm', 'Em', 'C'], isMinorIntro: true);
       case 'piano_chord_combos':
         return buildChordCombos();
+      case 'piano_left_hand_bass':
+        return _genPianoLeftHandBass();
       default:
         return <Map<String, dynamic>>[];
     }
@@ -302,12 +320,16 @@ class PianoModule extends InstrumentModule {
     ];
   }
 
-  List<Map<String, dynamic>> _genPianoChords(List<String> symbols) {
+  List<Map<String, dynamic>> _genPianoChords(
+    List<String> symbols, {
+    bool isMajorIntro = false,
+    bool isMinorIntro = false,
+  }) {
     final exs = <Map<String, dynamic>>[];
     for (var i = 0; i < symbols.length; i++) {
       final sym = symbols[i];
       final chord = MusicTheory.pianoChords[sym]!;
-      exs.add({
+      final ex = <String, dynamic>{
         'type': 'piano_chord_build',
         'prompt': 'Build the ${chord['name']} ($sym) chord on the piano!',
         'hint': '${chord['hint']}',
@@ -315,7 +337,33 @@ class PianoModule extends InstrumentModule {
         'target_midis': List<int>.from(chord['midis'] as List),
         'show_guide': i < 2,
         'timbre': 'piano',
-      });
+      };
+      if (i == 0 && isMajorIntro) {
+        ex['teach_card'] = <String, dynamic>{
+          'title': 'Building Your First Major Triads (Fingers 1–3–5)',
+          'body':
+              'A Major triad stacks 3 notes — Root, 3rd, and 5th — by skipping one white key between each finger (Right Hand 1–3–5)! C Major (C–E–G), F Major (F–A–C), and G Major (G–B–D) all use pure white keys.',
+          'clef': 'treble',
+          'midis': <int>[60, 64, 67],
+          'key_signature': 'C',
+          'time_signature': '',
+          'rhythm_symbol': '',
+          'timbre': 'piano',
+        };
+      } else if (i == 0 && isMinorIntro) {
+        ex['teach_card'] = <String, dynamic>{
+          'title': 'Cozy Minor Triads (Lower the Middle Note!)',
+          'body':
+              'A Minor triad has a warm, reflective mood because the middle note (the 3rd) sits one half-step closer to the root! A Minor (A–C–E), D Minor (D–F–A), and E Minor (E–G–B) also use all white keys with fingers 1–3–5.',
+          'clef': 'treble',
+          'midis': <int>[69, 72, 76],
+          'key_signature': 'C',
+          'time_signature': '',
+          'rhythm_symbol': '',
+          'timbre': 'piano',
+        };
+      }
+      exs.add(ex);
     }
     final targetSym = symbols[symbols.length > 1 ? 1 : 0];
     final targetChord = MusicTheory.pianoChords[targetSym]!;
@@ -348,6 +396,81 @@ class PianoModule extends InstrumentModule {
       'correct_index': rotated.indexOf(targetName),
     });
     return exs;
+  }
+
+  Map<String, dynamic> _makeBassStaffPhrase(
+    List<int> notes,
+    List<double> durations,
+    String prompt,
+    String hint, {
+    String keySignature = 'C',
+    String timeSignature = '4/4',
+    Map<String, dynamic>? teachCard,
+  }) {
+    final ex = <String, dynamic>{
+      'type': 'staff_play_phrase',
+      'prompt': prompt,
+      'hint': hint,
+      'clef': 'bass',
+      'staff_clef': 'bass',
+      'key_signature': keySignature,
+      'time_signature': timeSignature,
+      'prefer_flats': false,
+      'notes': List<int>.from(notes),
+      'target_midis': List<int>.from(notes),
+      'audio_melody': List<int>.from(notes),
+      'durations': List<double>.from(durations),
+      'force_black_ink': true,
+      'instrument_id': MusicTheory.instrumentPiano,
+      'timbre': 'piano',
+    };
+    if (teachCard != null && teachCard.isNotEmpty) {
+      ex['teach_card'] = teachCard;
+    }
+    return ex;
+  }
+
+  List<Map<String, dynamic>> _genPianoLeftHandBass() {
+    final bassTeach = <String, dynamic>{
+      'title': 'Left-Hand Bass Clef Anchor (C3 – G3)',
+      'body':
+          'The two dots of the Bass Clef hug the F3 line! Place your Left-Hand pinky (5) on C3 (2nd space) and thumb (1) on G3 (top space) — reading Bass lines G–B–D–F–A and spaces A–C–E–G unlocks two-hand piano playing!',
+      'clef': 'bass',
+      'midis': <int>[48, 50, 52, 53, 55],
+      'key_signature': 'C',
+      'time_signature': '4/4',
+      'rhythm_symbol': '',
+      'timbre': 'piano',
+    };
+    return [
+      _makeBassStaffPhrase(
+        const [48, 50, 52, 53, 55],
+        const [1.0, 1.0, 1.0, 1.0, 2.0],
+        'Left-Hand 5-Finger Bass Walk: Read & play C3 – D3 – E3 – F3 – G3!',
+        'Start on C3 (2nd space) with LH pinky (5) and walk smoothly up to G3!',
+        teachCard: bassTeach,
+      ),
+      _makeBassStaffPhrase(
+        const [48, 52, 55, 52, 48],
+        const [1.0, 1.0, 1.0, 1.0, 2.0],
+        'Bass Clef Triad Arpeggio: Read & play C3 – E3 – G3 – E3 – C3!',
+        'All three notes sit cleanly in spaces (C3, E3, G3) — classic Alberti & ballad bass!',
+      ),
+      _makeBassStaffPhrase(
+        const [43, 47, 50, 48, 50, 43],
+        const [1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
+        'Minuet in G Waltz Bass (3/4): Read & play G2 – B2 – D3 | C3 – D3 – G2!',
+        'G2 is the bottom Bass line, B2 is line 2, D3 is the middle line — the exact left-hand foundation for Minuet in G!',
+        keySignature: 'G',
+        timeSignature: '3/4',
+      ),
+      _makeBassStaffPhrase(
+        const [48, 43, 45, 41, 48],
+        const [1.0, 1.0, 1.0, 1.0, 2.0],
+        'Pop Left-Hand Bass Roots (I – V – vi – IV): Read & play C3 – G2 – A2 – F2 – C3!',
+        'Anchor the whole band with warm left-hand roots across the bottom of the Bass staff!',
+      ),
+    ];
   }
 
   // ===========================================================================

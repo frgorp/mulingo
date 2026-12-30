@@ -505,7 +505,12 @@ class InstrumentModule {
 
   /// Shared bowed-string play-along exercise builder for Violin & Cello.
   Map<String, dynamic> makeBowedExercise(
-      List<int> notes, String prompt, bool metronomeDefault, int bpm) {
+    List<int> notes,
+    String prompt,
+    bool metronomeDefault,
+    int bpm, {
+    String keySignature = 'C',
+  }) {
     return {
       'type': 'bowed_play_along',
       'instrument_id': id,
@@ -514,6 +519,7 @@ class InstrumentModule {
           'Keep the needle in the green zone! Use the Metronome toggle for play-along rhythm, or tap the fingerboard in Quiet Mode.',
       'target_midis': notes,
       'clef': defaultClef,
+      'key_signature': keySignature,
       'metronome_default': metronomeDefault,
       'bpm': bpm,
       'timbre': timbre,

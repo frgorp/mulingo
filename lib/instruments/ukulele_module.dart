@@ -126,6 +126,11 @@ class UkuleleModule extends InstrumentModule {
       'subtitle':
           'Learn G–C–E–A strings, easy 1-finger chords, and breezy island progressions!',
       'color': UITheme.teal,
+      'song_milestone': <String, dynamic>{
+        'mode': 'songbook',
+        'song_id': 'frere_jacques',
+        'title': 'Milestone Song: Frère Jacques (Island Strum)',
+      },
       'lessons': <Map<String, dynamic>>[
         {
           'id': 'ukulele_strings',
@@ -206,7 +211,8 @@ class UkuleleModule extends InstrumentModule {
       case 'ukulele_strings':
         return _genUkuleleStrings();
       case 'ukulele_chords_1':
-        return _genUkuleleChords(const ['C', 'Am', 'F']);
+        return _genUkuleleChords(const ['C', 'Am', 'F'],
+            includeDiagramTeach: true);
       case 'ukulele_chords_2':
         return _genUkuleleChords(const ['G', 'G7', 'Dm', 'D', 'Em', 'A']);
       case 'ukulele_chord_combos':
@@ -302,10 +308,27 @@ class UkuleleModule extends InstrumentModule {
     ];
   }
 
-  List<Map<String, dynamic>> _genUkuleleChords(List<String> symbols) {
+  List<Map<String, dynamic>> _genUkuleleChords(
+    List<String> symbols, {
+    bool includeDiagramTeach = false,
+  }) {
     final exs = <Map<String, dynamic>>[];
     for (var i = 0; i < symbols.length; i++) {
-      exs.add(_makeUkuleleChordEx(symbols[i], true));
+      final ex = _makeUkuleleChordEx(symbols[i], true);
+      if (i == 0 && includeDiagramTeach) {
+        ex['teach_card'] = <String, dynamic>{
+          'title': 'How to Read a Ukulele Chord Diagram (O · X · 1–4)',
+          'body':
+              'Vertical lines show your 4 strings from left to right (G – C – E – A) and horizontal bars are frets. An O above a string means strum it OPEN, an X means MUTE/skip it, and numbered dots show left-hand fingers: 1 = Index, 2 = Middle, 3 = Ring, 4 = Pinky!',
+          'clef': 'treble',
+          'midis': <int>[60, 64, 67, 72],
+          'key_signature': 'C',
+          'time_signature': '',
+          'rhythm_symbol': '',
+          'timbre': 'ukulele',
+        };
+      }
+      exs.add(ex);
     }
     final quizSym = symbols[symbols.length > 1 ? 1 : 0];
     final targetName = '${MusicTheory.ukuleleChords[quizSym]!['name']}';

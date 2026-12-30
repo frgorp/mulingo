@@ -134,6 +134,11 @@ class GuitarModule extends InstrumentModule {
       'subtitle':
           'Learn the 6 strings, strum open chords, and practice real chord switches!',
       'color': UITheme.orange,
+      'song_milestone': <String, dynamic>{
+        'mode': 'songbook',
+        'song_id': 'scarborough_fair',
+        'title': 'Milestone Song: Scarborough Fair',
+      },
       'lessons': <Map<String, dynamic>>[
         {
           'id': 'guitar_strings',
@@ -225,7 +230,8 @@ class GuitarModule extends InstrumentModule {
       case 'guitar_strings':
         return _genGuitarStrings();
       case 'guitar_chords_1':
-        return _genGuitarChords(const ['Em', 'C', 'G']);
+        return _genGuitarChords(const ['Em', 'C', 'G'],
+            includeDiagramTeach: true);
       case 'guitar_chords_2':
         return _genGuitarChords(const ['D', 'Am', 'Dm', 'F', 'E', 'A']);
       case 'guitar_chord_combos':
@@ -307,10 +313,27 @@ class GuitarModule extends InstrumentModule {
     ];
   }
 
-  List<Map<String, dynamic>> _genGuitarChords(List<String> symbols) {
+  List<Map<String, dynamic>> _genGuitarChords(
+    List<String> symbols, {
+    bool includeDiagramTeach = false,
+  }) {
     final exs = <Map<String, dynamic>>[];
     for (var i = 0; i < symbols.length; i++) {
-      exs.add(_makeGuitarChordEx(symbols[i], true));
+      final ex = _makeGuitarChordEx(symbols[i], true);
+      if (i == 0 && includeDiagramTeach) {
+        ex['teach_card'] = <String, dynamic>{
+          'title': 'How to Read a Guitar Chord Diagram (O · X · 1–4)',
+          'body':
+              'Vertical lines are your 6 strings from thick low E (left) to thin high e (right), and horizontal bars are frets. An O above a string means strum it OPEN, an X means MUTE/skip it, and numbered dots show left-hand fingers: 1 = Index, 2 = Middle, 3 = Ring, 4 = Pinky!',
+          'clef': 'treble',
+          'midis': <int>[52, 55, 59, 64],
+          'key_signature': 'C',
+          'time_signature': '',
+          'rhythm_symbol': '',
+          'timbre': 'guitar',
+        };
+      }
+      exs.add(ex);
     }
     final quizSym = symbols[symbols.length > 1 ? 1 : 0];
     final targetName = '${MusicTheory.guitarChords[quizSym]!['name']}';

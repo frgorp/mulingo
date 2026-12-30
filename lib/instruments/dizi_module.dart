@@ -56,16 +56,17 @@ class DiziModule extends InstrumentModule {
 
   @override
   int songbookShift(List<dynamic> rawNotes) {
-    // Shift +12 semitones when the song dips below Key-of-D Dizi A4 (MIDI 69)
-    // and still fits cleanly inside the physical A4–A6 (69..93) ceiling.
+    // Shift in octaves when the song dips below Key-of-D Dizi A4 (MIDI 69)
+    // while fitting inside the physical A4–A6 (69..93) ceiling.
     final midis = InstrumentModule.pitchedMidis(rawNotes);
     if (midis.isEmpty) return 0;
     final lo = midis.reduce(math.min);
     final hi = midis.reduce(math.max);
-    if (lo < 69 && hi + 12 <= 93) {
-      return 12;
+    var shift = 0;
+    while (lo + shift < 69 && hi + shift + 12 <= 93) {
+      shift += 12;
     }
-    return 0;
+    return shift;
   }
 
   @override
@@ -280,7 +281,11 @@ class DiziModule extends InstrumentModule {
     return out;
   }
 
-  Map<String, dynamic> _makeDiziEx(List<int> notes, String prompt) {
+  Map<String, dynamic> _makeDiziEx(
+    List<int> notes,
+    String prompt, {
+    String keySignature = 'D',
+  }) {
     return {
       'type': 'wind_brass_play',
       'instrument_id': MusicTheory.instrumentDizi,
@@ -288,6 +293,7 @@ class DiziModule extends InstrumentModule {
       'hint':
           'Follow the 6 bamboo finger holes (● closed, ○ open) and watch for Overblow in the bright upper octave!',
       'target_midis': notes,
+      'key_signature': keySignature,
       'interactive_valves': false,
       'timbre': 'dizi',
     };
