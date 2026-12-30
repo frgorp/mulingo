@@ -114,7 +114,8 @@ void main() {
       }
       final all = AppState.moduleUnlockedBadgesProvider!('piano_keys', 'piano');
       expect(all, contains('piano_pro'));
-      expect(AppState.moduleUnlockedBadgesProvider!('x', 'piano'), isEmpty);
+      expect(AppState.moduleUnlockedBadgesProvider!('basics_notes', 'piano'), contains('piano_pro'));
+      expect(AppState.moduleUnlockedBadgesProvider!('x', 'unknown_inst'), isEmpty);
     });
 
     test('generator lookup resolves module-owned generators', () {
