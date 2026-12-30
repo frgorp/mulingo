@@ -282,6 +282,56 @@ void main() {
       );
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets('compact mobile height (178px) trims blackH to 0.50 and hides dead octave bar', (tester) async {
+      final wideKey = GlobalKey<PianoWidgetState>();
+      await pumpAt(
+        tester,
+        kMobile,
+        Align(
+          alignment: Alignment.topLeft,
+          child: SizedBox(
+            width: 360,
+            height: 178,
+            child: PianoWidget(
+              key: wideKey,
+              startMidi: 48,
+              endMidi: 84,
+              guideMidis: const [60, 64, 67],
+              fingerHints: const {60: 1, 64: 3, 67: 5},
+            ),
+          ),
+        ),
+      );
+      final ws = wideKey.currentState!;
+      expect(ws.isOctBarVisible, isTrue);
+      final whiteH = ws.keyRect(60)!.height;
+      expect(ws.debugBlackKeyHeight / whiteH, closeTo(0.50, 0.02));
+      expect(tester.takeException(), isNull);
+
+      // When multi-select chord framing already displays the full start..end
+      // range (!canPrev && !canNext), the 36px octave switcher bar is hidden.
+      final fitKey = GlobalKey<PianoWidgetState>();
+      await pumpAt(
+        tester,
+        kMobile,
+        Align(
+          alignment: Alignment.topLeft,
+          child: SizedBox(
+            width: 360,
+            height: 178,
+            child: PianoWidget(
+              key: fitKey,
+              startMidi: 60,
+              endMidi: 76,
+              multiSelectMode: true,
+            ),
+          ),
+        ),
+      );
+      expect(fitKey.currentState!.isOctBarVisible, isFalse);
+      expect(tester.takeException(), isNull);
+    });
   });
 
   group('Fretted Swipe-to-Strum', () {
@@ -449,6 +499,49 @@ void main() {
       expect(tester.takeException(), isNull);
       await settleShort(tester);
     });
+
+    testWidgets('Guitar & Ukulele title clears open-string O/X (>= 64px top), narrow Capo & scale guideMidis',
+        (tester) async {
+      for (final size in const [kMobile, kTablet]) {
+        final gKey = GlobalKey<GuitarFretboardState>();
+        final uKey = GlobalKey<UkuleleFretboardState>();
+        await pumpAt(
+          tester,
+          size,
+          Column(
+            children: [
+              SizedBox(
+                width: size.width,
+                height: 240,
+                child: GuitarFretboardWidget(
+                  key: gKey,
+                  mode: FretboardMode.chordBuild,
+                  targetChord: 'C',
+                  capoFret: 2,
+                  title: 'C Major Chord — Tap the glowing circles!',
+                ),
+              ),
+              SizedBox(
+                width: size.width,
+                height: 220,
+                child: UkuleleFretboardWidget(
+                  key: uKey,
+                  mode: FretboardMode.freePlay,
+                  guideMidi: 64,
+                  guideMidis: const [60, 62, 64, 67, 69],
+                  title: 'Pentatonic Scale Guide',
+                ),
+              ),
+            ],
+          ),
+        );
+        expect(gKey.currentState!.boardRect.top, greaterThanOrEqualTo(64.0));
+        // Open-string O/X center sits at board.top - 16 (>= 48), safely below title (y=6..26).
+        expect(gKey.currentState!.fretPoint(0, 0).dy, greaterThanOrEqualTo(48.0));
+        expect(uKey.currentState!.boardRect.top, greaterThanOrEqualTo(64.0));
+        expect(tester.takeException(), isNull);
+      }
+    });
   });
 
   group('Bowed / wind / brass interaction', () {
@@ -553,6 +646,89 @@ void main() {
       expect(played, [74]);
       expect(find.byKey(const ValueKey('wind_technique_cue')), findsOneWidget);
       await settleShort(tester);
+    });
+
+    testWidgets('BowedStringWidget hides cue below 215px and gives Cello 4th-pos E4 room', (tester) async {
+      expect(BowedStringWidget.maxSemitonesFor('cello', 64), greaterThan(7));
+      expect(BowedStringWidget.maxSemitonesFor('cello', 55), 7);
+
+      await pumpAt(
+        tester,
+        kMobile,
+        const Column(
+          children: [
+            SizedBox(
+              width: 340,
+              height: 172,
+              child: BowedStringWidget(instrumentId: 'cello', targetMidi: 64),
+            ),
+            SizedBox(
+              width: 340,
+              height: 188,
+              child: BowedStringWidget(instrumentId: 'violin', targetMidi: 62),
+            ),
+          ],
+        ),
+      );
+      expect(find.byKey(const ValueKey('bowed_technique_cue')), findsNothing);
+      expect(tester.takeException(), isNull);
+
+      await pumpAt(
+        tester,
+        kMobile,
+        const SizedBox(
+          width: 340,
+          height: 224,
+          child: BowedStringWidget(instrumentId: 'cello', targetMidi: 64),
+        ),
+      );
+      expect(find.byKey(const ValueKey('bowed_technique_cue')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('Wind mobile 160px, Flute optional foot_c/left_pinky_gs, & concise mobile Trumpet cue',
+        (tester) async {
+      expect(
+        WindFingeringWidget.formatFluteKeys({
+          'thumb': true,
+          'left': [true, true, true],
+          'left_pinky_gs': true,
+          'right': [false, false, false],
+          'pinky': true,
+        }),
+        contains('G#'),
+      );
+      expect(
+        WindFingeringWidget.formatFluteKeys({
+          'thumb': true,
+          'left': [true, true, true],
+          'right': [true, true, true],
+          'pinky': false,
+          'foot_c': true,
+        }),
+        endsWith(' + C'),
+      );
+
+      final compactTrumpetCue = TrumpetValveWidget.getTechniqueCue(65, compact: true);
+      expect(compactTrumpetCue.length, lessThanOrEqualTo(80));
+      expect(compactTrumpetCue, contains('OPEN (0)'));
+      expect(compactTrumpetCue, contains('3rd Partial'));
+
+      await pumpAt(
+        tester,
+        kMobile,
+        const Column(
+          children: [
+            SizedBox(width: 360, height: 160, child: WindFingeringWidget(instrumentId: 'flute', targetMidi: 74)),
+            SizedBox(width: 360, height: 160, child: WindFingeringWidget(instrumentId: 'flute', targetMidi: 61)),
+            SizedBox(width: 360, height: 160, child: WindFingeringWidget(instrumentId: 'dizi', targetMidi: 74)),
+            SizedBox(width: 360, height: 186, child: TrumpetValveWidget(targetMidi: 65)),
+          ],
+        ),
+      );
+      expect(find.byKey(const ValueKey('trumpet_technique_cue')), findsOneWidget);
+      expect(find.text(compactTrumpetCue), findsOneWidget);
+      expect(tester.takeException(), isNull);
     });
   });
 

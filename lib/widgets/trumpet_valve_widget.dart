@@ -65,9 +65,26 @@ class TrumpetValveWidget extends StatefulWidget {
   }
 
   /// Embouchure / harmonic-partial coaching caption for concert [midi].
-  static String getTechniqueCue(int midi) {
+  /// Pass [compact] on narrow phones (`< 420dp`) so the cue fits cleanly
+  /// without mid-word ellipsis truncation.
+  static String getTechniqueCue(int midi, {bool compact = false}) {
     final info = MusicTheory.trumpetValves(midi);
     final written = midi + 2;
+    if (compact) {
+      final partialShort = '${info['partial']}'.split(' (').first;
+      if (written < 54 || written > 84) {
+        return '${info['combo']} — Outside range (F#3–C6); try an octave ${written < 54 ? 'higher' : 'lower'}.';
+      } else if (written < 60) {
+        return '${info['combo']} · $partialShort — Relaxed low buzz: drop jaw, warm slow air.';
+      } else if (written <= 67) {
+        return '${info['combo']} · $partialShort — Warm core buzz: firm corners, steady air.';
+      } else if (written <= 72) {
+        return '${info['combo']} · $partialShort — Firm buzz: faster air, light touch.';
+      } else if (written <= 76) {
+        return '${info['combo']} · $partialShort — Bright high buzz: small aperture, fast air.';
+      }
+      return '${info['combo']} · $partialShort — Soaring air: firm corners, light touch.';
+    }
     final String cue;
     if (written < 54 || written > 84) {
       cue = 'Outside the beginner range (written F#3–C6) — try it an octave ${written < 54 ? 'higher' : 'lower'}.';
@@ -197,8 +214,9 @@ class TrumpetValveWidgetState extends State<TrumpetValveWidget> with SingleTicke
       }
       h = c.constrainHeight(h);
       final showCue = widget.showTechniqueCue && widget.showGuide && h >= 155;
-      final compactCue = h < 200;
-      final cue = showCue ? TrumpetValveWidget.getTechniqueCue(widget.targetMidi) : '';
+      final narrowW = w < 420;
+      final compactCue = h < 200 || narrowW;
+      final cue = showCue ? TrumpetValveWidget.getTechniqueCue(widget.targetMidi, compact: narrowW) : '';
       return SizedBox(
         width: c.constrainWidth(w),
         height: h,
@@ -251,7 +269,7 @@ class TrumpetValveWidgetState extends State<TrumpetValveWidget> with SingleTicke
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     textAlign: TextAlign.center,
-                    style: UITheme.bodyStyle(size: compactCue ? 11.5 : 12.5, height: 1.2),
+                    style: UITheme.bodyStyle(size: narrowW ? 11.0 : (compactCue ? 11.5 : 12.5), height: 1.2),
                   ),
                 ),
             ],

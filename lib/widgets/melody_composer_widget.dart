@@ -30,6 +30,7 @@ class MelodyComposerWidget extends StatelessWidget {
     this.scalePitchClasses,
     this.moodStarNotes,
     this.accentColor,
+    this.diatonicOnly = true,
     this.snapToScale = false,
     this.showScaleGlow = true,
     this.octaveShift = 0,
@@ -55,6 +56,10 @@ class MelodyComposerWidget extends StatelessWidget {
   final List<int>? moodStarNotes;
   final Color? accentColor;
 
+  /// When true (default), displays only the challenge's diatonic scale rows
+  /// (~8 spacious ~31px rows) instead of all 13 chromatic rows.
+  final bool diatonicOnly;
+
   /// Snap taps to the nearest in-scale pitch.
   final bool snapToScale;
 
@@ -79,7 +84,7 @@ class MelodyComposerWidget extends StatelessWidget {
   /// Called when Snap to Key moved a tapped pitch (`from` → `to`), e.g. to show a theory tip.
   final void Function(int from, int to)? onSnapped;
 
-  /// Fixed height; defaults to 236 (tablet/desktop) or 252 (compact `< 560dp`).
+  /// Fixed height; defaults to 278 (tablet/desktop) or 264 (compact `< 560dp`).
   final double? height;
 
   /// Chromatic C5 (72) down to C4 (60), drawn top-to-bottom.
@@ -87,10 +92,27 @@ class MelodyComposerWidget extends StatelessWidget {
 
   static List<int> emptySteps([int count = 8]) => List<int>.filled(count, -1);
 
-  static double defaultHeightFor(double width) => width < 560 ? 252.0 : 236.0;
+  static double defaultHeightFor(double width) => width < 560 ? 264.0 : 278.0;
 
   /// Resolved in-scale pitch classes for [challengeId].
   static List<int> pitchClassesFor(String challengeId) => CompositionEvaluator.getScalePitchClasses(challengeId);
+
+  /// Active pitch rows drawn top-to-bottom (`~8` diatonic rows by default, or
+  /// all `13` chromatic rows when [diatonicOnly] is false).
+  static List<int> activeRowsFor(
+    String challengeId, {
+    List<int>? scalePitchClasses,
+    bool diatonicOnly = true,
+  }) {
+    if (!diatonicOnly) return pitchRows;
+    final pcs = scalePitchClasses ?? pitchClassesFor(challengeId);
+    if (pcs.isEmpty) return pitchRows;
+    final out = [
+      for (final m in pitchRows)
+        if (pcs.contains(MusicTheory.posMod(m, 12))) m
+    ];
+    return out.isEmpty ? pitchRows : out;
+  }
 
   /// Snaps every placed note into [pcs] (called when toggling Snap to Key ON).
   static List<int> snapSteps(List<int> steps, List<int> pcs, {int octaveShift = 0}) {
@@ -122,16 +144,23 @@ class MelodyComposerWidget extends StatelessWidget {
   }
 
   /// Local-coordinate center of a grid cell (row 0 = top/C5). Handy for tests.
-  static Offset cellCenter(Size size, int numSteps, int col, int row) {
+  /// Pass [rowCount] matching `activeRowsFor(...).length` when in diatonic mode.
+  static Offset cellCenter(Size size, int numSteps, int col, int row, {int rowCount = 13}) {
     final g = gridRectFor(size);
     final double cw = g.width / numSteps;
-    final double ch = g.height / pitchRows.length;
+    final double ch = g.height / math.max(1, rowCount);
     return Offset(g.left + (col + 0.5) * cw, g.top + (row + 0.5) * ch);
   }
 
   int get _numSteps => steps.isEmpty ? 8 : steps.length;
 
   List<int> get _pcs => scalePitchClasses ?? pitchClassesFor(challengeId);
+
+  List<int> get activeRows => activeRowsFor(
+        challengeId,
+        scalePitchClasses: scalePitchClasses,
+        diatonicOnly: diatonicOnly,
+      );
 
   Map<String, dynamic> get _challenge =>
       CompositionEvaluator.challenges[challengeId] ?? CompositionEvaluator.challenges['happy']!;
@@ -147,10 +176,11 @@ class MelodyComposerWidget extends StatelessWidget {
     if (steps.isEmpty) return;
     final g = gridRectFor(size);
     if (!g.contains(p)) return;
+    final rows = activeRows;
     final int n = _numSteps;
     final int col = ((p.dx - g.left) / (g.width / n)).floor().clamp(0, n - 1);
-    final int row = ((p.dy - g.top) / (g.height / pitchRows.length)).floor().clamp(0, pitchRows.length - 1);
-    int midi = pitchRows[row] + octaveShift;
+    final int row = ((p.dy - g.top) / (g.height / rows.length)).floor().clamp(0, rows.length - 1);
+    int midi = rows[row] + octaveShift;
     if (snapToScale) {
       final int lo = pitchRows.last + octaveShift;
       final int hi = pitchRows.first + octaveShift;
@@ -186,6 +216,7 @@ class MelodyComposerWidget extends StatelessWidget {
               child: CustomPaint(
                 painter: _ComposerPainter(
                   steps: steps,
+                  rows: activeRows,
                   numSteps: _numSteps,
                   pcs: _pcs,
                   stars: _stars,
@@ -224,6 +255,7 @@ void _star(Canvas c, Offset center, double r, Color col) {
 class _ComposerPainter extends CustomPainter {
   _ComposerPainter({
     required this.steps,
+    required this.rows,
     required this.numSteps,
     required this.pcs,
     required this.stars,
@@ -235,6 +267,7 @@ class _ComposerPainter extends CustomPainter {
   });
 
   final List<int> steps;
+  final List<int> rows;
   final int numSteps;
   final List<int> pcs;
   final List<int> stars;
@@ -254,10 +287,9 @@ class _ComposerPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final rows = MelodyComposerWidget.pitchRows;
     final g = MelodyComposerWidget.gridRectFor(size);
     final double cellW = g.width / numSteps;
-    final double cellH = g.height / rows.length;
+    final double cellH = g.height / math.max(1, rows.length);
 
     canvas.drawRect(Offset.zero & size, Paint()..color = gridBg);
     canvas.drawRect(
@@ -278,7 +310,7 @@ class _ComposerPainter extends CustomPainter {
     }
 
     // Pitch rows: honey-gold glow for in-key rows, muted sandstone for out-of-key rows
-    final double lblFs = cellH >= 12 ? 12 : 11;
+    final double lblFs = cellH >= 24 ? 13.5 : (cellH >= 12 ? 12.0 : 11.0);
     final double lblW = g.left - 17;
     final Color stripe = Color.lerp(accent, UITheme.yellow, 0.35)!;
     for (int r = 0; r < rows.length; r++) {
@@ -300,14 +332,15 @@ class _ComposerPainter extends CustomPainter {
       if (MusicTheory.posMod(midi, 12) == 0) lbl = MusicTheory.midiToFullName(midi);
       final Color lcol = (showGlow && !inSc) ? UITheme.textMuted.withValues(alpha: 0.6) : UITheme.textDark;
       if (showGlow && inSc) {
-        canvas.drawCircle(Offset(8, ry + cellH * 0.5), 3, Paint()..color = MusicTheory.midiToColor(midi));
+        canvas.drawCircle(Offset(8, ry + cellH * 0.5), cellH >= 24 ? 3.5 : 3.0,
+            Paint()..color = MusicTheory.midiToColor(midi));
       }
       final double maxLblW = math.max(1.0, lblW - 10);
       CanvasText.paintBaseline(canvas, lbl, 15, ry + cellH * 0.5 + lblFs * 0.36,
           size: lblFs, color: lcol, maxWidth: maxLblW);
       if (showGlow && isStar) {
         final double lw = CanvasText.measure(lbl, size: lblFs, maxWidth: maxLblW).width;
-        _star(canvas, Offset(15 + lw + 7, ry + cellH * 0.5), math.min(5.0, cellH * 0.36), UITheme.yellowShadow);
+        _star(canvas, Offset(15 + lw + 7, ry + cellH * 0.5), math.min(5.5, cellH * 0.34), UITheme.yellowShadow);
       }
     }
 
@@ -335,8 +368,8 @@ class _ComposerPainter extends CustomPainter {
       final int rIdx = rows.indexOf(m - octaveShift);
       if (rIdx < 0) continue;
       final Color ncol = MusicTheory.midiToColor(m);
-      final rect = Rect.fromLTWH(g.left + c * cellW + inset, g.top + rIdx * cellH + 1, cellW - inset * 2,
-          math.max(4.0, cellH - 3));
+      final rect = Rect.fromLTWH(g.left + c * cellW + inset, g.top + rIdx * cellH + 1.5, cellW - inset * 2,
+          math.max(4.0, cellH - 4));
       canvas.drawRect(rect, Paint()..color = ncol);
       final bool now = c == playhead;
       final double bw = now ? 2.0 : 1.5;
@@ -352,6 +385,7 @@ class _ComposerPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _ComposerPainter old) =>
       old.steps.join(',') != steps.join(',') ||
+      old.rows.join(',') != rows.join(',') ||
       old.numSteps != numSteps ||
       old.showGlow != showGlow ||
       old.octaveShift != octaveShift ||

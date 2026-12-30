@@ -68,11 +68,14 @@ class WindFingeringWidget extends StatefulWidget {
     for (var i = 0; i < math.min(3, l.length); i++) {
       if (l[i]) parts.add('L${i + 1}');
     }
+    if (info['left_pinky_gs'] == true) parts.add('G#');
     final r = (info['right'] as List?)?.cast<bool>() ?? const <bool>[];
     for (var i = 0; i < math.min(3, r.length); i++) {
       if (r[i]) parts.add('R${i + 1}');
     }
     if (info['pinky'] == true) parts.add('Eb');
+    if (info['foot_cs'] == true) parts.add('C#');
+    if (info['foot_c'] == true) parts.add('C');
     return parts.isEmpty ? 'All Open' : parts.join(' + ');
   }
 
@@ -125,6 +128,8 @@ class WindFingeringWidgetState extends State<WindFingeringWidget> with SingleTic
   List<bool> userLeft = [false, false, false];
   List<bool> userRight = [false, false, false];
   bool userPinky = false;
+  bool userLeftPinkyGs = false;
+  bool userFootC = false;
 
   double _flash = 0.0;
   late final Ticker _ticker;
@@ -175,6 +180,8 @@ class WindFingeringWidgetState extends State<WindFingeringWidget> with SingleTic
     userLeft = [false, false, false];
     userRight = [false, false, false];
     userPinky = false;
+    userLeftPinkyGs = false;
+    userFootC = false;
   }
 
   // ---------------------------------------------------------------------------
@@ -202,7 +209,8 @@ class WindFingeringWidgetState extends State<WindFingeringWidget> with SingleTic
     widget.onFingeringChanged?.call();
   }
 
-  /// Toggles a flute key: `thumb`, `left` (0-2), `right` (0-2) or `pinky`.
+  /// Toggles a flute key: `thumb`, `left` (0-2), `right` (0-2), `pinky`,
+  /// `left_pinky_gs`, or `foot_c`.
   void toggleFluteKey(String kind, [int idx = 0]) {
     setState(() {
       switch (kind) {
@@ -214,6 +222,10 @@ class WindFingeringWidgetState extends State<WindFingeringWidget> with SingleTic
           if (idx >= 0 && idx < 3) userRight[idx] = !userRight[idx];
         case 'pinky':
           userPinky = !userPinky;
+        case 'left_pinky_gs':
+          userLeftPinkyGs = !userLeftPinkyGs;
+        case 'foot_c':
+          userFootC = !userFootC;
       }
     });
     AudioEngine.instance.playSfx('tap');
@@ -250,8 +262,12 @@ class WindFingeringWidgetState extends State<WindFingeringWidget> with SingleTic
         userRight[1] == r[1] &&
         userRight[2] == r[2];
     final pinky = userPinky == f['pinky'];
+    final needGs = f['left_pinky_gs'] == true;
+    final needFoot = f['foot_c'] == true || f['foot_cs'] == true;
+    final gsMatch = !needGs || userLeftPinkyGs;
+    final footMatch = !needFoot || userFootC;
     return {
-      'matched': core && pinky,
+      'matched': core && pinky && gsMatch && footMatch,
       'core_match': core,
       'pinky_match': pinky,
       'user_midi': _estimateUserMidi(),
@@ -307,7 +323,9 @@ class WindFingeringWidgetState extends State<WindFingeringWidget> with SingleTic
           userRight[0] == r[0] &&
           userRight[1] == r[1] &&
           userRight[2] == r[2] &&
-          userPinky == fi['pinky']) {
+          userPinky == fi['pinky'] &&
+          userLeftPinkyGs == (fi['left_pinky_gs'] == true) &&
+          userFootC == (fi['foot_c'] == true || fi['foot_cs'] == true)) {
         return cand;
       }
     }
@@ -378,7 +396,18 @@ class WindFingeringWidgetState extends State<WindFingeringWidget> with SingleTic
               Expanded(
                 child: LayoutBuilder(builder: (context, cc) {
                   final size = Size(cc.maxWidth, cc.maxHeight);
-                  final lay = _WindLayout.compute(size, _dizi, widget.interactiveMode);
+                  final fluteInfo = _dizi ? null : MusicTheory.fluteFingering(widget.targetMidi);
+                  final showGs = fluteInfo != null && fluteInfo['left_pinky_gs'] == true;
+                  final showFootC = fluteInfo != null && fluteInfo['foot_c'] == true;
+                  final showFootCs = fluteInfo != null && fluteInfo['foot_cs'] == true;
+                  final lay = _WindLayout.compute(
+                    size,
+                    _dizi,
+                    widget.interactiveMode,
+                    showLeftPinkyGs: showGs,
+                    showFootKey: showFootC || showFootCs,
+                    footKeyLabel: showFootCs ? 'C#' : 'C',
+                  );
                   _layout = lay;
                   return GestureDetector(
                     behavior: HitTestBehavior.opaque,
@@ -403,6 +432,8 @@ class WindFingeringWidgetState extends State<WindFingeringWidget> with SingleTic
                           userLeft: List<bool>.of(userLeft),
                           userRight: List<bool>.of(userRight),
                           userPinky: userPinky,
+                          userLeftPinkyGs: userLeftPinkyGs,
+                          userFootC: userFootC,
                         ),
                       ),
                     ),
@@ -436,7 +467,16 @@ class WindFingeringWidgetState extends State<WindFingeringWidget> with SingleTic
 }
 
 class _FluteKey {
-  const _FluteKey(this.pos, this.r, this.hitR, this.kind, this.idx, this.label, this.labelAbove);
+  const _FluteKey(
+    this.pos,
+    this.r,
+    this.hitR,
+    this.kind,
+    this.idx,
+    this.label,
+    this.labelAbove, {
+    this.labelLeft = false,
+  });
   final Offset pos;
   final double r;
   final double hitR;
@@ -444,11 +484,13 @@ class _FluteKey {
   final int idx;
   final String label;
   final bool labelAbove;
+  final bool labelLeft;
 }
 
 class _WindLayout {
   _WindLayout({
     required this.narrow,
+    required this.compactV,
     required this.headerRect,
     required this.footerRect,
     required this.tube,
@@ -463,6 +505,7 @@ class _WindLayout {
 
   final List<double> ringFracs;
   final bool narrow;
+  final bool compactV;
   final Rect headerRect;
   final Rect footerRect;
   final Rect tube;
@@ -473,21 +516,29 @@ class _WindLayout {
   final double holeHitRadius;
   final List<_FluteKey> fluteKeys;
 
-  static _WindLayout compute(Size size, bool dizi, bool interactive) {
+  static _WindLayout compute(
+    Size size,
+    bool dizi,
+    bool interactive, {
+    bool showLeftPinkyGs = false,
+    bool showFootKey = false,
+    String footKeyLabel = 'C',
+  }) {
     final narrow = size.width < 560;
     final compactV = size.height < 135;
-    final padX = narrow ? 22.0 : 36.0;
-    final headerTop = compactV ? 3.0 : 6.0;
-    final headerH = compactV ? (narrow ? 28.0 : 18.0) : (narrow ? 36.0 : 22.0);
+    final padX = narrow ? 18.0 : 36.0;
+    final headerTop = compactV ? 4.0 : 6.0;
+    // Keep narrow/compact headers concise (1 line) so Flute thumb T and Dizi Jianpu never collide.
+    final headerH = (compactV || narrow) ? 18.0 : 22.0;
     final headerRect = Rect.fromLTWH(10, headerTop, size.width - 20, headerH);
-    final footerH = compactV ? (narrow ? 22.0 : 15.0) : (narrow ? 30.0 : 18.0);
+    final footerH = compactV ? (narrow ? 22.0 : 15.0) : (narrow ? 28.0 : 18.0);
     final footerRect = Rect.fromLTWH(10, size.height - footerH - (compactV ? 2.0 : 4.0), size.width - 20, footerH);
     final tubeW = math.max(120.0, size.width - padX * 2);
     final midTop = headerRect.bottom + (compactV ? 4.0 : 8.0);
     final midBottom = footerRect.top - (compactV ? 2.0 : 4.0);
-    final tubeY = midTop + (midBottom - midTop) * (dizi ? 0.48 : 0.46);
+    final tubeY = midTop + (midBottom - midTop) * (dizi ? 0.50 : (compactV ? 0.54 : 0.48));
     final tubeH = compactV
-        ? (dizi ? 22.0 : 19.0)
+        ? (dizi ? 21.0 : 18.0)
         : (dizi ? (interactive ? 30.0 : 28.0) : (interactive ? 26.0 : 24.0));
     final tube = Rect.fromLTWH(padX, tubeY - tubeH / 2, tubeW, tubeH);
 
@@ -504,30 +555,54 @@ class _WindLayout {
       final startH = padX + tubeW * (narrow ? 0.40 : 0.48);
       final endH = padX + tubeW * (narrow ? 0.93 : 0.85);
       final spacing = (endH - startH) / 5;
-      holeR = math.min(compactV ? 8.0 : (interactive ? 11.0 : 9.0), spacing * 0.42);
+      holeR = math.min(compactV ? 7.8 : (interactive ? 11.0 : 9.0), spacing * 0.42);
       holeHit = math.max(holeR + 4, math.min(24.0, spacing * 0.5));
       for (var i = 0; i < 6; i++) {
         holes.add(Offset(startH + spacing * i, tubeY));
       }
     } else {
-      blow = Offset(padX + tubeW * 0.14, tubeY);
-      final keyR = math.min(compactV ? 8.2 : (interactive ? 11.5 : 10.0), tubeW * 0.085 * 0.42);
-      final hitPad = math.min(7.0, tubeW * 0.085 * 0.5 - keyR).clamp(1.0, 7.0);
-      final thumbDy = compactV ? 18.0 : 25.0;
-      final pinkyDy = compactV ? 12.0 : 16.0;
-      keys.add(_FluteKey(Offset(padX + tubeW * 0.34, tubeY - thumbDy), keyR * 0.85, 16.5, 'thumb', 0, 'T', true));
+      blow = Offset(padX + tubeW * 0.13, tubeY);
+      final stepFrac = showFootKey ? 0.078 : 0.084;
+      final keyR = math.min(compactV ? 7.8 : (interactive ? 11.2 : 9.8), tubeW * stepFrac * 0.42);
+      final hitPad = math.min(7.0, tubeW * stepFrac * 0.5 - keyR).clamp(1.0, 7.0);
+      final thumbDy = compactV ? 16.0 : 24.0;
+      final pinkyDy = compactV ? 11.5 : 15.5;
+      keys.add(_FluteKey(
+        Offset(padX + tubeW * 0.33, tubeY - thumbDy),
+        keyR * 0.84,
+        16.5,
+        'thumb',
+        0,
+        'T',
+        !compactV,
+        labelLeft: compactV,
+      ));
+      final leftStart = showFootKey ? 0.35 : 0.36;
       for (var i = 0; i < 3; i++) {
-        keys.add(_FluteKey(Offset(padX + tubeW * (0.37 + i * 0.085), tubeY), keyR, keyR + hitPad, 'left', i,
+        keys.add(_FluteKey(Offset(padX + tubeW * (leftStart + i * stepFrac), tubeY), keyR, keyR + hitPad, 'left', i,
             'L${i + 1}', false));
       }
+      if (showLeftPinkyGs) {
+        final gsX = padX + tubeW * (leftStart + 2.55 * stepFrac);
+        final gsY = tubeY - math.max(compactV ? 12.5 : 16.5, tubeH * 0.5 + 4.0);
+        keys.add(_FluteKey(Offset(gsX, gsY), keyR * 0.78, 15.0, 'left_pinky_gs', 0, 'G#', !compactV,
+            labelLeft: compactV));
+      }
+      final rightStart = showFootKey ? 0.61 : 0.63;
       for (var i = 0; i < 3; i++) {
-        keys.add(_FluteKey(Offset(padX + tubeW * (0.64 + i * 0.085), tubeY), keyR, keyR + hitPad, 'right', i,
+        keys.add(_FluteKey(Offset(padX + tubeW * (rightStart + i * stepFrac), tubeY), keyR, keyR + hitPad, 'right', i,
             'R${i + 1}', false));
       }
-      keys.add(_FluteKey(Offset(padX + tubeW * 0.90, tubeY + pinkyDy), keyR * 0.82, 16.5, 'pinky', 0, 'Eb', false));
+      final ebFrac = showFootKey ? 0.86 : 0.89;
+      keys.add(_FluteKey(Offset(padX + tubeW * ebFrac, tubeY + pinkyDy), keyR * 0.82, 16.5, 'pinky', 0, 'Eb', false));
+      if (showFootKey) {
+        keys.add(_FluteKey(
+            Offset(padX + tubeW * 0.945, tubeY), keyR * 0.82, 16.0, 'foot_c', 0, footKeyLabel, true));
+      }
     }
     return _WindLayout(
       narrow: narrow,
+      compactV: compactV,
       headerRect: headerRect,
       footerRect: footerRect,
       tube: tube,
@@ -555,6 +630,8 @@ class _WindPainter extends CustomPainter {
     required this.userLeft,
     required this.userRight,
     required this.userPinky,
+    required this.userLeftPinkyGs,
+    required this.userFootC,
   });
 
   final bool dizi;
@@ -568,6 +645,8 @@ class _WindPainter extends CustomPainter {
   final List<bool> userLeft;
   final List<bool> userRight;
   final bool userPinky;
+  final bool userLeftPinkyGs;
+  final bool userFootC;
 
   static const Color ink = Color(0xFF3A2D28);
   static const Color paper = Color(0xFFFFFDF7);
@@ -596,23 +675,45 @@ class _WindPainter extends CustomPainter {
     final info = MusicTheory.diziFingering(targetMidi);
     final target = (info['holes'] as List).cast<int>();
     final over = info['overblow'] as bool;
+    final tube = lay.tube;
+    final bool jianpuInHeader = showFingering && (tube.top - 22.0 <= lay.headerRect.bottom + 1.0);
     final String hdr;
     if (interactive && !showFingering) {
-      hdr = 'Bamboo Dizi (Key of D)  —  Click Holes 1–6  |  Breath: '
-          '${userOverblow ? 'Overblow (High)' : 'Gentle Breath (Mid)'}';
+      hdr = lay.narrow
+          ? 'Dizi (D) — Tap Holes · ${userOverblow ? 'Overblow' : 'Gentle'}'
+          : 'Bamboo Dizi (Key of D)  —  Click Holes 1–6  |  Breath: '
+              '${userOverblow ? 'Overblow (High)' : 'Gentle Breath (Mid)'}';
     } else if (showFingering) {
-      hdr = 'Chinese Bamboo Dizi (Key of D)  —  ${info['label']}';
+      hdr = lay.narrow
+          ? 'Dizi (D) · ${MusicTheory.midiToFullName(targetMidi.clamp(69, 93))} · ${over ? 'Overblow' : 'Gentle'}'
+          : 'Chinese Bamboo Dizi (Key of D)  —  ${info['label']}';
     } else {
-      hdr = 'Chinese Bamboo Dizi (Key of D)  —  Sight-Reading Mode';
+      hdr = lay.narrow
+          ? 'Dizi (Key of D) — Sight-Reading'
+          : 'Chinese Bamboo Dizi (Key of D)  —  Sight-Reading Mode';
     }
-    _wrapText(canvas, hdr, lay.headerRect, 13, UITheme.textDark, lay.narrow ? 2 : 1);
+    final hdrRect = jianpuInHeader
+        ? Rect.fromLTWH(lay.headerRect.left, lay.headerRect.top, math.max(40.0, lay.headerRect.width - 80.0),
+            lay.headerRect.height)
+        : lay.headerRect;
+    CanvasText.paintInRect(
+      canvas,
+      hdr,
+      hdrRect,
+      size: lay.narrow ? 12.0 : 13.0,
+      color: UITheme.textDark,
+      align: jianpuInHeader ? TextAlign.left : TextAlign.center,
+      display: true,
+    );
 
-    final tube = lay.tube;
-    // Crimson silk tassel.
+    // Crimson silk tassel — trimmed safely above footer legend so it never overlaps ● Closed.
     final tx = tube.left + 10;
-    canvas.drawCircle(Offset(tx, tube.bottom + 4), 4.5, Paint()..color = UITheme.red);
+    final maxTasselBottom = math.max(tube.bottom + 9.0, lay.footerRect.top - 4.0);
+    final tasselBottom = math.min(tube.bottom + 24.0, maxTasselBottom);
+    final knotR = lay.compactV ? 3.5 : 4.5;
+    canvas.drawCircle(Offset(tx, tube.bottom + knotR - 0.5), knotR, Paint()..color = UITheme.red);
     for (final dx in const [-4.0, -1.5, 1.5, 4.0]) {
-      canvas.drawLine(Offset(tx, tube.bottom + 6), Offset(tx + dx, tube.bottom + 26),
+      canvas.drawLine(Offset(tx, tube.bottom + knotR + 1.0), Offset(tx + dx, tasselBottom),
           Paint()
             ..color = UITheme.red
             ..strokeWidth = 2);
@@ -645,18 +746,19 @@ class _WindPainter extends CustomPainter {
     _stroke(canvas, lay.blowCenter, blowR, interactive ? UITheme.yellow : const Color(0xFFF8E5BC), 2);
     canvas.drawCircle(lay.dimoCenter, 7, Paint()..color = const Color(0xFFFFF7E6));
     _stroke(canvas, lay.dimoCenter, 7, const Color(0xFFC28A3A), 1.8);
-    _text(canvas, 'Blow', Rect.fromCenter(center: Offset(lay.blowCenter.dx, tube.top - 12), width: 44, height: 14), 11,
+    final labelAboveY = math.max(lay.headerRect.bottom + 7.0, tube.top - 11.0);
+    _text(canvas, 'Blow', Rect.fromCenter(center: Offset(lay.blowCenter.dx, labelAboveY), width: 44, height: 14), 10.5,
         interactive ? UITheme.greenShadow : UITheme.textMuted);
-    _text(canvas, 'Dimo', Rect.fromCenter(center: Offset(lay.dimoCenter.dx, tube.top - 12), width: 44, height: 14), 11,
+    _text(canvas, 'Dimo', Rect.fromCenter(center: Offset(lay.dimoCenter.dx, labelAboveY), width: 44, height: 14), 10.5,
         UITheme.orangeShadow);
 
-    // Jianpu badge.
+    // Jianpu badge — always visible (above tube when roomy, or docked on header right when compact).
     if (showFingering) {
-      final badge = Rect.fromLTWH(tube.right - 78, tube.top - 26, 78, 20);
-      if (badge.top > lay.headerRect.bottom) {
-        canvas.drawRRect(RRect.fromRectAndRadius(badge, const Radius.circular(10)), Paint()..color = UITheme.red);
-        _text(canvas, 'Jianpu ${info['jianpu']}', badge, 11.5, Colors.white);
-      }
+      final Rect badge = jianpuInHeader
+          ? Rect.fromLTWH(size.width - 84, lay.headerRect.top, 74, math.max(18.0, lay.headerRect.height))
+          : Rect.fromLTWH(tube.right - 78, tube.top - 22, 78, 19);
+      canvas.drawRRect(RRect.fromRectAndRadius(badge, const Radius.circular(10)), Paint()..color = UITheme.red);
+      _text(canvas, 'Jianpu ${info['jianpu']}', badge, 11.0, Colors.white);
     }
 
     // 6 finger holes.
@@ -754,13 +856,19 @@ class _WindPainter extends CustomPainter {
     final right = (info['right'] as List).cast<bool>();
     final String hdr;
     if (interactive && !showFingering) {
-      hdr = 'Concert Silver Flute  —  Click Keys (T, L1–L3, R1–R3, Eb) & Tap Lip Plate!';
+      hdr = lay.narrow
+          ? 'Flute — Tap Keys & Lip Plate to Blow'
+          : 'Concert Silver Flute  —  Click Keys (T, L1–L3, R1–R3, Eb) & Tap Lip Plate!';
     } else if (showFingering) {
-      hdr = 'Concert Silver Flute  —  ${info['label']}';
+      hdr = lay.narrow
+          ? 'Flute · ${MusicTheory.midiToFullName(targetMidi)} (${info['high_oct'] == true ? 'Upper' : 'Lower'})'
+          : 'Concert Silver Flute  —  ${info['label']}';
     } else {
-      hdr = 'Concert Silver Flute  —  Sight-Reading Mode';
+      hdr = lay.narrow
+          ? 'Flute — Sight-Reading Mode'
+          : 'Concert Silver Flute  —  Sight-Reading Mode';
     }
-    _wrapText(canvas, hdr, lay.headerRect, 13, UITheme.textDark, lay.narrow ? 2 : 1);
+    _wrapText(canvas, hdr, lay.headerRect, lay.narrow ? 12.0 : 13.0, UITheme.textDark, 1);
 
     final tube = lay.tube;
     // Metallic silver tube with shine + footjoint ring.
@@ -797,7 +905,8 @@ class _WindPainter extends CustomPainter {
           ..style = PaintingStyle.stroke
           ..strokeWidth = 2);
     canvas.drawOval(Rect.fromCenter(center: lay.blowCenter, width: 13, height: 9), Paint()..color = const Color(0xFF2E3B4A));
-    _text(canvas, 'Lip', Rect.fromCenter(center: Offset(lay.blowCenter.dx, tube.top - 16), width: 40, height: 14), 11,
+    final lipLabelY = math.max(lay.headerRect.bottom + 7.0, tube.top - 15.0);
+    _text(canvas, 'Lip', Rect.fromCenter(center: Offset(lay.blowCenter.dx, lipLabelY), width: 40, height: 14), 10.5,
         interactive ? UITheme.greenShadow : UITheme.textMuted);
 
     for (final k in lay.fluteKeys) {
@@ -813,15 +922,57 @@ class _WindPainter extends CustomPainter {
         case 'right':
           target = right[k.idx];
           user = userRight[k.idx];
+        case 'left_pinky_gs':
+          target = info['left_pinky_gs'] == true;
+          user = userLeftPinkyGs;
+        case 'foot_c':
+          target = info['foot_c'] == true || info['foot_cs'] == true;
+          user = userFootC;
         default:
           target = info['pinky'] as bool;
           user = userPinky;
       }
       final down = interactive ? user : (showFingering && target);
-      canvas.drawCircle(k.pos, k.r, Paint()..color = down ? UITheme.blue : Colors.white);
-      _stroke(canvas, k.pos, k.r, down ? UITheme.blueShadow : const Color(0xFF566C80), 2);
-      final ly = k.labelAbove ? k.pos.dy - k.r - 9 : k.pos.dy + k.r + 9;
-      _text(canvas, k.label, Rect.fromCenter(center: Offset(k.pos.dx, ly), width: 26, height: 14), 11, UITheme.textDark);
+      final showGuideHalo = interactive && showFingering && target && !user;
+      if (k.kind == 'foot_c') {
+        final roller = RRect.fromRectAndRadius(
+          Rect.fromCenter(center: k.pos, width: k.r * 2.1, height: k.r * 1.45),
+          const Radius.circular(4),
+        );
+        if (showGuideHalo) {
+          canvas.drawRRect(
+            roller.inflate(3.0),
+            Paint()
+              ..color = UITheme.yellow
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 2.2,
+          );
+        }
+        canvas.drawRRect(roller, Paint()..color = down ? UITheme.blue : Colors.white);
+        canvas.drawRRect(
+          roller,
+          Paint()
+            ..color = down ? UITheme.blueShadow : const Color(0xFF566C80)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 2,
+        );
+      } else {
+        if (showGuideHalo) {
+          _stroke(canvas, k.pos, k.r + 3.0, UITheme.yellow, 2.2);
+        }
+        canvas.drawCircle(k.pos, k.r, Paint()..color = down ? UITheme.blue : Colors.white);
+        _stroke(canvas, k.pos, k.r, down ? UITheme.blueShadow : const Color(0xFF566C80), 2);
+      }
+      final Rect lblBox;
+      if (k.labelLeft) {
+        lblBox = Rect.fromCenter(center: Offset(k.pos.dx - k.r - 12, k.pos.dy), width: 22, height: 14);
+      } else {
+        final ly = k.labelAbove
+            ? math.max(lay.headerRect.bottom + 7.0, k.pos.dy - k.r - 9.0)
+            : k.pos.dy + k.r + 9.0;
+        lblBox = Rect.fromCenter(center: Offset(k.pos.dx, ly), width: 26, height: 14);
+      }
+      _text(canvas, k.label, lblBox, lay.compactV ? 10.5 : 11.0, UITheme.textDark);
     }
 
     final foot = interactive

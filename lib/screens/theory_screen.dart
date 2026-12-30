@@ -51,7 +51,50 @@ class TheoryScreen extends StatefulWidget {
   static const String subtabTrack = 'track';
 
   static const int numSteps = 8;
-  static const List<String> timbreCycle = ['piano', 'guitar', 'ukulele', 'violin', 'voice'];
+  static const int minBpm = 60;
+  static const int maxBpm = 160;
+  static const List<String> timbreCycle = [
+    'piano',
+    'guitar',
+    'ukulele',
+    'violin',
+    'cello',
+    'flute',
+    'dizi',
+    'trumpet',
+    'voice',
+  ];
+
+  /// Distinct quick-pick pill labels so cultures with multiple scales
+  /// (Japan, India) never render duplicate labels.
+  static String worldPillLabel(String scaleId, Map<String, dynamic> ws) {
+    switch (scaleId) {
+      case 'japanese_hirajoshi':
+        return 'Japan · Hirajoshi';
+      case 'japanese_yo':
+        return 'Japan · Yo';
+      case 'indian_bhairav':
+        return 'India · Bhairav';
+      case 'indian_yaman':
+        return 'India · Yaman';
+      default:
+        return '${ws['culture'] ?? scaleId}';
+    }
+  }
+
+  /// Auto-shifts world-scale MIDI pitches upward by octaves when auditioning on
+  /// Bamboo Dizi (`A4 = 69`..`A6 = 93`) so default `Chinese Gong` (`D4 = 62`)
+  /// displays and plays cleanly in-range.
+  static List<int> adjustWorldMidisForTimbre(List<int> midis, String timbre) {
+    if (timbre != 'dizi' || midis.isEmpty) return List<int>.from(midis);
+    final minM = midis.reduce(math.min);
+    var shift = 0;
+    while (minM + shift < 69 && minM + shift + 12 <= 81) {
+      shift += 12;
+    }
+    if (shift == 0) return List<int>.from(midis);
+    return [for (final m in midis) (m + shift).clamp(69, 93)];
+  }
 
   /// Audition sound overrides for World Scales (`''` = the culture's signature instrument).
   static const List<List<String>> worldTimbreChoices = [
@@ -87,8 +130,10 @@ class TheoryScreenState extends State<TheoryScreen> {
   double _bpm = 112.0;
   bool _backingOn = true;
   int _octaveShift = 0;
-  bool _snapToKey = false;
+  bool _snapToKey = true;
+  bool _chromaticMode = false;
   bool _showScaleGlow = true;
+  bool _tipExpanded = false;
   String _tipText = '';
   final TextEditingController _titleCtrl = TextEditingController();
 
@@ -113,10 +158,12 @@ class TheoryScreenState extends State<TheoryScreen> {
   String get challengeId => _challengeId;
   List<int> get steps => List<int>.unmodifiable(_steps);
   bool get snapToKey => _snapToKey;
+  bool get chromaticMode => _chromaticMode;
   bool get showScaleGlow => _showScaleGlow;
   bool get isPlaying => _playing;
   int get playStep => _playStep;
   int get octaveShift => _octaveShift;
+  double get bpm => _bpm;
   String get timbre => _timbre;
   List<String> get harmonyChords => List<String>.unmodifiable(_harmonyChords);
   Map<String, dynamic>? get lastEvaluation => _evalResult;
@@ -134,7 +181,7 @@ class TheoryScreenState extends State<TheoryScreen> {
     CompositionEvaluator.init().then((_) {
       if (mounted) setState(_refreshSavedSongs);
     });
-    final midis = MusicTheory.getWorldScaleMidis(_worldScaleId);
+    final midis = _worldMidis();
     if (midis.isNotEmpty) _worldTargetMidi = midis.first;
   }
 
@@ -185,6 +232,17 @@ class TheoryScreenState extends State<TheoryScreen> {
 
   void setScaleGlow(bool enabled) => setState(() => _showScaleGlow = enabled);
 
+  void setChromaticMode(bool enabled) {
+    setState(() {
+      _chromaticMode = enabled;
+      if (!enabled) {
+        _snapToKey = true;
+        _showScaleGlow = true;
+        _steps = MelodyComposerWidget.snapSteps(_steps, _pcs, octaveShift: _octaveShift);
+      }
+    });
+  }
+
   void setSnapToKey(bool enabled) {
     setState(() {
       _snapToKey = enabled;
@@ -192,8 +250,24 @@ class TheoryScreenState extends State<TheoryScreen> {
         // Snapping is taught through the glow, so turning snap ON also lights the scale rows.
         _showScaleGlow = true;
         _steps = MelodyComposerWidget.snapSteps(_steps, _pcs, octaveShift: _octaveShift);
+      } else {
+        // Turning Snap to Key OFF switches to all 13 chromatic rows so out-of-key pitches can be placed.
+        _chromaticMode = true;
       }
     });
+  }
+
+  void adjustBpm(int delta) {
+    final next = (_bpm.round() + delta).clamp(TheoryScreen.minBpm, TheoryScreen.maxBpm).toDouble();
+    if (next == _bpm) return;
+    setState(() => _bpm = next);
+    if (_playing) {
+      _playTimer?.cancel();
+      _playTimer = Timer.periodic(
+        Duration(milliseconds: (_stepSec * 1000).round()),
+        (_) => _tickPlayback(),
+      );
+    }
   }
 
   /// Replaces the melody (8 steps, -1 = rest). Applies Snap to Key when enabled.
@@ -458,9 +532,16 @@ class TheoryScreenState extends State<TheoryScreen> {
   Map<String, dynamic> get _worldScale =>
       MusicTheory.worldScales[_worldScaleId] ?? MusicTheory.worldScales['chinese_gong']!;
 
-  String _worldTimbre() {
+  List<int> _worldMidis({String? scaleId, bool includeDescending = false}) {
+    final sid = scaleId ?? _worldScaleId;
+    final raw = MusicTheory.getWorldScaleMidis(sid, includeDescending: includeDescending);
+    return TheoryScreen.adjustWorldMidisForTimbre(raw, _worldTimbre(scaleId: sid));
+  }
+
+  String _worldTimbre({String? scaleId}) {
     if (_worldTimbreOverride.isNotEmpty) return _worldTimbreOverride;
-    final sig = '${_worldScale['signature_inst'] ?? MusicTheory.instrumentFlute}';
+    final ws = scaleId != null ? (MusicTheory.worldScales[scaleId] ?? _worldScale) : _worldScale;
+    final sig = '${ws['signature_inst'] ?? MusicTheory.instrumentFlute}';
     return InstrumentRegistry.getModuleOrNull(sig)?.timbre ?? sig;
   }
 
@@ -468,12 +549,18 @@ class TheoryScreenState extends State<TheoryScreen> {
     if (!MusicTheory.worldScales.containsKey(scaleId)) return;
     setState(() {
       _worldScaleId = scaleId;
-      final midis = MusicTheory.getWorldScaleMidis(scaleId);
+      final midis = _worldMidis(scaleId: scaleId);
       if (midis.isNotEmpty) _worldTargetMidi = midis.first;
     });
   }
 
-  void setWorldTimbreOverride(String timbreId) => setState(() => _worldTimbreOverride = timbreId);
+  void setWorldTimbreOverride(String timbreId) => setState(() {
+        _worldTimbreOverride = timbreId;
+        final midis = _worldMidis();
+        if (midis.isNotEmpty && !midis.contains(_worldTargetMidi)) {
+          _worldTargetMidi = midis.first;
+        }
+      });
 
   Future<void> _openWorldPicker() async {
     final res = await SongPickerDialog.showWorldScales(context, _worldScaleId);
@@ -483,7 +570,7 @@ class TheoryScreenState extends State<TheoryScreen> {
 
   void playWorldScale() {
     AudioEngine.instance.playMelody(
-      MusicTheory.getWorldScaleMidis(_worldScaleId, includeDescending: true),
+      _worldMidis(includeDescending: true),
       stepSec: 0.34,
       timbre: _worldTimbre(),
       noteDuration: 0.32,
@@ -491,7 +578,8 @@ class TheoryScreenState extends State<TheoryScreen> {
   }
 
   void playWorldPhrase() {
-    final mel = [for (final v in (_worldScale['sample_melody'] as List? ?? const [])) (v as num).toInt()];
+    final rawMel = [for (final v in (_worldScale['sample_melody'] as List? ?? const [])) (v as num).toInt()];
+    final mel = TheoryScreen.adjustWorldMidisForTimbre(rawMel, _worldTimbre());
     AudioEngine.instance.playMelody(mel, stepSec: 0.38, timbre: _worldTimbre(), noteDuration: 0.36);
   }
 
@@ -564,10 +652,11 @@ class TheoryScreenState extends State<TheoryScreen> {
       ],
     );
 
-    const tabs = [
-      [TheoryScreen.subtabCompose, 'Melody Composer', UITheme.purple],
-      [TheoryScreen.subtabWorld, 'World Scales', UITheme.red],
-      [TheoryScreen.subtabTrack, 'Theory Path', UITheme.teal],
+    final bool mobile = w < 560;
+    final tabs = [
+      [TheoryScreen.subtabCompose, mobile ? 'Compose' : 'Melody Composer', UITheme.purple],
+      [TheoryScreen.subtabWorld, mobile ? 'World' : 'World Scales', UITheme.red],
+      [TheoryScreen.subtabTrack, mobile ? 'Theory' : 'Theory Path', UITheme.teal],
     ];
     Widget seg(List<Object> t, {bool expand = false}) => StorybookSegmentedButton(
           key: Key('theory_subtab_${t[0]}'),
@@ -615,25 +704,38 @@ class TheoryScreenState extends State<TheoryScreen> {
 
   Widget _buildComposerPane(double w) {
     final bool compact = w < 640;
+    final bool singleRowTransport = w >= 920;
     final ch = _challenge;
     final placed = [for (final m in _steps) if (m >= 0) m];
 
-    final challengePills = Wrap(
-      spacing: 6,
-      runSpacing: 6,
-      children: [
-        for (final cid in CompositionEvaluator.challengeOrder)
-          StorybookSegmentedButton(
-            key: Key('theory_challenge_$cid'),
-            label: cid == 'free' ? 'Free Songwriter' : '${capitalizeFirst(cid)} Melody',
-            active: cid == _challengeId,
-            accent: (CompositionEvaluator.challenges[cid]!['accent'] as Color?) ?? UITheme.yellow,
-            fontSize: 13,
-            height: compact ? 42 : 36,
-            onPressed: () => selectChallenge(cid),
-          ),
-      ],
-    );
+    Widget challengeBtn(String cid) => StorybookSegmentedButton(
+          key: Key('theory_challenge_$cid'),
+          label: cid == 'free' ? 'Free Songwriter' : '${capitalizeFirst(cid)} Melody',
+          active: cid == _challengeId,
+          accent: (CompositionEvaluator.challenges[cid]!['accent'] as Color?) ?? UITheme.yellow,
+          fontSize: 13,
+          height: compact ? 40 : 36,
+          onPressed: () => selectChallenge(cid),
+        );
+
+    final Widget challengePills = compact
+        ? SingleChildScrollView(
+            key: const Key('theory_challenge_strip'),
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                for (int i = 0; i < CompositionEvaluator.challengeOrder.length; i++) ...[
+                  if (i > 0) const SizedBox(width: 6),
+                  challengeBtn(CompositionEvaluator.challengeOrder[i]),
+                ],
+              ],
+            ),
+          )
+        : Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [for (final cid in CompositionEvaluator.challengeOrder) challengeBtn(cid)],
+          );
 
     final guidePills = Wrap(
       spacing: 6,
@@ -646,7 +748,7 @@ class TheoryScreenState extends State<TheoryScreen> {
           textColor: _showScaleGlow ? UITheme.yellowShadow : UITheme.textMuted,
           fontSize: 13,
           radius: 999,
-          height: 40,
+          height: compact ? 36 : 38,
           onPressed: () => setScaleGlow(!_showScaleGlow),
         ),
         StorybookSoftButton(
@@ -656,79 +758,215 @@ class TheoryScreenState extends State<TheoryScreen> {
           textColor: _snapToKey ? UITheme.greenShadow : UITheme.textMuted,
           fontSize: 13,
           radius: 999,
-          height: 40,
+          height: compact ? 36 : 38,
           onPressed: () => setSnapToKey(!_snapToKey),
         ),
-      ],
-    );
-
-    final tip = Text(_tipText,
-        key: const Key('composer_tip'), style: UITheme.bodyStyle(size: 14, color: UITheme.textMuted, height: 1.35));
-
-    final transport = Wrap(
-      alignment: WrapAlignment.center,
-      spacing: 8,
-      runSpacing: 8,
-      children: [
-        StorybookButton(
-          key: const Key('composer_play_btn'),
-          label: _playing ? 'STOP' : 'PLAY MELODY',
-          fillColor: _playing ? UITheme.red : UITheme.blue,
-          shadowColor: _playing ? UITheme.redShadow : UITheme.blueShadow,
-          fontSize: 15,
-          height: 44,
-          onPressed: togglePlay,
-        ),
-        StorybookOutlineButton(
-          key: const Key('composer_timbre_btn'),
-          label: 'Sound: ${capitalizeFirst(_timbre)}',
-          onPressed: _cycleTimbre,
-        ),
-        StorybookOutlineButton(
-          key: const Key('composer_octave_btn'),
-          label: _octaveLabel,
-          borderColor: UITheme.teal,
-          textColor: UITheme.tealShadow,
-          onPressed: _cycleOctave,
-        ),
-        StorybookOutlineButton(
-          key: const Key('composer_chords_btn'),
-          label: _backingOn ? 'Chords: ON' : 'Chords: OFF',
-          borderColor: UITheme.purple,
-          textColor: UITheme.purpleShadow,
-          onPressed: () => setState(() => _backingOn = !_backingOn),
-        ),
-        StorybookOutlineButton(
-          key: const Key('composer_harmonize_btn'),
-          label: 'Harmonize',
-          borderColor: UITheme.rose,
-          textColor: UITheme.roseShadow,
-          onPressed: harmonize,
-        ),
-        StorybookOutlineButton(
-          key: const Key('composer_starter_btn'),
-          label: 'Starter Idea',
-          borderColor: UITheme.orange,
-          textColor: UITheme.orangeShadow,
-          onPressed: _applyStarter,
-        ),
-        StorybookOutlineButton(
-          key: const Key('composer_clear_btn'),
-          label: 'Clear',
-          textColor: UITheme.textMuted,
-          onPressed: clearMelody,
-        ),
-        StorybookButton(
-          key: const Key('composer_check_btn'),
-          label: 'CHECK MY MELODY!',
-          fillColor: UITheme.green,
-          shadowColor: UITheme.greenShadow,
-          fontSize: 15,
-          height: 46,
-          onPressed: checkMelody,
+        StorybookSoftButton(
+          key: const Key('composer_chromatic_btn'),
+          label: _chromaticMode ? 'Chromatic: ON' : 'Chromatic',
+          tintBg: _chromaticMode ? UITheme.purpleTint : UITheme.bgSubtle,
+          textColor: _chromaticMode ? UITheme.purpleShadow : UITheme.textMuted,
+          fontSize: 13,
+          radius: 999,
+          height: compact ? 36 : 38,
+          onPressed: () => setChromaticMode(!_chromaticMode),
         ),
       ],
     );
+
+    final Widget tip = compact
+        ? InkWell(
+            key: const Key('composer_tip_toggle'),
+            borderRadius: BorderRadius.circular(10),
+            onTap: () => setState(() => _tipExpanded = !_tipExpanded),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
+                color: UITheme.bgSubtle,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: UITheme.borderHairline),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: Text(
+                      _tipText,
+                      key: const Key('composer_tip'),
+                      maxLines: _tipExpanded ? 4 : 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: UITheme.bodyStyle(size: 13, color: UITheme.textMuted, height: 1.3),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    _tipExpanded ? '▴' : '▾',
+                    style: UITheme.bodyBoldStyle(size: 13, color: UITheme.textMuted),
+                  ),
+                ],
+              ),
+            ),
+          )
+        : Text(_tipText,
+            key: const Key('composer_tip'),
+            style: UITheme.bodyStyle(size: 14, color: UITheme.textMuted, height: 1.35));
+
+    final double tBtnH = singleRowTransport ? 40.0 : 44.0;
+    final double tFs = singleRowTransport ? 13.0 : 14.0;
+    final EdgeInsets tPad = singleRowTransport
+        ? const EdgeInsets.symmetric(horizontal: 10, vertical: 6)
+        : const EdgeInsets.symmetric(horizontal: 14, vertical: 9);
+
+    final bpmStepper = Container(
+      key: const Key('composer_bpm_stepper'),
+      height: tBtnH,
+      decoration: BoxDecoration(
+        color: UITheme.bgSurface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: UITheme.borderSoft, width: 1.5),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          InkWell(
+            key: const Key('composer_bpm_minus'),
+            borderRadius: const BorderRadius.horizontal(left: Radius.circular(10)),
+            onTap: () => adjustBpm(-8),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+              child: Text('−', style: UITheme.displayStyle(size: 16, color: UITheme.textDark)),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            child: Text(
+              '${_bpm.round()} BPM',
+              key: const Key('composer_bpm_label'),
+              style: UITheme.displayStyle(size: 12.5, color: UITheme.textDark),
+            ),
+          ),
+          InkWell(
+            key: const Key('composer_bpm_plus'),
+            borderRadius: const BorderRadius.horizontal(right: Radius.circular(10)),
+            onTap: () => adjustBpm(8),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+              child: Text('+', style: UITheme.displayStyle(size: 16, color: UITheme.textDark)),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    final transportItems = <Widget>[
+      StorybookButton(
+        key: const Key('composer_play_btn'),
+        label: _playing ? 'STOP' : 'PLAY MELODY',
+        fillColor: _playing ? UITheme.red : UITheme.blue,
+        shadowColor: _playing ? UITheme.redShadow : UITheme.blueShadow,
+        fontSize: singleRowTransport ? 13.5 : 15,
+        height: tBtnH,
+        padding: singleRowTransport
+            ? const EdgeInsets.symmetric(horizontal: 12, vertical: 7)
+            : const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+        onPressed: togglePlay,
+      ),
+      StorybookOutlineButton(
+        key: const Key('composer_timbre_btn'),
+        label: 'Sound: ${capitalizeFirst(_timbre)}',
+        fontSize: tFs,
+        height: tBtnH,
+        padding: tPad,
+        onPressed: _cycleTimbre,
+      ),
+      StorybookOutlineButton(
+        key: const Key('composer_octave_btn'),
+        label: singleRowTransport
+            ? (_octaveShift == 12 ? 'Oct: High' : (_octaveShift == -12 ? 'Oct: Low' : 'Oct: Mid'))
+            : _octaveLabel,
+        borderColor: UITheme.teal,
+        textColor: UITheme.tealShadow,
+        fontSize: tFs,
+        height: tBtnH,
+        padding: tPad,
+        onPressed: _cycleOctave,
+      ),
+      bpmStepper,
+      StorybookOutlineButton(
+        key: const Key('composer_chords_btn'),
+        label: _backingOn ? 'Chords: ON' : 'Chords: OFF',
+        borderColor: UITheme.purple,
+        textColor: UITheme.purpleShadow,
+        fontSize: tFs,
+        height: tBtnH,
+        padding: tPad,
+        onPressed: () => setState(() => _backingOn = !_backingOn),
+      ),
+      StorybookOutlineButton(
+        key: const Key('composer_harmonize_btn'),
+        label: 'Harmonize',
+        borderColor: UITheme.rose,
+        textColor: UITheme.roseShadow,
+        fontSize: tFs,
+        height: tBtnH,
+        padding: tPad,
+        onPressed: harmonize,
+      ),
+      StorybookOutlineButton(
+        key: const Key('composer_starter_btn'),
+        label: singleRowTransport ? 'Starter' : 'Starter Idea',
+        borderColor: UITheme.orange,
+        textColor: UITheme.orangeShadow,
+        fontSize: tFs,
+        height: tBtnH,
+        padding: tPad,
+        onPressed: _applyStarter,
+      ),
+      StorybookOutlineButton(
+        key: const Key('composer_clear_btn'),
+        label: 'Clear',
+        textColor: UITheme.textMuted,
+        fontSize: tFs,
+        height: tBtnH,
+        padding: tPad,
+        onPressed: clearMelody,
+      ),
+      StorybookButton(
+        key: const Key('composer_check_btn'),
+        label: singleRowTransport ? 'CHECK MELODY!' : 'CHECK MY MELODY!',
+        fillColor: UITheme.green,
+        shadowColor: UITheme.greenShadow,
+        fontSize: singleRowTransport ? 13.5 : 15,
+        height: singleRowTransport ? tBtnH : 46,
+        padding: singleRowTransport
+            ? const EdgeInsets.symmetric(horizontal: 12, vertical: 7)
+            : const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+        onPressed: checkMelody,
+      ),
+    ];
+
+    final Widget transport = singleRowTransport
+        ? Center(
+            key: const Key('composer_transport_row'),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (int i = 0; i < transportItems.length; i++) ...[
+                    if (i > 0) const SizedBox(width: 6),
+                    transportItems[i],
+                  ],
+                ],
+              ),
+            ),
+          )
+        : Wrap(
+            alignment: WrapAlignment.center,
+            spacing: 8,
+            runSpacing: 8,
+            children: transportItems,
+          );
 
     final titleField = SizedBox(
       height: 46,
@@ -826,11 +1064,12 @@ class TheoryScreenState extends State<TheoryScreen> {
             key: const Key('composer_grid'),
             steps: _steps,
             challengeId: _challengeId,
+            diatonicOnly: !_chromaticMode,
             snapToScale: _snapToKey,
             showScaleGlow: _showScaleGlow,
             octaveShift: _octaveShift,
             playheadStep: _playStep,
-            height: w < 560 ? null : 204,
+            height: w < 560 ? 264.0 : 278.0,
             onStepsChanged: (next) => setState(() {
               _steps = next;
               _harmonyChords = const [];
@@ -1004,7 +1243,7 @@ class TheoryScreenState extends State<TheoryScreen> {
     final ws = _worldScale;
     final Color col = (ws['color'] as Color?) ?? UITheme.red;
     final tim = _worldTimbre();
-    final midis = MusicTheory.getWorldScaleMidis(_worldScaleId);
+    final midis = _worldMidis();
     final bool stackHdr = w < 720;
     final bool stackStory = w < 640;
     final bool isVoice = AppState.instance.activeInstrument == MusicTheory.instrumentVoice;
@@ -1077,7 +1316,7 @@ class TheoryScreenState extends State<TheoryScreen> {
               padding: const EdgeInsets.only(right: 6),
               child: StorybookSegmentedButton(
                 key: Key('world_pill_${entry.key}'),
-                label: '${entry.value['culture']}',
+                label: TheoryScreen.worldPillLabel(entry.key, entry.value),
                 active: entry.key == _worldScaleId,
                 accent: (entry.value['color'] as Color?) ?? UITheme.red,
                 fontSize: 13,
@@ -1192,6 +1431,8 @@ class TheoryScreenState extends State<TheoryScreen> {
       inner = GuitarFretboardWidget(
         key: const Key('world_guitar'),
         mode: FretboardMode.freePlay,
+        guideMidi: target,
+        guideMidis: midis,
         startFret: 1,
         numFrets: 5,
         title: '${ws['culture']} Guitar Scale — Tap notes above or fret the board!',

@@ -61,10 +61,14 @@ class BowedStringWidget extends StatefulWidget {
   static String _inst(String id) =>
       id == MusicTheory.instrumentCello ? MusicTheory.instrumentCello : MusicTheory.instrumentViolin;
 
-  /// Number of semitones drawn along the fingerboard for [midi]'s position.
+  /// Number of semitones drawn along the fingerboard for [midi]'s position,
+  /// leaving smooth breathing room below the target finger so 4th-position
+  /// notes (e.g. Cello E4) never jam against the bottom edge.
   static int maxSemitonesFor(String instrumentId, int midi) {
     final off = MusicTheory.bowedFingerPosition(_inst(instrumentId), midi)['semitone_offset'] as int;
-    return off > 7 ? 12 : 7;
+    if (off <= 5) return 7;
+    if (off <= 7) return off + 2;
+    return math.max(12, off + 2);
   }
 
   /// Short left-hand + bowing coaching caption for [midi] on violin/cello.
@@ -173,7 +177,7 @@ class BowedStringWidgetState extends State<BowedStringWidget> with SingleTickerP
   int tapNote(int stringIdx, int semitone) {
     final opens = (MusicTheory.bowedTunings[_inst]!['open_midis'] as List).cast<int>();
     final s = stringIdx.clamp(0, 3);
-    final semi = semitone.clamp(0, 12);
+    final semi = semitone.clamp(0, math.max<int>(12, _maxSemi));
     final midi = opens[s] + semi;
     _vib[s] = 0.55;
     _lastTapString = s;
@@ -224,8 +228,8 @@ class BowedStringWidgetState extends State<BowedStringWidget> with SingleTickerP
         h = widget.showTechniqueCue ? 316.0 : 268.0;
       }
       h = c.constrainHeight(h);
-      final showCue = widget.showTechniqueCue && h >= 165 && widget.targetMidi >= 0 && !widget.sightReadMode;
-      final compactCue = h < 200;
+      final showCue = widget.showTechniqueCue && h >= 215 && widget.targetMidi >= 0 && !widget.sightReadMode;
+      final compactCue = h < 240;
       final cueText = showCue ? BowedStringWidget.getTechniqueCue(_inst, widget.targetMidi) : '';
       final accent = _inst == MusicTheory.instrumentViolin ? UITheme.red : UITheme.purple;
 
@@ -401,8 +405,12 @@ class _BowedPainter extends CustomPainter {
 
     double yFor(double semi) => board.top + (semi / maxSemi) * board.height;
 
-    // Suzuki finger tapes.
+    // Suzuki finger tapes (enforce minimum vertical label spacing so F1..F4 never collide).
     if (showTapes) {
+      double lastLabelY = -9999.0;
+      const double minLabelGap = 13.5;
+      final double semiPx = board.height / math.max(1, maxSemi);
+      final double lblFs = semiPx < 13.0 ? 10.5 : 12.0;
       for (var i = 0; i < tapes.length && i < 4; i++) {
         final semi = tapes[i];
         if (semi > maxSemi) continue;
@@ -412,9 +420,17 @@ class _BowedPainter extends CustomPainter {
             Paint()
               ..color = BowedStringWidget.tapeColors[i].withValues(alpha: 0.75)
               ..strokeWidth = 3);
-        CanvasText.paintInRect(
-            canvas, 'F${i + 1}', Rect.fromLTWH(math.max(2.0, board.left - extra - 30), ty - 8, 26, 16),
-            size: 12, color: UITheme.textMuted, display: true);
+        double ly = ty;
+        if (ly - lastLabelY < minLabelGap) {
+          ly = lastLabelY + minLabelGap;
+        }
+        ly = ly.clamp(board.top + 6.0, board.bottom - 5.0);
+        if (ly - lastLabelY >= 10.5) {
+          lastLabelY = ly;
+          CanvasText.paintInRect(
+              canvas, 'F${i + 1}', Rect.fromLTWH(math.max(2.0, board.left - extra - 30), ly - 7, 26, 14),
+              size: lblFs, color: UITheme.textMuted, display: true);
+        }
       }
     }
 

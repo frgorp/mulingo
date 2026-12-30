@@ -23,6 +23,7 @@ class UkuleleFretboardWidget extends FrettedBoardWidget {
     super.frets,
     super.guideFrets,
     super.guideMidi,
+    super.guideMidis,
     super.fingerHints,
     super.anchorStrings,
     super.capoFret,

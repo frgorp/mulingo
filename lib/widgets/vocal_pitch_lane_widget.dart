@@ -42,9 +42,11 @@ class VocalPitchLaneController extends ChangeNotifier {
     bool blindMode = false,
     bool revealedFirst = false,
     int? tonicMidi,
+    bool preferFlats = false,
   })  : _blindMode = blindMode,
         _revealedFirst = revealedFirst,
-        _tonicMidi = tonicMidi;
+        _tonicMidi = tonicMidi,
+        _preferFlats = preferFlats;
 
   /// Generous learner-friendly vocal pitch tolerance.
   double toleranceCents;
@@ -53,6 +55,12 @@ class VocalPitchLaneController extends ChangeNotifier {
   bool _blindMode;
   bool _revealedFirst;
   int? _tonicMidi;
+  bool _preferFlats;
+
+  /// Chromatic flat-side solfège syllables (Ra / Me / Se / Le / Te).
+  static const List<String> flatSolfegeNames = [
+    'Do', 'Ra', 'Re', 'Me', 'Mi', 'Fa', 'Se', 'Sol', 'Le', 'La', 'Te', 'Ti',
+  ];
 
   /// Fired when a target step (or siren milestone / karaoke note) locks.
   void Function(int step)? onTargetLocked;
@@ -160,11 +168,40 @@ class VocalPitchLaneController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Solfège label for [midi], using Movable-Do when [tonicMidi] is set.
+  /// When true, spells accidentals with flats (`Eb`, `Ab`, `Bb`) and uses
+  /// flat chromatic solfège (`Me`, `Le`, `Te`).
+  bool get preferFlats => _preferFlats;
+  set preferFlats(bool v) {
+    if (_preferFlats == v) return;
+    _preferFlats = v;
+    notifyListeners();
+  }
+
+  /// Full note name (`Eb4`, `C#4`) respecting [preferFlats].
+  String formatNoteName(int midi) =>
+      MusicTheory.midiToFullName(midi, preferFlats: _preferFlats);
+
+  /// Short note name (`Eb`, `C#`) respecting [preferFlats].
+  String formatShortNoteName(int midi) =>
+      MusicTheory.midiToNoteName(midi, preferFlats: _preferFlats);
+
+  /// Solfège label for [midi], using Movable-Do when [tonicMidi] is set and
+  /// flat solfège (`Me`/`Le`/`Te`) when [preferFlats] is true.
   String solfegeFor(int midi) {
+    final names = _preferFlats ? flatSolfegeNames : MusicTheory.solfegeNames;
     final tonic = _tonicMidi;
-    if (tonic == null) return MusicTheory.midiToSolfege(midi);
-    return MusicTheory.solfegeNames[MusicTheory.posMod(midi - tonic, 12)];
+    if (tonic == null) return names[MusicTheory.posMod(midi, 12)];
+    return names[MusicTheory.posMod(midi - tonic, 12)];
+  }
+
+  /// Visible slice `[start, end)` of target bars so long phrases (e.g. 15-note
+  /// scales) show at most [maxVisible] bars at once and scroll with [currentStep].
+  ({int start, int end}) visibleTargetWindow({int maxVisible = 8}) {
+    final n = _targetMidis.length;
+    if (n <= maxVisible) return (start: 0, end: n);
+    final active = _completed ? n - 1 : _currentStep.clamp(0, n - 1);
+    final start = (active - 2).clamp(0, n - maxVisible);
+    return (start: start, end: start + maxVisible);
   }
 
   /// Whether target bar [index] is visible (always true outside [blindMode]).
@@ -229,6 +266,7 @@ class VocalPitchLaneController extends ChangeNotifier {
     bool? blindMode,
     bool? revealedFirst,
     int? tonicMidi,
+    bool? preferFlats,
   }) {
     _glide = false;
     _karaoke = false;
@@ -244,6 +282,7 @@ class VocalPitchLaneController extends ChangeNotifier {
     if (blindMode != null) _blindMode = blindMode;
     if (revealedFirst != null) _revealedFirst = revealedFirst;
     if (tonicMidi != null) _tonicMidi = tonicMidi;
+    if (preferFlats != null) _preferFlats = preferFlats;
     _resetVoice();
     _fitRangeToTargets();
     notifyListeners();
@@ -354,6 +393,15 @@ class VocalPitchLaneController extends ChangeNotifier {
 
   void clearTrail() {
     _trail.clear();
+    _liveDetected = false;
+    _smoothMidi = -1.0;
+    _targetVoiceMidi = -1.0;
+    _voiceAlpha = 0.0;
+    _lastNoteLabel = '';
+    _lastOnTarget = false;
+    _lastDir = 0;
+    _lastCents = 0.0;
+    _rms = 0.0;
     notifyListeners();
   }
 
@@ -379,7 +427,20 @@ class VocalPitchLaneController extends ChangeNotifier {
       lo = math.min(lo, m);
       hi = math.max(hi, m);
     }
-    final pad = (_glide || _karaoke) ? 3 : 4;
+    if (_glide) {
+      // Extra +1 semitone padding on the peak side so the Peak pill stays
+      // cleanly outside the parabolic arch without colliding with the curve.
+      final upward = _gPeak >= _gStart;
+      _minMidi = (lo - (upward ? 4 : 5)).toDouble();
+      _maxMidi = (hi + (upward ? 5 : 4)).toDouble();
+      if (_maxMidi - _minMidi < 12.0) {
+        final mid = (_minMidi + _maxMidi) * 0.5;
+        _minMidi = mid - 6.0;
+        _maxMidi = mid + 6.0;
+      }
+      return;
+    }
+    final pad = _karaoke ? 3 : 4;
     _minMidi = (lo - pad).toDouble();
     _maxMidi = (hi + pad).toDouble();
     if (_maxMidi - _minMidi < 10.0) {
@@ -458,9 +519,22 @@ class VocalPitchLaneController extends ChangeNotifier {
   void feedPitch(Map<String, dynamic> info, double dt) {
     final midiF = (info['midi_float'] as num?)?.toDouble() ?? -1.0;
     final detected = info['detected'] == true && midiF >= 0.0;
+    final explicitStop = !detected && info.containsKey('active') && info['active'] == false;
     _liveDetected = detected;
-    _rms = (info['rms'] as num?)?.toDouble() ?? 0.0;
+    _rms = explicitStop ? 0.0 : ((info['rms'] as num?)?.toDouble() ?? 0.0);
     _sinceFeed = 0.0;
+
+    if (explicitStop) {
+      _smoothMidi = -1.0;
+      _targetVoiceMidi = -1.0;
+      _voiceAlpha = 0.0;
+      _lastNoteLabel = '';
+      _lastOnTarget = false;
+      _lastDir = 0;
+      _lastCents = 0.0;
+      notifyListeners();
+      return;
+    }
 
     var onTarget = false;
     var dir = 0;
@@ -472,8 +546,10 @@ class VocalPitchLaneController extends ChangeNotifier {
       }
       _targetVoiceMidi = midiF;
       _voiceAlpha = 1.0;
-      _lastNoteLabel = (info['full_name'] ?? '').toString();
-      if (_lastNoteLabel.isEmpty) _lastNoteLabel = MusicTheory.midiToFullName(midiF.round());
+      final rawName = (info['full_name'] ?? '').toString();
+      _lastNoteLabel = _preferFlats
+          ? formatNoteName(midiF.round())
+          : (rawName.isNotEmpty ? rawName : formatNoteName(midiF.round()));
       _lastCents = (info['cents'] as num?)?.toDouble() ?? 0.0;
 
       if (_freeTuner) {
@@ -626,7 +702,7 @@ class VocalPitchLaneController extends ChangeNotifier {
 
   // ---- Status header --------------------------------------------------------
   (String, Color) _status(bool narrow) {
-    String fn(int m) => MusicTheory.midiToFullName(m);
+    String fn(int m) => formatNoteName(m);
     String so(int m) => solfegeFor(m);
     var text = narrow
         ? 'Sing into mic — follow the dot!'
@@ -1009,12 +1085,55 @@ class _VocalPitchLanePainter extends CustomPainter {
     if (c._freeTuner || c._targetMidis.isEmpty) return (activeMidi, activeY);
     final plot = _plot;
     final n = c._targetMidis.length;
+    final win = c.visibleTargetWindow(maxVisible: 8);
+    final visCount = math.max(1, win.end - win.start);
     final span = math.max(1.0, c._maxMidi - c._minMidi);
-    final segW = plot.width / n;
+    final segW = plot.width / visCount;
+    final barGap = narrow ? 3.0 : 5.0;
+    final bw = math.max(16.0, segW - barGap);
     final barH = (plot.height / math.max(6.0, span) * 1.45)
         .clamp(compact ? 22.0 : 28.0, compact ? 28.0 : 34.0)
         .toDouble();
-    for (var i = 0; i < n; i++) {
+
+    final fs = compact ? 13.0 : (narrow && visCount >= 7 ? 13.5 : 15.0);
+    final center = bw < 76.0;
+    final maxW = math.max(12.0, center ? bw - 4.0 : bw - 10.0);
+
+    // Choose ONE uniform label format tier across the visible phrase window.
+    bool hasAnyLyric = false;
+    bool allLyricsWithNoteFit = true;
+    for (var i = win.start; i < win.end; i++) {
+      final lyric = i < c._lyrics.length ? c._lyrics[i].trim() : '';
+      if (lyric.isNotEmpty) {
+        hasAnyLyric = true;
+        final full = c.formatNoteName(c._targetMidis[i]);
+        if (CanvasText.measure('$lyric · $full', size: fs).width > maxW) {
+          allLyricsWithNoteFit = false;
+        }
+      }
+    }
+    int noteTier = 3;
+    for (var tier = 0; tier < 3; tier++) {
+      var fitsAll = true;
+      for (var i = win.start; i < win.end; i++) {
+        final tm = c._targetMidis[i];
+        final full = c.formatNoteName(tm);
+        final solf = c.solfegeFor(tm);
+        final cand = tier == 0
+            ? '$full ($solf)'
+            : (tier == 1 ? '$full $solf' : full);
+        if (CanvasText.measure(cand, size: fs).width > maxW) {
+          fitsAll = false;
+          break;
+        }
+      }
+      if (fitsAll) {
+        noteTier = tier;
+        break;
+      }
+    }
+
+    for (var i = win.start; i < win.end; i++) {
       final tm = c._targetMidis[i];
       final ty = _y(tm.toDouble());
       final revealed = c.isBarRevealed(i);
@@ -1024,8 +1143,8 @@ class _VocalPitchLanePainter extends CustomPainter {
       }
       if (!revealed) continue;
 
-      final bx = plot.left + i * segW + (narrow ? 3.0 : 5.0);
-      final bw = math.max(24.0, segW - (narrow ? 6.0 : 10.0));
+      final slot = i - win.start;
+      final bx = plot.left + slot * segW + barGap * 0.5;
       final rect = Rect.fromLTWH(bx, ty - barH * 0.5, bw, barH);
 
       var col = const Color(0xFF4D5C82);
@@ -1042,29 +1161,39 @@ class _VocalPitchLanePainter extends CustomPainter {
       }
       canvas.drawRect(rect, _stroke(col, 2.4)..strokeCap = StrokeCap.butt);
 
-      final fs = compact ? 13.0 : 15.0;
-      final full = MusicTheory.midiToFullName(tm);
+      final full = c.formatNoteName(tm);
       final solf = c.solfegeFor(tm);
       final lyric = i < c._lyrics.length ? c._lyrics[i].trim() : '';
-      final maxW = math.max(14.0, bw - 10.0);
-      final cands = lyric.isNotEmpty
-          ? ['$lyric · $full', lyric]
-          : ['$full ($solf)', '$full $solf', full, MusicTheory.midiToNoteName(tm)];
-      var label = cands.last;
-      for (final cand in cands) {
-        if (CanvasText.measure(cand, size: fs).width <= maxW) {
-          label = cand;
-          break;
-        }
+      final String label;
+      if (hasAnyLyric && lyric.isNotEmpty) {
+        label = allLyricsWithNoteFit ? '$lyric · $full' : lyric;
+      } else {
+        label = switch (noteTier) {
+          0 => '$full ($solf)',
+          1 => '$full $solf',
+          2 => full,
+          _ => c.formatShortNoteName(tm),
+        };
       }
-      final center = bw < 76.0;
       _text(canvas, label,
           x: center ? bx + 2 : bx + 7.0,
           cy: ty,
-          maxW: center ? bw - 4 : maxW,
+          maxW: maxW,
           size: fs,
           color: Colors.white,
           align: center ? TextAlign.center : TextAlign.left);
+    }
+
+    // Subtle page indicator when a long phrase is windowed (> 8 bars).
+    if (win.start > 0 || win.end < n) {
+      final pageTag = '${win.start + 1}–${win.end} / $n';
+      final pw = CanvasText.measure(pageTag, size: 10.5).width + 10.0;
+      final pr = Rect.fromLTWH(plot.right - pw - 4.0, plot.top + 4.0, pw, 16.0);
+      _pill(canvas, pr, _darkPill.withValues(alpha: 0.82),
+          border: const Color(0xFF6B7BA6).withValues(alpha: 0.6), borderW: 1.0);
+      _text(canvas, pageTag,
+          x: pr.left + 3, cy: pr.center.dy, maxW: pw - 6, size: 10.5,
+          color: const Color(0xFFC4D2EE), align: TextAlign.center);
     }
     return (activeMidi, activeY);
   }
@@ -1098,7 +1227,7 @@ class _VocalPitchLanePainter extends CustomPainter {
       canvas.drawRect(r, Paint()..color = col.withValues(alpha: (narrow ? 0.50 : 0.42) * alphaMul));
       canvas.drawRect(r, _stroke(col.withValues(alpha: alphaMul), narrow ? 2.2 : 2.0)..strokeCap = StrokeCap.butt);
       if (visEnd - visX > 24.0) {
-        final lyr = ev.lyric.isEmpty ? MusicTheory.midiToFullName(ev.midi) : ev.lyric;
+        final lyr = ev.lyric.isEmpty ? c.formatNoteName(ev.midi) : ev.lyric;
         _text(canvas, lyr, x: visX + 5.0, cy: by, maxW: visEnd - visX - 9.0, size: fs, color: Colors.white);
       }
     }
@@ -1245,10 +1374,10 @@ class _VocalPitchLanePainter extends CustomPainter {
         canvas.drawCircle(pos, ringR, _stroke(gp.withValues(alpha: 0.90), 2.6));
       }
 
-      final note = MusicTheory.midiToFullName(mm);
+      final note = c.formatNoteName(mm);
       final lbl = narrow ? note : '$tag $note';
       final fs = compact ? 12.0 : 14.0;
-      final pillH = compact ? 20.0 : 23.0;
+      final pillH = compact ? 19.0 : 21.0;
       final lw = math.min(CanvasText.measure(lbl, size: fs).width + 14.0, plot.width - 6.0);
       final lx = (pos.dx - lw * 0.5).clamp(plot.left + 3.0, math.max(plot.left + 3.0, plot.right - lw - 3.0)).toDouble();
       // Peak outside the arch crest, Start/Home outside the arch feet.
@@ -1318,7 +1447,7 @@ class _VocalPitchLanePainter extends CustomPainter {
           label = 'NOTE: ?';
         }
       } else {
-        final full = MusicTheory.midiToFullName(activeMidi);
+        final full = c.formatNoteName(activeMidi);
         final solf = c.solfegeFor(activeMidi);
         label = 'NOTE: $full ($solf)';
         // Keep room for the status line: fall back to the short form when tight.

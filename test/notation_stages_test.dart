@@ -3,13 +3,20 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mulingo/core/bootstrap.dart';
 import 'package:mulingo/core/music_theory.dart';
 import 'package:mulingo/core/ui_theme.dart';
+import 'package:mulingo/screens/theory_screen.dart';
 import 'package:mulingo/widgets/duet_timeline_widget.dart';
+import 'package:mulingo/widgets/guitar_fretboard_widget.dart';
+import 'package:mulingo/widgets/lesson_teach_card.dart';
 import 'package:mulingo/widgets/melody_composer_widget.dart';
+import 'package:mulingo/widgets/pitch_meter_widget.dart';
 import 'package:mulingo/widgets/pop_band_stage_widget.dart';
 import 'package:mulingo/widgets/sheet_page_widget.dart';
 import 'package:mulingo/widgets/song_play_along_widget.dart';
+import 'package:mulingo/widgets/staff_widget.dart';
+import 'package:mulingo/widgets/vocal_pitch_lane_widget.dart';
 
 const Size kMobile = Size(360, 740);
 const Size kTablet = Size(1280, 800);
@@ -440,12 +447,20 @@ void main() {
   });
 
   group('MelodyComposerWidget', () {
-    Widget host(List<int> Function() get, void Function(List<int>) set,
-        {bool snap = false, String ch = 'happy', List<int>? auditions, List<List<int>>? snaps}) {
+    Widget host(
+      List<int> Function() get,
+      void Function(List<int>) set, {
+      bool diatonic = false,
+      bool snap = false,
+      String ch = 'happy',
+      List<int>? auditions,
+      List<List<int>>? snaps,
+    }) {
       return StatefulBuilder(builder: (context, setState) {
         return MelodyComposerWidget(
           steps: get(),
           challengeId: ch,
+          diatonicOnly: diatonic,
           snapToScale: snap,
           onStepsChanged: (s) => setState(() => set(s)),
           onNoteAudition: (m) => auditions?.add(m),
@@ -454,16 +469,42 @@ void main() {
       });
     }
 
-    Future<void> tapCell(WidgetTester tester, int numSteps, int col, int row) async {
+    Future<void> tapCell(WidgetTester tester, int numSteps, int col, int row, {int rowCount = 13}) async {
       final f = find.byType(MelodyComposerWidget);
       final origin = tester.getTopLeft(f);
-      await tester.tapAt(origin + MelodyComposerWidget.cellCenter(tester.getSize(f), numSteps, col, row));
+      await tester.tapAt(
+        origin + MelodyComposerWidget.cellCenter(tester.getSize(f), numSteps, col, row, rowCount: rowCount),
+      );
       await tester.pump();
     }
 
+    testWidgets('defaults to spacious 8-row diatonic view (~31px rows on tablet)', (tester) async {
+      var steps = MelodyComposerWidget.emptySteps(8);
+      final auditions = <int>[];
+      await swPumpAt(tester, kSwTablet, host(() => steps, (s) => steps = s, diatonic: true, auditions: auditions));
+      final f = find.byType(MelodyComposerWidget);
+      final sz = tester.getSize(f);
+      expect(sz.height, greaterThanOrEqualTo(260.0));
+      final rows = MelodyComposerWidget.activeRowsFor('happy', diatonicOnly: true);
+      expect(rows, [72, 71, 69, 67, 65, 64, 62, 60]);
+      final rowH = MelodyComposerWidget.gridRectFor(sz).height / rows.length;
+      expect(rowH, greaterThanOrEqualTo(29.0));
+
+      // Row 7 = C4 (bottom), row 0 = C5 (top), row 5 = E4.
+      await tapCell(tester, 8, 0, 7, rowCount: rows.length);
+      expect(steps[0], 60);
+      await tapCell(tester, 8, 1, 5, rowCount: rows.length);
+      expect(steps[1], 64);
+      await tapCell(tester, 8, 7, 0, rowCount: rows.length);
+      expect(steps[7], 72);
+      expect(auditions, [60, 64, 72]);
+      expect(tester.takeException(), isNull);
+    });
+
     for (final size in [kSwMobile, kSwTablet]) {
       for (final n in [8, 16]) {
-        testWidgets('tap places, moves, and toggles notes ($n steps @ ${size.width.toInt()})', (tester) async {
+        testWidgets('chromatic tap places, moves, and toggles notes ($n steps @ ${size.width.toInt()})',
+            (tester) async {
           var steps = MelodyComposerWidget.emptySteps(n);
           final auditions = <int>[];
           await swPumpAt(tester, size, host(() => steps, (s) => steps = s, auditions: auditions));
@@ -485,10 +526,10 @@ void main() {
       }
     }
 
-    testWidgets('Snap to Key snaps out-of-scale taps into the scale', (tester) async {
+    testWidgets('Snap to Key snaps out-of-scale taps into the scale (chromatic view)', (tester) async {
       var steps = MelodyComposerWidget.emptySteps(8);
       final snaps = <List<int>>[];
-      await swPumpAt(tester, kSwMobile, host(() => steps, (s) => steps = s, snap: true, snaps: snaps));
+      await swPumpAt(tester, kSwMobile, host(() => steps, (s) => steps = s, diatonic: false, snap: true, snaps: snaps));
       await tapCell(tester, 8, 2, 11); // C#4 (61) -> C4 (ties resolve downward)
       expect(steps[2], 60);
       expect(snaps, [
@@ -500,7 +541,7 @@ void main() {
 
     testWidgets('Sad minor snaps E4 -> Eb4 and leaves in-scale rows alone', (tester) async {
       var steps = MelodyComposerWidget.emptySteps(8);
-      await swPumpAt(tester, kSwTablet, host(() => steps, (s) => steps = s, snap: true, ch: 'sad'));
+      await swPumpAt(tester, kSwTablet, host(() => steps, (s) => steps = s, diatonic: false, snap: true, ch: 'sad'));
       await tapCell(tester, 8, 0, 8); // E4 (64) not in C minor -> Eb4 (63)
       expect(steps[0], 63);
       await tapCell(tester, 8, 1, 9); // Eb4 (63) stays
@@ -572,5 +613,218 @@ void main() {
         expect(tester.binding.hasScheduledFrame, isFalse);
       });
     }
+  });
+
+  group('Audit regressions (VocalLane, PitchMeter, TeachCard, Staff, TheoryScreen)', () {
+    setUpAll(() async {
+      await MulingoBootstrap.initialize(testMode: true);
+    });
+
+    testWidgets('VocalPitchLane windows 15-note scales to <= 8 bars, clears cleanly, & supports flats',
+        (tester) async {
+      final ctrl = VocalPitchLaneController(preferFlats: true, tonicMidi: 60)
+        ..configureTargets(
+          const [60, 62, 63, 65, 67, 68, 70, 72, 70, 68, 67, 65, 63, 62, 60],
+          preferFlats: true,
+        );
+      addTearDown(ctrl.dispose);
+
+      expect(ctrl.visibleTargetWindow(), (start: 0, end: 8));
+      expect(ctrl.formatNoteName(63), 'Eb4');
+      expect(ctrl.solfegeFor(63), 'Me');
+      expect(ctrl.solfegeFor(68), 'Le');
+      expect(ctrl.solfegeFor(70), 'Te');
+
+      await pumpAt(tester, kMobile, VocalPitchLaneWidget(controller: ctrl));
+      expect(tester.takeException(), isNull);
+
+      ctrl.completedCount = 9;
+      await tester.pump();
+      final win = ctrl.visibleTargetWindow();
+      expect(win.end - win.start, lessThanOrEqualTo(8));
+      expect(win.start, 7);
+      expect(win.end, 15);
+
+      // Live pitch -> explicit stop / clearTrail immediately zeroes voiceAlpha with 0 idle frames.
+      ctrl.feedPitch({'detected': true, 'midi_float': 63.0, 'rms': 0.1}, 0.016);
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(ctrl.voiceAlpha, 1.0);
+      ctrl.feedPitch({'detected': false, 'active': false}, 0.016);
+      await tester.pump();
+      expect(ctrl.voiceAlpha, 0.0);
+      expect(ctrl.isAnimating, isFalse);
+
+      ctrl.feedPitch({'detected': true, 'midi_float': 63.0, 'rms': 0.1}, 0.016);
+      await tester.pump(const Duration(milliseconds: 16));
+      ctrl.clearTrail();
+      await tester.pump();
+      expect(ctrl.voiceAlpha, 0.0);
+      expect(ctrl.trail, isEmpty);
+      expect(tester.binding.hasScheduledFrame, isFalse);
+
+      // Glide mode gives extra vertical padding above Peak so Peak pill never hits the arch.
+      ctrl.configureSiren(60, 72, 60);
+      expect(ctrl.maxMidi, greaterThanOrEqualTo(77.0));
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('PitchMeter thinMode shows compact numeric cents & setTargetMidi resets stale state',
+        (tester) async {
+      final ctrl = PitchMeterController(instrumentId: MusicTheory.instrumentViolin, targetMidi: 69);
+      addTearDown(ctrl.dispose);
+      await pumpAt(tester, kMobile, PitchMeterWidget(controller: ctrl, thinMode: true));
+
+      ctrl.feedPitch({'detected': true, 'midi_float': 69.18, 'full_name': 'A4'});
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(ctrl.thinStatusLabel(360), contains('+18c'));
+      expect(ctrl.thinStatusLabel(600), contains('+18c'));
+
+      ctrl.feedPitch({'detected': true, 'midi_float': 68.93, 'full_name': 'A4'});
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(ctrl.thinStatusLabel(360), contains('-7c'));
+
+      // Target change clears stale detected/cents state so IN TUNE never lingers.
+      ctrl.setTargetMidi(71);
+      await tester.pump();
+      expect(ctrl.detected, isFalse);
+      expect(ctrl.rawCents, 0.0);
+      expect(ctrl.statusLabel, 'READY');
+      expect(ctrl.thinStatusLabel(360), 'READY');
+      await pumpFrames(tester, 40, ms: 20);
+      expect(tester.binding.hasScheduledFrame, isFalse);
+    });
+
+    testWidgets('LessonTeachCard inline mobile vocal arrows, Movable-Do, Guitar 8vb, & dual black-key pills',
+        (tester) async {
+      // 1. Mobile Vocal strip: arrows stay inline in Wrap + Movable-Do from exercise tonic_midi.
+      await pumpAt(
+        tester,
+        kMobile,
+        const LessonTeachCard(
+          teachCard: {
+            'title': 'Sing G Major Triad',
+            'body': 'Hear Do – Mi – Sol in G Major.',
+            'midis': [67, 71, 74],
+          },
+          exercise: {'tonic_midi': 67},
+          instrumentId: MusicTheory.instrumentVoice,
+        ),
+      );
+      expect(find.text('Do · G4'), findsOneWidget);
+      expect(find.text('Mi · B4'), findsOneWidget);
+      expect(find.text('Sol · D5'), findsOneWidget);
+      final p0y = tester.getCenter(find.byKey(const Key('teach_note_pill_0'))).dy;
+      final p1y = tester.getCenter(find.byKey(const Key('teach_note_pill_1'))).dy;
+      expect((p0y - p1y).abs(), lessThan(8.0), reason: 'vocal pills + inline arrows must share a row');
+      expect(tester.takeException(), isNull);
+
+      // 2. Guitar Teach Card passes 8vb displayOctaveShift (12) to StaffWidget.
+      await pumpAt(
+        tester,
+        kMobile,
+        const LessonTeachCard(
+          teachCard: {
+            'title': 'Guitar First Notes',
+            'body': 'Read written Treble 8vb.',
+            'midis': [48, 50, 52],
+          },
+          instrumentId: MusicTheory.instrumentGuitar,
+        ),
+      );
+      final guitarStaff = tester.widget<StaffWidget>(find.byType(StaffWidget));
+      expect(guitarStaff.displayOctaveShift, 12);
+
+      // 3. Black-key Teach Card displays dual enharmonic pill labels & 5 sharps paint cleanly on 360px.
+      await pumpAt(
+        tester,
+        kMobile,
+        const LessonTeachCard(
+          teachCard: {
+            'title': 'Meet the 5 Black Keys',
+            'body': 'Each black key has two enharmonic names!',
+            'midis': [61, 63, 66, 68, 70],
+          },
+          instrumentId: MusicTheory.instrumentPiano,
+        ),
+      );
+      expect(find.text('C#/Db'), findsOneWidget);
+      expect(find.text('Eb/D#'), findsOneWidget);
+      expect(find.text('F#/Gb'), findsOneWidget);
+      expect(find.text('G#/Ab'), findsOneWidget);
+      expect(find.text('Bb/A#'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('TheoryScreen mobile compact UX, tablet 1-row transport + 278px diatonic grid, & World Scales',
+        (tester) async {
+      // Mobile: short subtab labels, horizontal mood strip, expandable tip, diatonic default + Chromatic toggle.
+      final mobKey = GlobalKey<TheoryScreenState>();
+      tester.view.physicalSize = kMobile;
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: UITheme.buildThemeData(),
+          debugShowCheckedModeBanner: false,
+          home: Scaffold(body: TheoryScreen(key: mobKey)),
+        ),
+      );
+      await tester.pump();
+      expect(find.text('Compose'), findsOneWidget);
+      expect(find.text('World'), findsOneWidget);
+      expect(find.text('Theory'), findsOneWidget);
+      expect(find.byKey(const Key('theory_challenge_strip')), findsOneWidget);
+      expect(find.byKey(const Key('composer_tip_toggle')), findsOneWidget);
+      expect(mobKey.currentState!.snapToKey, isTrue);
+      expect(mobKey.currentState!.chromaticMode, isFalse);
+      expect(tester.widget<MelodyComposerWidget>(find.byKey(const Key('composer_grid'))).diatonicOnly, isTrue);
+      await tester.tap(find.byKey(const Key('composer_chromatic_btn')));
+      await tester.pump();
+      expect(mobKey.currentState!.chromaticMode, isTrue);
+      expect(tester.widget<MelodyComposerWidget>(find.byKey(const Key('composer_grid'))).diatonicOnly, isFalse);
+      expect(tester.takeException(), isNull);
+
+      // Tablet 1280x800: tall grid (>= 260px), 1-row transport, BPM stepper, all 9 timbres.
+      final tabKey = GlobalKey<TheoryScreenState>();
+      tester.view.physicalSize = kTablet;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: UITheme.buildThemeData(),
+          debugShowCheckedModeBanner: false,
+          home: Scaffold(body: TheoryScreen(key: tabKey)),
+        ),
+      );
+      await tester.pump();
+      expect(tester.getSize(find.byKey(const Key('composer_grid'))).height, greaterThanOrEqualTo(260.0));
+      expect(find.byKey(const Key('composer_transport_row')), findsOneWidget);
+      expect(TheoryScreen.timbreCycle, containsAll(['flute', 'dizi', 'trumpet', 'cello']));
+      final bpmBefore = tabKey.currentState!.bpm;
+      await tester.tap(find.byKey(const Key('composer_bpm_plus')));
+      await tester.pump();
+      expect(tabKey.currentState!.bpm, greaterThan(bpmBefore));
+      await tester.tap(find.byKey(const Key('composer_bpm_minus')));
+      await tester.pump();
+      expect(tabKey.currentState!.bpm, bpmBefore);
+      expect(tester.takeException(), isNull);
+
+      // World Scales: Dizi Chinese Gong shifted +12 (>= 69), distinct pill names, Guitar scale guideMidis.
+      tabKey.currentState!.selectSubtab(TheoryScreen.subtabWorld);
+      await tester.pump();
+      expect(tabKey.currentState!.worldTargetMidi, greaterThanOrEqualTo(69));
+      expect(find.text('D5'), findsOneWidget);
+      expect(find.text('Japan · Hirajoshi'), findsOneWidget);
+      expect(find.text('Japan · Yo'), findsOneWidget);
+      expect(find.text('India · Yaman'), findsOneWidget);
+      expect(find.text('India · Bhairav'), findsOneWidget);
+
+      tabKey.currentState!.selectWorldScale('spanish_flamenco');
+      await tester.pump();
+      final guitar = tester.widget<GuitarFretboardWidget>(find.byKey(const Key('world_guitar')));
+      expect(guitar.guideMidis, isNotEmpty);
+      expect(guitar.guideMidi, isNotNull);
+      expect(tester.takeException(), isNull);
+    });
   });
 }

@@ -58,6 +58,23 @@ class LessonTeachCard extends StatefulWidget {
     return '$name${(midi / 12).floor() - 1}';
   }
 
+  /// Dual enharmonic pill label (`C#/Db`, `Eb/D#`, `F#/Gb`, `G#/Ab`, `Bb/A#`)
+  /// for black keys, or standard full note name for white keys.
+  static String enharmonicPillLabel(int midi, {bool preferFlats = false, bool includeOctave = false}) {
+    final pc = MusicTheory.posMod(midi, 12);
+    final oct = (midi / 12.0).floor() - 1;
+    final String? pair = switch (pc) {
+      1 => preferFlats ? 'Db/C#' : 'C#/Db',
+      3 => 'Eb/D#',
+      6 => preferFlats ? 'Gb/F#' : 'F#/Gb',
+      8 => preferFlats ? 'Ab/G#' : 'G#/Ab',
+      10 => 'Bb/A#',
+      _ => null,
+    };
+    if (pair == null) return MusicTheory.midiToFullName(midi);
+    return includeOctave ? '$pair$oct' : pair;
+  }
+
   /// True when the card must render the vocal pitch strip instead of a staff.
   static bool isVoiceOnlyCard(
     Map<String, dynamic> tc,
@@ -158,6 +175,8 @@ class LessonTeachCardState extends State<LessonTeachCard> {
       _timbre = 'voice';
     }
     final rhythm = '${tc['rhythm_symbol'] ?? ''}';
+    final rawTonic = ex['tonic_midi'] ?? tc['tonic_midi'];
+    final int? tonicMidi = rawTonic is num ? rawTonic.toInt() : null;
 
     _pills.clear();
     _staffHighlight = -1;
@@ -167,9 +186,15 @@ class LessonTeachCardState extends State<LessonTeachCard> {
       for (int i = 0; i < _midis.length; i++) {
         final m = _midis[i];
         if (m <= 0) continue;
+        final solf = tonicMidi != null
+            ? MusicTheory.midiToMovableSolfege(m, tonicMidi)
+            : MusicTheory.midiToSolfege(m);
+        final noteLbl = _preferFlats
+            ? LessonTeachCard.flatSpelling(m, MusicTheory.midiToFullName(m))
+            : MusicTheory.midiToFullName(m);
         _pills.add(_NotePillData(
           m,
-          '${MusicTheory.midiToSolfege(m)} · ${MusicTheory.midiToFullName(m)}',
+          '$solf · $noteLbl',
           -1,
         ));
       }
@@ -180,12 +205,30 @@ class LessonTeachCardState extends State<LessonTeachCard> {
       _accentShadow = mod != null ? UITheme.darken(mod.color, 0.25) : UITheme.blueShadow;
       if (rhythm.isEmpty) {
         final seen = <int>{};
+        final blackPcCounts = <int, int>{};
+        for (final m in _midis) {
+          if (m > 0 && MusicTheory.isBlackKey(m) && !seen.contains(m)) {
+            final pc = MusicTheory.posMod(m, 12);
+            blackPcCounts[pc] = (blackPcCounts[pc] ?? 0) + 1;
+            seen.add(m);
+          }
+        }
+        seen.clear();
         for (int i = 0; i < _midis.length; i++) {
           final m = _midis[i];
           if (m <= 0 || seen.contains(m)) continue;
           seen.add(m);
-          var label = MusicTheory.midiToFullName(m);
-          if (_preferFlats) label = LessonTeachCard.flatSpelling(m, label);
+          final String label;
+          if (MusicTheory.isBlackKey(m)) {
+            final multiOct = (blackPcCounts[MusicTheory.posMod(m, 12)] ?? 0) > 1;
+            label = LessonTeachCard.enharmonicPillLabel(
+              m,
+              preferFlats: _preferFlats,
+              includeOctave: multiOct,
+            );
+          } else {
+            label = MusicTheory.midiToFullName(m);
+          }
           _pills.add(_NotePillData(m, label, i));
         }
       }
@@ -247,10 +290,10 @@ class LessonTeachCardState extends State<LessonTeachCard> {
       final content = _buildContent(smallMob, isMob);
       if (!widget.wrapInCard) return content;
       return StorybookCard(
-        radius: 22,
+        radius: smallMob ? 18 : 22,
         padding: EdgeInsets.symmetric(
-          horizontal: smallMob ? 14 : 22,
-          vertical: smallMob ? 14 : 18,
+          horizontal: smallMob ? 12 : 22,
+          vertical: smallMob ? 10 : 18,
         ),
         child: content,
       );
@@ -270,7 +313,7 @@ class LessonTeachCardState extends State<LessonTeachCard> {
         for (final b in rawBullets)
           if ('$b'.trim().isNotEmpty) '$b'.trim(),
     ];
-    final gap = smallMob ? 10.0 : 12.0;
+    final gap = smallMob ? 7.0 : 12.0;
 
     final pills = Wrap(
       spacing: 8,
@@ -304,7 +347,7 @@ class LessonTeachCardState extends State<LessonTeachCard> {
 
     final heading = Text(
       title,
-      style: UITheme.displayStyle(size: (smallMob || isMob) ? 21 : 23),
+      style: UITheme.displayStyle(size: smallMob ? 19 : (isMob ? 21 : 23)),
     );
 
     final children = <Widget>[];
@@ -338,7 +381,11 @@ class LessonTeachCardState extends State<LessonTeachCard> {
         ..add(SizedBox(height: gap))
         ..add(Text(
           body,
-          style: UITheme.bodyStyle(size: 16, color: UITheme.textMuted, height: 1.35),
+          style: UITheme.bodyStyle(
+            size: smallMob ? 14.5 : 16,
+            color: UITheme.textMuted,
+            height: smallMob ? 1.28 : 1.35,
+          ),
         ));
     }
 
@@ -346,18 +393,18 @@ class LessonTeachCardState extends State<LessonTeachCard> {
       children.add(SizedBox(height: gap));
       for (final b in bullets) {
         children.add(Padding(
-          padding: const EdgeInsets.only(bottom: 4),
+          padding: EdgeInsets.only(bottom: smallMob ? 3 : 4),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Container(
                 width: 8,
                 height: 8,
-                margin: const EdgeInsets.only(top: 7, right: 10),
+                margin: const EdgeInsets.only(top: 6, right: 9),
                 decoration: BoxDecoration(color: _accent, shape: BoxShape.circle),
               ),
               Expanded(
-                child: Text(b, style: UITheme.bodyStyle(size: 15, height: 1.35)),
+                child: Text(b, style: UITheme.bodyStyle(size: smallMob ? 14 : 15, height: 1.3)),
               ),
             ],
           ),
@@ -367,18 +414,18 @@ class LessonTeachCardState extends State<LessonTeachCard> {
 
     children.add(SizedBox(height: gap));
     if (_voiceOnly) {
-      children.add(_buildVocalStrip());
+      children.add(_buildVocalStrip(smallMob));
     } else {
       children.add(_buildStaff(smallMob, isMob));
       if (_pills.isNotEmpty) {
         children
-          ..add(const SizedBox(height: 10))
+          ..add(SizedBox(height: smallMob ? 7 : 10))
           ..add(_buildInstrumentPills(smallMob));
       }
     }
 
     children
-      ..add(SizedBox(height: gap + 2))
+      ..add(SizedBox(height: smallMob ? 9 : gap + 2))
       ..add(_buildActions(smallMob));
 
     return Column(
@@ -389,14 +436,15 @@ class LessonTeachCardState extends State<LessonTeachCard> {
     );
   }
 
-  Widget _buildVocalStrip() {
+  Widget _buildVocalStrip(bool smallMob) {
     final pillWidgets = <Widget>[];
     for (int i = 0; i < _pills.length; i++) {
-      pillWidgets.add(_notePill(i));
+      pillWidgets.add(_notePill(i, smallMob: smallMob));
       if (i < _pills.length - 1) {
         pillWidgets.add(SizedBox(
-          height: 44,
+          height: smallMob ? 38 : 44,
           child: Center(
+            widthFactor: 1,
             child: Text('→',
                 style: UITheme.bodyBoldStyle(size: 15, color: UITheme.roseShadow)),
           ),
@@ -405,7 +453,7 @@ class LessonTeachCardState extends State<LessonTeachCard> {
     }
     return Container(
       key: const Key('teach_vocal_strip'),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      padding: EdgeInsets.symmetric(horizontal: smallMob ? 8 : 12, vertical: smallMob ? 7 : 10),
       decoration: BoxDecoration(
         color: const Color(0xFFF9EEF2),
         borderRadius: BorderRadius.circular(14),
@@ -418,7 +466,7 @@ class LessonTeachCardState extends State<LessonTeachCard> {
           ? Text(
               'Relax your shoulders, take a low gentle belly breath, and let your voice glide smoothly!',
               textAlign: TextAlign.center,
-              style: UITheme.bodyStyle(size: 15, color: UITheme.roseShadow),
+              style: UITheme.bodyStyle(size: smallMob ? 14 : 15, color: UITheme.roseShadow),
             )
           : Wrap(
               alignment: WrapAlignment.center,
@@ -433,7 +481,11 @@ class LessonTeachCardState extends State<LessonTeachCard> {
   Widget _buildStaff(bool smallMob, bool isMob) {
     final tc = widget.teachCard;
     final clef = '${tc['clef'] ?? 'treble'}';
-    final h = clef == 'grand' ? 178.0 : (smallMob ? 136.0 : (isMob ? 146.0 : 166.0));
+    final h = clef == 'grand'
+        ? (smallMob ? 158.0 : 178.0)
+        : (smallMob ? 120.0 : (isMob ? 146.0 : 166.0));
+    final staffOffset = InstrumentRegistry.getModuleOrNull(_instrumentId)?.writtenStaffMidiOffset ??
+        (_instrumentId == MusicTheory.instrumentGuitar ? 12 : 0);
     return Container(
       key: const Key('teach_staff'),
       decoration: BoxDecoration(
@@ -451,6 +503,7 @@ class LessonTeachCardState extends State<LessonTeachCard> {
         colorNotes: widget.colorStaff,
         rhythmSymbol: '${tc['rhythm_symbol'] ?? ''}',
         highlightIndex: _staffHighlight,
+        displayOctaveShift: staffOffset,
         tappable: _pills.isNotEmpty,
         onNoteTapped: _onStaffNoteTapped,
         height: h,
@@ -463,7 +516,7 @@ class LessonTeachCardState extends State<LessonTeachCard> {
       key: const Key('teach_note_pills'),
       alignment: WrapAlignment.center,
       crossAxisAlignment: WrapCrossAlignment.center,
-      spacing: 8,
+      spacing: smallMob ? 6 : 8,
       runSpacing: 6,
       children: [
         if (smallMob)
@@ -471,9 +524,10 @@ class LessonTeachCardState extends State<LessonTeachCard> {
             message: 'Tap a note to hear it',
             child: SizedBox(
               width: 22,
-              height: 44,
+              height: 38,
               child: Center(
-                child: NavIconWidget('sound_on', size: 20, color: _accentShadow),
+                widthFactor: 1,
+                child: NavIconWidget('sound_on', size: 18, color: _accentShadow),
               ),
             ),
           )
@@ -481,16 +535,17 @@ class LessonTeachCardState extends State<LessonTeachCard> {
           SizedBox(
             height: 44,
             child: Center(
+              widthFactor: 1,
               child: Text('Tap to hear:',
                   style: UITheme.bodyStyle(size: 14, color: UITheme.textMuted)),
             ),
           ),
-        for (int i = 0; i < _pills.length; i++) _notePill(i),
+        for (int i = 0; i < _pills.length; i++) _notePill(i, smallMob: smallMob),
       ],
     );
   }
 
-  Widget _notePill(int i) {
+  Widget _notePill(int i, {bool smallMob = false}) {
     final p = _pills[i];
     final lit = p.lit;
     return Tooltip(
@@ -503,8 +558,8 @@ class LessonTeachCardState extends State<LessonTeachCard> {
           onTap: () => pressNotePill(i),
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 90),
-            constraints: const BoxConstraints(minWidth: 48, minHeight: 44),
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            constraints: BoxConstraints(minWidth: smallMob ? 44 : 48, minHeight: smallMob ? 38 : 44),
+            padding: EdgeInsets.symmetric(horizontal: smallMob ? 10 : 12, vertical: smallMob ? 6 : 8),
             decoration: BoxDecoration(
               color: lit ? _accent : UITheme.bgSurface,
               borderRadius: BorderRadius.circular(999),
@@ -526,7 +581,7 @@ class LessonTeachCardState extends State<LessonTeachCard> {
                 p.label,
                 maxLines: 1,
                 style: UITheme.displayStyle(
-                  size: 15,
+                  size: smallMob ? 14 : 15,
                   color: lit ? Colors.white : _accentShadow,
                 ),
               ),
@@ -544,8 +599,8 @@ class LessonTeachCardState extends State<LessonTeachCard> {
       onPressed: playExample,
       tintBg: UITheme.skyTint,
       textColor: UITheme.blueShadow,
-      fontSize: 16,
-      height: 50,
+      fontSize: smallMob ? 15 : 16,
+      height: smallMob ? 44 : 50,
       expand: smallMob,
       leading: const NavIconWidget('sound_on', size: 18, color: UITheme.blueShadow),
     );
@@ -555,14 +610,14 @@ class LessonTeachCardState extends State<LessonTeachCard> {
       onPressed: widget.onContinue,
       fillColor: UITheme.green,
       shadowColor: UITheme.greenShadow,
-      fontSize: 17,
-      height: smallMob ? 56 : 54,
+      fontSize: smallMob ? 16 : 17,
+      height: smallMob ? 50 : 54,
       expand: smallMob,
     );
     if (smallMob) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [hear, const SizedBox(height: 10), go],
+        children: [hear, const SizedBox(height: 8), go],
       );
     }
     return Wrap(

@@ -89,11 +89,17 @@ class PitchMeterController extends ChangeNotifier {
     return '${_flatNoteNames[pc]}$octave';
   }
 
-  /// Formats solfège for [midi], using Movable-Do when [tonicMidi] is set.
+  static const List<String> _flatSolfegeNames = [
+    'Do', 'Ra', 'Re', 'Me', 'Mi', 'Fa', 'Se', 'Sol', 'Le', 'La', 'Te', 'Ti',
+  ];
+
+  /// Formats solfège for [midi], using Movable-Do when [tonicMidi] is set and
+  /// flat solfège (`Me`/`Le`/`Te`) when [preferFlats] is true.
   String formatSolfege(int midi) {
+    final names = _preferFlats ? _flatSolfegeNames : MusicTheory.solfegeNames;
     final tonic = _tonicMidi;
-    if (tonic == null) return MusicTheory.midiToSolfege(midi);
-    return MusicTheory.solfegeNames[MusicTheory.posMod(midi - tonic, 12)];
+    if (tonic == null) return names[MusicTheory.posMod(midi, 12)];
+    return names[MusicTheory.posMod(midi - tonic, 12)];
   }
 
   bool _detected = false;
@@ -142,11 +148,45 @@ class PitchMeterController extends ChangeNotifier {
     return _rawCents < 0.0 ? const Color(0xFF7CE8FF) : const Color(0xFFFFB86C);
   }
 
+  /// Compact numeric cents tag (e.g. `+18c`, `-7c`, `+0c`).
+  String get formattedCents {
+    final c = _rawCents.round();
+    return '${c >= 0 ? '+' : ''}${c}c';
+  }
+
+  /// Right-hand label rendered inside [PitchMeterWidget.thinMode] at [width],
+  /// including compact numeric cents whenever pitch is detected.
+  String thinStatusLabel(double width) {
+    if (!_detected) return 'READY';
+    final cents = formattedCents;
+    final inTune = _rawCents.abs() <= toleranceCents;
+    if (!_isVoice && width >= 500.0) {
+      final word = inTune ? 'IN TUNE' : (_rawCents < 0.0 ? 'FLAT' : 'SHARP');
+      return '$_heardName · $word ($cents)';
+    }
+    if (width < 400.0) {
+      if (inTune) return 'OK $cents';
+      return '${_rawCents < 0.0 ? '▲' : '▼'} $cents';
+    }
+    return '$statusLabel ($cents)';
+  }
+
   void setTargetMidi(int midi, {String? instrumentId}) {
+    final targetChanged = targetMidi != midi;
     targetMidi = midi;
     if (instrumentId != null && instrumentId.isNotEmpty) {
       if (instrumentId != this.instrumentId) _resetTone();
       this.instrumentId = instrumentId;
+    }
+    if (targetChanged) {
+      _detected = false;
+      _rawCents = 0.0;
+      _heardName = '--';
+      _statusColor = UITheme.textMuted;
+      _headline = (targetMidi >= 0 && !_hideTargetName)
+          ? 'Target: ${formatNoteName(targetMidi)} — Ready!'
+          : 'Play or sing a note...';
+      _tip = 'Hold a clear, steady tone so the needle locks on.';
     }
     notifyListeners();
   }
@@ -574,14 +614,9 @@ class _PitchMeterPainter extends CustomPainter {
         .clamp(isCompact ? 46.0 : 88.0, isCompact ? 68.0 : 124.0)
         .toDouble();
 
-    // Right live feedback string & color
-    var statusStr = c.statusLabel;
+    // Right live feedback string & color (includes compact numeric cents when detected).
+    final statusStr = c.thinStatusLabel(w);
     final statusCol = c.statusLabelColor;
-    if (c._detected && !c._isVoice && w >= 500.0) {
-      final inTune = c._rawCents.abs() <= c.toleranceCents;
-      final word = inTune ? 'IN TUNE' : (c._rawCents < 0.0 ? 'FLAT' : 'SHARP');
-      statusStr = '${c._heardName} · $word';
-    }
 
     final badgeFs = isCompact ? 12.0 : 13.0;
     final badgeW = showBadge
@@ -589,7 +624,7 @@ class _PitchMeterPainter extends CustomPainter {
         : 0.0;
     final wideWithBadge = showBadge && w >= 540.0;
     final statusW = (CanvasText.measure(statusStr, size: rightFs).width + 6.0)
-        .clamp(isCompact ? 62.0 : 76.0, isCompact ? 106.0 : 148.0)
+        .clamp(isCompact ? 68.0 : 88.0, isCompact ? 116.0 : 196.0)
         .toDouble();
     final rightW = wideWithBadge
         ? statusW + badgeW + 10.0

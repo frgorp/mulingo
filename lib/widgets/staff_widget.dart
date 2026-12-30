@@ -102,7 +102,7 @@ class StaffWidget extends StatelessWidget {
     final bool isStacked = stackedChord && layout.items.length >= 2;
     final double halfSpacing = isStacked
         ? layout.lineGap * 2.5
-        : layout.availW / layout.items.length * 0.5;
+        : math.max(layout.lineGap * 1.8, layout.availW / layout.items.length * 0.65);
     _NoteItem? best;
     double bestDist = double.infinity;
     for (final item in layout.items) {
@@ -595,9 +595,59 @@ class _StaffLayout {
   static _StaffLayout compute(StaffWidget w, Size size) {
     final bool grand = w.clef == 'grand';
     final bool hasTs = w.timeSignature.trim().isNotEmpty;
+    final int count = w.midis.length;
+    final bool isStacked = w.stackedChord && count >= 2;
+
+    // Pre-scan pitches to detect inline accidentals (#/b/n) so narrow staves
+    // widen horizontal note spacing and avoid accidental ↔ stem collisions.
+    final preSteps = <int>[];
+    final preAccs = <String>[];
+    final preNames = <String>[];
+    final preClefs = <String>[];
+    final preRests = <bool>[];
+    final preDurs = <double>[];
+    int inlineAccCount = 0;
+    for (int i = 0; i < count; i++) {
+      final int midi = w.midis[i];
+      final double dur = i < w.durations.length ? w.durations[i] : 1.0;
+      final bool isRest = midi < 0 || dur < 0.0;
+      final double absDur = dur.abs() > 0.001 ? dur.abs() : 1.0;
+      String targetClef = w.clef;
+      if (grand) {
+        targetClef = (isRest || midi >= 60) ? 'treble' : 'bass';
+      }
+      int step = 4;
+      String acc = '';
+      String name = '';
+      if (!isRest) {
+        final int shift = targetClef == 'treble' ? w.displayOctaveShift : 0;
+        final info = MusicTheory.midiToStaffStepInKey(midi + shift,
+            clef: targetClef, keySig: w.keySignature, preferFlats: w.preferFlats);
+        step = (info['step'] as num).toInt();
+        acc = info['accidental'].toString();
+        if (acc.isNotEmpty) inlineAccCount++;
+        if (shift == 0) {
+          name = info['display_name'].toString();
+        } else {
+          final soundInfo = MusicTheory.midiToStaffStepInKey(midi,
+              clef: targetClef, keySig: w.keySignature, preferFlats: w.preferFlats);
+          name = soundInfo['display_name'].toString();
+        }
+      }
+      preSteps.add(step);
+      preAccs.add(acc);
+      preNames.add(name);
+      preClefs.add(targetClef);
+      preRests.add(isRest);
+      preDurs.add(absDur);
+    }
+
+    final bool tightAcc = !isStacked && inlineAccCount > 0 && count >= 2;
+    final bool compactAccW = tightAcc && size.width < 420.0;
+
     double padX, lineGap, topT, botT, topB, botB, ksStart, tsCenter = -1.0, cursorX, startX;
     if (grand) {
-      padX = 24.0;
+      padX = compactAccW ? 18.0 : 24.0;
       lineGap = (size.height * 0.068).clamp(8.5, 13.5).toDouble();
       final double staffH = lineGap * 4.0;
       final double gapBetween = lineGap * 3.0;
@@ -616,47 +666,66 @@ class _StaffLayout {
         tsCenter = cursorX + (lineGap * 0.65).clamp(8.0, 12.5);
         cursorX = StaffEngraving._timeSignature(null, w.timeSignature, tsCenter, topT, lineGap, StaffEngraving.ink) + 4.0;
       }
-      startX = math.max(padX + 74.0, cursorX + 8.0);
+      startX = math.max(padX + (compactAccW ? 64.0 : 74.0), cursorX + 8.0);
     } else {
-      padX = 20.0;
+      padX = compactAccW ? 14.0 : 20.0;
       lineGap = (size.height * 0.115).clamp(11.0, 17.0).toDouble();
+      // Gently scale lineGap down when many inline accidentals share a narrow 360px staff
+      // so every sharp/flat/natural clears the preceding note's stem comfortably.
+      if (tightAcc) {
+        final double estAvail = math.max(70.0, size.width - (padX + 74.0) - padX - 8.0);
+        final double perSlot = estAvail / (count + inlineAccCount * 0.32);
+        final double maxSafeGap = (perSlot / 2.45).clamp(9.5, 17.0);
+        if (maxSafeGap < lineGap) lineGap = maxSafeGap;
+      }
       final double staffH = lineGap * 4.0;
       topT = (size.height - staffH) * 0.5;
       botT = topT + staffH;
       topB = topT;
       botB = botT;
-      ksStart = padX + 56.0;
+      ksStart = padX + (compactAccW ? 48.0 : 56.0);
       cursorX = StaffEngraving._keySignature(null, w.clef, w.keySignature, ksStart, botT, lineGap, StaffEngraving.ink, -1);
       if (hasTs) {
         tsCenter = cursorX + (lineGap * 0.65).clamp(9.0, 14.0);
         cursorX = StaffEngraving._timeSignature(null, w.timeSignature, tsCenter, topT, lineGap, StaffEngraving.ink) + 4.0;
       }
-      startX = math.max(padX + 82.0, cursorX + 8.0);
+      startX = math.max(padX + (compactAccW ? 66.0 : 82.0), cursorX + (compactAccW ? 6.0 : 8.0));
     }
-    final double availW = math.max(70.0, size.width - startX - padX - 14.0);
+    final double availW = math.max(70.0, size.width - startX - padX - (compactAccW ? 6.0 : 14.0));
 
-    final items = <_NoteItem>[];
-    final int count = w.midis.length;
-    final bool isStacked = w.stackedChord && count >= 2;
-    for (int i = 0; i < count; i++) {
-      final int midi = w.midis[i];
-      final double dur = i < w.durations.length ? w.durations[i] : 1.0;
-      final bool isRest = midi < 0 || dur < 0.0;
-      final double absDur = dur.abs() > 0.001 ? dur.abs() : 1.0;
-      final double nx = isStacked ? (startX + availW * 0.5) : (startX + availW * (i + 0.5) / count);
-
-      String targetClef = w.clef;
-      double tY = topT;
-      double bY = botT;
-      if (grand) {
-        if (isRest || midi >= 60) {
-          targetClef = 'treble';
-        } else {
-          targetClef = 'bass';
-          tY = topB;
-          bY = botB;
+    // Weighted horizontal x centers: notes carrying an inline accidental get
+    // extra left clearance so accidentals never collide with prior stems.
+    final noteXs = List<double>.filled(count, startX + availW * 0.5);
+    if (!isStacked && count > 0) {
+      if (!tightAcc) {
+        for (int i = 0; i < count; i++) {
+          noteXs[i] = startX + availW * (i + 0.5) / count;
+        }
+      } else {
+        const double accLeftExtra = 0.42;
+        final leftW = <double>[
+          for (int i = 0; i < count; i++) 0.5 + (preAccs[i].isNotEmpty ? accLeftExtra : 0.0)
+        ];
+        final double totalW = leftW.fold<double>(0.0, (a, b) => a + b + 0.5);
+        double cursor = 0.0;
+        for (int i = 0; i < count; i++) {
+          cursor += leftW[i];
+          noteXs[i] = startX + availW * (cursor / totalW);
+          cursor += 0.5;
         }
       }
+    }
+
+    final items = <_NoteItem>[];
+    for (int i = 0; i < count; i++) {
+      final int midi = w.midis[i];
+      final bool isRest = preRests[i];
+      final double absDur = preDurs[i];
+      final double nx = noteXs[i];
+
+      final String targetClef = preClefs[i];
+      final double tY = (grand && targetClef == 'bass') ? topB : topT;
+      final double bY = (grand && targetClef == 'bass') ? botB : botT;
 
       final bool isDone = i < w.completedCount;
       final bool isActive = i == w.highlightIndex;
@@ -667,25 +736,10 @@ class _StaffLayout {
         col = MusicTheory.midiToColor(midi);
       }
 
-      int step = 4;
-      String acc = '';
-      String name = '';
-      double ny = tY + lineGap * 2.0;
-      if (!isRest) {
-        final int shift = targetClef == 'treble' ? w.displayOctaveShift : 0;
-        final info = MusicTheory.midiToStaffStepInKey(midi + shift,
-            clef: targetClef, keySig: w.keySignature, preferFlats: w.preferFlats);
-        step = (info['step'] as num).toInt();
-        acc = info['accidental'].toString();
-        if (shift == 0) {
-          name = info['display_name'].toString();
-        } else {
-          final soundInfo = MusicTheory.midiToStaffStepInKey(midi,
-              clef: targetClef, keySig: w.keySignature, preferFlats: w.preferFlats);
-          name = soundInfo['display_name'].toString();
-        }
-        ny = bY - step * (lineGap * 0.5);
-      }
+      final int step = preSteps[i];
+      final String acc = preAccs[i];
+      final String name = preNames[i];
+      final double ny = isRest ? (tY + lineGap * 2.0) : (bY - step * (lineGap * 0.5));
 
       items.add(_NoteItem(
         idx: i,

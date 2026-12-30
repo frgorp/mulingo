@@ -172,6 +172,13 @@ class PianoWidgetState extends State<PianoWidget> {
   /// True when the last laid-out width triggered the 1-octave mobile viewport.
   bool get isOneOctaveActive => _isMobileOneOctave(_lastWidth);
 
+  /// True when the mobile octave switcher bar is actually visible (at least one
+  /// direction can shift).
+  bool get isOctBarVisible => _geom?.showOctBar ?? false;
+
+  /// Black-key height from the last layout (handy for compact-height tests).
+  double get debugBlackKeyHeight => _geom?.blackH ?? 0.0;
+
   /// The midi range currently drawn on screen.
   ({int start, int end}) get visibleMidiRange {
     final r = _effectiveRange(_lastWidth);
@@ -469,23 +476,34 @@ class PianoWidgetState extends State<PianoWidget> {
     final narrow = _isNarrow(size.width);
     final oneOct = _isMobileOneOctave(size.width);
     final eff = _effectiveRange(size.width);
+    final canPrev = oneOct && eff.$1 > _minMobileStart();
+    final canNext = oneOct && eff.$2 < _end;
+    final showOctBar = oneOct && (canPrev || canNext);
     final whites = <int>[
       for (var m = eff.$1; m <= eff.$2; m++)
         if (!MusicTheory.isBlackKey(m)) m
     ];
-    final geom = _PianoGeometry(narrow: narrow, oneOct: oneOct, effStart: eff.$1, effEnd: eff.$2);
+    final geom = _PianoGeometry(
+      narrow: narrow,
+      oneOct: oneOct,
+      showOctBar: showOctBar,
+      effStart: eff.$1,
+      effEnd: eff.$2,
+    );
     if (whites.isEmpty) return geom;
 
     final pad = size.width < 400 ? 4.0 : 6.0;
-    final keyTop = oneOct ? PianoWidget.mobileOctBarHeight + 2.0 : pad;
+    final keyTop = showOctBar ? PianoWidget.mobileOctBarHeight + 2.0 : pad;
     final availW = math.max(10.0, size.width - pad * 2.0);
     final availH = math.max(10.0, size.height - keyTop - pad);
     final whiteW = availW / whites.length;
     final keyGap = whiteW < 22.0 ? 0.75 : 1.5;
     final blackW = whiteW * (narrow ? 0.66 : 0.62);
-    final blackH = availH * 0.58;
+    final compactMobile = narrow && availH < 160.0;
+    final blackH = availH * (compactMobile ? 0.50 : 0.58);
+    geom.blackH = blackH;
 
-    if (oneOct) {
+    if (showOctBar) {
       final pillW = (size.width * 0.24).clamp(72.0, 88.0);
       const pillH = PianoWidget.mobileOctBarHeight - 8.0;
       geom.octPrev = Rect.fromLTWH(pad, 4.0, pillW, pillH);
@@ -493,8 +511,8 @@ class PianoWidgetState extends State<PianoWidget> {
       geom.octPrevHit = Rect.fromLTWH(0, 0, pillW + pad + 12.0, PianoWidget.mobileOctBarHeight + 2.0);
       geom.octNextHit = Rect.fromLTWH(
           size.width - pillW - pad - 12.0, 0, pillW + pad + 12.0, PianoWidget.mobileOctBarHeight + 2.0);
-      geom.canPrev = eff.$1 > _minMobileStart();
-      geom.canNext = eff.$2 < _end;
+      geom.canPrev = canPrev;
+      geom.canNext = canNext;
     }
 
     final whiteX = <int, double>{};
@@ -545,7 +563,7 @@ class PianoWidgetState extends State<PianoWidget> {
 
   /// Returns true when the press landed on the mobile octave bar.
   bool _handleOctBarPress(_PianoGeometry g, Offset pos) {
-    if (!g.oneOct) return false;
+    if (!g.showOctBar) return false;
     if (g.canPrev && g.octPrevHit.contains(pos)) {
       shiftMobileOctave(-1);
       return true;
@@ -682,14 +700,16 @@ class PianoWidgetState extends State<PianoWidget> {
       final width = constraints.hasBoundedWidth ? constraints.maxWidth : 640.0;
       final narrow = _isNarrow(width);
       final oneOct = _isMobileOneOctave(width);
-      final minH = oneOct ? 172.0 : (narrow ? 156.0 : 140.0);
+      final eff = _effectiveRange(width);
+      final showOctBar = oneOct && (eff.$1 > _minMobileStart() || eff.$2 < _end);
+      final minH = showOctBar ? 172.0 : (narrow ? 156.0 : 140.0);
       double height;
       if (widget.height != null) {
         height = widget.height!;
       } else if (constraints.hasTightHeight) {
         height = constraints.maxHeight;
       } else {
-        height = oneOct ? 196.0 : (narrow ? 176.0 : 200.0);
+        height = showOctBar ? 196.0 : (narrow ? 176.0 : 200.0);
       }
       height = math.max(height, math.min(minH, constraints.maxHeight));
       height = constraints.constrainHeight(height);
@@ -759,14 +779,17 @@ class _PianoGeometry {
   _PianoGeometry({
     required this.narrow,
     required this.oneOct,
+    required this.showOctBar,
     required this.effStart,
     required this.effEnd,
   });
 
   final bool narrow;
   final bool oneOct;
+  final bool showOctBar;
   final int effStart;
   final int effEnd;
+  double blackH = 0.0;
   final List<PianoKeyRect> whites = <PianoKeyRect>[];
   final List<PianoKeyRect> blacks = <PianoKeyRect>[];
   Rect octPrev = Rect.zero;
@@ -817,7 +840,7 @@ class _PianoPainter extends CustomPainter {
     canvas.drawRect(full, Paint()..color = chassis);
     canvas.drawRect(full.deflate(1.25), _stroke(chassisEdge, 2.5));
 
-    if (geom.oneOct) _paintOctBar(canvas, size);
+    if (geom.showOctBar) _paintOctBar(canvas, size);
     for (final wk in geom.whites) {
       _paintWhite(canvas, wk);
     }
@@ -911,8 +934,9 @@ class _PianoPainter extends CustomPainter {
       fill = const Color(0xFFEFE7D6);
     }
     canvas.drawRect(r, Paint()..color = fill);
-    final lipH = r.height < 130 ? 5.0 : 7.0;
-    final stripH = w < 22 ? 5.0 : 7.0;
+    final compactV = r.height < 145.0;
+    final lipH = compactV ? 4.0 : 7.0;
+    final stripH = (w < 22 || compactV) ? 5.0 : 7.0;
     final stripInset = w < 22 ? 1.0 : 3.0;
     canvas.drawRect(Rect.fromLTWH(r.left, r.bottom - lipH, w, lipH), Paint()..color = const Color(0xFFE0D5C1));
     if (colorKeys) {
@@ -925,49 +949,61 @@ class _PianoPainter extends CustomPainter {
       canvas.drawRect(r.deflate(w < 22 ? 1.5 : 2.0), _stroke(noteCol, w < 22 ? 2.5 : 3.5));
     }
 
+    // Compute white-key label geometry first so finger badges keep a clean >= 4px gap.
+    final isC = MusicTheory.posMod(m, 12) == 0;
+    final bool drawLbl = showLabels && (w >= 13.0 || isC);
+    String lbl = '';
+    double lblFs = 12.0;
+    final double lblBottom = r.bottom - (colorKeys ? lipH + stripH + (compactV ? 3.0 : 5.0) : lipH + (compactV ? 4.0 : 6.0));
+    double lblTop = lblBottom;
+    if (drawLbl) {
+      lbl = (isC && w >= 18.0) ? MusicTheory.midiToFullName(m) : MusicTheory.midiToNoteName(m);
+      if (geom.narrow) {
+        lblFs = compactV ? (isC ? 12.5 : 13.5) : (isC ? 14.0 : 15.0);
+      } else if (w >= 26) {
+        lblFs = (w * (isC ? 0.34 : 0.38)).clamp(11.0, 15.0).floorToDouble();
+      } else if (w >= 16) {
+        lblFs = (w * (isC ? 0.42 : 0.48)).clamp(9.0, 12.0).floorToDouble();
+      } else {
+        lblFs = 8.0;
+      }
+      final maxW = math.max(8.0, w - 4);
+      while (lblFs > 8.0 && CanvasText.measure(lbl, size: lblFs, display: true).width > maxW) {
+        lblFs -= 1.0;
+      }
+      lblTop = lblBottom - lblFs * 1.18;
+    }
+
     final finger = fingerHints[m];
     final guided = guides.contains(m) && !isSel;
-    final dotPos = Offset(r.center.dx, r.bottom - (w < 24 ? 38.0 : 46.0));
+    final double blackBottom = r.top + (geom.blackH > 0 ? geom.blackH : r.height * 0.56);
+    final double corridorBottom = drawLbl ? (lblTop - 4.0) : (lblBottom - 4.0);
+    final double corridorH = math.max(12.0, corridorBottom - blackBottom);
+    final double dotY = (blackBottom + corridorBottom) * 0.5;
+    final dotPos = Offset(r.center.dx, dotY);
     if (guided) {
       var dotR = (w * 0.24).clamp(3.6, 8.0);
       if (finger != null) dotR = (w * 0.27).clamp(6.5, 10.0);
+      dotR = math.min(dotR, math.max(5.5, corridorH * 0.44));
       final haloR = dotR + 2.0 + (w * 0.08).clamp(0.8, 3.2);
       canvas.drawCircle(dotPos, haloR, Paint()..color = noteCol.withValues(alpha: 0.35));
       canvas.drawCircle(dotPos, dotR, Paint()..color = noteCol);
       if (finger != null) _paintFingerBadge(canvas, dotPos, dotR, finger, null, Colors.white, null);
     } else if (finger != null) {
-      _paintFingerBadge(canvas, dotPos, (w * 0.25).clamp(6.5, 9.5), finger, const Color(0xFFFFF7E8),
+      final dotR = math.min((w * 0.25).clamp(6.5, 9.5), math.max(5.5, corridorH * 0.44));
+      _paintFingerBadge(canvas, dotPos, dotR, finger, const Color(0xFFFFF7E8),
           UITheme.textDark, const Color(0xFF8C7462));
     }
 
-    if (showLabels) {
-      final isC = MusicTheory.posMod(m, 12) == 0;
-      if (w >= 13.0 || isC) {
-        final lbl = (isC && w >= 18.0) ? MusicTheory.midiToFullName(m) : MusicTheory.midiToNoteName(m);
-        double fs;
-        if (geom.narrow) {
-          fs = isC ? 14 : 15;
-        } else if (w >= 26) {
-          fs = (w * (isC ? 0.34 : 0.38)).clamp(11.0, 15.0).floorToDouble();
-        } else if (w >= 16) {
-          fs = (w * (isC ? 0.42 : 0.48)).clamp(9.0, 12.0).floorToDouble();
-        } else {
-          fs = 8;
-        }
-        final maxW = math.max(8.0, w - 4);
-        while (fs > 8 && CanvasText.measure(lbl, size: fs, display: true).width > maxW) {
-          fs -= 1;
-        }
-        final baseline = r.bottom - (colorKeys ? lipH + stripH + 6.0 : lipH + 7.0);
-        CanvasText.paintInRect(
-          canvas,
-          lbl,
-          Rect.fromLTRB(r.left, baseline - fs * 1.25, r.right, baseline),
-          size: fs,
-          color: isC ? UITheme.red : UITheme.textDark,
-          display: true,
-        );
-      }
+    if (drawLbl) {
+      CanvasText.paintInRect(
+        canvas,
+        lbl,
+        Rect.fromLTRB(r.left, lblTop, r.right, lblBottom),
+        size: lblFs,
+        color: isC ? UITheme.red : UITheme.textDark,
+        display: true,
+      );
     }
   }
 
