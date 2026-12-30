@@ -130,11 +130,12 @@ class PianoModule extends InstrumentModule {
       'lessons': <Map<String, dynamic>>[
         {
           'id': 'piano_keys_1',
-          'title': 'White Keys Safari',
-          'subtitle': 'Find C, D, E, F, G, A, B across the keyboard.',
+          'title': 'Black Keys & Sharps/Flats Safari',
+          'subtitle':
+              'Meet C#/Db, F#/Gb & Bb across the 2- and 3-black-key landmarks!',
           'xp': 30,
           'gems': 12,
-          'icon': 'KEY',
+          'icon': '#/b',
           'generator': 'piano_keys',
         },
         {
@@ -184,7 +185,7 @@ class PianoModule extends InstrumentModule {
   @override
   List<String> getUnlockedBadgesForSession(
       String sessionId, String instrumentUsed) {
-    if (sessionId.startsWith('piano_')) {
+    if (sessionId.startsWith('piano_') || instrumentUsed == id) {
       return <String>['piano_pro'];
     }
     return <String>[];
@@ -233,11 +234,13 @@ class PianoModule extends InstrumentModule {
     int pianoStart = 60,
     int pianoEnd = 76,
     bool exactOctave = false,
+    String? hint,
+    Map<String, dynamic>? teachCard,
   }) {
-    return {
+    final ex = <String, dynamic>{
       'type': 'piano_find',
       'prompt': prompt,
-      'hint':
+      'hint': hint ??
           'Look for C3, C4, and C5 landmarks right before each group of 2 black keys!',
       'target_midi': targetMidi,
       'ear_only': earOnly,
@@ -246,18 +249,56 @@ class PianoModule extends InstrumentModule {
       'exact_octave': exactOctave,
       'timbre': 'piano',
     };
+    if (teachCard != null && teachCard.isNotEmpty) {
+      ex['teach_card'] = teachCard;
+    }
+    return ex;
   }
 
   List<Map<String, dynamic>> _genPianoKeys() {
+    final blackKeysTeach = <String, dynamic>{
+      'title': 'Black Keys & Sharps / Flats (♯ / ♭)',
+      'body':
+          'Black keys come in alternating groups of 2 and 3! Stepping one half-step UP from a white key gives a Sharp (♯, like C# or F#); stepping one half-step DOWN gives a Flat (♭, like Db, Gb, or Bb). Learn them now so chords like D Major (D–F#–A) feel effortless!',
+      'clef': 'treble',
+      'midis': <int>[61, 63, 66, 68, 70],
+      'key_signature': 'C',
+      'time_signature': '',
+      'rhythm_symbol': '',
+      'timbre': 'piano',
+    };
     return [
       _makePianoFindEx(
-          60, 'Tap C4 (just left of the group of 2 black keys)!', false),
+        61,
+        'Tap C#4 / Db4 (the LEFT black key in the group of 2)!',
+        false,
+        hint: 'C#4/Db4 sits one half-step right above Middle C4.',
+        teachCard: blackKeysTeach,
+      ),
       _makePianoFindEx(
-          65, 'Tap F4 (just left of the group of 3 black keys)!', false),
-      _makePianoFindEx(69, 'Tap A4 on the piano!', false),
-      _makePianoFindEx(71, 'Tap B4 (just right of the 3 black keys)!', false),
+        66,
+        'Tap F#4 / Gb4 (the FIRST black key in the group of 3 — star of D Major)!',
+        false,
+        hint: 'Find the group of 3 black keys right above F4 — tap the leftmost one!',
+      ),
       _makePianoFindEx(
-          64, 'Ear Test: Listen and tap the matching piano key!', true),
+        70,
+        'Tap Bb4 / A#4 (the RIGHTMOST black key in the group of 3)!',
+        false,
+        hint: 'Bb4 sits one half-step just below B4 at the right end of the 3 black keys.',
+      ),
+      _makePianoFindEx(
+        63,
+        'Tap Eb4 / D#4 (the RIGHT black key in the group of 2)!',
+        false,
+        hint: 'Eb4/D#4 sits right between D4 and E4 in the 2-black-key pair.',
+      ),
+      _makePianoFindEx(
+        66,
+        'Ear Safari: Listen and tap the matching black key on the piano!',
+        true,
+        hint: 'Listen closely — it is F#4/Gb4, the first key in the group of 3 black keys!',
+      ),
     ];
   }
 
@@ -276,14 +317,26 @@ class PianoModule extends InstrumentModule {
         'timbre': 'piano',
       });
     }
-    final targetSym = symbols[0];
+    final targetSym = symbols[symbols.length > 1 ? 1 : 0];
     final targetChord = MusicTheory.pianoChords[targetSym]!;
-    final choices = <String>[];
-    for (final sym in symbols) {
-      choices.add('${MusicTheory.pianoChords[sym]!['name']}');
+    final targetName = '${targetChord['name']}';
+    final rawChoices = <String>[
+      for (final sym in symbols) '${MusicTheory.pianoChords[sym]!['name']}',
+    ];
+    if (rawChoices.length < 3) {
+      rawChoices.add('A Minor');
     }
-    if (choices.length < 3) {
-      choices.add('A Minor');
+    var shift = (symbols.length + targetSym.codeUnitAt(0)) % rawChoices.length;
+    var rotated = <String>[
+      for (var k = 0; k < rawChoices.length; k++)
+        rawChoices[(k + shift) % rawChoices.length],
+    ];
+    if (rotated.length > 1 && rotated.indexOf(targetName) == 0) {
+      shift = (shift + 1) % rawChoices.length;
+      rotated = <String>[
+        for (var k = 0; k < rawChoices.length; k++)
+          rawChoices[(k + shift) % rawChoices.length],
+      ];
     }
     exs.add({
       'type': 'multiple_choice',
@@ -291,8 +344,8 @@ class PianoModule extends InstrumentModule {
       'hint': 'Tap Listen Again if you want another hear.',
       'audio_chord': List<int>.from(targetChord['midis'] as List),
       'timbre': 'piano',
-      'choices': choices,
-      'correct_index': 0,
+      'choices': rotated,
+      'correct_index': rotated.indexOf(targetName),
     });
     return exs;
   }

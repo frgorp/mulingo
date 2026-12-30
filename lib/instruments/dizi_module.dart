@@ -56,32 +56,33 @@ class DiziModule extends InstrumentModule {
 
   @override
   int songbookShift(List<dynamic> rawNotes) {
-    // Shift +12 semitones if the lowest pitched note sits below Key-of-D Dizi A4 (MIDI 69)
-    var lo = 999;
-    for (final m in InstrumentModule.pitchedMidis(rawNotes)) {
-      lo = math.min(lo, m);
-    }
-    if (lo < 69 && lo < 999) {
+    // Shift +12 semitones when the song dips below Key-of-D Dizi A4 (MIDI 69)
+    // and still fits cleanly inside the physical A4–A6 (69..93) ceiling.
+    final midis = InstrumentModule.pitchedMidis(rawNotes);
+    if (midis.isEmpty) return 0;
+    final lo = midis.reduce(math.min);
+    final hi = midis.reduce(math.max);
+    if (lo < 69 && hi + 12 <= 93) {
       return 12;
     }
     return 0;
   }
 
   @override
-  int get popMelodyShift => 0;
+  int get popMelodyShift => 12;
 
   @override
   MidiRange get duetRange => const MidiRange(69, 86);
 
   @override
-  MidiRange get sprintRange => const MidiRange(62, 86);
+  MidiRange get sprintRange => const MidiRange(69, 86);
 
   @override
   String get sprintClef => 'treble';
 
   @override
   List<int> get studioDemoNotes =>
-      const [69, 71, 74, 76, 78, 79, 81, 83, 86];
+      const [69, 71, 73, 74, 76, 78, 79, 81, 83, 86];
 
   static Map<String, dynamic> getFingering(int midi) =>
       MusicTheory.diziFingering(midi);
@@ -142,12 +143,17 @@ class DiziModule extends InstrumentModule {
       'subtitle':
           'Authentic Key-of-D Dizi fingerings (全按作5), Jianpu notation, overblow & Chinese pentatonic tunes!',
       'color': const Color(0xFFC28A3A),
+      'song_milestone': <String, dynamic>{
+        'mode': 'songbook',
+        'song_id': 'mo_li_hua',
+        'title': 'Milestone Song: Mo Li Hua — Jasmine Flower',
+      },
       'lessons': <Map<String, dynamic>>[
         {
           'id': 'dizi_open_holes',
-          'title': 'Meet the 6 Bamboo Holes (Do–Re–Mi–Sol–La)',
+          'title': 'Low Register & Half-Hole Control (A4 – G5)',
           'subtitle':
-              'Learn traditional D-key Dizi fingerings (top 3 holes = Do)!',
+              'Seal all 6 bamboo holes for Low Sol (A4), slide half-holes for C5 & fork G5!',
           'xp': 35,
           'gems': 15,
           'icon': '6HL',
@@ -212,12 +218,25 @@ class DiziModule extends InstrumentModule {
     final out = <Map<String, dynamic>>[];
     switch (genId) {
       case 'dizi_open_holes':
-        out.add(_makeDiziEx([74, 76, 78],
-            'Dizi Key of D Basics: Top 3 holes closed = Do(D5) -> Re(E5) -> Mi(F#5)!'));
-        out.add(_makeDiziEx([69, 71, 74, 76, 78],
-            'All 6 Holes Closed = Low Sol(A4)! Climb A4 -> B4 -> D5 -> E5 -> F#5!'));
-        out.add(_makeDiziEx([74, 76, 78, 79, 81],
-            'Forked Finger 4(G5) & Sol(A5): Play Do – Re – Mi – Fa – Sol on Dizi!'));
+        final diziLowTeach = <String, dynamic>{
+          'title': 'Key-of-D Dizi: Low Register (A4) & Half-Hole Control',
+          'body':
+              'On a Key-of-D Bamboo Dizi (全按作5), covering all 6 holes with gentle breath sounds Low Sol (A4, Jianpu 5.) — the lowest physical note on the flute! Slide hole 5 halfway open (◐) for natural C5 (b7.), and fork ○●●○○○ for G5 (Fa / 4)!',
+          'clef': 'treble',
+          'midis': <int>[69, 71, 72, 74, 79],
+          'key_signature': 'D',
+          'time_signature': '',
+          'rhythm_symbol': '',
+          'timbre': 'dizi',
+        };
+        final dEx0 = _makeDiziEx([69, 71, 73, 74],
+            'Low Bamboo Seal: All 6 holes closed = A4 (5.) -> B4 (6.) -> C#5 (7.) -> D5 (1)!');
+        dEx0['teach_card'] = diziLowTeach;
+        out.add(dEx0);
+        out.add(_makeDiziEx([71, 72, 73, 74, 72, 71],
+            'Half-Hole Control: Slide hole 5 halfway open for C5 (b7.) between B4 & C#5!'));
+        out.add(_makeDiziEx([69, 71, 72, 74, 79, 74],
+            'Low Register to Forked G5 (Fa / 4): Connect A4 – B4 – C5 – D5 – G5 – D5!'));
         break;
       case 'dizi_pentatonic_melody':
         final gongSc =
@@ -243,16 +262,19 @@ class DiziModule extends InstrumentModule {
         });
         break;
       case 'dizi_overblow_2oct':
-        final yoMel = (MusicTheory.worldScales['japanese_yo']!['sample_melody']
-                as List)
-            .cast<int>()
-            .toList();
+        final yoMel = [
+          for (final m
+              in (MusicTheory.worldScales['japanese_yo']!['sample_melody']
+                      as List)
+                  .cast<int>())
+            m + 12,
+        ];
         out.add(_makeDiziEx([69, 81, 71, 83, 74, 86],
             'Dizi Overblow Practice: Same fingers, faster focused air leaps an octave!'));
         out.add(_makeDiziEx([69, 71, 74, 76, 78, 81, 83, 86],
             'Full 1.5-Octave Chinese Pentatonic Climb on Dizi (A4 -> D6)!'));
         out.add(_makeDiziEx(
-            yoMel, 'Bonus East Asian Tune: Japanese Yo Scale on Dizi!'));
+            yoMel, 'Bonus East Asian Tune: Japanese Yo Scale on Dizi (D5 – D6)!'));
         break;
     }
     return out;

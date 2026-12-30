@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:ui' show Color;
 
 import '../core/music_theory.dart';
@@ -54,7 +55,13 @@ class FluteModule extends InstrumentModule {
   // ===========================================================================
 
   @override
-  int songbookShift(List<dynamic> rawNotes) => 0;
+  int songbookShift(List<dynamic> rawNotes) {
+    final midis = InstrumentModule.pitchedMidis(rawNotes);
+    if (midis.isEmpty) return 0;
+    final lo = midis.reduce(math.min);
+    // Keep songs above the Concert Flute C4 (MIDI 60) footjoint floor.
+    return lo < 60 ? 12 : 0;
+  }
 
   @override
   int get popMelodyShift => 0;
@@ -70,7 +77,7 @@ class FluteModule extends InstrumentModule {
 
   @override
   List<int> get studioDemoNotes =>
-      const [62, 64, 65, 67, 69, 71, 72, 74, 76, 79, 81, 84];
+      const [60, 62, 64, 65, 66, 67, 69, 71, 72, 74, 76, 79, 81, 84];
 
   static Map<String, dynamic> getFingering(int midi) =>
       MusicTheory.fluteFingering(midi);
@@ -128,17 +135,17 @@ class FluteModule extends InstrumentModule {
       'id': 'unit_flute',
       'title': 'Concert Flute Studio: Silver Keys & Breath Tone',
       'subtitle':
-          'Interactive key fingerings, breath-register coaching, live pitch meter & Celtic melodies!',
+          'Interactive key fingerings, breath-register coaching, live tone coach & Celtic melodies!',
       'color': const Color(0xFF5B8FA8),
       'lessons': <Map<String, dynamic>>[
         {
           'id': 'flute_first_notes',
-          'title': 'First Flute Notes (B – A – G – C)',
+          'title': 'Right-Hand & Low Register (F4 – E4 – D4 – C4)',
           'subtitle':
-              'Learn left-hand silver keys & hold clear, steady flute tone!',
+              'Add right-hand silver keys and hold warm, resonant low-register flute tone!',
           'xp': 35,
           'gems': 15,
-          'icon': 'BAG',
+          'icon': 'LOW',
           'generator': 'flute_first_notes',
         },
         {
@@ -199,20 +206,33 @@ class FluteModule extends InstrumentModule {
     final out = <Map<String, dynamic>>[];
     switch (genId) {
       case 'flute_first_notes':
-        out.add(_makeFluteEx([71, 69, 67],
-            'Flute Starter Trio: Play B4 -> A4 -> G4 with smooth, warm breath!'));
-        out.add(_makeFluteEx([71, 69, 67, 69, 71, 71, 71],
-            'Hot Cross Buns & Mary Phrase on Concert Flute!'));
-        out.add(_makeFluteEx([67, 69, 71, 72],
-            'Add High C5 (just Left Index + Pinky Eb key!): G -> A -> B -> C!'));
+        final lowRegTeach = <String, dynamic>{
+          'title': 'Right-Hand Keys & Warm Low Register (F4 – C4)',
+          'body':
+              'Keep your left hand down (Thumb + L1–L2–L3) and add right-hand keys one by one from F4 down to E4, D4, and Low C4! Loosen your embouchure slightly and blow slow, warm air gently downward into the lip plate so the low register rings full and steady.',
+          'clef': 'treble',
+          'midis': <int>[67, 65, 64, 62, 60],
+          'key_signature': 'C',
+          'time_signature': '',
+          'rhythm_symbol': '',
+          'timbre': 'flute',
+        };
+        final fEx0 = _makeFluteEx([67, 65, 64],
+            'Right-Hand Keys Intro: Step warmly from G4 -> F4 (R1) -> E4 (R1+R2)!');
+        fEx0['teach_card'] = lowRegTeach;
+        out.add(fEx0);
+        out.add(_makeFluteEx([65, 64, 62, 60],
+            'Warm Low Register Descent: F4 -> E4 -> D4 -> Low C4 with slow, relaxed air!'));
+        out.add(_makeFluteEx([60, 62, 64, 65, 67, 69, 71, 72],
+            'Climb from Low C4 up to Middle C5 (just Left Index + Pinky Eb key)!'));
         break;
       case 'flute_fingerings_2oct':
         out.add(_makeFluteEx([62, 64, 66, 67, 69, 71, 73, 74],
             'Lower Register Flute: D4 Major Scale up to D5!'));
-        out.add(_makeFluteEx([74, 76, 78, 79, 81, 83, 84],
-            'Upper Register Flute: Focus faster air from D5 up to soaring C6!'));
+        out.add(_makeFluteEx([74, 76, 78, 79, 81, 83, 85, 86],
+            'Upper Register Flute: Focus faster air for the D5 Major Scale up to soaring D6!'));
         out.add(_makeFluteEx([62, 74, 67, 79, 72, 84],
-            'Flute Octave Slurs: Leap smoothly between Low & High registers!'));
+            'Flute Octave Slurs: Leap smoothly between Lower & Upper registers (D4–D5, G4–G5, Middle C5–C6)!'));
         break;
       case 'flute_celtic_play_along':
         final celticSc =

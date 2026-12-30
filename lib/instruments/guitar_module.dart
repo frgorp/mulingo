@@ -63,6 +63,9 @@ class GuitarModule extends InstrumentModule {
   @override
   bool get supportsCapo => true;
 
+  @override
+  int get writtenStaffMidiOffset => 12;
+
   /// Guitar chord library (`MusicTheory.guitarChords`).
   Map<String, Map<String, dynamic>> get chordCatalog =>
       MusicTheory.guitarChords;
@@ -134,11 +137,12 @@ class GuitarModule extends InstrumentModule {
       'lessons': <Map<String, dynamic>>[
         {
           'id': 'guitar_strings',
-          'title': 'Meet the 6 Strings',
-          'subtitle': 'Elephants And Donkeys Grow Big Ears (E-A-D-G-B-e).',
+          'title': 'First Fretted Notes (Frets 1–3)',
+          'subtitle':
+              'Press frets 1–3 on the treble & middle strings to play your first fretted notes!',
           'xp': 30,
           'gems': 12,
-          'icon': '6ST',
+          'icon': 'FRT',
           'generator': 'guitar_strings',
         },
         {
@@ -153,7 +157,8 @@ class GuitarModule extends InstrumentModule {
         {
           'id': 'guitar_chords_2',
           'title': 'Campfire Chord Shapes',
-          'subtitle': 'Master D, Am, E, and A chords by sight and ear!',
+          'subtitle':
+              'Master D, Am, Dm, easy F, E, and A chords by sight and ear!',
           'xp': 45,
           'gems': 20,
           'icon': 'G-D',
@@ -163,7 +168,7 @@ class GuitarModule extends InstrumentModule {
           'id': 'guitar_chord_combos',
           'title': 'Guitar Chord Combinations',
           'subtitle':
-              'Switch smoothly between Em–C–G–C, G–D–Em–C & C–G–Am–F!',
+              'Switch smoothly through C–Am–F–C, C–G–Am–F, G–D–Em–C & Am–Dm–Em–Am!',
           'xp': 55,
           'gems': 25,
           'icon': 'CMB',
@@ -222,7 +227,7 @@ class GuitarModule extends InstrumentModule {
       case 'guitar_chords_1':
         return _genGuitarChords(const ['Em', 'C', 'G']);
       case 'guitar_chords_2':
-        return _genGuitarChords(const ['D', 'Am', 'E', 'A']);
+        return _genGuitarChords(const ['D', 'Am', 'Dm', 'F', 'E', 'A']);
       case 'guitar_chord_combos':
         return buildChordCombos();
       case 'guitar_flamenco_world':
@@ -243,18 +248,6 @@ class GuitarModule extends InstrumentModule {
     return scaleId == 'minor' ? 52 : 48;
   }
 
-  Map<String, dynamic> _makeGuitarStringEx(int stringIdx, String prompt) {
-    return {
-      'type': 'guitar_string_find',
-      'prompt': prompt,
-      'hint':
-          'Strings go from thickest on the left (E - A - D - G - B - e) to thinnest on the right!',
-      'target_string': stringIdx,
-      'target_fret': 0,
-      'timbre': 'guitar',
-    };
-  }
-
   Map<String, dynamic> _makeGuitarChordEx(String chordSymbol, bool showGuide) {
     final chord = MusicTheory.guitarChords[chordSymbol]!;
     return {
@@ -269,28 +262,75 @@ class GuitarModule extends InstrumentModule {
   }
 
   List<Map<String, dynamic>> _genGuitarStrings() {
+    final frettedTeach = <String, dynamic>{
+      'title': 'Pressing Your First Fretted Notes (Frets 1–3)',
+      'body':
+          'Each fret raises a string by one half-step! Curve your fingertip right behind the metal fret wire (not on top of it): Finger 1 handles Fret 1, Finger 2 handles Fret 2, and Finger 3 handles Fret 3.',
+      'clef': 'treble',
+      'midis': <int>[64, 65, 67, 59, 60, 62],
+      'key_signature': 'C',
+      'time_signature': '',
+      'rhythm_symbol': '',
+      'timbre': 'guitar',
+    };
+    final ex0 = _makeScalePlayEx(
+      const [64, 65, 67, 65, 64],
+      'High e String (Frets 0–3): Play open E4 -> F4 (Fret 1) -> G4 (Fret 3) -> F4 -> E4!',
+      'major',
+      startFret: 1,
+      numFrets: 4,
+    );
+    ex0['teach_card'] = frettedTeach;
     return [
-      _makeGuitarStringEx(0, 'Pluck String 6 — Low E (thickest string)!'),
-      _makeGuitarStringEx(1, 'Pluck String 5 — A string!'),
-      _makeGuitarStringEx(2, 'Pluck String 4 — D string!'),
-      _makeGuitarStringEx(3, 'Pluck String 3 — G string!'),
-      _makeGuitarStringEx(4, 'Pluck String 2 — B string!'),
-      _makeGuitarStringEx(5, 'Pluck String 1 — High e (thinnest string)!'),
+      ex0,
+      _makeScalePlayEx(
+        const [59, 60, 62, 60, 59],
+        'B String (Frets 0–3): Play open B3 -> C4 (Fret 1) -> D4 (Fret 3) -> C4 -> B3!',
+        'major',
+        startFret: 1,
+        numFrets: 4,
+      ),
+      _makeScalePlayEx(
+        const [50, 52, 53, 55, 57],
+        'D & G Strings (Frets 0–3): Climb D3 -> E3 (Fret 2) -> F3 (Fret 3) -> open G3 -> A3 (Fret 2)!',
+        'major',
+        startFret: 1,
+        numFrets: 4,
+      ),
+      _makeScalePlayEx(
+        const [60, 62, 64, 65, 67, 64, 60],
+        'First-Position Melody (Frets 0–3): Connect C4 – D4 – E4 – F4 – G4 – E4 – C4 across B & high e!',
+        'major',
+        startFret: 1,
+        numFrets: 4,
+      ),
     ];
   }
 
   List<Map<String, dynamic>> _genGuitarChords(List<String> symbols) {
     final exs = <Map<String, dynamic>>[];
     for (var i = 0; i < symbols.length; i++) {
-      exs.add(_makeGuitarChordEx(symbols[i], i < 2));
+      exs.add(_makeGuitarChordEx(symbols[i], true));
     }
-    final quizSym = symbols[0];
-    final choices = <String>[];
-    for (final sym in symbols) {
-      choices.add('${MusicTheory.guitarChords[sym]!['name']}');
+    final quizSym = symbols[symbols.length > 1 ? 1 : 0];
+    final targetName = '${MusicTheory.guitarChords[quizSym]!['name']}';
+    final rawChoices = <String>[
+      for (final sym in symbols) '${MusicTheory.guitarChords[sym]!['name']}',
+    ];
+    if (rawChoices.length < 3) {
+      rawChoices.add('D Major');
     }
-    if (choices.length < 3) {
-      choices.add('D Major');
+    var shift = (symbols.length + quizSym.codeUnitAt(0)) % rawChoices.length;
+    var rotated = <String>[
+      for (var k = 0; k < rawChoices.length; k++)
+        rawChoices[(k + shift) % rawChoices.length],
+    ];
+    if (rotated.length > 1 && rotated.indexOf(targetName) == 0) {
+      shift = (shift + 1) % rawChoices.length;
+      rotated = <String>[
+        for (var k = 0; k < rawChoices.length; k++)
+          rawChoices[(k + shift) % rawChoices.length],
+      ];
     }
     exs.add({
       'type': 'multiple_choice',
@@ -300,8 +340,8 @@ class GuitarModule extends InstrumentModule {
       'guitar_diagram': quizSym,
       'audio_guitar_chord': quizSym,
       'timbre': 'guitar',
-      'choices': choices,
-      'correct_index': 0,
+      'choices': rotated,
+      'correct_index': rotated.indexOf(targetName),
     });
     return exs;
   }
@@ -349,7 +389,7 @@ class GuitarModule extends InstrumentModule {
       _makeScalePlayEx(
         MusicTheory.getWorldScaleMidis('spanish_flamenco',
             rootOverride: 52, includeDescending: false),
-        'Spanish Flamenco Guitar Scale (E Phrygian Dominant: E – F – G# – A – B – C – D – E)!',
+        'Spanish Flamenco Guitar Scale in Open Position (Frets 0–5): E – F – G# – A – B – C – D – E!',
         'minor',
         startFret: 1,
         numFrets: 5,
@@ -357,7 +397,7 @@ class GuitarModule extends InstrumentModule {
       _makeScalePlayEx(
         MusicTheory.getWorldScaleMidis('blues_scale',
             rootOverride: 40, includeDescending: false),
-        'Guitar Blues Scale on Low E String (E – G – A – Bb Blue Note – B – D – E)!',
+        'Guitar Blues Scale in Open Position (Frets 0–5): E – G – A – Bb Blue Note – B – D – E!',
         'minor',
         startFret: 1,
         numFrets: 5,
@@ -365,7 +405,7 @@ class GuitarModule extends InstrumentModule {
       _makeScalePlayEx(
         MusicTheory.getWorldScaleMidis('japanese_hirajoshi',
             rootOverride: 50, includeDescending: false),
-        'Japanese Hirajoshi on Guitar (D string up the neck)!',
+        'Japanese Hirajoshi Scale on Guitar in Open Position (Frets 0–5): D – E – F – A – Bb – D!',
         'minor',
         startFret: 1,
         numFrets: 5,

@@ -100,6 +100,14 @@ class InstrumentModule {
 
   bool get supportsCapo => false;
 
+  /// Semitone offset applied when displaying sounding pitches on the staff
+  /// (e.g., `+12` on Guitar for standard 8vb Treble clef notation).
+  int get writtenStaffMidiOffset => 0;
+
+  /// Whether note names & accidentals prefer flat spellings (`Bb`, `Eb`) by
+  /// default (e.g., `true` on Bb Trumpet).
+  bool get preferFlats => false;
+
   // ===========================================================================
   // 3. PLAYABLE RANGES & TRANSPOSITION
   // ===========================================================================

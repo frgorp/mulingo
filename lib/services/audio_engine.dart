@@ -411,12 +411,18 @@ class AudioEngine extends ChangeNotifier {
   }
 
   void playGuitarChord(String chordSymbol, {double duration = 1.8}) {
-    final midis = MusicTheory.guitarChordMidis(chordSymbol);
+    var midis = MusicTheory.guitarChordMidis(chordSymbol);
+    if (midis.isEmpty && chordSymbol.trim().isNotEmpty) {
+      midis = MusicTheory.chordSymbolToMidis(chordSymbol, 3);
+    }
     if (midis.isNotEmpty) playChord(midis, duration: duration, timbre: 'guitar', strumStep: 0.026);
   }
 
   void playUkuleleChord(String chordSymbol, {double duration = 1.45}) {
-    final midis = MusicTheory.ukuleleChordMidis(chordSymbol);
+    var midis = MusicTheory.ukuleleChordMidis(chordSymbol);
+    if (midis.isEmpty && chordSymbol.trim().isNotEmpty) {
+      midis = MusicTheory.chordSymbolToMidis(chordSymbol, 4);
+    }
     if (midis.isNotEmpty) playChord(midis, duration: duration, timbre: 'ukulele', strumStep: 0.022);
   }
 
