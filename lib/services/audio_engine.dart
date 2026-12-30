@@ -61,6 +61,8 @@ class AudioEngine extends ChangeNotifier {
   static const int maxSyncOffsetMs = 350;
   static const List<int> bassRootMidis = [36, 43, 50];
   static const double _bassRootDurationSec = 1.15;
+  static const List<int> otamatoneRootMidis = [55, 62, 69, 76];
+  static const double _otamatoneRootDurationSec = 0.72;
   static const int synthSampleRate = 22050;
   static const int maxEventLog = 256;
   static const int maxSynthCache = 96;
@@ -76,17 +78,17 @@ class AudioEngine extends ChangeNotifier {
     'clap',
     'marimba',
     'bass',
+    'otamatone',
+    'otamatone_wah',
   };
 
   /// Whether [timbre] uses Android's low-latency SoundPool path when synthesized procedurally.
   static bool isShortProceduralTimbre(String timbre) => _shortProceduralTimbres.contains(timbre);
 
-  /// Nearest canonical bass root in [bassRootMidis] so every bass pitch stays
-  /// cleanly within Android SoundPool's `[0.5, 2.0]` native repitch window.
-  static int nearestBassRoot(int midi) {
-    var best = bassRootMidis.first;
+  static int _nearestRoot(int midi, List<int> roots) {
+    var best = roots.first;
     var bestDist = (midi - best).abs();
-    for (final r in bassRootMidis.skip(1)) {
+    for (final r in roots.skip(1)) {
       final d = (midi - r).abs();
       if (d < bestDist) {
         best = r;
@@ -95,6 +97,13 @@ class AudioEngine extends ChangeNotifier {
     }
     return best;
   }
+
+  /// Nearest canonical bass root in [bassRootMidis] so every bass pitch stays
+  /// cleanly within Android SoundPool's `[0.5, 2.0]` native repitch window.
+  static int nearestBassRoot(int midi) => _nearestRoot(midi, bassRootMidis);
+
+  /// Nearest canonical Otamatone root in [otamatoneRootMidis] for low-latency repitching.
+  static int nearestOtamatoneRoot(int midi) => _nearestRoot(midi, otamatoneRootMidis);
 
   /// Non-exclusive low-latency AudioContext so simultaneous chord notes, backing
   /// tracks, and drone never steal audio focus from one another, and Bluetooth
@@ -386,9 +395,17 @@ class AudioEngine extends ChangeNotifier {
       }
     }
 
-    // 2. Pre-decode / cache all OGG multisamples for each requested timbre.
+    // 2. Pre-decode / cache all OGG multisamples for each requested timbre (plus Otamatone synth roots).
     for (final t in cleanTimbres) {
       if (_preparedTimbres.contains(t)) continue;
+      if (t == 'otamatone' || t == 'otamatone_wah') {
+        for (final variant in const ['otamatone', 'otamatone_wah']) {
+          for (final root in otamatoneRootMidis) {
+            tasks.add(_prepareProceduralVoice(variant, MusicTheory.midiToFreq(root), _otamatoneRootDurationSec));
+          }
+        }
+        continue;
+      }
       final entries = _sampleBank[t];
       if (entries == null || entries.isEmpty) {
         _preparedTimbres.add(t);
@@ -628,6 +645,26 @@ class AudioEngine extends ChangeNotifier {
           _playLowLatency(sample.audioCachePath, src, gain, rate, duration, _releaseFor(timbre, duration));
         } else {
           _playPooled(src, sample.audioCachePath, gain, rate, duration, _releaseFor(timbre, duration));
+        }
+      } else if (_isAndroid && (timbre == 'otamatone' || timbre == 'otamatone_wah')) {
+        final root = nearestOtamatoneRoot(midi);
+        final otaRate = playbackRateFor(midi, root);
+        final rootFreq = MusicTheory.midiToFreq(root);
+        if (canSoundPoolRepitch(otaRate)) {
+          final bytes = _cachedSynth(timbre, rootFreq, _otamatoneRootDurationSec);
+          _playShortProceduralAndroid(
+            timbre,
+            rootFreq,
+            _otamatoneRootDurationSec,
+            bytes,
+            gain,
+            0.045,
+            rate: otaRate,
+            holdOverrideSec: duration,
+          );
+        } else {
+          final bytes = _cachedSynth(timbre, MusicTheory.midiToFreq(midi), duration);
+          _playPooled(BytesSource(bytes, mimeType: 'audio/wav'), null, gain, 1.0, duration + 0.08, 0.05);
         }
       } else if (_isAndroid && timbre == 'bass') {
         final root = nearestBassRoot(midi);
@@ -1207,6 +1244,24 @@ class AudioEngine extends ChangeNotifier {
         case 'click':
           s = (math.sin(phase) * 0.75 + math.sin(phase * 2.7) * 0.25) * math.exp(-age * 55.0);
           phase += twoPi * freq * dt;
+        case 'otamatone':
+        case 'otamatone_wah':
+          // Iconic reedy Otamatone buzzer with playful vibrato + mouth-opening "wah" formant sweep!
+          final wah = timbre == 'otamatone_wah';
+          final rel = age > dur - 0.045 ? math.max(0.0, (dur - age) / 0.045) : 1.0;
+          final env = math.min(1.0, age / 0.018) * (0.78 + 0.22 * math.exp(-age * 2.0)) * rel;
+          final vib = 1.0 + (wah ? 0.016 : 0.010) * math.sin(twoPi * 5.8 * age);
+          // Mouth-open swell boosts upper nasal harmonics (2nd-5th) like squeezing the silicon cheeks.
+          final mouth = wah
+              ? (0.55 + 0.45 * math.sin(math.min(1.0, age / 0.14) * math.pi * 0.5))
+              : (0.28 + 0.24 * math.sin(math.min(1.0, age / 0.16) * math.pi * 0.5));
+          final buzz = math.sin(phase) * 0.52 +
+              math.sin(phase * 2.0) * (0.28 + 0.18 * mouth) +
+              math.sin(phase * 3.0) * (0.18 + 0.22 * mouth) +
+              math.sin(phase * 4.0) * (0.09 + 0.16 * mouth) +
+              math.sin(phase * 5.0) * (0.05 + 0.11 * mouth);
+          s = buzz * env * 0.88;
+          phase += twoPi * freq * vib * dt;
         default:
           final rel = age > dur - 0.06 ? math.max(0.0, (dur - age) / 0.06) : 1.0;
           final env = math.min(1.0, age / 0.005) * (0.25 + 0.75 * math.exp(-age * 3.2)) * rel;

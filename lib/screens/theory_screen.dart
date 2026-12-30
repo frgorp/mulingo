@@ -29,6 +29,7 @@ import '../state/app_state.dart';
 import '../widgets/guitar_fretboard_widget.dart';
 import '../widgets/mascot_widget.dart';
 import '../widgets/melody_composer_widget.dart';
+import '../widgets/otamatone_widget.dart';
 import '../widgets/piano_widget.dart';
 import '../widgets/song_picker_dialog.dart';
 import '../widgets/staff_widget.dart';
@@ -63,6 +64,7 @@ class TheoryScreen extends StatefulWidget {
     'dizi',
     'trumpet',
     'voice',
+    'otamatone',
   ];
 
   /// Distinct quick-pick pill labels so cultures with multiple scales
@@ -104,6 +106,7 @@ class TheoryScreen extends StatefulWidget {
     ['guitar', 'Sound: Guitar'],
     ['trumpet', 'Sound: Trumpet'],
     ['piano', 'Sound: Piano'],
+    ['otamatone', 'Sound: Otamatone'],
   ];
 
   final MulingoRouter router;
@@ -1426,6 +1429,12 @@ class TheoryScreenState extends State<TheoryScreen> {
         key: const Key('world_trumpet'),
         targetMidi: target,
         mode: 'diagram',
+      );
+    } else if (tim == 'otamatone') {
+      inner = OtamatoneWidget(
+        key: const Key('world_otamatone'),
+        targetMidi: target,
+        height: 158,
       );
     } else if (tim == 'guitar') {
       inner = GuitarFretboardWidget(

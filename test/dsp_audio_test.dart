@@ -415,9 +415,17 @@ void main() {
       expect(bd.getUint32(28, Endian.little), 44100);
       expect(bd.getUint16(34, Endian.little), 16);
       expect(bd.getUint32(40, Endian.little), samples.length * 2);
-      for (final t in ['snare', 'hihat', 'clap', 'click', 'marimba', 'bass', 'flute']) {
+      for (final t in ['snare', 'hihat', 'clap', 'click', 'marimba', 'bass', 'flute', 'otamatone', 'otamatone_wah']) {
         final s = AudioEngine.synthesizeTimbre(t, 440, 0.1);
         expect(s.every((x) => x.isFinite && x.abs() <= 1.0), isTrue, reason: t);
+      }
+      expect(AudioEngine.isShortProceduralTimbre('otamatone'), isTrue);
+      expect(AudioEngine.isShortProceduralTimbre('otamatone_wah'), isTrue);
+      for (var m = 48; m <= 84; m++) {
+        final root = AudioEngine.nearestOtamatoneRoot(m);
+        final rate = AudioEngine.playbackRateFor(m, root);
+        expect(AudioEngine.canSoundPoolRepitch(rate), isTrue,
+            reason: 'otamatone MIDI $m -> root $root (rate $rate) must fit SoundPool [0.5, 2.0]');
       }
     });
 

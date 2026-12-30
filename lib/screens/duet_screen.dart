@@ -30,6 +30,7 @@ import '../widgets/bowed_string_widget.dart';
 import '../widgets/duet_timeline_widget.dart';
 import '../widgets/guitar_fretboard_widget.dart';
 import '../widgets/mascot_widget.dart';
+import '../widgets/otamatone_widget.dart';
 import '../widgets/piano_widget.dart';
 import '../widgets/pitch_meter_widget.dart';
 import '../widgets/song_picker_dialog.dart';
@@ -1361,6 +1362,23 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
           _lane(p, 104),
           _meter(p),
           _voiceNoteButtons(p),
+        ]);
+      case MusicTheory.instrumentOtamatone:
+        final target = _targetMidi(p, 64);
+        return _gap([
+          _staff(p, 'treble', target, 100),
+          _meter(p),
+          OtamatoneWidget(
+            key: Key('duet_p${p.num}_otamatone'),
+            targetMidi: target,
+            liveMidiFloat: p.liveMidiFloat,
+            liveDetected: p.liveDetected,
+            showNoteGuides: p.diff != 'hard',
+            sightReadMode: p.hideCues,
+            showOctaveSwitch: false,
+            height: 146,
+            onNoteTapped: (m) => _onPlayerNoteInput(p.num, m, ''),
+          ),
         ]);
     }
 

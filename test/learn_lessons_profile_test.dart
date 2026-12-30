@@ -584,7 +584,8 @@ void main() {
       final validSongIds = SongbookCatalog.songs.map((s) => '${s['id']}').toSet();
       for (final inst in MusicTheory.instrumentOrder) {
         final units = Curriculum.getUnitsForInstrument(inst);
-        expect(units.length, 6);
+        final isOta = inst == MusicTheory.instrumentOtamatone;
+        expect(units.length, isOta ? 1 : 6);
         final seenSongIds = <String>{};
         for (var uIdx = 0; uIdx < units.length; uIdx++) {
           final ms = units[uIdx]['song_milestone'] as Map?;
@@ -597,7 +598,7 @@ void main() {
             expect(validSongIds, contains(sid), reason: '$inst Unit ${uIdx + 1} invalid songbook id $sid');
           }
         }
-        if (inst != MusicTheory.instrumentVoice) {
+        if (inst != MusicTheory.instrumentVoice && !isOta) {
           expect(units[1]['song_milestone']['song_id'], isNot('hot_cross_groove'),
               reason: '$inst Unit 2 must not duplicate Unit 1 hot_cross_groove');
         }

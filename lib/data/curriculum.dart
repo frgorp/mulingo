@@ -54,6 +54,9 @@ class Curriculum {
     if (instrumentId == MusicTheory.instrumentVoice) {
       return _getVoiceUnits();
     }
+    if (instrumentId == MusicTheory.instrumentOtamatone) {
+      return _getOtamatoneUnits();
+    }
 
     final units = <Map<String, dynamic>>[];
 
@@ -88,6 +91,11 @@ class Curriculum {
     units.add(_unitMultiOctaveMastery(instrumentId));
 
     return units;
+  }
+
+  static List<Map<String, dynamic>> _getOtamatoneUnits() {
+    final mod = InstrumentRegistry.getModule(MusicTheory.instrumentOtamatone);
+    return [deepCopyMap(mod.getSpotlightUnit())];
   }
 
   /// Flagship 6-Unit Vocal-First Singing Course (zero guitar capo/strumming bloat,

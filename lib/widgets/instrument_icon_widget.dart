@@ -120,6 +120,8 @@ class InstrumentIconPainter extends CustomPainter {
         _trumpet(canvas);
       case MusicTheory.instrumentVoice:
         _voice(canvas);
+      case MusicTheory.instrumentOtamatone:
+        _otamatone(canvas);
       default:
         _defaultNote(canvas);
     }
@@ -243,6 +245,26 @@ class InstrumentIconPainter extends CustomPainter {
     canvas.drawCircle(const Offset(-2.5, 4), 3.4, _f(Colors.white));
     canvas.drawLine(const Offset(0.6, 4), const Offset(0.6, -6.5), _s(Colors.white, 2.0));
     canvas.drawLine(const Offset(0.6, -6.5), const Offset(6, -3.8), _s(Colors.white, 2.0));
+  }
+
+  void _otamatone(Canvas canvas) {
+    const body = Color(0xFFFFF8EE);
+    const ink = Color(0xFF3A2D28);
+    // Curved eighth-note stem + flag
+    canvas.drawLine(const Offset(-1, 2.5), const Offset(8, -6.5), _s(body, 2.8));
+    canvas.drawLine(const Offset(8, -6.5), const Offset(11, -1.5), _s(body, 2.2));
+    // Cute rounded Otamatone head
+    canvas.drawOval(
+      Rect.fromCenter(center: const Offset(-4.5, 2.5), width: 11.5, height: 9.8),
+      _f(body),
+    );
+    // Tiny eyes & open "wah" mouth
+    canvas.drawCircle(const Offset(-6.5, 1.0), 1.1, _f(ink));
+    canvas.drawCircle(const Offset(-2.5, 1.0), 1.1, _f(ink));
+    canvas.drawOval(
+      Rect.fromCenter(center: const Offset(-4.5, 4.4), width: 4.2, height: 2.6),
+      _f(const Color(0xFF8D3242)),
+    );
   }
 
   @override

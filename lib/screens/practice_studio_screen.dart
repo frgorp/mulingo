@@ -29,6 +29,7 @@ import '../services/mic_pitch_engine.dart';
 import '../state/app_state.dart';
 import '../widgets/bowed_string_widget.dart';
 import '../widgets/guitar_fretboard_widget.dart';
+import '../widgets/otamatone_widget.dart';
 import '../widgets/piano_widget.dart';
 import '../widgets/pitch_meter_widget.dart';
 import '../widgets/staff_widget.dart';
@@ -744,6 +745,8 @@ class PracticeStudioScreenState extends State<PracticeStudioScreen> {
         return _WindPane(key: key, module: mod, width: w, onToggleMic: _onPaneToggleMic);
       case MusicTheory.instrumentVoice:
         return _VoicePane(key: key, module: mod, width: w, onToggleMic: _onPaneToggleMic);
+      case MusicTheory.instrumentOtamatone:
+        return _OtamatonePane(key: key, module: mod, width: w, onToggleMic: _onPaneToggleMic);
       default:
         return _GenericPane(key: key, module: mod, width: w, onToggleMic: _onPaneToggleMic);
     }
@@ -2022,6 +2025,113 @@ class _GenericPaneState extends _StudioPaneState<_GenericPane> {
             },
           ),
       ]),
+    ]);
+  }
+}
+
+// =============================================================================
+// Otamatone: Staff + THIN PitchMeter + Interactive Glissando OtamatoneWidget
+// =============================================================================
+
+class _OtamatonePane extends _StudioPane {
+  const _OtamatonePane({super.key, required super.module, required super.width, required super.onToggleMic});
+
+  @override
+  State<_OtamatonePane> createState() => _OtamatonePaneState();
+}
+
+class _OtamatonePaneState extends _StudioPaneState<_OtamatonePane> {
+  late final PitchMeterController _meter;
+  int _midi = 60;
+  bool _micOn = false;
+  double _liveMidi = -1.0;
+  bool _liveDetected = false;
+  List<int> _staffMidis = [60];
+  String _info = 'Slide your finger along the Otamatone stem, squeeze its face for WAH!, '
+      'or start the mic to tune a real Otamatone!';
+
+  @override
+  void initState() {
+    super.initState();
+    _meter = PitchMeterController(instrumentId: instId, toleranceCents: 26)
+      ..setTargetMidi(_midi, instrumentId: instId);
+  }
+
+  @override
+  void dispose() {
+    _meter.dispose();
+    super.dispose();
+  }
+
+  @override
+  void paneActivate() {
+    _meter.setTargetMidi(_midi, instrumentId: instId);
+  }
+
+  @override
+  void paneDeactivate() {
+    if (!_micOn && _liveMidi < 0) return;
+    setState(() {
+      _micOn = false;
+      _liveMidi = -1.0;
+      _liveDetected = false;
+    });
+  }
+
+  @override
+  void onMicPitch(Map<String, dynamic> info) {
+    if (!_micOn) return;
+    _meter.feedPitch(info);
+    final det = info['detected'] == true;
+    final mf = det ? ((info['midi_float'] as num?)?.toDouble() ?? -1.0) : -1.0;
+    setState(() {
+      _liveDetected = det;
+      _liveMidi = mf;
+      if (det && mf >= 0) _staffMidis = [mf.round()];
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final mod = widget.module;
+    return paneCard([
+      if (!compact) infoLabel(_info),
+      flow([
+        micButton(
+          active: _micOn,
+          idleLabel: compact ? 'Live Mic' : 'Start Live Otamatone Mic',
+          fill: mod.color,
+          shadow: mod.accentColor,
+          onPressed: () {
+            setState(() => _micOn = !_micOn);
+            widget.onToggleMic(instId, _micOn);
+          },
+        ),
+      ]),
+      staffPaperFrame(
+        child: StaffWidget(
+          midis: _staffMidis,
+          clef: 'treble',
+          colorNotes: AppState.instance.colorKeysEnabled,
+          height: compact ? 92 : 112,
+        ),
+      ),
+      PitchMeterWidget(controller: _meter, thinMode: true),
+      OtamatoneWidget(
+        key: const Key('studio_otamatone'),
+        targetMidi: _midi,
+        liveMidiFloat: _liveMidi,
+        liveDetected: _liveDetected,
+        height: compact ? 156 : 172,
+        onNoteTapped: (m) {
+          _meter.setTargetMidi(m, instrumentId: instId);
+          setState(() {
+            _midi = m;
+            _staffMidis = [m];
+            _info = 'Wah-Wah! Playing ${MusicTheory.midiToFullName(m)} (${MusicTheory.midiToSolfege(m)})';
+          });
+        },
+      ),
     ]);
   }
 }

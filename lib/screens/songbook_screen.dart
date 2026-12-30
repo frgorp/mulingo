@@ -17,6 +17,7 @@ import '../state/app_state.dart';
 import '../widgets/bowed_string_widget.dart';
 import '../widgets/guitar_fretboard_widget.dart';
 import '../widgets/mascot_widget.dart';
+import '../widgets/otamatone_widget.dart';
 import '../widgets/piano_widget.dart';
 import '../widgets/pitch_meter_widget.dart';
 import '../widgets/sheet_music_import_dialog.dart';
@@ -2481,6 +2482,26 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
             showFingerTapes: guided,
             onNoteTapped: _handlePlayedMidi,
             height: narrow ? 176 : 196,
+          ),
+        ]);
+      case MusicTheory.instrumentOtamatone:
+        return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          PitchMeterWidget(
+            key: const Key('songbook_meter'),
+            controller: _meter,
+            thinMode: true,
+            hideTargetName: !guided,
+          ),
+          SizedBox(height: sep),
+          OtamatoneWidget(
+            key: const Key('songbook_otamatone'),
+            targetMidi: tm,
+            liveMidiFloat: _liveMidiFloat,
+            liveDetected: _liveDetected,
+            showNoteGuides: guided,
+            sightReadMode: !guided,
+            onNoteTapped: _handlePlayedMidi,
+            height: narrow ? 156 : 172,
           ),
         ]);
       case MusicTheory.instrumentGuitar:

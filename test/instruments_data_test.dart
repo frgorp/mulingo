@@ -34,6 +34,7 @@ const List<String> kAllInstruments = [
   'dizi',
   'trumpet',
   'voice',
+  'otamatone',
 ];
 
 class _SaxModule extends InstrumentModule {
@@ -52,10 +53,10 @@ void main() {
   });
 
   group('InstrumentRegistry', () {
-    test('registers all 9 built-in modules in canonical order', () {
+    test('registers all 10 built-in modules in canonical order', () {
       InstrumentRegistry.resetDefaults();
       expect(InstrumentRegistry.getAllIds(), kAllInstruments);
-      expect(InstrumentRegistry.getAllModules().length, 9);
+      expect(InstrumentRegistry.getAllModules().length, 10);
       for (final id in kAllInstruments) {
         expect(InstrumentRegistry.hasModule(id), isTrue, reason: id);
         expect(InstrumentRegistry.getModule(id).id, id);
@@ -214,10 +215,11 @@ void main() {
   });
 
   group('Curriculum', () {
-    test('every instrument has 6 units with valid lessons', () {
+    test('every instrument has valid units and lessons (6 units standard, 1-unit Fun Lab for Otamatone)', () {
       for (final id in kAllInstruments) {
         final units = Curriculum.getUnitsForInstrument(id);
-        expect(units.length, 6, reason: id);
+        final isOta = id == MusicTheory.instrumentOtamatone;
+        expect(units.length, isOta ? 1 : 6, reason: id);
         final seen = <String>{};
         for (final u in units) {
           expect(u['id'], isA<String>());
@@ -235,9 +237,14 @@ void main() {
             seen.add(lm['id'] as String);
           }
         }
-        expect(seen, contains('ear_echo_play'), reason: id);
-        expect(seen, contains('basics_notes'), reason: id);
-        expect(units.first['id'], 'unit_basics');
+        if (isOta) {
+          expect(seen, containsAll(['otamatone_wah_basics', 'otamatone_glissando', 'otamatone_ode_to_wah']));
+          expect(units.first['id'], 'unit_otamatone');
+        } else {
+          expect(seen, contains('ear_echo_play'), reason: id);
+          expect(seen, contains('basics_notes'), reason: id);
+          expect(units.first['id'], 'unit_basics');
+        }
       }
     });
 

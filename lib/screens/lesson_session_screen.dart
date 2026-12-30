@@ -32,6 +32,7 @@ import '../widgets/lesson_teach_card.dart';
 import '../widgets/mascot_widget.dart';
 import '../widgets/melody_composer_widget.dart';
 import '../widgets/nav_icon_widget.dart';
+import '../widgets/otamatone_widget.dart';
 import '../widgets/piano_widget.dart';
 import '../widgets/pitch_meter_widget.dart';
 import '../widgets/rhythm_pad_widget.dart';
@@ -3428,29 +3429,46 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
 
     final cur = _phraseStep < _phraseNotes.length ? _phraseNotes[_phraseStep] : _phraseNotes.last;
     if (nmode == MusicTheory.notationStaffAndThinPitch) {
-      final left = _bowedStaffColumn(staff, hideTargetName: true);
+      final isOta = _phraseInst == MusicTheory.instrumentOtamatone;
+      final left = _bowedStaffColumn(staff, hideTargetName: !isOta || !_guided);
       final board = _hideCues
           ? const SizedBox.shrink()
-          : BowedStringWidget(
-              key: ValueKey('phrase_bowed_$_exToken'),
-              instrumentId: _phraseInst,
-              targetMidi: cur,
-              liveMidiFloat: _liveMidiF,
-              liveDetected: _liveDetected,
-              showFingerTapes: _guided,
-              sightReadMode: ex['force_black_ink'] == true || !_guided,
-              onNoteTapped: (m) => _onPhraseNoteInput(m, 'tap'),
-              height: 240,
-            );
-      out.add(responsiveSplit(
-        stacked: w < 720,
-        primary: left,
-        secondary: board,
-        gap: 14,
-        primaryFlex: 125,
-        secondaryFlex: 85,
-        rowAlignment: CrossAxisAlignment.start,
-      ));
+          : (isOta
+              ? OtamatoneWidget(
+                  key: ValueKey('phrase_otamatone_$_exToken'),
+                  targetMidi: cur,
+                  liveMidiFloat: _liveMidiF,
+                  liveDetected: _liveDetected,
+                  showNoteGuides: _guided,
+                  sightReadMode: ex['force_black_ink'] == true || !_guided,
+                  onNoteTapped: (m) => _onPhraseNoteInput(m, 'tap'),
+                  height: small ? 164 : 182,
+                )
+              : BowedStringWidget(
+                  key: ValueKey('phrase_bowed_$_exToken'),
+                  instrumentId: _phraseInst,
+                  targetMidi: cur,
+                  liveMidiFloat: _liveMidiF,
+                  liveDetected: _liveDetected,
+                  showFingerTapes: _guided,
+                  sightReadMode: ex['force_black_ink'] == true || !_guided,
+                  onNoteTapped: (m) => _onPhraseNoteInput(m, 'tap'),
+                  height: 240,
+                ));
+      if (isOta) {
+        out.add(left);
+        if (!_hideCues) out.add(board);
+      } else {
+        out.add(responsiveSplit(
+          stacked: w < 720,
+          primary: left,
+          secondary: board,
+          gap: 14,
+          primaryFlex: 125,
+          secondaryFlex: 85,
+          rowAlignment: CrossAxisAlignment.start,
+        ));
+      }
       out.add(_label(_phraseStatus, key: const Key('phrase_status')));
       out.add(_quietRoomButton('Quiet Room: Play Highlighted Note', () {
         if (_phraseActive && _phraseStep < _phraseNotes.length) {
@@ -4539,6 +4557,14 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
           onStringFretTapped: (s, f, m) => _onFallbackPiano(m),
           height: nf > 7 ? 300 : (nf > 4 ? 265 : 236),
         ));
+      } else if (_instrumentId == MusicTheory.instrumentOtamatone) {
+        out.add(OtamatoneWidget(
+          key: ValueKey('fallback_otamatone_$_exToken'),
+          targetMidi: curTarget,
+          showNoteGuides: true,
+          onNoteTapped: _onFallbackPiano,
+          height: 164,
+        ));
       } else if (_instrumentId == MusicTheory.instrumentViolin || _instrumentId == MusicTheory.instrumentCello) {
         out.add(BowedStringWidget(
           key: ValueKey('fallback_bowed_$_exToken'),
@@ -4733,16 +4759,29 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
         height: nf > 7 ? 300 : (nf > 4 ? 265 : 240),
       ));
     } else if (nmode == MusicTheory.notationStaffAndThinPitch) {
-      out.add(BowedStringWidget(
-        key: ValueKey('echo_bowed_$_exToken'),
-        instrumentId: _echoInst,
-        targetMidi: revealFirst ? _echoNotes.first : -1,
-        liveMidiFloat: _liveMidiF,
-        liveDetected: _liveDetected,
-        sightReadMode: !revealFirst,
-        onNoteTapped: (m) => _echoInput(m, 'touch'),
-        height: isMob ? 210 : 240,
-      ));
+      if (_echoInst == MusicTheory.instrumentOtamatone) {
+        out.add(OtamatoneWidget(
+          key: ValueKey('echo_otamatone_$_exToken'),
+          targetMidi: revealFirst ? _echoNotes.first : -1,
+          liveMidiFloat: _liveMidiF,
+          liveDetected: _liveDetected,
+          showNoteGuides: revealFirst,
+          sightReadMode: !revealFirst,
+          onNoteTapped: (m) => _echoInput(m, 'touch'),
+          height: isMob ? 158 : 172,
+        ));
+      } else {
+        out.add(BowedStringWidget(
+          key: ValueKey('echo_bowed_$_exToken'),
+          instrumentId: _echoInst,
+          targetMidi: revealFirst ? _echoNotes.first : -1,
+          liveMidiFloat: _liveMidiF,
+          liveDetected: _liveDetected,
+          sightReadMode: !revealFirst,
+          onNoteTapped: (m) => _echoInput(m, 'touch'),
+          height: isMob ? 210 : 240,
+        ));
+      }
       out.add(_thinMeter(hideTargetName: true));
       out.add(_toneCoach());
     } else if (_echoInst == MusicTheory.instrumentFlute || _echoInst == MusicTheory.instrumentDizi) {

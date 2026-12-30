@@ -38,6 +38,7 @@ import '../services/midi_input_engine.dart';
 import '../state/app_state.dart';
 import '../widgets/bowed_string_widget.dart';
 import '../widgets/guitar_fretboard_widget.dart';
+import '../widgets/otamatone_widget.dart';
 import '../widgets/piano_widget.dart';
 import '../widgets/pitch_meter_widget.dart';
 import '../widgets/staff_widget.dart';
@@ -184,6 +185,8 @@ class SightReadingSprintScreen extends StatefulWidget {
         return 'Violin Board';
       case MusicTheory.instrumentCello:
         return 'Cello Board';
+      case MusicTheory.instrumentOtamatone:
+        return 'Otamatone';
       case MusicTheory.instrumentFlute:
         return 'Flute Keys';
       case MusicTheory.instrumentDizi:
@@ -1962,6 +1965,21 @@ class SightReadingSprintScreenState extends State<SightReadingSprintScreen> {
             showFingerTapes: true,
             onNoteTapped: _onPianoKeyPressed,
             height: 232,
+          ),
+        );
+      case MusicTheory.instrumentOtamatone:
+        return ValueListenableBuilder<Map<String, dynamic>>(
+          valueListenable: _bowedLive,
+          builder: (context, live, _) => OtamatoneWidget(
+            key: const Key('sprint_otamatone'),
+            targetMidi: midi,
+            liveMidiFloat: (live['midi_float'] as num?)?.toDouble() ?? -1.0,
+            liveDetected: live['detected'] == true,
+            sightReadMode: true,
+            showNoteGuides: false,
+            showOctaveSwitch: false,
+            onNoteTapped: _onPianoKeyPressed,
+            height: 162,
           ),
         );
       case MusicTheory.instrumentFlute:

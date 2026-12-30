@@ -40,6 +40,7 @@ import '../state/app_state.dart';
 import '../widgets/bowed_string_widget.dart';
 import '../widgets/guitar_fretboard_widget.dart';
 import '../widgets/mascot_widget.dart';
+import '../widgets/otamatone_widget.dart';
 import '../widgets/piano_widget.dart';
 import '../widgets/pitch_meter_widget.dart';
 import '../widgets/pop_band_stage_widget.dart';
@@ -1831,6 +1832,39 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
         height: 200,
       );
       children.add(_split(stack, main, bowed, sideWidth: 240, gap: 12, sideExpands: false));
+    } else if (inst == MusicTheory.instrumentOtamatone) {
+      // Fretless Otamatone: staff + THIN pitch bar + interactive glissando ribbon!
+      final main = Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _buildStaff(mod, inst, b, colors: staffColors, height: 124),
+          const SizedBox(height: 6),
+          PitchMeterWidget(
+            key: const Key('pop_thin_meter'),
+            controller: _meter,
+            thinMode: true,
+            hideTargetName: !guided,
+          ),
+          const SizedBox(height: 6),
+          OtamatoneWidget(
+            key: const Key('pop_otamatone'),
+            targetMidi: curMel,
+            liveMidiFloat: _liveMidiFloat,
+            liveDetected: _liveDetected,
+            showNoteGuides: guided,
+            sightReadMode: !guided,
+            autoPlayAudio: true,
+            onNoteTapped: (m) {
+              final bar = _currentBar;
+              if (bar != null && _isValidGrooveMidi(m, bar, inst)) {
+                _registerGrooveHit(bar);
+              }
+            },
+            height: 158,
+          ),
+        ],
+      );
+      children.add(main);
     } else if (inst == MusicTheory.instrumentFlute ||
         inst == MusicTheory.instrumentDizi ||
         inst == MusicTheory.instrumentTrumpet) {

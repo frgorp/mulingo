@@ -5,6 +5,7 @@ import 'package:mulingo/core/ui_theme.dart';
 import 'package:mulingo/services/audio_engine.dart';
 import 'package:mulingo/widgets/bowed_string_widget.dart';
 import 'package:mulingo/widgets/guitar_fretboard_widget.dart';
+import 'package:mulingo/widgets/otamatone_widget.dart';
 import 'package:mulingo/widgets/piano_widget.dart';
 import 'package:mulingo/widgets/trumpet_valve_widget.dart';
 import 'package:mulingo/widgets/ukulele_fretboard_widget.dart';
@@ -776,5 +777,70 @@ void main() {
       expect(TrumpetValveWidget.getTechniqueCue(54), contains('Relaxed low buzz'));
       expect(TrumpetValveWidget.getTechniqueCue(76), contains('Soaring'));
     });
+  });
+
+  group('OtamatoneWidget', () {
+    for (final size in [kMobile, kTablet]) {
+      testWidgets('glissando ribbon drag, cheek squeeze WAH toggle & Low/Mid/High switch at ${size.width.toInt()}',
+          (tester) async {
+        final key = GlobalKey<OtamatoneWidgetState>();
+        final tapped = <int>[];
+        AudioEngine.instance.clearEventLog();
+
+        await pumpAt(
+          tester,
+          size,
+          Center(
+            child: OtamatoneWidget(
+              key: key,
+              targetMidi: 64,
+              liveMidiFloat: 64.1,
+              liveDetected: true,
+              onNoteTapped: tapped.add,
+            ),
+          ),
+        );
+        expect(tester.takeException(), isNull);
+        expect(key.currentState!.wahOpen, isFalse);
+        expect(key.currentState!.activeTimbre, 'otamatone');
+
+        // Toggle WAH! cheek squeeze button.
+        await tester.tap(find.byKey(const Key('otamatone_wah_toggle')));
+        await tester.pump();
+        expect(key.currentState!.wahOpen, isTrue);
+        expect(key.currentState!.activeTimbre, 'otamatone_wah');
+        expect(find.textContaining('WAH!'), findsOneWidget);
+        expect(AudioEngine.instance.eventLog.last['timbre'], 'otamatone_wah');
+
+        // Slide finger along the touch ribbon (glissando fires multiple rising pitches!).
+        final ribbonRect = tester.getRect(find.byKey(const Key('otamatone_ribbon')));
+        final start = Offset(ribbonRect.left + ribbonRect.width * 0.35, ribbonRect.center.dy);
+        final end = Offset(ribbonRect.left + ribbonRect.width * 0.88, ribbonRect.center.dy);
+        final g = await tester.startGesture(start);
+        await tester.pump();
+        await g.moveTo(Offset.lerp(start, end, 0.5)!);
+        await tester.pump();
+        await g.moveTo(end);
+        await tester.pump();
+        await g.up();
+        await tester.pump();
+        expect(tapped.length, greaterThanOrEqualTo(2));
+        expect(tapped.last, greaterThan(tapped.first));
+
+        // Low / High back octave switch shifts range by ±12 semitones.
+        await tester.tap(find.byKey(const Key('otamatone_oct_high')));
+        await tester.pump();
+        expect(key.currentState!.octaveShift, 12);
+        expect(key.currentState!.effectiveMinMidi, 72);
+        await tester.tap(find.byKey(const Key('otamatone_oct_low')));
+        await tester.pump();
+        expect(key.currentState!.octaveShift, -12);
+        expect(key.currentState!.effectiveMinMidi, 48);
+
+        // Zero idle ticker frames: pumpAndSettle finishes cleanly.
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      });
+    }
   });
 }

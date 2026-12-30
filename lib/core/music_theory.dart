@@ -16,6 +16,7 @@ class MusicTheory {
   static const String instrumentDizi = 'dizi';
   static const String instrumentTrumpet = 'trumpet';
   static const String instrumentVoice = 'voice';
+  static const String instrumentOtamatone = 'otamatone';
 
   // 3-tier instrument notation policy (invariant across all screens)
   static const String notationStaffOnly = 'staff';
@@ -53,6 +54,7 @@ class MusicTheory {
     instrumentDizi,
     instrumentTrumpet,
     instrumentVoice,
+    instrumentOtamatone,
   ];
 
   static const Map<String, Map<String, dynamic>> instruments = {
@@ -153,6 +155,17 @@ class MusicTheory {
       'timbre': 'voice',
       'category': 'voice',
       'notation_mode': notationPitchBarOnly,
+      'default_clef': 'treble',
+    },
+    instrumentOtamatone: {
+      'id': instrumentOtamatone,
+      'name': 'Otamatone',
+      'tagline': 'Slide the stem & squeeze the cheeks for wah-wah melodies!',
+      'color': Color(0xFFE06D7A),
+      'accent': Color(0xFFB34754),
+      'timbre': 'otamatone',
+      'category': 'synth',
+      'notation_mode': notationStaffAndThinPitch,
       'default_clef': 'treble',
     },
   };

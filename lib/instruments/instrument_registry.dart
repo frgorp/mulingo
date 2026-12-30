@@ -6,6 +6,7 @@ import 'dizi_module.dart';
 import 'flute_module.dart';
 import 'guitar_module.dart';
 import 'instrument_module.dart';
+import 'otamatone_module.dart';
 import 'piano_module.dart';
 import 'trumpet_module.dart';
 import 'ukulele_module.dart';
@@ -33,6 +34,7 @@ class InstrumentRegistry {
     () => const DiziModule(),
     () => const TrumpetModule(),
     () => const VoiceModule(),
+    () => const OtamatoneModule(),
   ];
 
   static bool _initialized = false;
