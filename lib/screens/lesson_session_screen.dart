@@ -483,7 +483,10 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
       _baseXp = xpReward;
       _baseGems = gemsReward;
       _instrumentId = instrumentId ?? AppState.instance.activeInstrument;
-      AudioEngine.instance.preloadTimbre(_instrumentId);
+      unawaited(AudioEngine.instance.preparePlayback(
+        timbres: [InstrumentRegistry.getModule(_instrumentId).timbre, 'piano'],
+        includeClick: true,
+      ));
       _quietMode = false;
       _usingFallback = false;
       _exIndex = 0;
@@ -645,6 +648,7 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
     _cancelTimers();
     AudioEngine.instance.stopAll(notify: false);
     _exToken++;
+    _preparingPromptAudio = false;
     _answered = false;
     _feedbackVisible = false;
     _hintVisible = false;
@@ -993,11 +997,29 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
     }
   }
 
+  bool _preparingPromptAudio = false;
+
   void _playPromptAudio() {
     if (_exIndex >= _exercises.length) return;
     final ex = _exercises[_exIndex];
     final rawTimbre = _s(ex['timbre']).trim();
     final timbre = rawTimbre.isNotEmpty ? rawTimbre : InstrumentRegistry.getModule(_instrumentId).timbre;
+    if (!AudioEngine.instance.isPlaybackPrepared(timbres: [timbre])) {
+      final token = _exToken;
+      if (!_preparingPromptAudio && mounted) {
+        setState(() => _preparingPromptAudio = true);
+      }
+      unawaited(AudioEngine.instance.preparePlayback(timbres: [timbre]).then((_) {
+        if (!mounted || token != _exToken) return;
+        setState(() => _preparingPromptAudio = false);
+        _firePromptAudio(ex, timbre);
+      }));
+      return;
+    }
+    _firePromptAudio(ex, timbre);
+  }
+
+  void _firePromptAudio(Map<String, dynamic> ex, String timbre) {
     final type = _s(ex['type']);
     _gateMicForPromptAudio(ex, type);
     final ae = AudioEngine.instance;
@@ -2707,10 +2729,12 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
       if (_hasAudio(ex, type)) {
         buttons.add(StorybookButton(
           key: const Key('listen_again_btn'),
-          label: _hearPieceTypes.contains(type) ? 'Hear Piece' : 'Listen Again',
-          onPressed: _playPromptAudio,
-          fillColor: UITheme.blue,
-          shadowColor: UITheme.blueShadow,
+          label: _preparingPromptAudio
+              ? 'Loading…'
+              : (_hearPieceTypes.contains(type) ? 'Hear Piece' : 'Listen Again'),
+          onPressed: _preparingPromptAudio ? null : _playPromptAudio,
+          fillColor: _preparingPromptAudio ? UITheme.orange : UITheme.blue,
+          shadowColor: _preparingPromptAudio ? UITheme.orangeShadow : UITheme.blueShadow,
           fontSize: fs,
           radius: 14,
           height: btnH,

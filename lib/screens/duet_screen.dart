@@ -152,8 +152,12 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
 
   bool _isPlaying = false;
   bool _isPreviewing = false;
+  bool _preparingAudio = false;
+  int _prepToken = 0;
+  String _prepLabel = 'Loading duet audio…';
   final Set<int> _p1PreviewTriggered = {};
   final Set<int> _p2PreviewTriggered = {};
+  double _audioBeat = -4.0;
   double _currentBeat = -4.0;
   int _lastTickBeat = -99;
   double _p1LastHitBeat = -99.0;
@@ -182,8 +186,10 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
 
   bool get isPlaying => _isPlaying;
   bool get isPreviewing => _isPreviewing;
+  bool get isPreparingAudio => _preparingAudio;
   String get songId => _songId;
   double get bpm => _bpm;
+  double get audioBeat => _audioBeat;
   double get currentBeat => _currentBeat;
   bool get metronomeOn => _metronomeOn;
   bool get guideAudioOn => _guideAudioOn;
@@ -207,24 +213,46 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
 
   /// Idempotent stop (safe to call anytime, e.g. when the Songs hub switches tab).
   void stopDuet() {
-    final wasActive = _isPlaying || _isPreviewing;
+    final wasActive = _isPlaying || _isPreviewing || _preparingAudio;
     _stopDuetInternal();
     if (wasActive && mounted) setState(() {});
   }
 
-  void startDuet() {
-    if (!mounted) return;
-    setState(_startDuetInternal);
+  void _prepareAndLaunch({required String label, required VoidCallback onReady}) {
+    final timbres = <String>{_p1.module.timbre, _p2.module.timbre}.toList();
+    final token = ++_prepToken;
+    if (AudioEngine.instance.isPlaybackPrepared(timbres: timbres, includeClick: true)) {
+      _preparingAudio = false;
+      onReady();
+      return;
+    }
+    _preparingAudio = true;
+    _prepLabel = label;
+    if (mounted) setState(() {});
+    unawaited(AudioEngine.instance
+        .preparePlayback(timbres: timbres, includeClick: true)
+        .then((_) {
+      if (!mounted || token != _prepToken) return;
+      _preparingAudio = false;
+      onReady();
+    }));
   }
 
-  void toggleDuet() => _isPlaying ? stopDuet() : startDuet();
+  void startDuet() {
+    if (!mounted) return;
+    _stopDuetInternal();
+    _prepareAndLaunch(label: 'Loading duet audio…', onReady: () => setState(_startDuetInternal));
+  }
+
+  void toggleDuet() => (_isPlaying || _preparingAudio) ? stopDuet() : startDuet();
 
   void startPreview() {
     if (!mounted || _isFreeJam) return;
-    setState(_startPreviewInternal);
+    _stopDuetInternal();
+    _prepareAndLaunch(label: 'Loading duet preview…', onReady: () => setState(_startPreviewInternal));
   }
 
-  void togglePreview() => _isPreviewing ? stopDuet() : startPreview();
+  void togglePreview() => (_isPreviewing || _preparingAudio) ? stopDuet() : startPreview();
 
   void selectSong(String songId) {
     if (!mounted) return;
@@ -376,6 +404,7 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
       p.total = p.events.length;
     }
     _harmonyCombo = 0;
+    _audioBeat = 0.0;
     _currentBeat = 0.0;
     _beat.value = 0.0;
     _syncPlayerGuides(_p1);
@@ -386,7 +415,10 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
     _stopDuetInternal();
     _showResult = false;
     _rebuildCharts();
-    _currentBeat = _isFreeJam ? 0.0 : -_beatsPerBar.toDouble();
+    final startB = _isFreeJam ? 0.0 : -_beatsPerBar.toDouble();
+    final lagBeats = AudioEngine.instance.outputLatencySec * (_bpm / 60.0);
+    _audioBeat = startB;
+    _currentBeat = startB - lagBeats;
     _beat.value = _currentBeat;
     _lastTickBeat = -99;
     _p1LastHitBeat = -99.0;
@@ -409,8 +441,10 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
     _rebuildCharts();
     _p1PreviewTriggered.clear();
     _p2PreviewTriggered.clear();
-    _currentBeat = 0.0;
-    _beat.value = 0.0;
+    final lagBeats = AudioEngine.instance.outputLatencySec * (_bpm / 60.0);
+    _audioBeat = 0.0;
+    _currentBeat = -lagBeats;
+    _beat.value = _currentBeat;
     _lastTickBeat = -1;
     _isPreviewing = true;
     _lastElapsed = Duration.zero;
@@ -420,10 +454,12 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
   }
 
   void _stopDuetInternal() {
+    _prepToken++;
     final wasActive = _isPlaying || _isPreviewing;
     final stopMic = _micStarted;
     _isPlaying = false;
     _isPreviewing = false;
+    _preparingAudio = false;
     _micStarted = false;
     _p1PreviewTriggered.clear();
     _p2PreviewTriggered.clear();
@@ -443,7 +479,7 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
       if (triggered.contains(i)) continue;
       final ev = p.events[i];
       final eb = (ev['beat'] as num).toDouble();
-      if (_currentBeat >= eb - 0.02) {
+      if (_audioBeat >= eb - 0.02) {
         triggered.add(i);
         final dur = (((ev['dur'] as num?)?.toDouble() ?? 1.0) * secPerBeat * 0.92).clamp(0.18, 2.2);
         if (mod.isChordInstrument) {
@@ -468,10 +504,14 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
     _lastElapsed = elapsed;
     if ((!_isPlaying && !_isPreviewing) || !mounted) return;
 
+    final bps = _bpm / 60.0;
+    final lagBeats = AudioEngine.instance.outputLatencySec * bps;
+
     if (_isPreviewing) {
-      _currentBeat += dt * (_bpm / 60.0);
+      _audioBeat += dt * bps;
+      _currentBeat = _audioBeat - lagBeats;
       _beat.value = _currentBeat;
-      final tick = _currentBeat.floor();
+      final tick = _audioBeat.floor();
       if (tick > _lastTickBeat) {
         _lastTickBeat = tick;
         if (_metronomeOn) {
@@ -483,6 +523,7 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
       if (_currentBeat >= _totalBeats + 0.6) {
         setState(() {
           _stopDuetInternal();
+          _audioBeat = 0.0;
           _currentBeat = 0.0;
           _beat.value = 0.0;
         });
@@ -493,13 +534,14 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
     _p1.micCooldown = math.max(0.0, _p1.micCooldown - dt);
     _p2.micCooldown = math.max(0.0, _p2.micCooldown - dt);
 
-    _currentBeat += dt * (_bpm / 60.0);
+    _audioBeat += dt * bps;
+    _currentBeat = _audioBeat - lagBeats;
     _beat.value = _currentBeat;
 
-    final tick = _currentBeat.floor();
+    final tick = _audioBeat.floor();
     if (tick > _lastTickBeat) {
       _lastTickBeat = tick;
-      if (_metronomeOn || _currentBeat < 0.0) {
+      if (_metronomeOn || _audioBeat < 0.0) {
         AudioEngine.instance.playClick(accent: MusicTheory.posMod(tick, math.max(1, _beatsPerBar)) == 0);
       }
     }
@@ -527,7 +569,7 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
     var changed = false;
     for (final ev in p.events) {
       final eb = (ev['beat'] as num).toDouble();
-      if (_guideAudioOn && ev['guide_played'] != true && _currentBeat >= eb) {
+      if (_guideAudioOn && ev['guide_played'] != true && _audioBeat >= eb) {
         ev['guide_played'] = true;
         if (ev['hit'] != true) {
           if (mod.isChordInstrument) {
@@ -758,6 +800,10 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 _buildHeader(w),
+                if (_preparingAudio) ...[
+                  const SizedBox(height: 8),
+                  audioLoadingBanner(label: _prepLabel, compact: w < 560.0),
+                ],
                 const SizedBox(height: 8),
                 DuetTimelineWidget(
                   key: const Key('duet_timeline'),
@@ -895,10 +941,10 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
           height: ctlH,
         ),
         if (!_isFreeJam)
-          _isPreviewing
+          (_isPreviewing || _preparingAudio)
               ? StorybookButton(
                   key: const Key('duet_preview_btn'),
-                  label: 'Stop Preview',
+                  label: _preparingAudio ? 'Loading…' : 'Stop Preview',
                   onPressed: togglePreview,
                   fillColor: UITheme.orange,
                   shadowColor: UITheme.orangeShadow,

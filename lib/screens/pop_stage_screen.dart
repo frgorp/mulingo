@@ -97,12 +97,17 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
   List<Map<String, dynamic>> _bars = <Map<String, dynamic>>[];
   bool _isPlaying = false;
   bool _isPreviewing = false;
+  bool _preparingAudio = false;
+  int _prepToken = 0;
+  String _prepLabel = 'Loading band audio…';
   double _countInBeats = 0.0;
   int _lastCountTick = -1;
   int _countInNum = 0;
   int _barIdx = 0;
   int _slotIdx = -1; // 0..7 eighth-note slots per bar
-  double _slotAccum = 0.0;
+  double _clockSec = 0.0;
+  int _audioSlotTotal = -1;
+  int _visualSlotTotal = -1;
   int _hits = 0;
   int _hitFlashSerial = 0;
   bool _micStarted = false;
@@ -142,6 +147,7 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
   bool get bandOn => _bandOn;
   bool get isPlaying => _isPlaying;
   bool get isPreviewing => _isPreviewing;
+  bool get isPreparingAudio => _preparingAudio;
   int get hits => _hits;
   int get barIndex => _barIdx;
   int get slotIndex => _slotIdx;
@@ -267,7 +273,11 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
 
   void adjustBpm(double delta) {
     setState(() {
+      final oldBpm = _bpm;
       _bpm = (_bpm + delta).clamp(PopStageScreen.minBpm, PopStageScreen.maxBpm).toDouble();
+      if ((_isPlaying || _isPreviewing) && _clockSec > 0.0 && _bpm > 0.0) {
+        _clockSec = _clockSec * (oldBpm / _bpm);
+      }
     });
   }
 
@@ -477,7 +487,7 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
   // ===========================================================================
 
   void togglePlay() {
-    if (_isPlaying) {
+    if (_isPlaying || _preparingAudio) {
       stopPopJam();
     } else {
       startPopJam();
@@ -485,15 +495,67 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
   }
 
   void togglePreview() {
-    if (_isPreviewing) {
+    if (_isPreviewing || _preparingAudio) {
       stopPopJam();
     } else {
       startPreview();
     }
   }
 
+  List<String> _requiredPopTimbres() {
+    final inst = AppState.instance.activeInstrument;
+    final mod = InstrumentRegistry.getModule(inst);
+    return <String>{mod.timbre, 'piano'}.toList();
+  }
+
+  void _prepareAndLaunch({
+    required bool includeDrums,
+    required bool includeClick,
+    required bool includeBass,
+    required String label,
+    required VoidCallback onReady,
+  }) {
+    final timbres = _requiredPopTimbres();
+    final token = ++_prepToken;
+    if (AudioEngine.instance.isPlaybackPrepared(
+      timbres: timbres,
+      includeDrums: includeDrums,
+      includeClick: includeClick,
+      includeBass: includeBass,
+    )) {
+      _preparingAudio = false;
+      onReady();
+      return;
+    }
+    _preparingAudio = true;
+    _prepLabel = label;
+    if (mounted) setState(() {});
+    unawaited(AudioEngine.instance
+        .preparePlayback(
+          timbres: timbres,
+          includeDrums: includeDrums,
+          includeClick: includeClick,
+          includeBass: includeBass,
+        )
+        .then((_) {
+      if (!mounted || token != _prepToken) return;
+      _preparingAudio = false;
+      onReady();
+    }));
+  }
+
   void startPreview() {
     stopPopJam(notify: false);
+    _prepareAndLaunch(
+      includeDrums: _bandOn,
+      includeClick: false,
+      includeBass: _bandOn,
+      label: 'Loading band & melody audio…',
+      onReady: _startPreviewNow,
+    );
+  }
+
+  void _startPreviewNow() {
     _showResult = false;
     _rebuildChart();
     _isPreviewing = true;
@@ -501,14 +563,37 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
     _countInNum = 0;
     _barIdx = 0;
     _slotIdx = -1;
-    _slotAccum = 99.0; // Fire Bar 0, Slot 0 immediately!
+    _clockSec = 0.0;
+    _audioSlotTotal = -1;
+    _visualSlotTotal = -1;
     _lastElapsed = Duration.zero;
+    if (_bars.isNotEmpty) {
+      final eighthSec = (60.0 / math.max(45.0, _bpm)) * 0.5;
+      _audioSlotTotal = 0;
+      _triggerPreviewSlot(0, 0, eighthSec);
+      if (AudioEngine.instance.outputLatencySec <= 0.001) {
+        _visualSlotTotal = 0;
+        _barIdx = 0;
+        _slotIdx = 0;
+        _syncTargets();
+      }
+    }
     if (!_ticker.isActive) _ticker.start();
     if (mounted) setState(() {});
   }
 
   void startPopJam() {
     stopPopJam(notify: false);
+    _prepareAndLaunch(
+      includeDrums: true,
+      includeClick: true,
+      includeBass: _bandOn,
+      label: 'Loading band audio…',
+      onReady: _startPopJamNow,
+    );
+  }
+
+  void _startPopJamNow() {
     _showResult = false;
     _rebuildChart();
     _isPlaying = true;
@@ -517,7 +602,9 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
     _countInNum = 4;
     _barIdx = 0;
     _slotIdx = -1;
-    _slotAccum = 0.0;
+    _clockSec = 0.0;
+    _audioSlotTotal = -1;
+    _visualSlotTotal = -1;
     _hits = 0;
     _lastElapsed = Duration.zero;
     _tone.reset();
@@ -532,18 +619,24 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
   }
 
   void stopPopJam({bool notify = true}) {
+    _prepToken++;
     final wasPlaying = _isPlaying || _isPreviewing;
+    final wasPreparing = _preparingAudio;
     final stopMic = _micStarted;
     _isPlaying = false;
     _isPreviewing = false;
+    _preparingAudio = false;
     _countInNum = 0;
     _countInBeats = 0.0;
     _slotIdx = -1;
+    _clockSec = 0.0;
+    _audioSlotTotal = -1;
+    _visualSlotTotal = -1;
     _tone.reset();
     if (_ticker.isActive) _ticker.stop();
     _micStarted = false;
     teardownLiveAudio(stopMic: stopMic, stopAudio: wasPlaying, notifyAudio: false);
-    if (notify && mounted) setState(() {});
+    if (notify && mounted && (wasPlaying || wasPreparing)) setState(() {});
   }
 
   void _onTick(Duration elapsed) {
@@ -553,57 +646,85 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
     if (dt <= 0.0) return;
     dt = math.min(dt, 0.1);
 
+    final latencySec = AudioEngine.instance.outputLatencySec;
+
     // 4-beat band count-in (real jam only; preview starts straight away)
     if (_isPlaying && _countInBeats > 0.0) {
-      _countInBeats -= dt * (_bpm / 60.0);
+      final bps = _bpm / 60.0;
+      _countInBeats -= dt * bps;
       final cNum = math.max(0, _countInBeats.ceil());
       if (cNum != _lastCountTick && cNum > 0) {
         _lastCountTick = cNum;
         AudioEngine.instance.playDrum('hihat', velocity: 0.75);
         AudioEngine.instance.playClick(accent: cNum == 4);
-        setState(() => _countInNum = cNum);
+      }
+      final visCount = _countInBeats + latencySec * bps;
+      final visNum = visCount > 0.0 ? visCount.ceil().clamp(1, 4) : 0;
+      if (visNum != _countInNum) {
+        setState(() => _countInNum = visNum);
       }
       if (_countInBeats <= 0.0) {
-        setState(() => _countInNum = 0);
-        _slotAccum = 99.0; // Fire Bar 0, Slot 0 immediately!
+        _clockSec = (-_countInBeats) / math.max(0.5, bps);
+        _audioSlotTotal = -1;
+        _visualSlotTotal = -1;
+      } else {
+        return;
       }
-      return;
+    } else {
+      _clockSec += dt;
     }
 
+    if (_bars.isEmpty) return;
     final eighthSec = (60.0 / math.max(45.0, _bpm)) * 0.5;
-    _slotAccum += dt;
-    if (_slotAccum < eighthSec) return;
-    _slotAccum = 0.0;
+    final totalSlots = _bars.length * 8;
 
-    _slotIdx += 1;
-    if (_slotIdx >= 8) {
-      _slotIdx = 0;
-      _barIdx += 1;
-      if (_barIdx >= _bars.length) {
-        if (_isPreviewing) {
-          stopPopJam(notify: false);
-          _barIdx = 0;
-          _slotIdx = -1;
-          setState(() {});
-          return;
-        }
-        if (_sectionMode != 'all') {
-          _barIdx = 0; // Loop the selected section seamlessly!
-        } else {
-          _finishPopSong();
-          return;
-        }
+    // Audio triggers off monotonic _clockSec (leading visuals by outputLatencySec).
+    final targetAudioSlot = (_clockSec / eighthSec).floor();
+    while (_audioSlotTotal < targetAudioSlot) {
+      _audioSlotTotal++;
+      if (_audioSlotTotal >= totalSlots && (_isPreviewing || _sectionMode == 'all')) {
+        break;
+      }
+      final wrapped = _audioSlotTotal % totalSlots;
+      final aBar = wrapped ~/ 8;
+      final aSlot = wrapped % 8;
+      if (_isPreviewing) {
+        _triggerPreviewSlot(aBar, aSlot, eighthSec);
+      } else if (_bandOn) {
+        _triggerBackingBandSlot(aBar, aSlot, eighthSec);
       }
     }
+
+    // Visual highlight advances at (_clockSec - latencySec) so the playhead aligns with audio.
+    final visSec = _clockSec - latencySec;
+    if (visSec < 0.0) return;
+    if (_countInNum != 0) _countInNum = 0;
+
+    final targetVisSlot = (visSec / eighthSec).floor();
+    if (targetVisSlot <= _visualSlotTotal) return;
+    _visualSlotTotal = targetVisSlot;
+
+    if (_visualSlotTotal >= totalSlots) {
+      if (_isPreviewing) {
+        stopPopJam(notify: false);
+        _barIdx = 0;
+        _slotIdx = -1;
+        setState(() {});
+        return;
+      }
+      if (_sectionMode == 'all') {
+        _finishPopSong();
+        return;
+      }
+    }
+
+    final wrappedVis = _visualSlotTotal % totalSlots;
+    _barIdx = wrappedVis ~/ 8;
+    _slotIdx = wrappedVis % 8;
     setState(() {
       if (_pianoWrong.isNotEmpty) _pianoWrong = const <int>[];
     });
     _syncTargets();
-    if (_isPreviewing) {
-      _triggerPreviewSlot(_barIdx, _slotIdx, eighthSec);
-    } else if (_bandOn) {
-      _triggerBackingBandSlot(_barIdx, _slotIdx, eighthSec);
-    }
   }
 
   void _triggerPreviewSlot(int bIdx, int slot, double eighthSec) {
@@ -998,6 +1119,10 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
                 _buildHeader(w),
                 const SizedBox(height: 10),
                 _buildControls(w),
+                if (_preparingAudio) ...[
+                  const SizedBox(height: 8),
+                  audioLoadingBanner(label: _prepLabel, compact: w < 560.0),
+                ],
                 const SizedBox(height: 10),
                 PopBandStageWidget(
                   key: const Key('pop_band_stage'),
@@ -1081,10 +1206,10 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
       height: mobile ? 48 : 42,
       expand: mobile,
     );
-    final previewBtn = _isPreviewing
+    final previewBtn = (_isPreviewing || _preparingAudio)
         ? StorybookButton(
             key: const Key('pop_preview'),
-            label: 'Stop Preview',
+            label: _preparingAudio ? 'Loading…' : 'Stop Preview',
             onPressed: togglePreview,
             fillColor: UITheme.orange,
             shadowColor: UITheme.orangeShadow,

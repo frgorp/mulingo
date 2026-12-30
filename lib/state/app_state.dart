@@ -27,6 +27,17 @@ class AppState extends ChangeNotifier {
     'xlarge': 1.22,
   };
 
+  /// Audio-visual sync latency compensation in milliseconds (`-1` = Auto:
+  /// 100 ms on Android to compensate AudioFlinger/headset output lag, 0 ms elsewhere).
+  static const int audioSyncAuto = -1;
+  static const int audioSyncMaxMs = 350;
+  static const List<Map<String, dynamic>> audioSyncPresets = [
+    {'ms': -1, 'label': 'Auto', 'desc': '100 ms on Android · 0 ms desktop'},
+    {'ms': 60, 'label': 'Wired 60ms', 'desc': 'Speakers & wired earbuds'},
+    {'ms': 180, 'label': 'BT 180ms', 'desc': 'Bluetooth headphones / earbuds'},
+    {'ms': 0, 'label': 'Off 0ms', 'desc': 'No visual delay offset'},
+  ];
+
   static const String practiceModeTouch = 'touch';
   static const String practiceModeMic = 'mic';
   static const String practiceModeMidi = 'midi';
@@ -431,6 +442,10 @@ class AppState extends ChangeNotifier {
       p['free_explore_mode'] = p['free_explore_mode'] == true;
       final sm = (p['ui_scale_mode'] ?? 'auto').toString().trim().toLowerCase();
       p['ui_scale_mode'] = uiScaleModes.containsKey(sm) ? sm : 'auto';
+      final rawSync = (p['audio_sync_offset_ms'] as num?)?.toInt();
+      p['audio_sync_offset_ms'] = (rawSync == null || rawSync < 0)
+          ? audioSyncAuto
+          : rawSync.clamp(0, audioSyncMaxMs);
       final pm =
           (p['practice_input_mode'] ?? practiceModeTouch).toString().trim().toLowerCase();
       p['practice_input_mode'] =
@@ -575,6 +590,7 @@ class AppState extends ChangeNotifier {
       'daily_xp_by_date': <String, dynamic>{},
       'free_explore_mode': false,
       'ui_scale_mode': 'auto',
+      'audio_sync_offset_ms': audioSyncAuto,
       'practice_input_mode': practiceModeTouch,
       'vocal_range_low_midi': -1,
       'vocal_range_high_midi': -1,
@@ -715,6 +731,23 @@ class AppState extends ChangeNotifier {
   }
 
   double get uiScaleMultiplier => uiScaleModes[uiScaleMode] ?? 1.0;
+
+  /// Persisted audio-visual sync offset in milliseconds (`-1` = Auto, else `0..350`).
+  int get audioSyncOffsetMs {
+    final raw = (getActiveProfile()['audio_sync_offset_ms'] as num?)?.toInt();
+    if (raw == null || raw < 0) return audioSyncAuto;
+    return raw.clamp(0, audioSyncMaxMs);
+  }
+
+  void setAudioSyncOffsetMs(int ms) {
+    final p = getActiveProfile();
+    if (p.isEmpty) return;
+    final clean = ms < 0 ? audioSyncAuto : ms.clamp(0, audioSyncMaxMs);
+    if (p['audio_sync_offset_ms'] == clean) return;
+    p['audio_sync_offset_ms'] = clean;
+    saveState();
+    notifyListeners();
+  }
 
   String get practiceInputMode {
     final m = (getActiveProfile()['practice_input_mode'] ?? practiceModeTouch)

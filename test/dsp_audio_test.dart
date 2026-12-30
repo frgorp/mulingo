@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
@@ -522,6 +523,58 @@ void main() {
       }
       expect(AudioEngine.canSoundPoolRepitch(0.49), isFalse);
       expect(AudioEngine.canSoundPoolRepitch(2.01), isFalse);
+    });
+
+    test('bass uses low-latency SoundPool roots covering C1..D4 and preparePlayback caches timbres', () async {
+      expect(AudioEngine.isShortProceduralTimbre('bass'), isTrue);
+      for (var m = 24; m <= 62; m++) {
+        final root = AudioEngine.nearestBassRoot(m);
+        final rate = AudioEngine.playbackRateFor(m, root);
+        expect(AudioEngine.canSoundPoolRepitch(rate), isTrue,
+            reason: 'bass MIDI $m -> root $root (rate $rate) must fit SoundPool [0.5, 2.0]');
+      }
+
+      // Sync offset defaults to 0 ms in testMode, honors explicit test override & clamps safely.
+      addTearDown(() {
+        AudioEngine.testSyncOffsetMsOverride = null;
+        AudioEngine.testPrepareHook = null;
+        engine.resetPreparedCacheForTest();
+        engine.setSyncOffsetMs(-1);
+      });
+      expect(engine.effectiveSyncOffsetMs, 0);
+      expect(engine.outputLatencySec, 0.0);
+      AudioEngine.testSyncOffsetMsOverride = 180;
+      expect(engine.effectiveSyncOffsetMs, 180);
+      expect(engine.outputLatencySec, closeTo(0.18, 1e-9));
+      AudioEngine.testSyncOffsetMsOverride = 999;
+      expect(engine.effectiveSyncOffsetMs, AudioEngine.maxSyncOffsetMs);
+      engine.setSyncOffsetMs(220);
+      expect(engine.syncOffsetMs, 220);
+      engine.setSyncOffsetMs(999);
+      expect(engine.syncOffsetMs, AudioEngine.maxSyncOffsetMs);
+      engine.setSyncOffsetMs(-5);
+      expect(engine.syncOffsetMs, -1);
+
+      // Async preparePlayback hook gates readiness until complete, then caches subsequent calls.
+      engine.resetPreparedCacheForTest();
+      var hookCalls = 0;
+      final gate = Completer<void>();
+      AudioEngine.testPrepareHook = () {
+        hookCalls++;
+        return gate.future;
+      };
+      expect(engine.isPlaybackPrepared(timbres: ['piano'], includeDrums: true, includeBass: true), isFalse);
+      final fut = engine.preparePlayback(timbres: ['piano'], includeDrums: true, includeBass: true);
+      expect(hookCalls, 1);
+      expect(engine.isPlaybackPrepared(timbres: ['piano'], includeDrums: true, includeBass: true), isFalse);
+      gate.complete();
+      await fut;
+      expect(engine.isPlaybackPrepared(timbres: ['piano'], includeDrums: true, includeBass: true), isTrue);
+      // Already cached -> second preparePlayback does NOT re-invoke hook.
+      await engine.preparePlayback(timbres: ['piano'], includeDrums: true, includeBass: true);
+      expect(hookCalls, 1);
+      // Uncached click still triggers preparation.
+      expect(engine.isPlaybackPrepared(timbres: ['piano'], includeClick: true), isFalse);
     });
   });
 

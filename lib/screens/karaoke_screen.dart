@@ -160,6 +160,10 @@ class KaraokeScreenState extends State<KaraokeScreen> with SingleTickerProviderS
   List<Map<String, dynamic>> _events = [];
   bool _playing = false;
   bool _previewing = false;
+  bool _preparingAudio = false;
+  int _prepToken = 0;
+  String _prepLabel = 'Loading vocal audio…';
+  double _audioTime = 0.0;
   double _playTime = 0.0;
   double _speed = 1.0;
   bool _guideVoice = true;
@@ -233,7 +237,9 @@ class KaraokeScreenState extends State<KaraokeScreen> with SingleTickerProviderS
   // ===========================================================================
   bool get isPlaying => _playing;
   bool get isPreviewing => _previewing;
+  bool get isPreparingAudio => _preparingAudio;
   bool get isCoachingMode => _coachingMode;
+  double get audioTime => _audioTime;
   double get playTime => _playTime;
   double get speed => _speed;
   bool get guideVoice => _guideVoice;
@@ -518,6 +524,7 @@ class KaraokeScreenState extends State<KaraokeScreen> with SingleTickerProviderS
       _events = KaraokeScreen.transposeEvents(raw, _transposeSemi);
     }
     _coachingMode = isCoachDrill;
+    _audioTime = 0.0;
     _playTime = 0.0;
     _lastTriggeredIdx = -1;
     _resetStats();
@@ -564,17 +571,38 @@ class KaraokeScreenState extends State<KaraokeScreen> with SingleTickerProviderS
 
   /// Stops singing or preview (safe to call anytime, idempotent).
   void stopKaraoke() {
-    final was = _playing || _previewing;
+    _prepToken++;
+    final was = _playing || _previewing || _preparingAudio;
+    final wasSounding = _playing || _previewing;
     _playing = false;
     _previewing = false;
+    _preparingAudio = false;
     if (_ticker.isActive) _ticker.stop();
-    _stopMicAndAudio();
+    if (wasSounding) _stopMicAndAudio();
     _lane.clearCoachHint();
     if (was) _safeSetState();
   }
 
+  void _prepareAndLaunch({required String label, required VoidCallback onReady}) {
+    const timbres = ['voice', 'piano'];
+    final token = ++_prepToken;
+    if (AudioEngine.instance.isPlaybackPrepared(timbres: timbres)) {
+      _preparingAudio = false;
+      onReady();
+      return;
+    }
+    _preparingAudio = true;
+    _prepLabel = label;
+    _safeSetState();
+    unawaited(AudioEngine.instance.preparePlayback(timbres: timbres).then((_) {
+      if (!mounted || _disposed || token != _prepToken) return;
+      _preparingAudio = false;
+      onReady();
+    }));
+  }
+
   void togglePreview() {
-    if (_previewing) {
+    if (_previewing || _preparingAudio) {
       stopKaraoke();
     } else {
       startPreview();
@@ -584,12 +612,19 @@ class KaraokeScreenState extends State<KaraokeScreen> with SingleTickerProviderS
   void startPreview() {
     if (_events.isEmpty) return;
     stopKaraoke();
+    _prepareAndLaunch(label: 'Loading vocal preview…', onReady: _startPreviewNow);
+  }
+
+  void _startPreviewNow() {
+    if (_events.isEmpty) return;
     _previewing = true;
     _lastTriggeredIdx = -1;
     _lane.clearTrail();
     _lane.clearCoachHint();
     _coachVisible = false;
-    _playTime = isPhraseLoopActive ? _phraseLoopStart(_phrases[_phraseIdx]) : 0.0;
+    final startT = isPhraseLoopActive ? _phraseLoopStart(_phrases[_phraseIdx]) : 0.0;
+    _audioTime = startT;
+    _playTime = startT - AudioEngine.instance.outputLatencySec * _speed;
     _lane.setPlayheadTime(_playTime);
     final firstEv = isPhraseLoopActive ? _events[_phrases[_phraseIdx]['first'] as int] : _events.first;
     _playLyrics.value = ('Previewing melody...', _evLyric(firstEv));
@@ -599,19 +634,25 @@ class KaraokeScreenState extends State<KaraokeScreen> with SingleTickerProviderS
   }
 
   void togglePlay() {
-    if (_playing) {
+    if (_playing || _preparingAudio) {
       stopKaraoke();
       return;
     }
     if (_previewing) stopKaraoke();
     if (_events.isEmpty) return;
+    _prepareAndLaunch(label: 'Loading karaoke audio…', onReady: _startPlayNow);
+  }
+
+  void _startPlayNow() {
+    if (_events.isEmpty) return;
     _playing = true;
-    _playTime = 0.0;
+    final startT = isPhraseLoopActive ? _phraseLoopStart(_phrases[_phraseIdx]) : 0.0;
+    _audioTime = startT;
+    _playTime = startT - AudioEngine.instance.outputLatencySec * _speed;
     _lastTriggeredIdx = -1;
     _lane.clearTrail();
     _resetStats();
     _phraseLoopsDone = 0;
-    if (isPhraseLoopActive) _playTime = _phraseLoopStart(_phrases[_phraseIdx]);
     _lane.setPlayheadTime(_playTime);
     _coach.reset();
     _lastMicUs = 0;
@@ -651,7 +692,8 @@ class KaraokeScreenState extends State<KaraokeScreen> with SingleTickerProviderS
     final dt = ((elapsed - _lastElapsed).inMicroseconds / 1e6).clamp(0.0, 0.1).toDouble();
     _lastElapsed = elapsed;
     if (!_playing && !_previewing) return;
-    _playTime += dt * _speed;
+    _audioTime += dt * _speed;
+    _playTime = _audioTime - AudioEngine.instance.outputLatencySec * _speed;
 
     if (_previewing) {
       _updatePreviewFrame();
@@ -660,7 +702,9 @@ class KaraokeScreenState extends State<KaraokeScreen> with SingleTickerProviderS
           : ((_chart['total_duration'] as num?) ?? 10.0).toDouble();
       if (_playTime >= endTime) {
         stopKaraoke();
-        _playTime = isPhraseLoopActive ? _phraseLoopStart(_phrases[_phraseIdx]) : 0.0;
+        final resetT = isPhraseLoopActive ? _phraseLoopStart(_phrases[_phraseIdx]) : 0.0;
+        _audioTime = resetT;
+        _playTime = resetT;
         _lane.setPlayheadTime(_playTime);
       }
       return;
@@ -681,16 +725,18 @@ class KaraokeScreenState extends State<KaraokeScreen> with SingleTickerProviderS
 
   void _updatePreviewFrame() {
     _lane.setPlayheadTime(_playTime);
+    final audioIdx = _activeEventForTime(_audioTime);
+    if (audioIdx >= 0 && audioIdx != _lastTriggeredIdx) {
+      _lastTriggeredIdx = audioIdx;
+      final ev = _events[audioIdx];
+      AudioEngine.instance.playNote(_evMidi(ev),
+          duration: math.min(1.6, _evDur(ev) / _speed), timbre: 'voice', volume: 0.78);
+    }
     final activeIdx = _activeEventForTime(_playTime);
     if (activeIdx >= 0) {
       final ev = _events[activeIdx];
       final midi = _evMidi(ev);
       _setMeterTarget(midi);
-      if (activeIdx != _lastTriggeredIdx) {
-        _lastTriggeredIdx = activeIdx;
-        AudioEngine.instance.playNote(midi,
-            duration: math.min(1.6, _evDur(ev) / _speed), timbre: 'voice', volume: 0.78);
-      }
       final cur =
           'Preview: ${_evLyric(ev)}   [${MusicTheory.midiToFullName(midi)} · ${MusicTheory.midiToMovableSolfege(midi, keyAnchorRoot)}]';
       final lastAllowed = isPhraseLoopActive ? (_phrases[_phraseIdx]['last'] as int) : _events.length - 1;
@@ -703,18 +749,20 @@ class KaraokeScreenState extends State<KaraokeScreen> with SingleTickerProviderS
 
   void _updatePlaybackFrame() {
     _lane.setPlayheadTime(_playTime);
+    final audioIdx = _activeEventForTime(_audioTime);
+    if (audioIdx >= 0 && audioIdx != _lastTriggeredIdx) {
+      _lastTriggeredIdx = audioIdx;
+      if (_guideVoice) {
+        final ev = _events[audioIdx];
+        AudioEngine.instance.playNote(_evMidi(ev),
+            duration: math.min(1.6, _evDur(ev) / _speed), timbre: 'voice', volume: 0.65);
+      }
+    }
     final activeIdx = _activeEventForTime(_playTime);
     if (activeIdx >= 0) {
       final ev = _events[activeIdx];
       final midi = _evMidi(ev);
       _setMeterTarget(midi);
-      if (activeIdx != _lastTriggeredIdx) {
-        _lastTriggeredIdx = activeIdx;
-        if (_guideVoice) {
-          AudioEngine.instance.playNote(midi,
-              duration: math.min(1.6, _evDur(ev) / _speed), timbre: 'voice', volume: 0.65);
-        }
-      }
       final cur =
           '${_evLyric(ev)}   [${MusicTheory.midiToFullName(midi)} · ${MusicTheory.midiToSolfege(midi)}]';
       String nxt;
@@ -835,10 +883,12 @@ class KaraokeScreenState extends State<KaraokeScreen> with SingleTickerProviderS
     final start = _evStart(ev);
     final end = start + _evDur(ev);
     _playTime = math.max(_playTime, start + 0.02);
+    _audioTime = _playTime + AudioEngine.instance.outputLatencySec * _speed;
     _updatePlaybackFrame();
     final midi = _evMidi(ev);
     for (var k = 0; k < 4; k++) {
       _playTime = math.min(end - 0.01, _playTime + 0.05);
+      _audioTime = _playTime + AudioEngine.instance.outputLatencySec * _speed;
       _lane.setPlayheadTime(_playTime);
       _onMicPitch({
         'active': true,
@@ -881,6 +931,7 @@ class KaraokeScreenState extends State<KaraokeScreen> with SingleTickerProviderS
       final t0 = _phraseLoopStart(ph);
       if (!_playing) {
         // Preview the looped phrase right at the NOW playhead
+        _audioTime = t0;
         _playTime = t0;
         _lane.setPlayheadTime(_playTime);
         _setMeterTarget(_evMidi(_events[ph['first'] as int]));
@@ -889,6 +940,7 @@ class KaraokeScreenState extends State<KaraokeScreen> with SingleTickerProviderS
         _rewindToPhrase(false);
       }
     } else if (!_playing) {
+      _audioTime = 0.0;
       _playTime = 0.0;
       _lane.setPlayheadTime(0.0);
     }
@@ -927,12 +979,13 @@ class KaraokeScreenState extends State<KaraokeScreen> with SingleTickerProviderS
     if (_phrases.isEmpty) return;
     final ph = _phrases[_phraseIdx.clamp(0, _phrases.length - 1)];
     final t0 = _phraseLoopStart(ph);
-    _playTime = t0;
+    _audioTime = t0;
+    _playTime = t0 - AudioEngine.instance.outputLatencySec * _speed;
     _lastTriggeredIdx = -1;
     for (var i = ph['first'] as int; i <= (ph['last'] as int); i++) {
       if (i < _eventStats.length) _eventStats[i] = {'hits': 0, 'samples': 0, 'sum_cents': 0.0};
     }
-    _lane.setPlayheadTime(t0); // trims trail points after t0
+    _lane.setPlayheadTime(_playTime); // trims trail points after playhead
     if (countLoop) _phraseLoopsDone++;
   }
 
@@ -1523,6 +1576,10 @@ class KaraokeScreenState extends State<KaraokeScreen> with SingleTickerProviderS
                   )
                 : _lyricTexts(_idleLyrics(smallMob), smallMob),
           ),
+          if (_preparingAudio) ...[
+            SizedBox(height: smallMob ? 6 : 8),
+            audioLoadingBanner(label: _prepLabel, compact: smallMob),
+          ],
           SizedBox(height: smallMob ? 6 : 10),
           SizedBox(
             height: laneH,
@@ -1610,10 +1667,10 @@ class KaraokeScreenState extends State<KaraokeScreen> with SingleTickerProviderS
       expand: smallMob,
       padding: EdgeInsets.symmetric(horizontal: smallMob ? 8 : 16, vertical: 8),
     );
-    final previewBtn = _previewing
+    final previewBtn = (_previewing || _preparingAudio)
         ? StorybookButton(
             key: const Key('karaoke_preview_btn'),
-            label: 'Stop Preview',
+            label: _preparingAudio ? 'Loading…' : 'Stop Preview',
             onPressed: togglePreview,
             fillColor: UITheme.orange,
             shadowColor: UITheme.orangeShadow,

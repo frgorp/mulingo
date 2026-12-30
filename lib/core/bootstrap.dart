@@ -11,6 +11,15 @@ class MulingoBootstrap {
   MulingoBootstrap._();
 
   static bool _initialized = false;
+  static bool _syncListenerAttached = false;
+
+  static void _attachSyncListener() {
+    if (_syncListenerAttached) return;
+    _syncListenerAttached = true;
+    void sync() => AudioEngine.instance.setSyncOffsetMs(AppState.instance.audioSyncOffsetMs);
+    sync();
+    AppState.instance.addListener(sync);
+  }
 
   static Future<void> initialize({bool testMode = false}) async {
     if (_initialized && !testMode) return;
@@ -22,10 +31,12 @@ class MulingoBootstrap {
       AppState.instance.persistenceEnabled = false;
       AudioEngine.testMode = true;
       AppState.instance.loadStateSync();
+      _attachSyncListener();
       return;
     }
 
     await AppState.instance.initialize();
+    _attachSyncListener();
     await AudioEngine.instance.init();
     AudioEngine.instance.preloadTimbre(AppState.instance.activeInstrument);
     await CloudSync.instance.initialize();

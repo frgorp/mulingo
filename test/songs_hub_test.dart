@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -1107,6 +1108,181 @@ void _duetMain() {
     await tester.pump(const Duration(milliseconds: 300));
     expect(dKey.currentState!.isPlaying, isFalse);
     await tapKey(tester, 'duet_preview_btn');
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Audio pre-caching shows loading banner, freezes visuals until ready, and cancels cleanly',
+      (tester) async {
+    addTearDown(() {
+      AudioEngine.testPrepareHook = null;
+      AudioEngine.testSyncOffsetMsOverride = null;
+      AudioEngine.instance.resetPreparedCacheForTest();
+    });
+
+    // 1. Songbook: uncached Hear Piece shows audio_loading_banner & freezes playhead until ready.
+    setInstrument(MusicTheory.instrumentPiano);
+    AudioEngine.instance.resetPreparedCacheForTest();
+    var songGate = Completer<void>();
+    AudioEngine.testPrepareHook = () => songGate.future;
+    await pumpAt(tester, kMobile, const SongbookScreen());
+    final sbState = tester.state<SongbookScreenState>(find.byType(SongbookScreen));
+    AudioEngine.instance.clearEventLog();
+
+    await tester.tap(find.byKey(const Key('songbook_demo')));
+    await tester.pump();
+    expect(sbState.isPreparingAudio, isTrue);
+    expect(sbState.isDemoPlaying, isFalse);
+    expect(find.byKey(const Key('audio_loading_banner')), findsOneWidget);
+    expect(find.text('Loading…'), findsOneWidget);
+    expect(AudioEngine.instance.eventLog, isEmpty, reason: 'no notes fire before cache finishes');
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(sbState.currentBeat, 0.0, reason: 'playhead stays frozen while caching');
+
+    songGate.complete();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(sbState.isPreparingAudio, isFalse);
+    expect(sbState.isDemoPlaying, isTrue);
+    expect(find.byKey(const Key('audio_loading_banner')), findsNothing);
+    expect(AudioEngine.instance.eventLog.where((e) => e['type'] == 'note'), isNotEmpty);
+
+    // Stop and tap Hear Piece again -> already cached, starts synchronously with no banner!
+    await tester.tap(find.byKey(const Key('songbook_demo')));
+    await tester.pump();
+    expect(sbState.isDemoPlaying, isFalse);
+    await tester.tap(find.byKey(const Key('songbook_demo')));
+    await tester.pump();
+    expect(sbState.isPreparingAudio, isFalse);
+    expect(sbState.isDemoPlaying, isTrue);
+    expect(find.byKey(const Key('audio_loading_banner')), findsNothing);
+    sbState.stopSong();
+    await tester.pumpAndSettle();
+
+    // 2. PopStage: tapping Stop while caching cancels cleanly (never starts after gate resolves).
+    AudioEngine.instance.resetPreparedCacheForTest();
+    final popGate = Completer<void>();
+    AudioEngine.testPrepareHook = () => popGate.future;
+    final popKey = await _pumpPop(tester, kTablet);
+    await tester.tap(find.byKey(const Key('pop_preview')));
+    await tester.pump();
+    expect(popKey.currentState!.isPreparingAudio, isTrue);
+    expect(find.byKey(const Key('audio_loading_banner')), findsOneWidget);
+    // Cancel mid-load!
+    await tester.tap(find.byKey(const Key('pop_preview')));
+    await tester.pump();
+    expect(popKey.currentState!.isPreparingAudio, isFalse);
+    expect(find.byKey(const Key('audio_loading_banner')), findsNothing);
+    popGate.complete();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(popKey.currentState!.isPreviewing, isFalse, reason: 'cancelled prep must never launch');
+
+    // 3. Karaoke: loading banner displays while caching voice/piano and starts on completion.
+    AudioEngine.instance.resetPreparedCacheForTest();
+    final karGate = Completer<void>();
+    AudioEngine.testPrepareHook = () => karGate.future;
+    final karKey = GlobalKey<KaraokeScreenState>();
+    await _pumpKaraoke(tester, _kMobile, karKey);
+    await tester.ensureVisible(find.byKey(const Key('karaoke_preview_btn')));
+    await tester.tap(find.byKey(const Key('karaoke_preview_btn')));
+    await tester.pump();
+    expect(karKey.currentState!.isPreparingAudio, isTrue);
+    expect(find.byKey(const Key('audio_loading_banner')), findsOneWidget);
+    karGate.complete();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(karKey.currentState!.isPreparingAudio, isFalse);
+    expect(karKey.currentState!.isPreviewing, isTrue);
+    expect(find.byKey(const Key('audio_loading_banner')), findsNothing);
+    karKey.currentState!.stopKaraoke();
+    await tester.pumpAndSettle();
+
+    // 4. Duet: loading banner displays while caching both instruments and starts on completion.
+    AudioEngine.instance.resetPreparedCacheForTest();
+    final duetGate = Completer<void>();
+    AudioEngine.testPrepareHook = () => duetGate.future;
+    final duetKey = GlobalKey<DuetScreenState>();
+    await pumpDuet(tester, kDuetTablet, duetKey);
+    await tester.tap(find.byKey(const Key('duet_preview_btn')));
+    await tester.pump();
+    expect(duetKey.currentState!.isPreparingAudio, isTrue);
+    expect(find.byKey(const Key('audio_loading_banner')), findsOneWidget);
+    duetGate.complete();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(duetKey.currentState!.isPreparingAudio, isFalse);
+    expect(duetKey.currentState!.isPreviewing, isTrue);
+    expect(find.byKey(const Key('audio_loading_banner')), findsNothing);
+    duetKey.currentState!.stopDuet();
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Audio-visual sync offset delays visual playhead behind audio trigger clock', (tester) async {
+    addTearDown(() {
+      AudioEngine.testSyncOffsetMsOverride = null;
+      AudioEngine.testPrepareHook = null;
+    });
+    AudioEngine.testSyncOffsetMsOverride = 200; // 200 ms Bluetooth headset latency
+
+    // 1. Songbook Hear Piece: audio fires beat 0 immediately while visual playhead starts behind by 200ms.
+    setInstrument(MusicTheory.instrumentPiano);
+    await pumpAt(tester, kTablet, const SongbookScreen());
+    final sb = tester.state<SongbookScreenState>(find.byType(SongbookScreen));
+    AudioEngine.instance.clearEventLog();
+    sb.toggleDemo();
+    await tester.pump();
+    expect(sb.isDemoPlaying, isTrue);
+    expect(AudioEngine.instance.eventLog.where((e) => e['type'] == 'note'), isNotEmpty);
+    expect(sb.audioBeat, closeTo(0.0, 1e-4));
+    expect(sb.currentBeat, lessThan(0.0), reason: 'visual playhead lags audio by outputLatencySec');
+    final expectedLagBeats = sb.audioBeat - sb.currentBeat;
+    expect(expectedLagBeats, greaterThan(0.1));
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(sb.audioBeat - sb.currentBeat, closeTo(expectedLagBeats, 1e-3));
+    expect(sb.currentBeat, greaterThan(0.0));
+    sb.stopSong();
+    await tester.pumpAndSettle();
+
+    // 2. PopStage Hear Piece: audio slot 0 fires immediately while visual slot waits 200ms.
+    final popKey = await _pumpPop(tester, kTablet);
+    AudioEngine.instance.clearEventLog();
+    popKey.currentState!.startPreview();
+    await tester.pump();
+    expect(popKey.currentState!.isPreviewing, isTrue);
+    expect(AudioEngine.instance.eventLog, isNotEmpty, reason: 'slot 0 audio fired ahead of visual');
+    expect(popKey.currentState!.slotIndex, -1, reason: 'visual slot waits 200ms for audio to arrive');
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(popKey.currentState!.slotIndex, greaterThanOrEqualTo(0));
+    popKey.currentState!.stopPopJam();
+    await tester.pumpAndSettle();
+
+    // 3. Karaoke Hear Piece: audioTime leads playTime by 200ms * speed.
+    final kKey = GlobalKey<KaraokeScreenState>();
+    await _pumpKaraoke(tester, _kTablet, kKey);
+    kKey.currentState!.startPreview();
+    await tester.pump();
+    expect(kKey.currentState!.audioTime - kKey.currentState!.playTime, closeTo(0.200, 1e-4));
+    for (var i = 0; i < 5; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(kKey.currentState!.audioTime - kKey.currentState!.playTime, closeTo(0.200, 1e-4));
+    kKey.currentState!.stopKaraoke();
+    await _frames(tester, 3);
+    await _unmount(tester);
+
+    // 4. Duet Hear Piece: audioBeat leads currentBeat by 200ms * (bpm/60).
+    final dKey = GlobalKey<DuetScreenState>();
+    await pumpDuet(tester, kDuetTablet, dKey);
+    dKey.currentState!.startPreview();
+    await tester.pump();
+    final duetLag = 0.200 * (dKey.currentState!.bpm / 60.0);
+    expect(dKey.currentState!.audioBeat - dKey.currentState!.currentBeat, closeTo(duetLag, 1e-4));
+    dKey.currentState!.stopDuet();
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
   });

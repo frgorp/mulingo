@@ -837,6 +837,8 @@ class ProfileScreenState extends State<ProfileScreen> {
           _vgap(12),
           _buildAudioMixPanel(),
           _vgap(12),
+          _buildAudioSyncPanel(),
+          _vgap(12),
           _buildMidiPanel(),
         ],
       ),
@@ -1013,6 +1015,94 @@ class ProfileScreenState extends State<ProfileScreen> {
         ),
         _vgap(8),
         storybookGrid(cells, _vpW >= 680 ? 3 : 1),
+      ],
+    ));
+  }
+
+  // --- Audio-Visual Sync (Headsets) --------------------------------------------
+
+  Widget _buildAudioSyncPanel() {
+    final app = AppState.instance;
+    final ae = AudioEngine.instance;
+    final savedMs = app.audioSyncOffsetMs;
+    final effectiveMs = ae.effectiveSyncOffsetMs;
+    final sliderVal = (savedMs < 0 ? effectiveMs : savedMs).clamp(0, AppState.audioSyncMaxMs).toDouble();
+    final valueText = savedMs < 0 ? 'Auto ($effectiveMs ms)' : '$savedMs ms';
+
+    return _subPanel(Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _heading('Audio–Visual Sync (Headsets)', _subFs),
+                  _vgap(4),
+                  _body(
+                    'Delays the visual playhead slightly so notes line up with what you hear — great for Bluetooth earbuds!',
+                    size: _isMobile ? 15 : 12,
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            StorybookPill(
+              key: const Key('audio_sync_value_lbl'),
+              text: valueText,
+              backgroundColor: UITheme.skyTint,
+              textColor: UITheme.blueShadow,
+              fontSize: _isMobile ? 13 : 12,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            ),
+          ],
+        ),
+        _vgap(8),
+        storybookGrid([
+          for (final p in AppState.audioSyncPresets)
+            _choiceButton(
+              key: Key('audio_sync_preset_${p['ms']}'),
+              label: '${p['label']}',
+              active: savedMs == (p['ms'] as int),
+              accent: (p['ms'] as int) == 180 ? UITheme.purple : UITheme.blue,
+              fontSize: _isMobile ? 14 : 12.5,
+              onTap: () {
+                app.setAudioSyncOffsetMs(p['ms'] as int);
+                _tap();
+              },
+            ),
+        ], _vpW >= 540 ? 4 : 2),
+        _vgap(6),
+        Row(
+          children: [
+            Text('0 ms', style: UITheme.bodyStyle(size: 12, color: UITheme.textMuted)),
+            Expanded(
+              child: SliderTheme(
+                data: SliderTheme.of(context).copyWith(
+                  trackHeight: 6,
+                  activeTrackColor: UITheme.blue,
+                  inactiveTrackColor: UITheme.progressTrack,
+                  thumbColor: UITheme.blue,
+                  overlayColor: UITheme.blue.withValues(alpha: 0.14),
+                ),
+                child: SizedBox(
+                  height: _isMobile ? UITheme.mobileMinTouch : 36,
+                  child: Slider(
+                    key: const Key('audio_sync_slider'),
+                    value: sliderVal,
+                    min: 0,
+                    max: AppState.audioSyncMaxMs.toDouble(),
+                    divisions: AppState.audioSyncMaxMs ~/ 10,
+                    onChanged: (nv) => app.setAudioSyncOffsetMs((nv / 10).round() * 10),
+                  ),
+                ),
+              ),
+            ),
+            Text('${AppState.audioSyncMaxMs} ms', style: UITheme.bodyStyle(size: 12, color: UITheme.textMuted)),
+          ],
+        ),
       ],
     ));
   }

@@ -53,9 +53,14 @@ class AudioEngine extends ChangeNotifier {
   static const String manifestAsset = 'assets/audio/samples/manifest.json';
   static const int poolSize = 12;
   static const int lowLatencyPoolSize = 16;
-  static const int lowLatencyPrewarmVoices = 6;
+  static const int lowLatencyPrewarmVoices = 10;
+  static const int desktopPrewarmVoices = 6;
   static const double soundPoolMinRate = 0.5;
   static const double soundPoolMaxRate = 2.0;
+  static const int defaultAndroidSyncOffsetMs = 100;
+  static const int maxSyncOffsetMs = 350;
+  static const List<int> bassRootMidis = [36, 43, 50];
+  static const double _bassRootDurationSec = 1.15;
   static const int synthSampleRate = 22050;
   static const int maxEventLog = 256;
   static const int maxSynthCache = 96;
@@ -63,7 +68,33 @@ class AudioEngine extends ChangeNotifier {
   static const double droneFadeOutSec = 0.32;
 
   static const Set<String> drumKinds = {'kick', 'snare', 'hihat', 'clap'};
-  static const Set<String> _shortProceduralTimbres = {'click', 'kick', 'snare', 'hihat', 'clap', 'marimba'};
+  static const Set<String> _shortProceduralTimbres = {
+    'click',
+    'kick',
+    'snare',
+    'hihat',
+    'clap',
+    'marimba',
+    'bass',
+  };
+
+  /// Whether [timbre] uses Android's low-latency SoundPool path when synthesized procedurally.
+  static bool isShortProceduralTimbre(String timbre) => _shortProceduralTimbres.contains(timbre);
+
+  /// Nearest canonical bass root in [bassRootMidis] so every bass pitch stays
+  /// cleanly within Android SoundPool's `[0.5, 2.0]` native repitch window.
+  static int nearestBassRoot(int midi) {
+    var best = bassRootMidis.first;
+    var bestDist = (midi - best).abs();
+    for (final r in bassRootMidis.skip(1)) {
+      final d = (midi - r).abs();
+      if (d < bestDist) {
+        best = r;
+        bestDist = d;
+      }
+    }
+    return best;
+  }
 
   /// Non-exclusive low-latency AudioContext so simultaneous chord notes, backing
   /// tracks, and drone never steal audio focus from one another, and Bluetooth
@@ -102,14 +133,45 @@ class AudioEngine extends ChangeNotifier {
   static bool canSoundPoolRepitch(double rate) =>
       rate >= soundPoolMinRate && rate <= soundPoolMaxRate;
 
-  // --- Mix state ---
+  // --- Mix & A/V sync state ---
   bool _muted = false;
   double _musicVolume = 0.85; // backing band: drums, bass
   double _guideVolume = 1.0; // melody / guide tones / drone
   double _sfxVolume = 0.85; // UI SFX + metronome
+  int _syncOffsetMs = -1; // -1 = Auto (100 ms Android, 0 ms elsewhere)
+
+  /// Optional test hook to override [effectiveSyncOffsetMs] under `flutter test`.
+  @visibleForTesting
+  static int? testSyncOffsetMsOverride;
+
+  /// Optional test hook invoked by [preparePlayback] to test async loading UI & cancellation.
+  @visibleForTesting
+  static Future<void> Function()? testPrepareHook;
 
   bool get muted => _muted;
   set muted(bool v) => setMuted(v);
+
+  /// Configured sync offset (`-1` = Auto, or explicit `0..350` ms).
+  int get syncOffsetMs => _syncOffsetMs;
+
+  void setSyncOffsetMs(int ms) {
+    final clean = ms < 0 ? -1 : ms.clamp(0, maxSyncOffsetMs);
+    if (_syncOffsetMs == clean) return;
+    _syncOffsetMs = clean;
+    notifyListeners();
+  }
+
+  /// Active audio-visual delay compensation in milliseconds.
+  /// Always `0` in [testMode] unless [testSyncOffsetMsOverride] is explicitly set.
+  int get effectiveSyncOffsetMs {
+    if (testMode) return (testSyncOffsetMsOverride ?? 0).clamp(0, maxSyncOffsetMs);
+    if (_syncOffsetMs >= 0) return _syncOffsetMs.clamp(0, maxSyncOffsetMs);
+    return _isAndroid ? defaultAndroidSyncOffsetMs : 0;
+  }
+
+  /// Visual playhead delay (in seconds) behind the audio trigger clock so
+  /// visuals cross each note at the exact instant sound reaches the user's ears.
+  double get outputLatencySec => effectiveSyncOffsetMs / 1000.0;
   double get musicVolume => _musicVolume;
   set musicVolume(double v) {
     _musicVolume = v.clamp(0.0, 1.0).toDouble();
@@ -147,9 +209,24 @@ class AudioEngine extends ChangeNotifier {
   final Map<String, AudioPlayer> _pinnedSamples = {};
   final Map<String, Future<void>> _pinFutures = {};
   final Set<String> _pinnedReady = {};
+  final Set<String> _preparedTimbres = {};
+  bool _preparedDrums = false;
+  bool _preparedClick = false;
+  bool _preparedBass = false;
+  bool _voicesWarmed = false;
   final Map<String, String> _tempWavPaths = {};
   final Set<Timer> _timers = {};
   final Map<String, Uint8List> _synthCache = {};
+
+  /// Clears preparation tracking flags (for widget/unit tests verifying loading UI).
+  @visibleForTesting
+  void resetPreparedCacheForTest() {
+    _preparedTimbres.clear();
+    _preparedDrums = false;
+    _preparedClick = false;
+    _preparedBass = false;
+    _voicesWarmed = false;
+  }
 
   bool get isAvailable => !testMode && _pluginAvailable;
 
@@ -204,25 +281,209 @@ class AudioEngine extends ChangeNotifier {
   /// RAM so even the first note or chord plays with < 5 ms latency and zero
   /// race conditions when multiple chord notes share one root sample.
   void preloadTimbre(String timbre) {
+    if (!isAvailable) return;
+    unawaited(preparePlayback(timbres: [timbre]));
+  }
+
+  /// Synchronous check whether all requested [timbres], drums, metronome click,
+  /// and bass roots are already cached & pinned in RAM so playback can start
+  /// immediately without showing a loading toast.
+  bool isPlaybackPrepared({
+    Iterable<String> timbres = const [],
+    bool includeDrums = false,
+    bool includeClick = false,
+    bool includeBass = false,
+  }) {
+    if (testMode) {
+      if (testPrepareHook == null) return true;
+      for (final raw in timbres) {
+        final t = raw.trim();
+        if (t.isNotEmpty && !_preparedTimbres.contains(t)) return false;
+      }
+      if (includeDrums && !_preparedDrums) return false;
+      if (includeClick && !_preparedClick) return false;
+      if (includeBass && !_preparedBass) return false;
+      return true;
+    }
+    if (!isAvailable) return true;
+    if (!_manifestLoaded || !_voicesWarmed) return false;
+    for (final raw in timbres) {
+      final t = raw.trim();
+      if (t.isEmpty) continue;
+      if (!_preparedTimbres.contains(t)) return false;
+      if (_isAndroid) {
+        final entries = _sampleBank[t];
+        if (entries != null) {
+          for (final e in entries) {
+            if (!_pinnedReady.contains(e.audioCachePath)) return false;
+          }
+        }
+      }
+    }
+    if (includeDrums && !_preparedDrums) return false;
+    if (includeClick && !_preparedClick) return false;
+    if (includeBass && !_preparedBass) return false;
+    return true;
+  }
+
+  /// Pre-caches and pins every OGG multisample, procedural WAV (drums/click/bass),
+  /// and voice pool slot required for [timbres] BEFORE the visual playhead starts.
+  ///
+  /// Safe to call repeatedly; already-cached assets finish immediately.
+  Future<void> preparePlayback({
+    Iterable<String> timbres = const [],
+    bool includeDrums = false,
+    bool includeClick = false,
+    bool includeBass = false,
+  }) async {
+    final cleanTimbres = <String>{
+      for (final raw in timbres)
+        if (raw.trim().isNotEmpty) raw.trim(),
+    };
+    if (isPlaybackPrepared(
+      timbres: cleanTimbres,
+      includeDrums: includeDrums,
+      includeClick: includeClick,
+      includeBass: includeBass,
+    )) {
+      return;
+    }
+    if (testMode) {
+      final hook = testPrepareHook;
+      if (hook != null) await hook();
+      _preparedTimbres.addAll(cleanTimbres);
+      if (includeDrums) _preparedDrums = true;
+      if (includeClick) _preparedClick = true;
+      if (includeBass) _preparedBass = true;
+      _voicesWarmed = true;
+      return;
+    }
+
+    await init();
+    if (!isAvailable) {
+      _preparedTimbres.addAll(cleanTimbres);
+      if (includeDrums) _preparedDrums = true;
+      if (includeClick) _preparedClick = true;
+      if (includeBass) _preparedBass = true;
+      _voicesWarmed = true;
+      return;
+    }
+
+    final tasks = <Future<void>>[];
+
+    // 1. Pre-warm & configure playback voice pool so chords never stall on IPC setup.
+    if (!_voicesWarmed) {
+      if (_isAndroid) {
+        _ensureLowLatencyPoolCount(lowLatencyPrewarmVoices);
+        for (final v in _lowLatencyPool) {
+          tasks.add(_configureVoice(v));
+        }
+      } else {
+        _ensureMediaPoolCount(desktopPrewarmVoices);
+        for (final v in _pool) {
+          tasks.add(_configureVoice(v));
+        }
+      }
+    }
+
+    // 2. Pre-decode / cache all OGG multisamples for each requested timbre.
+    for (final t in cleanTimbres) {
+      if (_preparedTimbres.contains(t)) continue;
+      final entries = _sampleBank[t];
+      if (entries == null || entries.isEmpty) {
+        _preparedTimbres.add(t);
+        continue;
+      }
+      for (final entry in entries) {
+        if (_isAndroid) {
+          tasks.add(_ensureSamplePinned(entry.audioCachePath, AssetSource(entry.audioCachePath)));
+        } else {
+          tasks.add(_safe(() async {
+            await AudioCache.instance.load(entry.audioCachePath);
+          }));
+        }
+      }
+    }
+
+    // 3. Pre-synthesize & pin backing drums.
+    if (includeDrums && !_preparedDrums) {
+      const drumSpecs = <(String, double, double)>[
+        ('kick', 120.0, 0.16),
+        ('snare', 210.0, 0.14),
+        ('hihat', 7000.0, 0.05),
+        ('clap', 1200.0, 0.16),
+      ];
+      for (final spec in drumSpecs) {
+        tasks.add(_prepareProceduralVoice(spec.$1, spec.$2, spec.$3));
+      }
+    }
+
+    // 4. Pre-synthesize & pin accented + regular metronome clicks.
+    if (includeClick && !_preparedClick) {
+      tasks.add(_prepareProceduralVoice('click', 1350.0, 0.055));
+      tasks.add(_prepareProceduralVoice('click', 880.0, 0.055));
+    }
+
+    // 5. Pre-synthesize & pin the 3 canonical bass roots (C2, G2, D3).
+    if (includeBass && !_preparedBass) {
+      for (final root in bassRootMidis) {
+        tasks.add(_prepareProceduralVoice('bass', MusicTheory.midiToFreq(root), _bassRootDurationSec));
+      }
+    }
+
+    if (tasks.isNotEmpty) {
+      try {
+        await Future.wait(tasks).timeout(const Duration(seconds: 6));
+      } catch (e) {
+        debugPrint('AudioEngine.preparePlayback timed out or failed: $e');
+      }
+    }
+    _voicesWarmed = true;
+    _preparedTimbres.addAll(cleanTimbres);
+    if (includeDrums) _preparedDrums = true;
+    if (includeClick) _preparedClick = true;
+    if (includeBass) _preparedBass = true;
+  }
+
+  Future<void> _prepareProceduralVoice(String timbre, double freq, double duration) async {
+    final bytes = _cachedSynth(timbre, freq, duration);
+    if (!_isAndroid || !_shortProceduralTimbres.contains(timbre)) return;
+    final key = _shortWavKey(timbre, freq, duration);
+    final path = _cachedTempWavPath(key, bytes);
+    if (path != null) {
+      await _ensureSamplePinned(key, DeviceFileSource(path, mimeType: 'audio/wav'));
+    }
+  }
+
+  void _ensureLowLatencyPoolCount(int target) {
     if (!_isAndroid || !isAvailable) return;
-    final entries = _sampleBank[timbre];
-    if (entries == null || entries.isEmpty) return;
-    for (final entry in entries) {
-      unawaited(_ensureSamplePinned(entry.audioCachePath, AssetSource(entry.audioCachePath)));
+    while (_lowLatencyPool.length < target && _lowLatencyPool.length < lowLatencyPoolSize) {
+      try {
+        _lowLatencyPool.add(_PoolVoice(AudioPlayer(), lowLatency: true));
+      } catch (e) {
+        _disablePlugin(e);
+        return;
+      }
+    }
+  }
+
+  void _ensureMediaPoolCount(int target) {
+    if (!isAvailable) return;
+    while (_pool.length < target && _pool.length < poolSize) {
+      try {
+        _pool.add(_PoolVoice(AudioPlayer(), lowLatency: false));
+      } catch (e) {
+        _disablePlugin(e);
+        return;
+      }
     }
   }
 
   void _prewarmLowLatencyVoices() {
     if (!_isAndroid || !isAvailable) return;
-    while (_lowLatencyPool.length < lowLatencyPrewarmVoices) {
-      try {
-        final v = _PoolVoice(AudioPlayer(), lowLatency: true);
-        _lowLatencyPool.add(v);
-        unawaited(_configureVoice(v));
-      } catch (e) {
-        _disablePlugin(e);
-        return;
-      }
+    _ensureLowLatencyPoolCount(lowLatencyPrewarmVoices);
+    for (final v in _lowLatencyPool) {
+      unawaited(_configureVoice(v));
     }
   }
 
@@ -367,6 +628,26 @@ class AudioEngine extends ChangeNotifier {
           _playLowLatency(sample.audioCachePath, src, gain, rate, duration, _releaseFor(timbre, duration));
         } else {
           _playPooled(src, sample.audioCachePath, gain, rate, duration, _releaseFor(timbre, duration));
+        }
+      } else if (_isAndroid && timbre == 'bass') {
+        final root = nearestBassRoot(midi);
+        final bassRate = playbackRateFor(midi, root);
+        final rootFreq = MusicTheory.midiToFreq(root);
+        if (canSoundPoolRepitch(bassRate)) {
+          final bytes = _cachedSynth('bass', rootFreq, _bassRootDurationSec);
+          _playShortProceduralAndroid(
+            'bass',
+            rootFreq,
+            _bassRootDurationSec,
+            bytes,
+            gain,
+            0.05,
+            rate: bassRate,
+            holdOverrideSec: duration,
+          );
+        } else {
+          final bytes = _cachedSynth(timbre, MusicTheory.midiToFreq(midi), duration);
+          _playPooled(BytesSource(bytes, mimeType: 'audio/wav'), null, gain, 1.0, duration + 0.08, 0.05);
         }
       } else {
         final bytes = _cachedSynth(timbre, MusicTheory.midiToFreq(midi), duration);
@@ -658,20 +939,26 @@ class AudioEngine extends ChangeNotifier {
     return list[idx];
   }
 
+  String _shortWavKey(String timbre, double freq, double duration) =>
+      'wav:$timbre:${freq.toStringAsFixed(1)}:${duration.toStringAsFixed(3)}';
+
   void _playShortProceduralAndroid(
     String timbre,
     double freq,
     double duration,
     Uint8List wavBytes,
     double gain,
-    double releaseSec,
-  ) {
-    final key = 'wav:$timbre:${freq.toStringAsFixed(1)}:${duration.toStringAsFixed(3)}';
+    double releaseSec, {
+    double rate = 1.0,
+    double? holdOverrideSec,
+  }) {
+    final key = _shortWavKey(timbre, freq, duration);
     final path = _cachedTempWavPath(key, wavBytes);
+    final holdSec = holdOverrideSec ?? (duration + 0.08);
     if (path != null) {
-      _playLowLatency(key, DeviceFileSource(path, mimeType: 'audio/wav'), gain, 1.0, duration + 0.08, releaseSec);
+      _playLowLatency(key, DeviceFileSource(path, mimeType: 'audio/wav'), gain, rate, holdSec, releaseSec);
     } else {
-      _playPooled(BytesSource(wavBytes, mimeType: 'audio/wav'), null, gain, 1.0, duration + 0.08, releaseSec);
+      _playPooled(BytesSource(wavBytes, mimeType: 'audio/wav'), null, gain, 1.0, holdSec, releaseSec);
     }
   }
 

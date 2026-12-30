@@ -54,6 +54,48 @@ void teardownLiveAudio({
   if (stopAudio) AudioEngine.instance.stopAll(notify: notifyAudio);
 }
 
+/// Compact warm Koriko storybook loading toast/pill shown while
+/// [AudioEngine.preparePlayback] caches & pins instrument samples into memory
+/// before launching synchronized audio-visual playback.
+Widget audioLoadingBanner({
+  Key? key = const Key('audio_loading_banner'),
+  String label = 'Loading audio for sync…',
+  bool compact = false,
+}) {
+  return Container(
+    key: key,
+    padding: EdgeInsets.symmetric(horizontal: compact ? 12 : 14, vertical: compact ? 8 : 9),
+    decoration: BoxDecoration(
+      color: UITheme.goldTint,
+      borderRadius: BorderRadius.circular(14),
+      border: Border.all(color: UITheme.yellow, width: 1.2),
+    ),
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        const SizedBox(
+          width: 16,
+          height: 16,
+          child: CircularProgressIndicator(
+            strokeWidth: 2.2,
+            color: UITheme.orangeShadow,
+          ),
+        ),
+        const SizedBox(width: 10),
+        Flexible(
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: UITheme.bodyBoldStyle(size: compact ? 13 : 13.5, color: UITheme.orangeShadow),
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
 /// Scales a pill down inside narrow rows so it never clips or overflows.
 Widget fitPill(Widget child, {AlignmentGeometry alignment = Alignment.centerLeft}) =>
     FittedBox(fit: BoxFit.scaleDown, alignment: alignment, child: child);

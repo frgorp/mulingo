@@ -8,6 +8,7 @@ import 'package:mulingo/data/exercise_generator.dart';
 import 'package:mulingo/screens/learn_path_screen.dart';
 import 'package:mulingo/screens/lesson_session_screen.dart';
 import 'package:mulingo/screens/navigation_callbacks.dart';
+import 'package:mulingo/screens/profile_screen.dart';
 import 'package:mulingo/services/audio_engine.dart';
 import 'package:mulingo/services/mic_pitch_engine.dart';
 import 'package:mulingo/state/app_state.dart';
@@ -492,5 +493,30 @@ void main() {
         }
       }
     });
+  });
+
+  group('ProfileScreen Audio-Visual Sync', () {
+    for (final entry in kSizes.entries) {
+      testWidgets('sync presets persist to AppState and update AudioEngine at ${entry.key}', (tester) async {
+        await pumpAt(tester, entry.value, const ProfileScreen(), scaffold: false);
+        expect(find.byKey(const Key('audio_sync_value_lbl')), findsOneWidget);
+        expect(AppState.instance.audioSyncOffsetMs, AppState.audioSyncAuto);
+
+        await tapKey(tester, 'audio_sync_preset_180');
+        expect(AppState.instance.audioSyncOffsetMs, 180);
+        expect(AudioEngine.instance.syncOffsetMs, 180);
+        expect(find.text('180 ms'), findsOneWidget);
+
+        await tapKey(tester, 'audio_sync_preset_60');
+        expect(AppState.instance.audioSyncOffsetMs, 60);
+        expect(AudioEngine.instance.syncOffsetMs, 60);
+
+        await tapKey(tester, 'audio_sync_preset_-1');
+        expect(AppState.instance.audioSyncOffsetMs, AppState.audioSyncAuto);
+        expect(AudioEngine.instance.syncOffsetMs, -1);
+        expect(tester.takeException(), isNull);
+        await unmount(tester);
+      });
+    }
   });
 }
