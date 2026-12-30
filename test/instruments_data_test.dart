@@ -594,6 +594,80 @@ void main() {
         expect(day1.length, 5, reason: 'day1 $inst');
       }
     });
+
+    test('9-instrument curriculum audit invariants hold across every unit and lesson', () {
+      const floorByInst = <String, int>{
+        MusicTheory.instrumentGuitar: 40,
+        MusicTheory.instrumentUkulele: 60,
+        MusicTheory.instrumentViolin: 55,
+        MusicTheory.instrumentCello: 36,
+        MusicTheory.instrumentFlute: 60,
+        MusicTheory.instrumentDizi: 69,
+        MusicTheory.instrumentTrumpet: 52,
+      };
+      for (final inst in kAllInstruments) {
+        final mod = InstrumentRegistry.getModule(inst);
+        final floor = floorByInst[inst];
+        for (final unit in Curriculum.getUnitsForInstrument(inst)) {
+          for (final rawL in (unit['lessons'] as List)) {
+            final lesson = Map<String, dynamic>.from(rawL as Map);
+            final exs = ExerciseGenerator.generateForLesson(lesson, inst, 'alto');
+            for (final ex in exs) {
+              final type = '${ex['type']}';
+              final prompt = '${ex['prompt'] ?? ''}';
+              final loc = '$inst/${lesson['id']}/$type';
+
+              // 1. No duplicate MCQ choice buttons.
+              if (ex['choices'] is List) {
+                final cs = [for (final c in ex['choices'] as List) '$c'];
+                expect(cs.toSet().length, cs.length, reason: 'duplicate choices in $loc: $cs');
+              }
+
+              // 2. Non-capo instruments never get Guitar Capo questions.
+              if (!mod.supportsCapo) {
+                expect(prompt.toLowerCase().contains('capo'), isFalse, reason: 'capo leaked into $loc');
+              }
+
+              // 3. Monophonic winds/brass never leak onto Piano scale_play.
+              if (inst == MusicTheory.instrumentFlute ||
+                  inst == MusicTheory.instrumentDizi ||
+                  inst == MusicTheory.instrumentTrumpet) {
+                expect(type, isNot('scale_play'), reason: 'scale_play leaked into $loc');
+              }
+
+              // 4. Non-grand-staff instruments never get Grand Staff.
+              if (!mod.supportsGrandStaff) {
+                expect(ex['staff_clef'], isNot('grand'), reason: 'grand staff leaked into $loc');
+              }
+
+              // 5. Voice strictly omits staff notation fields.
+              if (inst == MusicTheory.instrumentVoice) {
+                expect(ex.containsKey('staff_clef'), isFalse, reason: 'staff_clef leaked into $loc');
+                expect(ex.containsKey('staff_midis'), isFalse, reason: 'staff_midis leaked into $loc');
+              }
+
+              // 6. Playable target MIDI floor check for instrument-played exercises.
+              if (floor != null &&
+                  const {'scale_play', 'bowed_play_along', 'wind_brass_play', 'mic_pitch_match', 'mic_melody_sing'}
+                      .contains(type)) {
+                if (ex['target_midi'] is num) {
+                  expect((ex['target_midi'] as num).toInt(), greaterThanOrEqualTo(floor),
+                      reason: 'target_midi below $floor in $loc');
+                }
+                if (ex['target_midis'] is List) {
+                  for (final m in ex['target_midis'] as List) {
+                    if (m is num && m.toInt() >= 0) {
+                      expect(m.toInt(), greaterThanOrEqualTo(floor),
+                          reason: 'target_midis note $m below $floor in $loc');
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    });
   });
 
   group('SheetFileImporter', () {

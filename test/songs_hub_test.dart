@@ -595,25 +595,32 @@ void _popMain() {
       await _settlePop(tester);
     });
 
-    testWidgets('voice: pitch lane only (no staff), sight-read cues keep policy', (tester) async {
+    testWidgets('voice: pitch lane only (no staff), hides staff cues & always shows quiet tap', (tester) async {
       _resetPopAppState(MusicTheory.instrumentVoice);
       final key = await _pumpPop(tester, const Size(360, 740));
       expect(find.byType(VocalPitchLaneWidget), findsOneWidget);
       expect(find.byType(PitchMeterWidget), findsOneWidget);
       expect(find.byType(StaffWidget), findsNothing);
       expect(find.byKey(const Key('pop_chord_pads')), findsNothing);
+      expect(find.byKey(const Key('pop_cues')), findsNothing,
+          reason: 'Voice is pitch-bar-only so staff cue toggle stays hidden');
+      expect(find.byKey(const Key('pop_tap_groove')), findsOneWidget,
+          reason: 'Voice always gets a Quiet Room tap button without cycling cues');
 
-      // Cycle cues -> Bridge -> Sight-Read: still no staff for voice.
-      await _tapPop(tester, 'pop_cues');
-      await _tapPop(tester, 'pop_cues');
-      expect(AppState.instance.cueStage, AppState.cueStageSightRead);
-      expect(find.byType(StaffWidget), findsNothing);
-      expect(find.byType(VocalPitchLaneWidget), findsOneWidget);
-      expect(find.byKey(const Key('pop_tap_groove')), findsOneWidget);
+      // Hear Piece preview plays without starting scored jam or mic.
+      expect(find.byKey(const Key('pop_preview')), findsOneWidget);
+      await _tapPop(tester, 'pop_preview');
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(key.currentState!.isPlaying, isFalse);
+      await _tapPop(tester, 'pop_preview');
+      await _settlePop(tester);
 
       // Violin in sight-read: staff + thin pitch bar.
       AppState.instance.setActiveInstrument(MusicTheory.instrumentViolin);
       await tester.pump(const Duration(milliseconds: 50));
+      await _tapPop(tester, 'pop_cues');
+      await _tapPop(tester, 'pop_cues');
+      expect(AppState.instance.cueStage, AppState.cueStageSightRead);
       expect(find.byType(StaffWidget), findsOneWidget);
       expect(find.byType(PitchMeterWidget), findsOneWidget);
       expect(key.currentState!.isPlaying, isFalse);
@@ -1067,6 +1074,40 @@ void _duetMain() {
     final xpAfter = AppState.instance.getActiveProfile()['total_xp'] ?? 0;
     expect(xpAfter, greaterThanOrEqualTo(xpBefore));
     await settle(tester, 30);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Hear Piece preview works on Songbook (mobile), Karaoke, and Duet without scoring', (tester) async {
+    // 1. Songbook mobile: Hear Piece button is surfaced directly (no need to open Options drawer).
+    setInstrument(MusicTheory.instrumentPiano);
+    await pumpAt(tester, kMobile, const SongbookScreen());
+    expect(find.byKey(const Key('songbook_demo')), findsOneWidget);
+    AudioEngine.instance.clearEventLog();
+    await tapKey(tester, 'songbook_demo');
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(AudioEngine.instance.eventLog.where((e) => e['type'] == 'note'), isNotEmpty);
+    await tapKey(tester, 'songbook_demo'); // Stop Preview
+    await tester.pumpAndSettle();
+
+    // 2. Karaoke: Hear Piece button previews melody without mic or coach card.
+    final kKey = GlobalKey<KaraokeScreenState>();
+    await _pumpKaraoke(tester, _kMobile, kKey);
+    expect(find.byKey(const Key('karaoke_preview_btn')), findsOneWidget);
+    await _tapKey(tester, 'karaoke_preview_btn');
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(kKey.currentState!.isPlaying, isFalse);
+    await _tapKey(tester, 'karaoke_preview_btn');
+    await tester.pumpAndSettle();
+
+    // 3. Duet: Hear Piece button previews both parts without scoring.
+    final dKey = GlobalKey<DuetScreenState>();
+    await pumpDuet(tester, kDuetTablet, dKey);
+    expect(find.byKey(const Key('duet_preview_btn')), findsOneWidget);
+    await tapKey(tester, 'duet_preview_btn');
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(dKey.currentState!.isPlaying, isFalse);
+    await tapKey(tester, 'duet_preview_btn');
+    await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
   });
 }

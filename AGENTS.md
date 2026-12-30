@@ -156,7 +156,9 @@ This rule is enforced across `SongbookScreen`, `PopStageScreen`, `DuetScreen`, `
 - **Physical Swipe-to-Strum & Combined Pitch + Rhythm Timing Grading:**
   - `GuitarFretboardWidget` and `UkuleleFretboardWidget` support natural touch/mouse **Swipe-to-Strum** (`strummed("D" | "U")`), plucking each crossed string live while suppressing accidental fret toggles and wiring straight into `PopStageScreen` Island Strum grooves.
   - `SongbookScreen` (Tempo mode) grades every hit's beat offset (`ON BEAT!`, `EARLY`, `LATE` within `±0.18` beat, with live fading pill on `SongPlayAlongWidget` and post-song **Rhythm Precision** summary); `LessonSessionScreen` adds an optional **`Beat Guide`** metronome toggle inside `staff_play_phrase` and a 1-tap **`Key Anchor`** button inside Singing lessons.
-- **Guided Step-by-Step Song Chunking (`SongbookScreen`), Composer-to-Songbook Bridge & Studio Practice Tools:**
+- **Guided Step-by-Step Song Chunking (`SongbookScreen`), "Hear Piece" Previews Everywhere, Composer-to-Songbook Bridge & Studio Practice Tools:**
+  - Every play-music practice mode (`SongbookScreen`, `PopStageScreen`, `KaraokeScreen`, `DuetScreen`, and play-music exercises in `LessonSessionScreen`) provides a prominent **`Hear Piece` / `Stop Preview`** button (surfaced directly beside the primary Play CTA on mobile & tablet, never hidden in an options drawer) so learners can always listen to the full piece/section before attempting to play or sing it.
+  - All 9 instrument curricula and practice modes strictly enforce per-instrument authenticity: playable MIDI floors (`C4` Flute/Ukulele, `A4–A6` Key-of-D Dizi with D5-anchored Jianpu, `E3–Bb5` flat-spelled Bb Trumpet, `G3` Violin, `C2–A4` Bass-clef Cello, 8vb Treble `displayOctaveShift: 12` Guitar), instrument-tailored Pop Bootcamp & Multi-Octave units (zero Guitar Capo/Island Strum on non-capo instruments, zero Grand Staff on single-staff instruments, zero Piano keyboard `scale_play` leaks on Winds/Brass), spoiler-free `hideTargetName`/`blindMode` sight-reading & echo modes, and strict 3-Tier Notation compliance in `DailyPitchScreen` & `SightReadingSprintScreen`.
   - `SongbookScreen` `Step-by-Step: ON` partitions any song into **2-bar chunks**, starts Chunk 1 in Wait Mode at `70%` speed, and auto-ramps `70% → 85% → 100%` before advancing once pass accuracy hits `≥ 85%`.
   - `MelodyComposerWidget` uses a warm parchment piano-roll with **Scale Guide** honey-gold in-key glow, **`Snap to Key`**, and **`Practice in Songbook →`** (`CompositionEvaluator.build_songbook_song()` saves auto-harmonized compositions directly into Songbook and opens them via `TheoryScreen.open_composed_song_requested`).
   - `PracticeStudioScreen` provides a built-in **Metronome (`40–208 BPM` + Tap Tempo)** and warm **Tonic Intonation Drone** (`AudioEngine.start_drone` / `stop_drone`, preserving `0`-voice idle sleep when off), and `LessonTeachCard` renders clickable note pills that audition each individual pitch & highlight the staff.
@@ -196,7 +198,7 @@ mulingo/
 │   ├── distribute_firebase.sh            # Build & upload Android APK to Firebase App Distribution (`make distribute`)
 │   ├── generate_instrument_samples.py    # Deterministic MIT-licensed Python+NumPy+ffmpeg OGG multisample bank generator
 │   └── import_youtube_song.py            # Desktop CLI helper for YouTube -> Karaoke JSON
-├── test/                                 # 309 unit, widget, overflow & visual parity tests (`flutter test`)
+├── test/                                 # 315 unit, widget, overflow & visual parity tests (`flutter test`)
 └── lib/
     ├── main.dart                         # Edge-to-edge SystemChrome entry point & MulingoApp
     ├── core/

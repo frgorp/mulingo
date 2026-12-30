@@ -128,6 +128,7 @@ void main() {
     }
 
     testWidgets('subtabNotifier drives the hub and switching stops mics, sprint & metronome', (tester) async {
+      AppState.instance.setActiveInstrument(MusicTheory.instrumentVoice);
       final notifier = ValueNotifier<int>(MulingoRouter.practiceSubDailyPitch);
       addTearDown(notifier.dispose);
       final key = GlobalKey<PracticeHubScreenState>();
@@ -174,6 +175,7 @@ void main() {
   group('DailyPitchScreen', () {
     for (final entry in kSizes.entries) {
       testWidgets('renders hero, 3 modes, vocal tools & ear lab without overflow at ${entry.key}', (tester) async {
+        AppState.instance.setActiveInstrument(MusicTheory.instrumentVoice);
         await pumpScreen(tester, entry.value, const DailyPitchScreen());
         expect(tester.takeException(), isNull);
         expect(find.text('Daily Pitch Training'), findsOneWidget);
@@ -206,6 +208,7 @@ void main() {
     });
 
     testWidgets('2-step range calibration (quiet-room taps) saves personal vocal range', (tester) async {
+      AppState.instance.setActiveInstrument(MusicTheory.instrumentVoice);
       await pumpScreen(tester, kMobile, const DailyPitchScreen());
       final state = tester.state<DailyPitchScreenState>(find.byType(DailyPitchScreen));
       expect(AppState.instance.getPersonalVocalRange()['calibrated'], isFalse);
@@ -225,6 +228,7 @@ void main() {
     });
 
     testWidgets('mic-sample calibration path + pure range math', (tester) async {
+      AppState.instance.setActiveInstrument(MusicTheory.instrumentVoice);
       await pumpScreen(tester, kTablet, const DailyPitchScreen());
       final state = tester.state<DailyPitchScreenState>(find.byType(DailyPitchScreen));
       await tapKey(tester, 'daily_detect_range');
@@ -251,6 +255,7 @@ void main() {
     });
 
     testWidgets('3-step guided warm-up with Simulate Step awards +25 XP', (tester) async {
+      AppState.instance.setActiveInstrument(MusicTheory.instrumentVoice);
       await pumpScreen(tester, kMobile, const DailyPitchScreen());
       final state = tester.state<DailyPitchScreenState>(find.byType(DailyPitchScreen));
       final xpBefore = AppState.instance.todayXp;
@@ -271,6 +276,7 @@ void main() {
     });
 
     testWidgets('60s siren warm-up counts down and stops cleanly; Key Anchor plays', (tester) async {
+      AppState.instance.setActiveInstrument(MusicTheory.instrumentVoice);
       await pumpScreen(tester, kTablet, const DailyPitchScreen());
       final state = tester.state<DailyPitchScreenState>(find.byType(DailyPitchScreen));
       await tapKey(tester, 'daily_siren_warmup');
@@ -301,6 +307,23 @@ void main() {
       final cn = AudioEngine.instance.eventLog.where((e) => e['type'] == 'note').map((e) => e['midi']).toSet();
       expect(cn, containsAll([60, 63, 67]));
       expect(state.labLastPlayed, 'chord:minor');
+    });
+
+    testWidgets('non-voice instruments enforce 3-tier policy (no VocalPitchLaneWidget)', (tester) async {
+      for (final inst in [
+        MusicTheory.instrumentPiano,
+        MusicTheory.instrumentGuitar,
+        MusicTheory.instrumentTrumpet,
+        MusicTheory.instrumentViolin,
+      ]) {
+        AppState.instance.setActiveInstrument(inst);
+        await pumpScreen(tester, kMobile, const DailyPitchScreen());
+        expect(find.byType(VocalPitchLaneWidget), findsNothing,
+            reason: '$inst must not render a vocal pitch lane in DailyPitchScreen');
+        expect(find.byKey(const Key('daily_guided_warmup')), findsNothing,
+            reason: '$inst must not show singing warm-up tools');
+        expect(tester.takeException(), isNull);
+      }
     });
   });
 

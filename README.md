@@ -246,7 +246,7 @@ Mulingo runs **100% offline by default** with zero keys required. When you want 
 
 ## Running Automated Tests
 
-Mulingo includes **309 automated Flutter unit, widget, and visual parity tests** (`0` analyzer warnings, `0` RenderFlex overflows across `360×740` mobile & `1280×800` tablet) covering **Early-Exit YIN pitch detection (`0.07 ms/frame`)**, real-time **AcousticCoach** & **VocalCoachAnalyzer**, offline **MelodyTranscriber**, hybrid multisampled OGG + procedural WAV **AudioEngine**, Isolate **MicPitchEngine** & **MidiInputEngine**, all **9 pluggable `InstrumentModule`s**, full **Curriculum** (including the 6-unit Flagship Singing Course + `ear_echo_play`), **22+ Songbook songs + Two-Hand LH**, **5 Pop songs**, **7 Duets**, **8 Karaoke songs**, offline **Photo OMR / MusicXML / `.mxl` / MIDI / Gemini AI Scan / YouTube LRC-VTT**, true multi-touch **PianoWidget**, Swipe-to-Strum **Guitar/Ukulele**, **Strings/Winds/Trumpet** technique cues, **Scroll ↔ Page View**, **5-tab `MainShell`**, **3-Tier Notation Policy**, **SM-2 SRS `Smart Review`**, and **Firebase Firestore v2** conflict-free merge:
+Mulingo includes **315 automated Flutter unit, widget, and visual parity tests** (`0` analyzer warnings, `0` RenderFlex overflows across `360×740` mobile & `1280×800` tablet) covering **Early-Exit YIN pitch detection (`0.07 ms/frame`)**, real-time **AcousticCoach** & **VocalCoachAnalyzer**, offline **MelodyTranscriber**, hybrid multisampled OGG + procedural WAV **AudioEngine**, Isolate **MicPitchEngine** & **MidiInputEngine**, all **9 pluggable `InstrumentModule`s**, full **Curriculum** (including the 6-unit Flagship Singing Course + `ear_echo_play`), **22+ Songbook songs + Two-Hand LH**, **5 Pop songs**, **7 Duets**, **8 Karaoke songs**, offline **Photo OMR / MusicXML / `.mxl` / MIDI / Gemini AI Scan / YouTube LRC-VTT**, true multi-touch **PianoWidget**, Swipe-to-Strum **Guitar/Ukulele**, **Strings/Winds/Trumpet** technique cues, **Scroll ↔ Page View**, **5-tab `MainShell`**, **3-Tier Notation Policy**, **SM-2 SRS `Smart Review`**, and **Firebase Firestore v2** conflict-free merge:
 
 ```bash
 make test
@@ -290,7 +290,7 @@ mulingo/
 │   ├── fonts/                            # Bundled SIL OFL 1.1 Quicksand & Lato fonts + LICENSES.txt
 │   ├── icons/                            # App icons (PNG, ICO, Android adaptive layers)
 │   └── mascot/                           # 6 original storybook companions x 4 moods (24 PNG sprites)
-├── test/                                 # 309 unit, widget, overflow & visual parity tests across 360x740 & 1280x800
+├── test/                                 # 315 unit, widget, overflow & visual parity tests across 360x740 & 1280x800
 ├── docs/FIREBASE_SETUP.md                # Unified .env (Gemini AI Scan + Pure Firebase) + Modular Firestore v2 guide
 └── tools/
     ├── build_apk.sh                      # Turnkey Flutter Android APK builder (auto-bootstraps Flutter 3.50.4)
