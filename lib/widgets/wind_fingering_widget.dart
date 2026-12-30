@@ -80,9 +80,9 @@ class WindFingeringWidget extends StatefulWidget {
   static String getTechniqueCue(String instrumentId, int midi) {
     final name = MusicTheory.midiToFullName(midi);
     if (isDizi(instrumentId)) {
-      if (midi < 62 || midi > 86) {
-        return 'Dizi (Key of D) plays D4–D6 — $name is out of range; try it an octave '
-            '${midi < 62 ? 'higher' : 'lower'}.';
+      if (midi < 69 || midi > 93) {
+        return 'Dizi (Key of D) plays A4–A6 — $name is out of range; try it an octave '
+            '${midi < 69 ? 'higher' : 'lower'}.';
       }
       final info = MusicTheory.diziFingering(midi);
       final holes = (info['holes'] as List).cast<int>();
@@ -358,7 +358,8 @@ class WindFingeringWidgetState extends State<WindFingeringWidget> with SingleTic
         h = widget.showTechniqueCue ? 236.0 : 184.0;
       }
       h = c.constrainHeight(h);
-      final showCue = widget.showTechniqueCue && widget.showFingering && h >= 200;
+      final showCue = widget.showTechniqueCue && widget.showFingering && h >= 150;
+      final compactCue = h < 190;
       final cue = showCue ? WindFingeringWidget.getTechniqueCue(_inst, widget.targetMidi) : '';
       final accent = _dizi ? UITheme.orange : UITheme.blue;
       final borderCol = _flash > 0.1 ? UITheme.yellow : UITheme.borderSoft;
@@ -410,8 +411,8 @@ class WindFingeringWidgetState extends State<WindFingeringWidget> with SingleTic
               ),
               if (showCue)
                 Container(
-                  margin: const EdgeInsets.fromLTRB(8, 0, 8, 8),
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  margin: EdgeInsets.fromLTRB(8, 0, 8, compactCue ? 5 : 8),
+                  padding: EdgeInsets.symmetric(horizontal: compactCue ? 8 : 10, vertical: compactCue ? 4 : 6),
                   decoration: BoxDecoration(
                     color: UITheme.tintSurface(accent, 0.9),
                     borderRadius: BorderRadius.circular(10),
@@ -423,7 +424,7 @@ class WindFingeringWidgetState extends State<WindFingeringWidget> with SingleTic
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     textAlign: TextAlign.center,
-                    style: UITheme.bodyStyle(size: 12.5, height: 1.25),
+                    style: UITheme.bodyStyle(size: compactCue ? 11.5 : 12.5, height: 1.2),
                   ),
                 ),
             ],
@@ -474,16 +475,20 @@ class _WindLayout {
 
   static _WindLayout compute(Size size, bool dizi, bool interactive) {
     final narrow = size.width < 560;
+    final compactV = size.height < 135;
     final padX = narrow ? 22.0 : 36.0;
-    final headerH = narrow ? 36.0 : 22.0;
-    final headerRect = Rect.fromLTWH(10, 6, size.width - 20, headerH);
-    final footerH = narrow ? 30.0 : 18.0;
-    final footerRect = Rect.fromLTWH(10, size.height - footerH - 4, size.width - 20, footerH);
+    final headerTop = compactV ? 3.0 : 6.0;
+    final headerH = compactV ? (narrow ? 28.0 : 18.0) : (narrow ? 36.0 : 22.0);
+    final headerRect = Rect.fromLTWH(10, headerTop, size.width - 20, headerH);
+    final footerH = compactV ? (narrow ? 22.0 : 15.0) : (narrow ? 30.0 : 18.0);
+    final footerRect = Rect.fromLTWH(10, size.height - footerH - (compactV ? 2.0 : 4.0), size.width - 20, footerH);
     final tubeW = math.max(120.0, size.width - padX * 2);
-    final midTop = headerRect.bottom + 8;
-    final midBottom = footerRect.top - 4;
+    final midTop = headerRect.bottom + (compactV ? 4.0 : 8.0);
+    final midBottom = footerRect.top - (compactV ? 2.0 : 4.0);
     final tubeY = midTop + (midBottom - midTop) * (dizi ? 0.48 : 0.46);
-    final tubeH = dizi ? (interactive ? 30.0 : 28.0) : (interactive ? 26.0 : 24.0);
+    final tubeH = compactV
+        ? (dizi ? 22.0 : 19.0)
+        : (dizi ? (interactive ? 30.0 : 28.0) : (interactive ? 26.0 : 24.0));
     final tube = Rect.fromLTWH(padX, tubeY - tubeH / 2, tubeW, tubeH);
 
     final holes = <Offset>[];
@@ -499,16 +504,18 @@ class _WindLayout {
       final startH = padX + tubeW * (narrow ? 0.40 : 0.48);
       final endH = padX + tubeW * (narrow ? 0.93 : 0.85);
       final spacing = (endH - startH) / 5;
-      holeR = math.min(interactive ? 11.0 : 9.0, spacing * 0.42);
+      holeR = math.min(compactV ? 8.0 : (interactive ? 11.0 : 9.0), spacing * 0.42);
       holeHit = math.max(holeR + 4, math.min(24.0, spacing * 0.5));
       for (var i = 0; i < 6; i++) {
         holes.add(Offset(startH + spacing * i, tubeY));
       }
     } else {
       blow = Offset(padX + tubeW * 0.14, tubeY);
-      final keyR = math.min(interactive ? 11.5 : 10.0, tubeW * 0.085 * 0.42);
+      final keyR = math.min(compactV ? 8.2 : (interactive ? 11.5 : 10.0), tubeW * 0.085 * 0.42);
       final hitPad = math.min(7.0, tubeW * 0.085 * 0.5 - keyR).clamp(1.0, 7.0);
-      keys.add(_FluteKey(Offset(padX + tubeW * 0.34, tubeY - 25), keyR * 0.85, 16.5, 'thumb', 0, 'T', true));
+      final thumbDy = compactV ? 18.0 : 25.0;
+      final pinkyDy = compactV ? 12.0 : 16.0;
+      keys.add(_FluteKey(Offset(padX + tubeW * 0.34, tubeY - thumbDy), keyR * 0.85, 16.5, 'thumb', 0, 'T', true));
       for (var i = 0; i < 3; i++) {
         keys.add(_FluteKey(Offset(padX + tubeW * (0.37 + i * 0.085), tubeY), keyR, keyR + hitPad, 'left', i,
             'L${i + 1}', false));
@@ -517,7 +524,7 @@ class _WindLayout {
         keys.add(_FluteKey(Offset(padX + tubeW * (0.64 + i * 0.085), tubeY), keyR, keyR + hitPad, 'right', i,
             'R${i + 1}', false));
       }
-      keys.add(_FluteKey(Offset(padX + tubeW * 0.90, tubeY + 16), keyR * 0.82, 16.5, 'pinky', 0, 'Eb', false));
+      keys.add(_FluteKey(Offset(padX + tubeW * 0.90, tubeY + pinkyDy), keyR * 0.82, 16.5, 'pinky', 0, 'Eb', false));
     }
     return _WindLayout(
       narrow: narrow,
@@ -567,11 +574,14 @@ class _WindPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    canvas.save();
+    canvas.clipRect(Offset.zero & size);
     if (dizi) {
       _paintDizi(canvas, size);
     } else {
       _paintFlute(canvas, size);
     }
+    canvas.restore();
   }
 
   void _stroke(Canvas canvas, Offset c, double r, Color col, double w) => canvas.drawCircle(

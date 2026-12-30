@@ -93,7 +93,11 @@ class BowedStringWidget extends StatefulWidget {
       cue = 'Shift up smoothly: thumb travels with the hand, ease finger pressure during the slide, '
           'then land finger $finger with a curved fingertip.';
     } else if (label.startsWith('Low')) {
-      cue = 'Tuck finger $finger close (a half step) to the finger behind it; keep the bow on the $sName string.';
+      if (finger == 1) {
+        cue = 'Pull index finger (1) slightly back toward the nut (half position)! Keep the bow on the $sName string.';
+      } else {
+        cue = 'Tuck finger $finger close (a half step) to the finger behind it; keep the bow on the $sName string.';
+      }
     } else if (label.startsWith('High')) {
       cue = 'Reach finger $finger a whole step forward; keep the wrist straight and the bow level.';
     } else if (isCello) {
@@ -157,10 +161,11 @@ class BowedStringWidgetState extends State<BowedStringWidget> with SingleTickerP
   }
 
   Rect _boardRect(Size size) {
-    const top = 66.0;
-    const bottom = 30.0;
+    final compactV = size.height < 160.0;
+    final top = compactV ? 56.0 : 66.0;
+    final bottom = compactV ? 22.0 : 30.0;
     final w = (size.width * 0.48).clamp(120.0, 204.0);
-    final h = math.max(80.0, size.height - top - bottom);
+    final h = math.max(compactV ? 36.0 : 80.0, size.height - top - bottom);
     return Rect.fromLTWH((size.width - w) / 2, top, w, h);
   }
 
@@ -219,7 +224,8 @@ class BowedStringWidgetState extends State<BowedStringWidget> with SingleTickerP
         h = widget.showTechniqueCue ? 316.0 : 268.0;
       }
       h = c.constrainHeight(h);
-      final showCue = widget.showTechniqueCue && h >= 200 && widget.targetMidi >= 0 && !widget.sightReadMode;
+      final showCue = widget.showTechniqueCue && h >= 165 && widget.targetMidi >= 0 && !widget.sightReadMode;
+      final compactCue = h < 200;
       final cueText = showCue ? BowedStringWidget.getTechniqueCue(_inst, widget.targetMidi) : '';
       final accent = _inst == MusicTheory.instrumentViolin ? UITheme.red : UITheme.purple;
 
@@ -266,8 +272,8 @@ class BowedStringWidgetState extends State<BowedStringWidget> with SingleTickerP
               ),
               if (showCue)
                 Container(
-                  margin: const EdgeInsets.fromLTRB(8, 0, 8, 8),
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  margin: EdgeInsets.fromLTRB(8, 0, 8, compactCue ? 5 : 8),
+                  padding: EdgeInsets.symmetric(horizontal: compactCue ? 8 : 10, vertical: compactCue ? 4 : 6),
                   decoration: BoxDecoration(
                     color: UITheme.tintSurface(accent, 0.9),
                     borderRadius: BorderRadius.circular(10),
@@ -279,7 +285,11 @@ class BowedStringWidgetState extends State<BowedStringWidget> with SingleTickerP
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     textAlign: TextAlign.center,
-                    style: UITheme.bodyStyle(size: 12.5, color: UITheme.textDark, height: 1.25),
+                    style: UITheme.bodyStyle(
+                      size: compactCue ? 11.5 : 12.5,
+                      color: UITheme.textDark,
+                      height: 1.2,
+                    ),
                   ),
                 ),
             ],
@@ -323,6 +333,8 @@ class _BowedPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    canvas.save();
+    canvas.clipRect(Offset.zero & size);
     final tuning = MusicTheory.bowedTunings[inst]!;
     final names = (tuning['string_names'] as List).cast<String>();
     final tapes = (tuning['tapes'] as List).cast<int>();
@@ -348,8 +360,10 @@ class _BowedPainter extends CustomPainter {
     const botExtra = 22.0;
 
     // Warm wooden scroll/pegbox above the nut.
+    final scrollH = math.min(24.0, math.max(14.0, board.top - 36.0));
+    final scrollTop = board.top - scrollH - 4.0;
     final scroll = RRect.fromRectAndCorners(
-      Rect.fromLTWH(board.left - topExtra + 6, board.top - 28, board.width + topExtra * 2 - 12, 24),
+      Rect.fromLTWH(board.left - topExtra + 6, scrollTop, board.width + topExtra * 2 - 12, scrollH),
       topLeft: const Radius.circular(12),
       topRight: const Radius.circular(12),
     );
@@ -363,7 +377,7 @@ class _BowedPainter extends CustomPainter {
     final pegPaint = Paint()..color = const Color(0xFF3A2216);
     for (var i = 0; i < 4; i++) {
       final px = board.left + board.width * (i + 0.5) / 4;
-      canvas.drawCircle(Offset(px, board.top - 16), 3.2, pegPaint);
+      canvas.drawCircle(Offset(px, scrollTop + scrollH * 0.5), 3.0, pegPaint);
     }
 
     // Ebony tapered fingerboard.
@@ -456,19 +470,29 @@ class _BowedPainter extends CustomPainter {
     }
 
     // Live intonation ghost dot (sharp = terracotta, flat = sky, in tune = sage).
-    if (liveDetected && liveMidi > 0 && hasTarget) {
-      final liveOff = liveMidi - opens[targetS];
+    // In sight-read mode or free tuner (targetMidi < 0), anchor to the played
+    // string so the ghost dot never leaks the secret target string.
+    if (liveDetected && liveMidi > 0) {
+      final usePlayedString = sightRead || !hasTarget;
+      final anchorS = usePlayedString
+          ? (MusicTheory.bowedFingerPosition(inst, liveMidi.round())['string_idx'] as int)
+          : targetS;
+      final anchorX = board.left + anchorS * spacing;
+      final liveOff = liveMidi - opens[anchorS];
       if (liveOff >= -0.8 && liveOff <= maxSemi + 0.8) {
         final ly = board.top + (liveOff / maxSemi).clamp(-0.05, 1.04) * board.height;
-        final cents = MusicTheory.signedCentsError(liveMidi, targetMidi);
+        final cents = usePlayedString
+            ? (liveMidi - liveMidi.round()) * 100.0
+            : MusicTheory.signedCentsError(liveMidi, targetMidi);
         final lc = cents.abs() <= 22 ? UITheme.green : (cents > 0 ? UITheme.orange : UITheme.blue);
-        canvas.drawLine(Offset(tx + 12, ly), Offset(tx + 22, ly),
+        canvas.drawLine(Offset(anchorX + 12, ly), Offset(anchorX + 22, ly),
             Paint()
               ..color = lc
               ..strokeWidth = 2.5);
-        canvas.drawCircle(Offset(tx + 22, ly), 7.5, Paint()..color = lc);
+        canvas.drawCircle(Offset(anchorX + 22, ly), 7.5, Paint()..color = lc);
       }
     }
+    canvas.restore();
   }
 
   @override

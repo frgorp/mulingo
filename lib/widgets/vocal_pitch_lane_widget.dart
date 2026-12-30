@@ -39,11 +39,20 @@ class VocalPitchLaneController extends ChangeNotifier {
   VocalPitchLaneController({
     this.toleranceCents = 55,
     this.allowOctaveEquiv = false,
-  });
+    bool blindMode = false,
+    bool revealedFirst = false,
+    int? tonicMidi,
+  })  : _blindMode = blindMode,
+        _revealedFirst = revealedFirst,
+        _tonicMidi = tonicMidi;
 
   /// Generous learner-friendly vocal pitch tolerance.
   double toleranceCents;
   bool allowOctaveEquiv;
+
+  bool _blindMode;
+  bool _revealedFirst;
+  int? _tonicMidi;
 
   /// Fired when a target step (or siren milestone / karaoke note) locks.
   void Function(int step)? onTargetLocked;
@@ -114,6 +123,62 @@ class VocalPitchLaneController extends ChangeNotifier {
   int get sirenStage => _gStage;
   double get sirenProgress => _gProgress;
   int get currentStep => _currentStep;
+  int get completedCount => _currentStep;
+  set completedCount(int v) {
+    final next = v.clamp(0, _targetMidis.length);
+    if (_currentStep == next && _completed == (_targetMidis.isNotEmpty && next >= _targetMidis.length)) {
+      return;
+    }
+    _currentStep = next;
+    _holdProgress = 0.0;
+    _completed = _targetMidis.isNotEmpty && _currentStep >= _targetMidis.length;
+    notifyListeners();
+  }
+
+  /// Hides uncompleted target bars & note name (`NOTE: ? — Listen & Echo!`)
+  /// for blind ear-echo singing while keeping the live voice curve & dot visible.
+  bool get blindMode => _blindMode;
+  set blindMode(bool v) {
+    if (_blindMode == v) return;
+    _blindMode = v;
+    notifyListeners();
+  }
+
+  /// When [blindMode] is true, reveals target bar 0 (e.g. "Show 1st Note").
+  bool get revealedFirst => _revealedFirst;
+  set revealedFirst(bool v) {
+    if (_revealedFirst == v) return;
+    _revealedFirst = v;
+    notifyListeners();
+  }
+
+  /// Optional tonic MIDI for Movable-Do solfege (`null` = Fixed-Do).
+  int? get tonicMidi => _tonicMidi;
+  set tonicMidi(int? v) {
+    if (_tonicMidi == v) return;
+    _tonicMidi = v;
+    notifyListeners();
+  }
+
+  /// Solfège label for [midi], using Movable-Do when [tonicMidi] is set.
+  String solfegeFor(int midi) {
+    final tonic = _tonicMidi;
+    if (tonic == null) return MusicTheory.midiToSolfege(midi);
+    return MusicTheory.solfegeNames[MusicTheory.posMod(midi - tonic, 12)];
+  }
+
+  /// Whether target bar [index] is visible (always true outside [blindMode]).
+  bool isBarRevealed(int index) {
+    if (!_blindMode || _completed) return true;
+    if (index < _currentStep) return true;
+    if (_revealedFirst && index == 0) return true;
+    return false;
+  }
+
+  /// True when the currently active target note must stay hidden in [blindMode].
+  bool get isActiveTargetHidden =>
+      _blindMode && !_glide && !_karaoke && !_freeTuner && !_completed && !isBarRevealed(_currentStep);
+
   bool get completed => _completed;
   double get displayMidi => _smoothMidi;
   double get voiceAlpha => _voiceAlpha;
@@ -161,6 +226,9 @@ class VocalPitchLaneController extends ChangeNotifier {
     double holdSec = 0.65,
     bool freeTuner = false,
     List<String>? lyrics,
+    bool? blindMode,
+    bool? revealedFirst,
+    int? tonicMidi,
   }) {
     _glide = false;
     _karaoke = false;
@@ -173,6 +241,9 @@ class VocalPitchLaneController extends ChangeNotifier {
     _holdRequired = math.max(0.25, holdSec);
     _holdProgress = 0.0;
     _freeTuner = freeTuner;
+    if (blindMode != null) _blindMode = blindMode;
+    if (revealedFirst != null) _revealedFirst = revealedFirst;
+    if (tonicMidi != null) _tonicMidi = tonicMidi;
     _resetVoice();
     _fitRangeToTargets();
     notifyListeners();
@@ -549,14 +620,14 @@ class VocalPitchLaneController extends ChangeNotifier {
 
   Color _voiceColor(bool onTarget, int dir) {
     if (onTarget) return colVoiceLock;
-    if (_freeTuner || dir == 0) return colVoiceFree;
+    if (_freeTuner || dir == 0 || isActiveTargetHidden) return colVoiceFree;
     return dir < 0 ? colVoiceLow : colVoiceHigh;
   }
 
   // ---- Status header --------------------------------------------------------
   (String, Color) _status(bool narrow) {
     String fn(int m) => MusicTheory.midiToFullName(m);
-    String so(int m) => MusicTheory.midiToSolfege(m);
+    String so(int m) => solfegeFor(m);
     var text = narrow
         ? 'Sing into mic — follow the dot!'
         : 'Sing into your mic — follow the live pitch line & dot!';
@@ -599,9 +670,20 @@ class VocalPitchLaneController extends ChangeNotifier {
     }
 
     final target = activeTargetMidi;
+    final hidden = isActiveTargetHidden;
     if (_liveDetected) {
       if (target != null) {
-        if (_lastOnTarget) {
+        if (hidden) {
+          if (_lastOnTarget) {
+            text = 'SPOT ON! Hold that pitch steady!';
+            col = colVoiceLock;
+          } else {
+            text = narrow
+                ? 'Hearing $_lastNoteLabel — Echo!'
+                : 'Hearing $_lastNoteLabel — match the melody by ear!';
+            col = colVoiceFree;
+          }
+        } else if (_lastOnTarget) {
           text = 'SPOT ON! Hold ${fn(target)} (${so(target)})';
           col = colVoiceLock;
         } else if (_lastDir < 0) {
@@ -624,9 +706,15 @@ class VocalPitchLaneController extends ChangeNotifier {
         col = colVoiceFree;
       }
     } else if (target != null) {
-      text = narrow
-          ? 'Sing ${fn(target)} (${so(target)})'
-          : 'Target: ${fn(target)} (${so(target)}) — sing to move the live pitch dot!';
+      if (hidden) {
+        text = narrow
+            ? 'Listen & Echo by ear!'
+            : 'Listen & Echo — sing to see your live pitch line!';
+      } else {
+        text = narrow
+            ? 'Sing ${fn(target)} (${so(target)})'
+            : 'Target: ${fn(target)} (${so(target)}) — sing to move the live pitch dot!';
+      }
       col = const Color(0xFFF3D78B);
     } else if (_karaoke) {
       final nx = _nextEvent();
@@ -929,6 +1017,13 @@ class _VocalPitchLanePainter extends CustomPainter {
     for (var i = 0; i < n; i++) {
       final tm = c._targetMidis[i];
       final ty = _y(tm.toDouble());
+      final revealed = c.isBarRevealed(i);
+      if (i == c._currentStep && !c._completed) {
+        activeMidi = tm;
+        if (revealed) activeY = ty;
+      }
+      if (!revealed) continue;
+
       final bx = plot.left + i * segW + (narrow ? 3.0 : 5.0);
       final bw = math.max(24.0, segW - (narrow ? 6.0 : 10.0));
       final rect = Rect.fromLTWH(bx, ty - barH * 0.5, bw, barH);
@@ -938,8 +1033,6 @@ class _VocalPitchLanePainter extends CustomPainter {
         col = UITheme.green;
       } else if (i == c._currentStep && !c._completed) {
         col = UITheme.lighten(UITheme.purple, 0.08 * (0.5 + 0.5 * math.sin(c._pulse * 6.0)));
-        activeMidi = tm;
-        activeY = ty;
       }
       canvas.drawRect(rect, Paint()..color = col.withValues(alpha: 0.38));
       if (i == c._currentStep && !c._completed && c._holdProgress > 0.0) {
@@ -951,7 +1044,7 @@ class _VocalPitchLanePainter extends CustomPainter {
 
       final fs = compact ? 13.0 : 15.0;
       final full = MusicTheory.midiToFullName(tm);
-      final solf = MusicTheory.midiToSolfege(tm);
+      final solf = c.solfegeFor(tm);
       final lyric = i < c._lyrics.length ? c._lyrics[i].trim() : '';
       final maxW = math.max(14.0, bw - 10.0);
       final cands = lyric.isNotEmpty
@@ -1032,7 +1125,8 @@ class _VocalPitchLanePainter extends CustomPainter {
     }
 
     // Vertical tether + ▲/▼ arrow toward the active target when off-pitch
-    if (activeMidi != null && !c._lastOnTarget && (vy - activeY).abs() > 10.0) {
+    final activeHidden = c.isActiveTargetHidden;
+    if (activeMidi != null && !activeHidden && activeY >= 0.0 && !c._lastOnTarget && (vy - activeY).abs() > 10.0) {
       canvas.drawLine(Offset(dotX, vy), Offset(dotX, activeY), _stroke(vCol.withValues(alpha: 0.45 * a), 2.4));
       final dir = activeY < vy ? -1.0 : 1.0;
       final tipY = vy + dir * (compact ? 16.0 : 21.0);
@@ -1055,7 +1149,7 @@ class _VocalPitchLanePainter extends CustomPainter {
     // Floating live pitch pill (e.g. `D4 ✓`)
     if (c._lastNoteLabel.isNotEmpty) {
       var sym = '';
-      if (activeMidi != null && !c._lastOnTarget) {
+      if (activeMidi != null && !activeHidden && !c._lastOnTarget) {
         sym = c._lastDir < 0 ? ' ▲' : ' ▼';
       } else if (c._lastOnTarget) {
         sym = ' ✓';
@@ -1214,15 +1308,23 @@ class _VocalPitchLanePainter extends CustomPainter {
     }
 
     if (activeMidi != null) {
-      final full = MusicTheory.midiToFullName(activeMidi);
-      final solf = MusicTheory.midiToSolfege(activeMidi);
       final fs = compact ? 12.0 : 14.0;
       final bh = compact ? 19.0 : 24.0;
       final available = rightEdge - 12.0;
-      var label = 'NOTE: $full ($solf)';
-      // Keep room for the status line: fall back to the short form when tight.
-      if (CanvasText.measure(label, size: fs).width + 18.0 > available - 110.0) label = '$full ($solf)';
-      if (CanvasText.measure(label, size: fs).width + 18.0 > available - 60.0) label = full;
+      String label;
+      if (c.isActiveTargetHidden) {
+        label = 'NOTE: ? — Listen & Echo!';
+        if (CanvasText.measure(label, size: fs).width + 18.0 > available - 90.0) {
+          label = 'NOTE: ?';
+        }
+      } else {
+        final full = MusicTheory.midiToFullName(activeMidi);
+        final solf = c.solfegeFor(activeMidi);
+        label = 'NOTE: $full ($solf)';
+        // Keep room for the status line: fall back to the short form when tight.
+        if (CanvasText.measure(label, size: fs).width + 18.0 > available - 110.0) label = '$full ($solf)';
+        if (CanvasText.measure(label, size: fs).width + 18.0 > available - 60.0) label = full;
+      }
       final bw = math.min(CanvasText.measure(label, size: fs).width + 18.0, math.max(0.0, available - 40.0));
       if (bw >= 30.0) {
         final bx = rightEdge - bw;

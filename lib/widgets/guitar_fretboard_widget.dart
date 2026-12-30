@@ -161,6 +161,7 @@ class FrettedBoardWidget extends StatefulWidget {
     this.targetChord,
     this.frets,
     this.guideFrets,
+    this.guideMidi,
     this.fingerHints,
     this.anchorStrings = const <int>{},
     this.capoFret = 0,
@@ -195,6 +196,10 @@ class FrettedBoardWidget extends StatefulWidget {
   /// Ghost guide frets per string (overrides [targetChord]'s shape).
   final List<int>? guideFrets;
 
+  /// Optional single-note MIDI target highlighted in [FretboardMode.freePlay]
+  /// (soft glowing circle + subtle note label on the best `(string, fret)`).
+  final int? guideMidi;
+
   /// Finger numbers per string (overrides [targetChord]'s fingering).
   final List<int>? fingerHints;
 
@@ -220,6 +225,31 @@ class FrettedBoardWidget extends StatefulWidget {
   final double? height;
 
   static const int swipeMinStrings = 2;
+
+  /// Finds the best `(stringIdx, fret)` matching [targetMidi] inside
+  /// `[0, startFret..startFret + numFrets - 1]`, preferring open string
+  /// (`fret == 0`), else the lowest fret within the visible window.
+  static ({int stringIdx, int fret})? findBestGuidePosition(
+    FretboardConfig cfg,
+    int targetMidi, {
+    int startFret = 1,
+    int numFrets = 4,
+    int capoFret = 0,
+  }) {
+    if (targetMidi < 0) return null;
+    final endFret = startFret + numFrets - 1;
+    ({int stringIdx, int fret})? best;
+    for (var s = 0; s < cfg.numStrings; s++) {
+      final f = targetMidi - cfg.openMidis[s] - capoFret;
+      if (f == 0) return (stringIdx: s, fret: 0);
+      if (f >= startFret && f <= endFret) {
+        if (best == null || f < best.fret) {
+          best = (stringIdx: s, fret: f);
+        }
+      }
+    }
+    return best;
+  }
 
   @override
   State<FrettedBoardWidget> createState() => FrettedBoardState();
@@ -256,7 +286,7 @@ class FrettedBoardState extends State<FrettedBoardWidget> with SingleTickerProvi
   int get _n => _cfg.numStrings;
   String get _mode => widget.chordBuildMode ? FretboardMode.chordBuild : widget.mode;
   int get _startFret => widget.startFret.clamp(1, 12);
-  int get _numFrets => widget.numFrets.clamp(3, 9);
+  int get _numFrets => widget.numFrets.clamp(3, 12);
 
   /// Current finger placement per string (-1 muted, 0 open, n fretted).
   List<int> get placedFrets => List<int>.unmodifiable(_placed);
@@ -653,6 +683,7 @@ class FrettedBoardState extends State<FrettedBoardWidget> with SingleTickerProvi
                   title: _titleText,
                   placed: List<int>.of(_placed),
                   guides: _guides,
+                  guideMidi: widget.guideMidi,
                   fingers: _fingers,
                   anchors: widget.anchorStrings,
                   capo: widget.capoFret,
@@ -683,6 +714,7 @@ class GuitarFretboardWidget extends FrettedBoardWidget {
     super.targetChord,
     super.frets,
     super.guideFrets,
+    super.guideMidi,
     super.fingerHints,
     super.anchorStrings,
     super.capoFret,
@@ -714,6 +746,7 @@ class _FretboardPainter extends CustomPainter {
     required this.title,
     required this.placed,
     required this.guides,
+    required this.guideMidi,
     required this.fingers,
     required this.anchors,
     required this.capo,
@@ -733,6 +766,7 @@ class _FretboardPainter extends CustomPainter {
   final String title;
   final List<int> placed;
   final List<int> guides;
+  final int? guideMidi;
   final List<int> fingers;
   final Set<int> anchors;
   final int capo;
@@ -780,15 +814,16 @@ class _FretboardPainter extends CustomPainter {
     canvas.drawRect(wood, _stroke(cfg.woodEdge, 2));
 
     // Pearl inlay dots.
+    final inlayR = math.min(6.5, math.max(3.5, fretH * 0.30));
     for (var rel = 0; rel < numFrets; rel++) {
       final absF = startFret + rel;
       if (!cfg.inlayFrets.contains(absF)) continue;
       final cy = board.top + (rel + 0.5) * fretH;
       if (absF == 12) {
-        canvas.drawCircle(Offset(board.center.dx - spacing, cy), 6, Paint()..color = cfg.inlayColor);
-        canvas.drawCircle(Offset(board.center.dx + spacing, cy), 6, Paint()..color = cfg.inlayColor);
+        canvas.drawCircle(Offset(board.center.dx - spacing, cy), inlayR * 0.92, Paint()..color = cfg.inlayColor);
+        canvas.drawCircle(Offset(board.center.dx + spacing, cy), inlayR * 0.92, Paint()..color = cfg.inlayColor);
       } else {
-        canvas.drawCircle(Offset(board.center.dx, cy), 6.5, Paint()..color = cfg.inlayColor);
+        canvas.drawCircle(Offset(board.center.dx, cy), inlayR, Paint()..color = cfg.inlayColor);
       }
     }
 
@@ -863,16 +898,66 @@ class _FretboardPainter extends CustomPainter {
       }
     }
 
+    final dotR = math.min(13.0, math.max(8.5, fretH * 0.46));
+
     // Ghost guide rings (chord-build mode).
     final gold = _stroke(UITheme.yellow, 3);
     if (mode == FretboardMode.chordBuild && guides.length == n) {
+      final ringR = math.min(11.5, math.max(7.5, fretH * 0.42));
       for (var s = 0; s < n; s++) {
         final gf = guides[s];
         if (gf >= startFret && gf <= endFret && placed[s] != gf) {
           final c = Offset(board.left + s * spacing, board.top + (gf - startFret + 0.5) * fretH);
-          canvas.drawCircle(c, 14.5, Paint()..color = cfg.accent.withValues(alpha: 0.3));
-          canvas.drawCircle(c, 11.5, _stroke(cfg.accent, 2.2));
-          if (anchors.contains(s)) canvas.drawCircle(c, 16.5, gold);
+          canvas.drawCircle(c, ringR + 3.0, Paint()..color = cfg.accent.withValues(alpha: 0.3));
+          canvas.drawCircle(c, ringR, _stroke(cfg.accent, 2.2));
+          if (anchors.contains(s)) canvas.drawCircle(c, ringR + 5.0, gold);
+        }
+      }
+    }
+
+    // Single-note guide circle (free-play mode: scale drills & "Show 1st Note").
+    final guidePos = (mode == FretboardMode.freePlay && guideMidi != null && guideMidi! >= 0)
+        ? FrettedBoardWidget.findBestGuidePosition(
+            cfg,
+            guideMidi!,
+            startFret: startFret,
+            numFrets: numFrets,
+            capoFret: capo,
+          )
+        : null;
+    if (guidePos != null) {
+      final gCol = MusicTheory.midiToColor(guideMidi!);
+      final gLbl = MusicTheory.midiToNoteName(guideMidi!);
+      if (guidePos.fret == 0) {
+        final c = Offset(board.left + guidePos.stringIdx * spacing, board.top - 16.0);
+        canvas.drawCircle(c, 13.5, Paint()..color = UITheme.yellow.withValues(alpha: 0.38));
+        canvas.drawCircle(c, 10.0, Paint()..color = gCol.withValues(alpha: 0.28));
+        canvas.drawCircle(c, 10.0, _stroke(gCol, 2.2));
+        CanvasText.paintInRect(
+          canvas,
+          gLbl,
+          Rect.fromCenter(center: c, width: 22, height: 18),
+          size: gLbl.length > 1 ? 9.5 : 10.5,
+          color: UITheme.textDark,
+          display: true,
+        );
+      } else {
+        final c = Offset(
+          board.left + guidePos.stringIdx * spacing,
+          board.top + (guidePos.fret - startFret + 0.5) * fretH,
+        );
+        canvas.drawCircle(c, dotR + 4.5, Paint()..color = UITheme.yellow.withValues(alpha: 0.36));
+        if (placed[guidePos.stringIdx] != guidePos.fret) {
+          canvas.drawCircle(c, dotR, Paint()..color = gCol.withValues(alpha: 0.52));
+          canvas.drawCircle(c, dotR, _stroke(const Color(0xFFFFF1C1), 2.2));
+          CanvasText.paintInRect(
+            canvas,
+            gLbl,
+            Rect.fromCenter(center: c, width: dotR * 2 + 4, height: dotR * 2),
+            size: dotR < 10.5 ? (gLbl.length > 1 ? 9 : 10.5) : (gLbl.length > 1 ? 10.5 : 12),
+            color: Colors.white.withValues(alpha: 0.95),
+            display: true,
+          );
         }
       }
     }
@@ -889,18 +974,19 @@ class _FretboardPainter extends CustomPainter {
       } else if (mode == FretboardMode.freePlay) {
         dot = MusicTheory.midiToColor(midi + capo);
       }
-      const r = 13.0;
+      final r = dotR;
       canvas.drawCircle(c, r, Paint()..color = dot);
       canvas.drawCircle(c, r, _stroke(Colors.white, 2));
       if (anchors.contains(s)) canvas.drawCircle(c, r + 3.5, gold);
       var finger = 0;
       if (fingers.length == n && (guides.length != n || guides[s] == pf)) finger = fingers[s];
       final label = finger > 0 ? '$finger' : MusicTheory.midiToNoteName(midi + capo);
+      final lblSize = r < 10.5 ? (label.length > 1 ? 9.0 : 10.5) : (label.length > 1 ? 11.0 : 13.0);
       CanvasText.paintInRect(
         canvas,
         label,
         Rect.fromCenter(center: c, width: r * 2 + 4, height: r * 2),
-        size: label.length > 1 ? 11 : 13,
+        size: lblSize,
         color: Colors.white,
         display: true,
       );

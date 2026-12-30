@@ -118,6 +118,7 @@ class _SheetData {
     required this.keySignature,
     required this.timeSignature,
     required this.preferFlats,
+    required this.displayOctaveShift,
     required this.instrumentId,
     required this.effStage,
     required this.colorNotes,
@@ -137,6 +138,7 @@ class _SheetData {
   final int beatsPerBar;
   final String keySignature, timeSignature;
   final bool preferFlats;
+  final int displayOctaveShift;
   final String instrumentId;
   final int effStage;
   final bool colorNotes;
@@ -187,6 +189,7 @@ class SheetPageWidget extends StatefulWidget {
     this.keySignature = 'C',
     this.timeSignature = '4/4',
     this.preferFlats = false,
+    this.displayOctaveShift = 0,
     this.instrumentId = MusicTheory.instrumentPiano,
     this.cueStage = 0,
     this.handFocus = 'both',
@@ -215,6 +218,10 @@ class SheetPageWidget extends StatefulWidget {
   final String keySignature;
   final String timeSignature;
   final bool preferFlats;
+
+  /// Optional semitone shift applied to rendered Treble staff vertical positions
+  /// (e.g., `+12` for Guitar 8vb Treble clef) while keeping sounding names intact.
+  final int displayOctaveShift;
   final String instrumentId;
 
   /// 0 = Guided (colors + labels), 1 = Bridge (black ink), 2 = Sight-Read.
@@ -329,6 +336,7 @@ class SheetPageWidgetState extends State<SheetPageWidget> with SingleTickerProvi
         keySignature: c.keySignature,
         timeSignature: c.timeSignature,
         preferFlats: c.preferFlats,
+        displayOctaveShift: widget.displayOctaveShift != 0 ? widget.displayOctaveShift : c.displayOctaveShift,
         instrumentId: c.instrumentId,
         effStage: c.effectiveCueStage,
         colorNotes: c.colorNotes,
@@ -361,6 +369,7 @@ class SheetPageWidgetState extends State<SheetPageWidget> with SingleTickerProvi
       keySignature: widget.keySignature,
       timeSignature: widget.timeSignature,
       preferFlats: widget.preferFlats,
+      displayOctaveShift: widget.displayOctaveShift,
       instrumentId: widget.instrumentId,
       effStage: stage,
       colorNotes: stage == 0,
@@ -731,7 +740,7 @@ class _SheetPagePainter extends CustomPainter {
 
     // D. Clefs, key signature (every system) & time signature (bar 1 only)
     if (l.isGrand) {
-      NotationKit.drawClefGlyph(canvas, sys.clefCx, sys.topTreble, gap, 'treble', 2.1);
+      NotationKit.drawClefGlyph(canvas, sys.clefCx, sys.topTreble, gap, 'treble', 2.1, d.displayOctaveShift == 12);
       NotationKit.drawClefGlyph(canvas, sys.clefCx, sys.topBass, gap, 'bass', 2.1);
       StaffEngraving.drawKeySignature(canvas, 'treble', d.keySignature, sys.ksStartX, sys.botTreble, gap, _ink, sys.ksDx);
       StaffEngraving.drawKeySignature(canvas, 'bass', d.keySignature, sys.ksStartX, sys.botBass, gap, _ink, sys.ksDx);
@@ -740,7 +749,8 @@ class _SheetPagePainter extends CustomPainter {
         StaffEngraving.drawTimeSignature(canvas, l.resolvedTs, sys.tsCx, sys.topBass, gap, _ink);
       }
     } else {
-      NotationKit.drawClefGlyph(canvas, sys.clefCx, sys.topTreble, gap, l.clef, 2.1);
+      NotationKit.drawClefGlyph(
+          canvas, sys.clefCx, sys.topTreble, gap, l.clef, 2.1, l.clef == 'treble' && d.displayOctaveShift == 12);
       StaffEngraving.drawKeySignature(canvas, l.clef, d.keySignature, sys.ksStartX, sys.botTreble, gap, _ink, sys.ksDx);
       if (sys.showTs) StaffEngraving.drawTimeSignature(canvas, l.resolvedTs, sys.tsCx, sys.topTreble, gap, _ink);
     }
@@ -850,10 +860,17 @@ class _SheetPagePainter extends CustomPainter {
       String name = '';
       double ny = tY + gap * 2.0;
       if (!isRest) {
-        final info =
-            MusicTheory.midiToStaffStepInKey(primary, clef: tClef, keySig: d.keySignature, preferFlats: d.preferFlats);
+        final int shift = tClef == 'treble' ? d.displayOctaveShift : 0;
+        final info = MusicTheory.midiToStaffStepInKey(primary + shift,
+            clef: tClef, keySig: d.keySignature, preferFlats: d.preferFlats);
         step = (info['step'] as num).toInt();
-        name = info['display_name'].toString();
+        if (shift == 0) {
+          name = info['display_name'].toString();
+        } else {
+          final soundInfo = MusicTheory.midiToStaffStepInKey(primary,
+              clef: tClef, keySig: d.keySignature, preferFlats: d.preferFlats);
+          name = soundInfo['display_name'].toString();
+        }
         ny = bY - step * (gap * 0.5);
       }
       items.add(EngravedItem(
@@ -947,6 +964,7 @@ class _SheetPagePainter extends CustomPainter {
           preferFlats: d.preferFlats,
           softHalo: isLh,
           dimmed: dimmed,
+          displayOctaveShift: d.displayOctaveShift,
           restHaloScale: 1.0,
           restHaloAlpha: 0.25);
       if (it.isRest) continue;

@@ -207,8 +207,9 @@ class NotationKit {
           [double hollowStroke = 2.5]) =>
       StaffEngraving.drawNotehead(c, center, rx, ry, col, filled, hollowStroke);
 
-  static void drawClefGlyph(Canvas c, double cx, double topY, double gap, String kind, [double w = 2.4]) =>
-      StaffEngraving.drawClefGlyph(c, cx, topY, gap, kind, w);
+  static void drawClefGlyph(Canvas c, double cx, double topY, double gap, String kind,
+          [double w = 2.4, bool octaveDown = false]) =>
+      StaffEngraving.drawClefGlyph(c, cx, topY, gap, kind, w, octaveDown);
 
   static void drawGrandBrace(Canvas c, double x, double topY, double botY, Color col) =>
       StaffEngraving.drawGrandBrace(c, x, topY, botY, col);
@@ -243,8 +244,10 @@ class NotationKit {
     bool skipStem = false,
     bool softHalo = false,
     bool dimmed = false,
+    int displayOctaveShift = 0,
   }) {
-    final info = MusicTheory.midiToStaffStepInKey(midi, clef: clef, keySig: keySig, preferFlats: preferFlats);
+    final int shift = clef == 'treble' ? displayOctaveShift : 0;
+    final info = MusicTheory.midiToStaffStepInKey(midi + shift, clef: clef, keySig: keySig, preferFlats: preferFlats);
     final int step = (info['step'] as num).toInt();
     final String acc = info['accidental'].toString();
     final double ny = bottomY - step * (gap * 0.5);
@@ -305,6 +308,7 @@ class NotationKit {
     required bool preferFlats,
     bool softHalo = false,
     bool dimmed = false,
+    int displayOctaveShift = 0,
   }) {
     if (midis.isEmpty) return;
     final Color ledgerCol = dimmed ? Color.lerp(ink, paper, 0.65)! : ink;
@@ -313,13 +317,14 @@ class NotationKit {
     final bool isEighth = dur <= 0.62;
     final double rx = gap * (isWhole ? st.wholeRx : st.headRx);
     final double ry = gap * st.headRy;
+    final int shift = clef == 'treble' ? displayOctaveShift : 0;
 
     final steps = <int>[];
     final accs = <String>[];
     int minStep = 999, maxStep = -999;
     double sum = 0.0;
     for (final m in midis) {
-      final info = MusicTheory.midiToStaffStepInKey(m, clef: clef, keySig: keySig, preferFlats: preferFlats);
+      final info = MusicTheory.midiToStaffStepInKey(m + shift, clef: clef, keySig: keySig, preferFlats: preferFlats);
       final int s = (info['step'] as num).toInt();
       steps.add(s);
       accs.add(info['accidental'].toString());
@@ -395,6 +400,7 @@ class NotationKit {
     required bool preferFlats,
     required bool softHalo,
     required bool dimmed,
+    int displayOctaveShift = 0,
     double restHaloScale = 1.05,
     double restHaloAlpha = 0.28,
   }) {
@@ -420,7 +426,8 @@ class NotationKit {
           keySig: keySig,
           preferFlats: preferFlats,
           softHalo: softHalo,
-          dimmed: dimmed);
+          dimmed: dimmed,
+          displayOctaveShift: displayOctaveShift);
     } else {
       drawStaffNote(c,
           st: st,
@@ -436,7 +443,8 @@ class NotationKit {
           preferFlats: preferFlats,
           skipStem: it.beamed,
           softHalo: softHalo,
-          dimmed: dimmed);
+          dimmed: dimmed,
+          displayOctaveShift: displayOctaveShift);
     }
   }
 
@@ -677,7 +685,11 @@ class PlayAlongMetrics {
 /// Drives [SongPlayAlongWidget] (and optionally [SheetPageWidget]). Feed the
 /// beat / mic frames here; only the canvas repaints.
 class SongPlayAlongController extends ChangeNotifier {
-  SongPlayAlongController({String instrumentId = MusicTheory.instrumentPiano}) : _instrumentId = instrumentId;
+  SongPlayAlongController({
+    String instrumentId = MusicTheory.instrumentPiano,
+    int displayOctaveShift = 0,
+  })  : _instrumentId = instrumentId,
+        _displayOctaveShift = displayOctaveShift;
 
   static const double timingPillSec = 1.1;
   static const int maxTrail = 72;
@@ -697,6 +709,7 @@ class SongPlayAlongController extends ChangeNotifier {
   String _keySignature = 'C';
   String _timeSignature = '4/4';
   bool _preferFlats = false;
+  int _displayOctaveShift = 0;
   int _levelNum = 1;
   String _cultureText = '';
   int _hits = 0;
@@ -740,6 +753,10 @@ class SongPlayAlongController extends ChangeNotifier {
   String get keySignature => _keySignature;
   String get timeSignature => _timeSignature;
   bool get preferFlats => _preferFlats;
+
+  /// Optional semitone shift applied to rendered Treble staff vertical positions
+  /// (e.g., `+12` for Guitar 8vb Treble clef) while keeping sounding names intact.
+  int get displayOctaveShift => _displayOctaveShift;
   int get levelNum => _levelNum;
   String get cultureText => _cultureText;
   int get hits => _hits;
@@ -835,6 +852,12 @@ class SongPlayAlongController extends ChangeNotifier {
     notifyListeners();
   }
 
+  set displayOctaveShift(int v) {
+    if (_displayOctaveShift == v) return;
+    _displayOctaveShift = v;
+    notifyListeners();
+  }
+
   set levelNum(int v) {
     if (_levelNum == v) return;
     _levelNum = v;
@@ -898,6 +921,7 @@ class SongPlayAlongController extends ChangeNotifier {
     String timeSignature = '4/4',
     int beatsPerBar = 4,
     bool preferFlats = false,
+    int? displayOctaveShift,
     int? levelNum,
     String? cultureText,
   }) {
@@ -907,6 +931,7 @@ class SongPlayAlongController extends ChangeNotifier {
     _timeSignature = timeSignature;
     _beatsPerBar = beatsPerBar;
     _preferFlats = preferFlats;
+    if (displayOctaveShift != null) _displayOctaveShift = displayOctaveShift;
     if (levelNum != null) _levelNum = levelNum;
     if (cultureText != null) _cultureText = cultureText;
     _activeIdx = 0;
@@ -1440,7 +1465,7 @@ class _PlayAlongPainter extends CustomPainter {
         NotationKit.line(canvas, Offset(staffLeft, topB + i * gap), Offset(staffRight, topB + i * gap), lineCol,
             mob ? 1.6 : 1.4);
       }
-      NotationKit.drawClefGlyph(canvas, clefCx, topT, gap, 'treble');
+      NotationKit.drawClefGlyph(canvas, clefCx, topT, gap, 'treble', 2.4, c.displayOctaveShift == 12);
       NotationKit.drawClefGlyph(canvas, clefCx, topB, gap, 'bass');
       final double aT = StaffEngraving.drawKeySignature(canvas, 'treble', c.keySignature, ksX0, botT, gap, _ink, ksDx);
       final double aB = StaffEngraving.drawKeySignature(canvas, 'bass', c.keySignature, ksX0, botB, gap, _ink, ksDx);
@@ -1459,7 +1484,7 @@ class _PlayAlongPainter extends CustomPainter {
         NotationKit.line(canvas, Offset(staffLeft, topS + i * gap), Offset(staffRight, topS + i * gap), lineCol,
             mob ? 1.7 : 1.5);
       }
-      NotationKit.drawClefGlyph(canvas, clefCx, topS, gap, clef);
+      NotationKit.drawClefGlyph(canvas, clefCx, topS, gap, clef, 2.4, clef == 'treble' && c.displayOctaveShift == 12);
       final double aK = StaffEngraving.drawKeySignature(canvas, clef, c.keySignature, ksX0, botS, gap, _ink, ksDx);
       if (hasTs) {
         final double tsCx = math.min(trackX - (narrow ? 9.0 : 12.0), aK + tsPad);
@@ -1612,10 +1637,17 @@ class _PlayAlongPainter extends CustomPainter {
       String name = '';
       double ny = tY + gap * 2.0;
       if (!isRest) {
-        final info = MusicTheory.midiToStaffStepInKey(primary,
+        final int shift = tClef == 'treble' ? c.displayOctaveShift : 0;
+        final info = MusicTheory.midiToStaffStepInKey(primary + shift,
             clef: tClef, keySig: c.keySignature, preferFlats: c.preferFlats);
         step = (info['step'] as num).toInt();
-        name = info['display_name'].toString();
+        if (shift == 0) {
+          name = info['display_name'].toString();
+        } else {
+          final soundInfo = MusicTheory.midiToStaffStepInKey(primary,
+              clef: tClef, keySig: c.keySignature, preferFlats: c.preferFlats);
+          name = soundInfo['display_name'].toString();
+        }
         ny = bY - step * (gap * 0.5);
       }
       items.add(EngravedItem(
@@ -1687,7 +1719,8 @@ class _PlayAlongPainter extends CustomPainter {
           keySig: c.keySignature,
           preferFlats: c.preferFlats,
           softHalo: isLh,
-          dimmed: dimmed);
+          dimmed: dimmed,
+          displayOctaveShift: c.displayOctaveShift);
       if (it.isRest) continue;
       // Compact note name below the staff ONLY in Guided mode
       if (showLabels) {

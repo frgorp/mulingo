@@ -24,7 +24,16 @@ class PitchMeterController extends ChangeNotifier {
     this.instrumentId = 'voice',
     this.targetMidi = -1,
     this.toleranceCents = 22,
-  });
+    bool hideTargetName = false,
+    int? tonicMidi,
+    bool preferFlats = false,
+  })  : _hideTargetName = hideTargetName,
+        _tonicMidi = tonicMidi,
+        _preferFlats = preferFlats;
+
+  static const List<String> _flatNoteNames = [
+    'C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B',
+  ];
 
   /// Instrument id (`MusicTheory.instrumentVoice`, `violin`, `cello`, ...).
   String instrumentId;
@@ -34,6 +43,58 @@ class PitchMeterController extends ChangeNotifier {
 
   /// Green "IN TUNE" window (+/- cents).
   double toleranceCents;
+
+  bool _hideTargetName;
+  int? _tonicMidi;
+  bool _preferFlats;
+
+  /// When true, hides the target note name (shows `'TUNER'` / `'PITCH'`) so
+  /// sight-reading and ear-echo drills never spoil the secret target note.
+  bool get hideTargetName => _hideTargetName;
+  set hideTargetName(bool v) {
+    if (_hideTargetName == v) return;
+    _hideTargetName = v;
+    if (!_detected) {
+      _headline = (targetMidi >= 0 && !_hideTargetName)
+          ? 'Target: ${formatNoteName(targetMidi)} — Ready!'
+          : 'Play or sing a note...';
+    }
+    notifyListeners();
+  }
+
+  /// Optional tonic MIDI for Movable-Do solfege (`null` = Fixed-Do).
+  int? get tonicMidi => _tonicMidi;
+  set tonicMidi(int? v) {
+    if (_tonicMidi == v) return;
+    _tonicMidi = v;
+    notifyListeners();
+  }
+
+  /// When true, formats accidentals with flats (`Bb`, `Eb`) instead of sharps.
+  bool get preferFlats => _preferFlats;
+  set preferFlats(bool v) {
+    if (_preferFlats == v) return;
+    _preferFlats = v;
+    if (!_detected && targetMidi >= 0 && !_hideTargetName) {
+      _headline = 'Target: ${formatNoteName(targetMidi)} — Ready!';
+    }
+    notifyListeners();
+  }
+
+  /// Formats [midi] respecting [preferFlats].
+  String formatNoteName(int midi) {
+    if (!_preferFlats) return MusicTheory.midiToFullName(midi);
+    final pc = MusicTheory.posMod(midi, 12);
+    final octave = (midi / 12.0).floor() - 1;
+    return '${_flatNoteNames[pc]}$octave';
+  }
+
+  /// Formats solfège for [midi], using Movable-Do when [tonicMidi] is set.
+  String formatSolfege(int midi) {
+    final tonic = _tonicMidi;
+    if (tonic == null) return MusicTheory.midiToSolfege(midi);
+    return MusicTheory.solfegeNames[MusicTheory.posMod(midi - tonic, 12)];
+  }
 
   bool _detected = false;
   String _heardName = '--';
@@ -96,8 +157,8 @@ class PitchMeterController extends ChangeNotifier {
 
     if (!_detected) {
       _heardName = '--';
-      _headline = targetMidi >= 0
-          ? 'Target: ${MusicTheory.midiToFullName(targetMidi)} — Ready!'
+      _headline = (targetMidi >= 0 && !_hideTargetName)
+          ? 'Target: ${formatNoteName(targetMidi)} — Ready!'
           : 'Play or sing a note...';
       _tip = 'Hold a clear, steady tone so the needle locks on.';
       _statusColor = UITheme.textMuted;
@@ -107,9 +168,13 @@ class PitchMeterController extends ChangeNotifier {
 
     final midiF = (info['midi_float'] as num?)?.toDouble() ?? -1.0;
     final heard = (info['full_name'] ?? '').toString();
-    _heardName = heard.isNotEmpty
-        ? heard
-        : (midiF >= 0 ? MusicTheory.midiToFullName(midiF.round()) : '--');
+    if (_preferFlats && midiF >= 0) {
+      _heardName = formatNoteName(midiF.round());
+    } else {
+      _heardName = heard.isNotEmpty
+          ? heard
+          : (midiF >= 0 ? formatNoteName(midiF.round()) : '--');
+    }
 
     if (targetMidi >= 0) {
       _rawCents = MusicTheory.signedCentsError(midiF, targetMidi);
@@ -188,10 +253,15 @@ class PitchMeterWidget extends StatefulWidget {
     super.key,
     required this.controller,
     this.thinMode = false,
+    this.hideTargetName = false,
   });
 
   final PitchMeterController controller;
   final bool thinMode;
+
+  /// When true, renders `'TUNER'` / `'PITCH'` in the left gold pill instead of
+  /// the target note name so sight-reading & ear-echo drills never spoil notes.
+  final bool hideTargetName;
 
   @override
   State<PitchMeterWidget> createState() => _PitchMeterWidgetState();
@@ -252,7 +322,11 @@ class _PitchMeterWidgetState extends State<PitchMeterWidget>
             width: w,
             height: h,
             child: CustomPaint(
-              painter: _PitchMeterPainter(widget.controller, widget.thinMode),
+              painter: _PitchMeterPainter(
+                widget.controller,
+                widget.thinMode,
+                hideTargetName: widget.hideTargetName,
+              ),
             ),
           ),
         );
@@ -262,10 +336,14 @@ class _PitchMeterWidgetState extends State<PitchMeterWidget>
 }
 
 class _PitchMeterPainter extends CustomPainter {
-  _PitchMeterPainter(this.c, this.thin) : super(repaint: c);
+  _PitchMeterPainter(this.c, this.thin, {this.hideTargetName = false})
+      : super(repaint: c);
 
   final PitchMeterController c;
   final bool thin;
+  final bool hideTargetName;
+
+  bool get _hideTarget => hideTargetName || c.hideTargetName;
 
   static const Color _flatCol = Color(0xFF8CC8FF);
   static const Color _tuneCol = Color(0xFFA6F572);
@@ -364,11 +442,13 @@ class _PitchMeterPainter extends CustomPainter {
 
     final compact = size.width < 430.0;
     final headCol = c._detected ? c._statusColor : Colors.white;
+    final headlineText =
+        (_hideTarget && !c._detected) ? 'Play or sing a note...' : c._headline;
     const topCy = 22.0;
     if (compact) {
       const heardW = 94.0;
       final hdW = math.max(80.0, meterW - heardW - 4.0);
-      _text(canvas, c._headline,
+      _text(canvas, headlineText,
           x: padX, cy: topCy, maxW: hdW, size: 16, color: headCol);
       _text(canvas, 'HEARD: ${c._heardName}',
           x: size.width - padX - heardW,
@@ -378,9 +458,9 @@ class _PitchMeterPainter extends CustomPainter {
           color: const Color(0xFFC4D2EE),
           align: TextAlign.right);
     } else {
-      final targetStr = c.targetMidi >= 0
-          ? 'NOTE: ${MusicTheory.midiToFullName(c.targetMidi)} (${MusicTheory.midiToSolfege(c.targetMidi)})'
-          : 'CHROMATIC TUNER';
+      final targetStr = (c.targetMidi >= 0 && !_hideTarget)
+          ? 'NOTE: ${c.formatNoteName(c.targetMidi)} (${c.formatSolfege(c.targetMidi)})'
+          : (c.targetMidi >= 0 ? 'TUNER' : 'CHROMATIC TUNER');
       final leftMax = math.min(210.0, meterW * 0.32);
       final leftW = math.min(leftMax, CanvasText.measure(targetStr, size: 15).width);
       _text(canvas, targetStr,
@@ -402,7 +482,7 @@ class _PitchMeterPainter extends CustomPainter {
       // Headline centered, never colliding with the side labels.
       final room = math.min(cx - (padX + leftW), (size.width - padX - rightW) - cx);
       final hdW = math.max(40.0, (room - 12.0) * 2.0);
-      _text(canvas, c._headline,
+      _text(canvas, headlineText,
           x: cx - hdW * 0.5,
           cy: topCy,
           maxW: hdW,
@@ -482,9 +562,11 @@ class _PitchMeterPainter extends CustomPainter {
     final showBadge = c._toneActive && c._toneBadge.isNotEmpty;
 
     String tLbl;
-    if (c.targetMidi >= 0) {
-      final nm = MusicTheory.midiToFullName(c.targetMidi);
+    if (c.targetMidi >= 0 && !_hideTarget) {
+      final nm = c.formatNoteName(c.targetMidi);
       tLbl = isCompact ? nm : 'NOTE: $nm';
+    } else if (_hideTarget) {
+      tLbl = isCompact ? 'PITCH' : 'TUNER';
     } else {
       tLbl = isCompact ? 'MIC' : 'TUNER';
     }
@@ -602,7 +684,9 @@ class _PitchMeterPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _PitchMeterPainter oldDelegate) =>
-      oldDelegate.c != c || oldDelegate.thin != thin;
+      oldDelegate.c != c ||
+      oldDelegate.thin != thin ||
+      oldDelegate.hideTargetName != hideTargetName;
 }
 
 // ---------------------------------------------------------------------------

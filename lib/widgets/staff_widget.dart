@@ -29,6 +29,8 @@ class StaffWidget extends StatelessWidget {
     this.completedCount = 0,
     this.rhythmSymbol = '',
     this.ties = const [],
+    this.displayOctaveShift = 0,
+    this.stackedChord = false,
     this.tappable = false,
     this.onNoteTapped,
     this.height = 140,
@@ -58,6 +60,14 @@ class StaffWidget extends StatelessWidget {
 
   /// `ties[i] == true` ties note `i` to note `i + 1`.
   final List<bool> ties;
+
+  /// Optional semitone shift applied to rendered Treble staff vertical positions
+  /// (e.g., `+12` for Guitar 8vb Treble clef) while preserving sounding names.
+  final int displayOctaveShift;
+
+  /// When true and `midis.length >= 2`, stacks notes vertically as a chord with
+  /// standard 2nd-interval side-offset for adjacent steps.
+  final bool stackedChord;
   final bool tappable;
   final void Function(int index, int midi)? onNoteTapped;
   final double height;
@@ -89,11 +99,15 @@ class StaffWidget extends StatelessWidget {
     if (rhythmSymbol.isNotEmpty || midis.isEmpty) return;
     final layout = _StaffLayout.compute(this, sz);
     if (layout.items.isEmpty) return;
-    final double halfSpacing = layout.availW / layout.items.length * 0.5;
+    final bool isStacked = stackedChord && layout.items.length >= 2;
+    final double halfSpacing = isStacked
+        ? layout.lineGap * 2.5
+        : layout.availW / layout.items.length * 0.5;
     _NoteItem? best;
     double bestDist = double.infinity;
     for (final item in layout.items) {
-      final double d = (item.nx - pos.dx).abs();
+      if (isStacked && (item.nx - pos.dx).abs() > layout.lineGap * 3.5) continue;
+      final double d = isStacked ? (item.ny - pos.dy).abs() : (item.nx - pos.dx).abs();
       if (d < bestDist) {
         bestDist = d;
         best = item;
@@ -417,7 +431,7 @@ class StaffEngraving {
   // --- Clefs & Grand Staff brace ------------------------------------------------
 
   /// Stylized clef with a compact `TREBLE` / `BASS` caption above the staff.
-  static void drawClef(Canvas c, double cx, double topY, double gap, String clef) {
+  static void drawClef(Canvas c, double cx, double topY, double gap, String clef, {bool octaveDown = false}) {
     final bool treble = clef != 'bass';
     final Color badge = treble ? UITheme.blue : UITheme.purple;
     final double centerY = topY + gap * 2.0;
@@ -428,6 +442,17 @@ class StaffEngraving {
       c.drawCircle(Offset(cx, gY), gap * 0.72, stroke(badge, 2.8, cap: StrokeCap.butt));
       _arc(c, Offset(cx + 3.0, topY + gap * 0.8), gap * 0.75, -math.pi * 0.6, math.pi * 0.65, badge, 2.8);
       CanvasText.paintBaseline(c, 'TREBLE', cx - 16.0, captionBaseline, size: 10, color: badge, display: true);
+      if (octaveDown) {
+        final double fs = (gap * 0.72).clamp(8.5, 11.0).toDouble();
+        CanvasText.paintInRect(
+          c,
+          '8',
+          Rect.fromCenter(center: Offset(cx, topY + gap * 4.5 + math.max(6.5, gap * 0.52)), width: 16, height: 14),
+          size: fs,
+          color: badge,
+          display: true,
+        );
+      }
     } else {
       final double fY = topY + gap;
       final dotFill = fill(badge);
@@ -440,7 +465,8 @@ class StaffEngraving {
   }
 
   /// Compact clef glyph without caption for scrolling ribbons and multi-system pages.
-  static void drawClefGlyph(Canvas c, double cx, double topY, double gap, String kind, [double w = 2.4]) {
+  static void drawClefGlyph(Canvas c, double cx, double topY, double gap, String kind,
+      [double w = 2.4, bool octaveDown = false]) {
     final Color col = kind == 'treble' ? UITheme.blueShadow : UITheme.purpleShadow;
     final double centerY = topY + gap * 2.0;
     if (kind == 'treble') {
@@ -449,6 +475,17 @@ class StaffEngraving {
       c.drawCircle(Offset(cx, gY), gap * 0.64, stroke(col, w));
       c.drawArc(Rect.fromCircle(center: Offset(cx + gap * 0.18, topY + gap * 0.8), radius: gap * 0.66),
           -math.pi * 0.6, math.pi * 1.25, false, stroke(col, w));
+      if (octaveDown) {
+        final double fs = (gap * 0.72).clamp(7.5, 10.5).toDouble();
+        CanvasText.paintInRect(
+          c,
+          '8',
+          Rect.fromCenter(center: Offset(cx, topY + gap * 4.45 + math.max(5.0, gap * 0.52)), width: 14, height: 12),
+          size: fs,
+          color: col,
+          display: true,
+        );
+      }
     } else {
       final double fY = topY + gap;
       final dotFill = fill(col);
@@ -600,12 +637,13 @@ class _StaffLayout {
 
     final items = <_NoteItem>[];
     final int count = w.midis.length;
+    final bool isStacked = w.stackedChord && count >= 2;
     for (int i = 0; i < count; i++) {
       final int midi = w.midis[i];
       final double dur = i < w.durations.length ? w.durations[i] : 1.0;
       final bool isRest = midi < 0 || dur < 0.0;
       final double absDur = dur.abs() > 0.001 ? dur.abs() : 1.0;
-      final double nx = startX + availW * (i + 0.5) / count;
+      final double nx = isStacked ? (startX + availW * 0.5) : (startX + availW * (i + 0.5) / count);
 
       String targetClef = w.clef;
       double tY = topT;
@@ -634,11 +672,18 @@ class _StaffLayout {
       String name = '';
       double ny = tY + lineGap * 2.0;
       if (!isRest) {
-        final info = MusicTheory.midiToStaffStepInKey(midi,
+        final int shift = targetClef == 'treble' ? w.displayOctaveShift : 0;
+        final info = MusicTheory.midiToStaffStepInKey(midi + shift,
             clef: targetClef, keySig: w.keySignature, preferFlats: w.preferFlats);
         step = (info['step'] as num).toInt();
         acc = info['accidental'].toString();
-        name = info['display_name'].toString();
+        if (shift == 0) {
+          name = info['display_name'].toString();
+        } else {
+          final soundInfo = MusicTheory.midiToStaffStepInKey(midi,
+              clef: targetClef, keySig: w.keySignature, preferFlats: w.preferFlats);
+          name = soundInfo['display_name'].toString();
+        }
         ny = bY - step * (lineGap * 0.5);
       }
 
@@ -728,7 +773,7 @@ class _StaffPainter extends CustomPainter {
       StaffEngraving.line(canvas, Offset(l.padX, ly), Offset(size.width - l.padX, ly), _lineCol, 1.8);
     }
     StaffEngraving.line(canvas, Offset(l.padX, l.topT), Offset(l.padX, l.botT), _lineCol, 3.0);
-    StaffEngraving.drawClef(canvas, l.padX + 24.0, l.topT, g, w.clef);
+    StaffEngraving.drawClef(canvas, l.padX + 24.0, l.topT, g, w.clef, octaveDown: w.displayOctaveShift == 12);
     StaffEngraving.drawKeySignature(canvas, w.clef, w.keySignature, l.ksStart, l.botT, g, StaffEngraving.ink);
     if (l.tsCenter >= 0) {
       StaffEngraving.drawTimeSignature(canvas, w.timeSignature, l.tsCenter, l.topT, g, StaffEngraving.ink);
@@ -751,7 +796,7 @@ class _StaffPainter extends CustomPainter {
       StaffEngraving.line(canvas, Offset(px, by), Offset(size.width - px, by), _lineCol, 1.6);
     }
 
-    StaffEngraving.drawClef(canvas, px + 20.0, l.topT, g, 'treble');
+    StaffEngraving.drawClef(canvas, px + 20.0, l.topT, g, 'treble', octaveDown: w.displayOctaveShift == 12);
     StaffEngraving.drawClef(canvas, px + 20.0, l.topB, g, 'bass');
     StaffEngraving.drawKeySignature(canvas, 'treble', w.keySignature, l.ksStart, l.botT, g, StaffEngraving.ink);
     StaffEngraving.drawKeySignature(canvas, 'bass', w.keySignature, l.ksStart, l.botB, g, StaffEngraving.ink);
@@ -764,6 +809,10 @@ class _StaffPainter extends CustomPainter {
   void _paintItems(Canvas canvas, _StaffLayout l) {
     final double g = l.lineGap;
     final items = l.items;
+    if (w.stackedChord && items.length >= 2) {
+      _paintStackedChord(canvas, l);
+      return;
+    }
 
     // 1. Pair consecutive non-rest eighth notes (dur <= 0.55) on the same staff into beamed pairs
     final beamPairs = <List<int>>[];
@@ -899,10 +948,154 @@ class _StaffPainter extends CustomPainter {
     }
   }
 
+  /// Renders vertically stacked chord tones with textbook 2nd-interval side-offset.
+  void _paintStackedChord(Canvas canvas, _StaffLayout l) {
+    final double g = l.lineGap;
+    final byClef = <String, List<_NoteItem>>{};
+    for (final it in l.items) {
+      if (it.isRest) continue;
+      byClef.putIfAbsent(it.targetClef, () => <_NoteItem>[]).add(it);
+    }
+
+    for (final group in byClef.values) {
+      if (group.isEmpty) continue;
+      group.sort((a, b) {
+        final cmp = a.step.compareTo(b.step);
+        return cmp != 0 ? cmp : a.midi.compareTo(b.midi);
+      });
+
+      final double nx = group.first.nx;
+      final double bottomY = group.first.bottomY;
+      final int minStep = group.first.step;
+      final int maxStep = group.last.step;
+      final double avgStep = group.fold<int>(0, (sum, it) => sum + it.step) / group.length;
+      final bool stemUp = avgStep < 4.0;
+
+      final double dur = group.first.dur;
+      final bool isWhole = dur >= 3.5;
+      final bool isHollow = dur >= 1.75;
+      final bool isEighth = dur <= 0.62;
+      final bool isDotted = StaffEngraving.isDottedDuration(dur);
+      final double rx = g * (isWhole ? 0.62 : 0.54);
+      final double ry = g * 0.41;
+
+      final headXs = List<double>.filled(group.length, nx);
+      if (stemUp) {
+        for (int i = 1; i < group.length; i++) {
+          if (group[i].step == group[i - 1].step + 1 && headXs[i - 1] == nx) {
+            headXs[i] = nx + rx * 1.72;
+          }
+        }
+      } else {
+        for (int i = group.length - 2; i >= 0; i--) {
+          if (group[i].step == group[i + 1].step - 1 && headXs[i + 1] == nx) {
+            headXs[i] = nx - rx * 1.72;
+          }
+        }
+      }
+
+      double minHeadX = nx, maxHeadX = nx;
+      for (final hx in headXs) {
+        minHeadX = math.min(minHeadX, hx);
+        maxHeadX = math.max(maxHeadX, hx);
+      }
+
+      // Highlight halo around active chord tone(s)
+      for (int i = 0; i < group.length; i++) {
+        if (group[i].isActive) {
+          canvas.drawCircle(
+            Offset(headXs[i], group[i].ny),
+            g * 1.12,
+            StaffEngraving.fill(UITheme.yellow.withValues(alpha: 0.34)),
+          );
+          canvas.drawCircle(
+            Offset(headXs[i], group[i].ny),
+            g * 1.12,
+            StaffEngraving.stroke(UITheme.orange, 2.0, cap: StrokeCap.butt),
+          );
+        }
+      }
+
+      // Ledger lines spanning any side-offset noteheads
+      final double ledgerLeft = minHeadX - g * 0.95;
+      final double ledgerRight = maxHeadX + g * 0.95;
+      for (int s = -2; s >= minStep; s -= 2) {
+        final double ly = bottomY - s * (g * 0.5);
+        StaffEngraving.line(canvas, Offset(ledgerLeft, ly), Offset(ledgerRight, ly), _lineCol, 1.7);
+      }
+      for (int s = 10; s <= maxStep; s += 2) {
+        final double ly = bottomY - s * (g * 0.5);
+        StaffEngraving.line(canvas, Offset(ledgerLeft, ly), Offset(ledgerRight, ly), _lineCol, 1.7);
+      }
+
+      // Noteheads, augmentation dots & staggered accidentals
+      final bool hasLeftShift = minHeadX < nx - 1.0;
+      final double accBaseDx = hasLeftShift ? (rx * 1.72 + g * 1.12) : (g * 1.18);
+      int accSlot = 0;
+      int lastAccStep = -999;
+      for (int i = 0; i < group.length; i++) {
+        final item = group[i];
+        final double hx = headXs[i];
+        StaffEngraving.drawNotehead(canvas, Offset(hx, item.ny), rx, ry, item.col, !isHollow);
+        if (isDotted) {
+          final double dotY = MusicTheory.posMod(item.step, 2) == 0 ? item.ny - g * 0.24 : item.ny;
+          canvas.drawCircle(
+            Offset(maxHeadX + rx + (g * 0.36).clamp(4.0, 6.0), dotY),
+            (g * 0.17).clamp(2.0, 3.0).toDouble(),
+            StaffEngraving.fill(item.col),
+          );
+        }
+        if (item.acc.isNotEmpty) {
+          accSlot = (item.step - lastAccStep).abs() < 4 ? accSlot + 1 : 0;
+          lastAccStep = item.step;
+          final double ax = nx - accBaseDx - accSlot * g * 0.84;
+          StaffEngraving.drawAccidental(canvas, item.acc, Offset(ax, item.ny), g * 1.02, item.col);
+        }
+      }
+
+      // Shared vertical stem & optional eighth flag
+      if (!isWhole) {
+        final Color stemCol = group.every((it) => it.col == group.first.col)
+            ? group.first.col
+            : StaffEngraving.ink;
+        final double stemLen = g * 2.85;
+        final double yBot = group.first.ny;
+        final double yTop = group.last.ny;
+        if (stemUp) {
+          final double sx = nx + rx * 0.88;
+          final tip = Offset(sx, yTop - stemLen);
+          StaffEngraving.line(canvas, Offset(sx, yBot), tip, stemCol, 2.1);
+          if (isEighth) StaffEngraving.drawEighthFlag(canvas, tip, -1.0, g, stemCol);
+        } else {
+          final double sx = nx - rx * 0.88;
+          final tip = Offset(sx, yBot + stemLen);
+          StaffEngraving.line(canvas, Offset(sx, yTop), tip, stemCol, 2.1);
+          if (isEighth) StaffEngraving.drawEighthFlag(canvas, tip, 1.0, g, stemCol);
+        }
+      }
+    }
+  }
+
   void _paintNoteNames(Canvas canvas, Size size, _StaffLayout l) {
     final double g = l.lineGap;
     final double fs = (g * 0.78).clamp(9.0, 12.0).toDouble();
     final double staffBottom = l.botB;
+    if (w.stackedChord && l.items.length >= 2) {
+      final pitched = [for (final it in l.items) if (!it.isRest && it.displayName.isNotEmpty) it]
+        ..sort((a, b) => a.midi.compareTo(b.midi));
+      if (pitched.isEmpty) return;
+      final label = pitched.map((it) => it.displayName).join(' · ');
+      final sz = CanvasText.measure(label, size: fs, display: true);
+      final double maxNy = pitched.map((it) => it.ny).reduce(math.max);
+      double top = math.max(staffBottom + g * 1.0, maxNy + g * 0.75);
+      top = math.min(top, size.height - sz.height - 2.0);
+      top = math.max(top, 2.0);
+      final double left = (pitched.first.nx - sz.width * 0.5)
+          .clamp(2.0, math.max(2.0, size.width - sz.width - 2.0))
+          .toDouble();
+      CanvasText.paint(canvas, label, Offset(left, top), size: fs, color: UITheme.textMuted, display: true);
+      return;
+    }
     for (final item in l.items) {
       if (item.isRest || item.displayName.isEmpty) continue;
       final Color col = item.col == StaffEngraving.ink ? UITheme.textMuted : UITheme.darken(item.col, 0.12);
@@ -1029,6 +1222,8 @@ class _StaffPainter extends CustomPainter {
         o.completedCount != w.completedCount ||
         o.rhythmSymbol != w.rhythmSymbol ||
         !listEquals(o.ties, w.ties) ||
+        o.displayOctaveShift != w.displayOctaveShift ||
+        o.stackedChord != w.stackedChord ||
         o.tappable != w.tappable ||
         o.height != w.height;
   }

@@ -53,6 +53,17 @@ class TrumpetValveWidget extends StatefulWidget {
   static const String modeDiagram = 'diagram';
   static const String modeInteractive = 'interactive';
 
+  static const List<String> _flatNoteNames = [
+    'C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B',
+  ];
+
+  /// Formats a pitch with brass-friendly flats (`Bb`, `Eb`) instead of `A#`/`D#`.
+  static String formatTrumpetNoteName(int midi) {
+    final pc = MusicTheory.posMod(midi, 12);
+    final octave = (midi / 12.0).floor() - 1;
+    return '${_flatNoteNames[pc]}$octave';
+  }
+
   /// Embouchure / harmonic-partial coaching caption for concert [midi].
   static String getTechniqueCue(int midi) {
     final info = MusicTheory.trumpetValves(midi);
@@ -185,7 +196,8 @@ class TrumpetValveWidgetState extends State<TrumpetValveWidget> with SingleTicke
         h = widget.showTechniqueCue ? 240.0 : 186.0;
       }
       h = c.constrainHeight(h);
-      final showCue = widget.showTechniqueCue && widget.showGuide && h >= 210;
+      final showCue = widget.showTechniqueCue && widget.showGuide && h >= 155;
+      final compactCue = h < 200;
       final cue = showCue ? TrumpetValveWidget.getTechniqueCue(widget.targetMidi) : '';
       return SizedBox(
         width: c.constrainWidth(w),
@@ -226,8 +238,8 @@ class TrumpetValveWidgetState extends State<TrumpetValveWidget> with SingleTicke
               ),
               if (showCue)
                 Container(
-                  margin: const EdgeInsets.fromLTRB(8, 0, 8, 8),
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  margin: EdgeInsets.fromLTRB(8, 0, 8, compactCue ? 5 : 8),
+                  padding: EdgeInsets.symmetric(horizontal: compactCue ? 8 : 10, vertical: compactCue ? 4 : 6),
                   decoration: BoxDecoration(
                     color: UITheme.goldTint,
                     borderRadius: BorderRadius.circular(10),
@@ -239,7 +251,7 @@ class TrumpetValveWidgetState extends State<TrumpetValveWidget> with SingleTicke
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     textAlign: TextAlign.center,
-                    style: UITheme.bodyStyle(size: 12.5, height: 1.25),
+                    style: UITheme.bodyStyle(size: compactCue ? 11.5 : 12.5, height: 1.2),
                   ),
                 ),
             ],
@@ -251,8 +263,10 @@ class TrumpetValveWidgetState extends State<TrumpetValveWidget> with SingleTicke
 }
 
 class _TrumpetGeo {
-  _TrumpetGeo(this.narrow, this.padX, this.w, this.cy, this.valveXs, this.valveHits);
+  _TrumpetGeo(this.narrow, this.compactV, this.vScale, this.padX, this.w, this.cy, this.valveXs, this.valveHits);
   final bool narrow;
+  final bool compactV;
+  final double vScale;
   final double padX;
   final double w;
   final double cy;
@@ -261,14 +275,22 @@ class _TrumpetGeo {
 
   static _TrumpetGeo compute(Size size) {
     final narrow = size.width < 560;
+    final compactV = size.height < 145;
+    final vScale = compactV ? ((size.height - 40.0) / 102.0).clamp(0.62, 1.0) : 1.0;
     final padX = narrow ? 20.0 : 34.0;
     final w = math.max(160.0, size.width - padX * 2);
-    final cy = math.max(70.0, 36 + (size.height - 36 - 22) * 0.58);
+    final headerBottom = compactV ? 25.0 : 36.0;
+    final footerH = compactV ? 17.0 : 22.0;
+    final cy = compactV
+        ? headerBottom + (size.height - headerBottom - footerH) * 0.56
+        : math.max(70.0, 36 + (size.height - 36 - 22) * 0.58);
     final centerX = padX + w * 0.45;
     final spacing = math.min(44.0, w * 0.13);
     final xs = [for (var i = 0; i < 3; i++) centerX + (i - 1) * spacing];
-    final hits = [for (final x in xs) Rect.fromLTWH(x - spacing * 0.48, cy - 46, spacing * 0.96, 74)];
-    return _TrumpetGeo(narrow, padX, w, cy, xs, hits);
+    final hits = [
+      for (final x in xs) Rect.fromLTWH(x - spacing * 0.48, cy - 46 * vScale, spacing * 0.96, 74 * vScale),
+    ];
+    return _TrumpetGeo(narrow, compactV, vScale, padX, w, cy, xs, hits);
   }
 }
 
@@ -297,66 +319,76 @@ class _TrumpetPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    canvas.save();
+    canvas.clipRect(Offset.zero & size);
     final info = MusicTheory.trumpetValves(targetMidi);
     final targetV = (info['valves'] as List).cast<bool>();
+    final concertName = TrumpetValveWidget.formatTrumpetNoteName(targetMidi);
+    final writtenName = TrumpetValveWidget.formatTrumpetNoteName((targetMidi + 2).clamp(54, 84));
+    final vs = geo.vScale;
+    final pillTop = geo.compactV ? 4.0 : 8.0;
+    final pillH = geo.compactV ? 19.0 : 22.0;
 
     // Header: Concert vs Written badges + valve combo pill.
     if (showGuide) {
       final pills = <(String, Color)>[
-        ('Concert ${info['concert_name']}', UITheme.blue),
-        ('Written ${info['written_name']}', UITheme.purple),
+        ('Concert $concertName', UITheme.blue),
+        ('Written $writtenName', UITheme.purple),
         (info['combo'] as String, UITheme.red),
       ];
-      const fs = 12.0;
+      final fs = geo.compactV ? 11.0 : 12.0;
       final widths = [for (final p in pills) CanvasText.measure(p.$1, size: fs, display: true).width + 18];
-      final gap = 6.0;
+      const gap = 6.0;
       var total = widths.fold<double>(0, (a, b) => a + b) + gap * 2;
       final scale = total > size.width - 16 ? (size.width - 16) / total : 1.0;
       total *= scale;
       var x = (size.width - total) / 2;
       for (var i = 0; i < pills.length; i++) {
-        final r = Rect.fromLTWH(x, 8, widths[i] * scale, 22);
-        canvas.drawRRect(RRect.fromRectAndRadius(r, const Radius.circular(11)),
+        final r = Rect.fromLTWH(x, pillTop, widths[i] * scale, pillH);
+        canvas.drawRRect(RRect.fromRectAndRadius(r, Radius.circular(pillH * 0.5)),
             Paint()..color = UITheme.tintSurface(pills[i].$2, 0.82));
         canvas.drawRRect(
-            RRect.fromRectAndRadius(r, const Radius.circular(11)),
+            RRect.fromRectAndRadius(r, Radius.circular(pillH * 0.5)),
             Paint()
               ..color = pills[i].$2.withValues(alpha: 0.6)
               ..style = PaintingStyle.stroke
               ..strokeWidth = 1.2);
-        CanvasText.paintInRect(canvas, pills[i].$1, r.deflate(3),
+        CanvasText.paintInRect(canvas, pills[i].$1, r.deflate(2),
             size: fs, color: UITheme.darken(pills[i].$2, 0.25), display: true);
         x += (widths[i] + gap) * scale;
       }
     } else {
       final hdr = hideTargetName
           ? 'Bb Trumpet  —  Press Valves 1 / 2 / 3 & Tap Bell to Blow!'
-          : 'Sight-Reading Mode  |  Target: ${info['concert_name']}';
-      CanvasText.paintInRect(canvas, hdr, Rect.fromLTWH(10, 8, size.width - 20, 22),
-          size: 13, color: UITheme.textDark, display: true);
+          : 'Sight-Reading Mode  |  Target: $concertName';
+      CanvasText.paintInRect(canvas, hdr, Rect.fromLTWH(10, pillTop, size.width - 20, pillH),
+          size: geo.compactV ? 12 : 13, color: UITheme.textDark, display: true);
     }
 
     final padX = geo.padX;
     final w = geo.w;
     final cy = geo.cy;
+    final footerTop = size.height - (geo.compactV ? 17.0 : 22.0);
 
     // Mouthpiece.
     final mpX = padX + 12;
-    canvas.drawRect(Rect.fromLTWH(mpX - 10, cy - 8, 10, 16), Paint()..color = const Color(0xFFDCE4EC));
-    canvas.drawRect(Rect.fromLTWH(mpX, cy - 4, 22, 8), Paint()..color = const Color(0xFFC8D4E0));
+    canvas.drawRect(Rect.fromLTWH(mpX - 10, cy - 8 * vs, 10, 16 * vs), Paint()..color = const Color(0xFFDCE4EC));
+    canvas.drawRect(Rect.fromLTWH(mpX, cy - 4 * vs, 22, 8 * vs), Paint()..color = const Color(0xFFC8D4E0));
 
     // Leadpipe.
     final tubeStart = mpX + 22;
     final bellStart = padX + w * 0.72;
-    final pipe = Rect.fromLTWH(tubeStart, cy - 5, bellStart - tubeStart, 10);
+    final pipe = Rect.fromLTWH(tubeStart, cy - 5 * vs, bellStart - tubeStart, 10 * vs);
     canvas.drawRect(pipe, Paint()..color = brass);
-    canvas.drawRect(Rect.fromLTWH(tubeStart, cy - 3, bellStart - tubeStart, 3), Paint()..color = brassHi);
+    canvas.drawRect(Rect.fromLTWH(tubeStart, cy - 3 * vs, bellStart - tubeStart, 3 * vs), Paint()..color = brassHi);
     _strokeRect(canvas, pipe, brassDark, 1.6);
 
     // Lower tuning-slide loop with rounded ends.
     final loopX1 = padX + w * 0.24;
     final loopX2 = padX + w * 0.66;
-    final loop = RRect.fromRectAndRadius(Rect.fromLTWH(loopX1, cy + 16, loopX2 - loopX1, 8), const Radius.circular(4));
+    final loopY = cy + 16 * vs;
+    final loopH = 8 * vs;
+    final loop = RRect.fromRectAndRadius(Rect.fromLTWH(loopX1, loopY, loopX2 - loopX1, loopH), Radius.circular(4 * vs));
     canvas.drawRRect(loop, Paint()..color = brass);
     canvas.drawRRect(
         loop,
@@ -365,7 +397,7 @@ class _TrumpetPainter extends CustomPainter {
           ..style = PaintingStyle.stroke
           ..strokeWidth = 1.6);
     for (final lx in [loopX1 + 2, loopX2 - 2]) {
-      canvas.drawLine(Offset(lx, cy + 5), Offset(lx, cy + 17),
+      canvas.drawLine(Offset(lx, cy + 5 * vs), Offset(lx, loopY + 1),
           Paint()
             ..color = brass
             ..strokeWidth = 4);
@@ -373,12 +405,13 @@ class _TrumpetPainter extends CustomPainter {
 
     // Flaring bell.
     final bellEnd = padX + w - 8;
-    final bellH = math.min(34.0, (cy - 36).clamp(18.0, 34.0));
+    final maxBellH = math.min(cy - (pillTop + pillH + 3.0), footerTop - 3.0 - cy);
+    final bellH = math.min(34.0 * vs, math.max(14.0, maxBellH));
     final bell = Path()
-      ..moveTo(bellStart, cy - 6)
-      ..quadraticBezierTo(bellStart + (bellEnd - bellStart) * 0.7, cy - 8, bellEnd, cy - bellH)
+      ..moveTo(bellStart, cy - 6 * vs)
+      ..quadraticBezierTo(bellStart + (bellEnd - bellStart) * 0.7, cy - 8 * vs, bellEnd, cy - bellH)
       ..lineTo(bellEnd, cy + bellH)
-      ..quadraticBezierTo(bellStart + (bellEnd - bellStart) * 0.7, cy + 8, bellStart, cy + 6)
+      ..quadraticBezierTo(bellStart + (bellEnd - bellStart) * 0.7, cy + 8 * vs, bellStart, cy + 6 * vs)
       ..close();
     canvas.drawPath(
         bell,
@@ -401,7 +434,7 @@ class _TrumpetPainter extends CustomPainter {
 
     if (flash > 0.05) {
       for (var i = 0; i < 2; i++) {
-        final r = 14.0 + i * 10 + (1 - flash) * 14;
+        final r = (14.0 + i * 10 + (1 - flash) * 14) * vs;
         canvas.drawArc(Rect.fromCircle(center: Offset(bellEnd + 4, cy), radius: r), -0.8, 1.6, false,
             Paint()
               ..color = UITheme.yellow.withValues(alpha: flash)
@@ -415,18 +448,19 @@ class _TrumpetPainter extends CustomPainter {
       final vx = geo.valveXs[i];
       final isDown = (showGuide || interactive) ? pressed[i] : false;
       final isTargetDown = targetV[i] && showGuide;
-      final casing = Rect.fromLTWH(vx - 11, cy - 12, 22, 38);
+      final casing = Rect.fromLTWH(vx - 11, cy - 12 * vs, 22, 38 * vs);
       canvas.drawRect(casing, Paint()..color = brassHi);
       _strokeRect(canvas, casing, brassDark, 2);
-      final capY = isDown ? cy - 18 : cy - 32;
-      canvas.drawLine(Offset(vx, capY + 4), Offset(vx, cy - 12),
+      final capY = isDown ? cy - 18 * vs : cy - 32 * vs;
+      canvas.drawLine(Offset(vx, capY + 4 * vs), Offset(vx, cy - 12 * vs),
           Paint()
             ..color = const Color(0xFFDCE4EC)
             ..strokeWidth = 5);
       final btn = isDown
           ? UITheme.red
           : ((interactive && isTargetDown) ? const Color(0xFFFFE6A8) : const Color(0xFFFFFDF7));
-      final cap = RRect.fromRectAndRadius(Rect.fromLTWH(vx - 15, capY - 10, 30, 14), const Radius.circular(3));
+      final capH = math.max(10.0, 14.0 * vs);
+      final cap = RRect.fromRectAndRadius(Rect.fromLTWH(vx - 15, capY - capH * 0.72, 30, capH), const Radius.circular(3));
       canvas.drawRRect(cap, Paint()..color = btn);
       canvas.drawRRect(
           cap,
@@ -434,15 +468,16 @@ class _TrumpetPainter extends CustomPainter {
             ..color = isDown ? UITheme.redShadow : brassDark
             ..style = PaintingStyle.stroke
             ..strokeWidth = 2.2);
-      CanvasText.paintInRect(canvas, '${i + 1}', Rect.fromLTWH(vx - 10, cy - 2, 20, 18),
-          size: 14, color: UITheme.textDark, display: true);
+      CanvasText.paintInRect(canvas, '${i + 1}', Rect.fromLTWH(vx - 10, cy - 2 * vs, 20, 18 * vs),
+          size: geo.compactV ? 12 : 14, color: UITheme.textDark, display: true);
     }
 
     final foot = interactive
         ? 'Tap Valves 1 / 2 / 3 to press pistons!'
-        : 'Red Cap = Press Valve Down   |   Tap Trumpet to hear ${info['concert_name']}!';
-    CanvasText.paintInRect(canvas, foot, Rect.fromLTWH(10, size.height - 22, size.width - 20, 18),
-        size: geo.narrow ? 11 : 12, color: UITheme.textMuted, display: true);
+        : 'Red Cap = Press Valve Down   |   Tap Trumpet to hear $concertName!';
+    CanvasText.paintInRect(canvas, foot, Rect.fromLTWH(10, footerTop, size.width - 20, geo.compactV ? 15 : 18),
+        size: (geo.narrow || geo.compactV) ? 10.5 : 12, color: UITheme.textMuted, display: true);
+    canvas.restore();
   }
 
   void _strokeRect(Canvas canvas, Rect r, Color c, double w) => canvas.drawRect(
