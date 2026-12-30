@@ -235,6 +235,8 @@ Widget buildFrettedBoard({
   String mode = FretboardMode.freePlay,
   String? targetChord,
   List<int>? guideFrets,
+  int? guideMidi,
+  Iterable<int> anchorStrings = const <int>[],
   int capoFret = 0,
   int startFret = 1,
   int numFrets = 4,
@@ -248,12 +250,15 @@ Widget buildFrettedBoard({
   void Function(int stringIdx, int fret, int midi)? onStringFretTapped,
   double? height,
 }) {
+  final anchors = anchorStrings is Set<int> ? anchorStrings : anchorStrings.toSet();
   if (instrumentId == MusicTheory.instrumentUkulele) {
     return UkuleleFretboardWidget(
       key: key,
       mode: mode,
       targetChord: targetChord,
       guideFrets: guideFrets,
+      guideMidi: guideMidi,
+      anchorStrings: anchors,
       capoFret: capoFret,
       startFret: startFret,
       numFrets: numFrets,
@@ -273,6 +278,8 @@ Widget buildFrettedBoard({
     mode: mode,
     targetChord: targetChord,
     guideFrets: guideFrets,
+    guideMidi: guideMidi,
+    anchorStrings: anchors,
     capoFret: capoFret,
     startFret: startFret,
     numFrets: numFrets,

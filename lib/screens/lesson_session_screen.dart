@@ -89,15 +89,33 @@ class LessonSessionScreen extends StatefulWidget {
     return err < 0.0 ? 'early' : 'late';
   }
 
-  /// Standard piano finger numbers: 1-3-5 triads, 1-2-3-5 4-note chords.
+  /// Formats internal chord keys (`G_inv` -> `G/B`, `F_inv` -> `F/C`) cleanly.
+  static String formatChordSymbol(String sym) {
+    final s = sym.trim();
+    if (s.isEmpty) return s;
+    final entry = MusicTheory.pianoChords[s];
+    if (entry != null && entry['symbol'] != null) {
+      return entry['symbol'].toString();
+    }
+    return s;
+  }
+
+  /// Standard piano finger numbers: 1-3-5 root/2nd-inv triads, 1-2-5 1st-inv
+  /// triads (e.g. G/B: B3–D4–G4), 1-2-3-5 4-note chords.
   static Map<int, Object> fingerHintsForChord(List<int> midis) {
     final notes = midis.toSet().toList()..sort();
-    final pattern = switch (notes.length) {
-      3 => ['1', '3', '5'],
-      4 => ['1', '2', '3', '5'],
-      2 => ['1', '5'],
-      _ => <String>[],
-    };
+    List<String> pattern;
+    if (notes.length == 3) {
+      final lowStep = notes[1] - notes[0];
+      final highStep = notes[2] - notes[1];
+      pattern = (lowStep <= 4 && highStep >= 5) ? ['1', '2', '5'] : ['1', '3', '5'];
+    } else {
+      pattern = switch (notes.length) {
+        4 => ['1', '2', '3', '5'],
+        2 => ['1', '5'],
+        _ => <String>[],
+      };
+    }
     return {for (var i = 0; i < math.min(pattern.length, notes.length); i++) notes[i]: pattern[i]};
   }
 
@@ -117,11 +135,43 @@ class LessonSessionScreen extends StatefulWidget {
     return {for (var i = 0; i < math.min(pattern.length, asc.length); i++) asc[i]: pattern[i]};
   }
 
-  /// Pitch-class set equality (octave-agnostic chord match).
-  static bool pianoMatchesChord(Iterable<int> selected, Iterable<int> target) {
-    final t = {for (final m in target) m % 12};
-    final u = {for (final m in selected) m % 12};
-    return t.length == u.length && t.containsAll(u);
+  /// Pitch-class set equality (octave-agnostic chord match). When
+  /// [requireBassInversion] is true (e.g. slash inversions like `G/B`, `F/C`),
+  /// also requires the lowest pressed note to match the target bass pitch class.
+  static bool pianoMatchesChord(
+    Iterable<int> selected,
+    Iterable<int> target, {
+    bool requireBassInversion = false,
+  }) {
+    final selList = selected.toList();
+    final tgtList = target.toList();
+    final t = {for (final m in tgtList) MusicTheory.posMod(m, 12)};
+    final u = {for (final m in selList) MusicTheory.posMod(m, 12)};
+    if (t.length != u.length || !t.containsAll(u)) return false;
+    if (requireBassInversion && selList.isNotEmpty && tgtList.isNotEmpty) {
+      final lowestSel = selList.reduce(math.min);
+      final lowestTgt = tgtList.reduce(math.min);
+      if (MusicTheory.posMod(lowestSel, 12) != MusicTheory.posMod(lowestTgt, 12)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /// String indices whose fretted finger stays planted between [prevSym] and [nextSym].
+  static List<int> anchorStringsBetween(String instrumentId, String prevSym, String nextSym) {
+    final table =
+        instrumentId == MusicTheory.instrumentGuitar ? MusicTheory.guitarChords : MusicTheory.ukuleleChords;
+    if (!table.containsKey(prevSym) || !table.containsKey(nextSym) || prevSym == nextSym) {
+      return const <int>[];
+    }
+    final pf = (table[prevSym]!['frets'] as List).cast<int>();
+    final nf = (table[nextSym]!['frets'] as List).cast<int>();
+    final out = <int>[];
+    for (var s = 0; s < math.min(pf.length, nf.length); s++) {
+      if (pf[s] > 0 && pf[s] == nf[s]) out.add(s);
+    }
+    return out;
   }
 
   /// Guitar & Ukulele anchor-finger tip between two chords.
@@ -130,11 +180,8 @@ class LessonSessionScreen extends StatefulWidget {
         instrumentId == MusicTheory.instrumentGuitar ? MusicTheory.guitarChords : MusicTheory.ukuleleChords;
     if (!table.containsKey(prevSym) || !table.containsKey(nextSym) || prevSym == nextSym) return '';
     final pf = (table[prevSym]!['frets'] as List).cast<int>();
-    final nf = (table[nextSym]!['frets'] as List).cast<int>();
-    final parts = <String>[];
-    for (var s = 0; s < math.min(pf.length, nf.length); s++) {
-      if (pf[s] > 0 && pf[s] == nf[s]) parts.add('String ${pf.length - s} Fret ${pf[s]}');
-    }
+    final anchors = anchorStringsBetween(instrumentId, prevSym, nextSym);
+    final parts = [for (final s in anchors) 'String ${pf.length - s} Fret ${pf[s]}'];
     if (parts.isEmpty) {
       return 'Switch Tip: Lift all fingers together and land the $nextSym shape as one unit ($prevSym → $nextSym)!';
     }
@@ -188,6 +235,7 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
 
   bool _hasChordSlots = false;
   bool _chordSlotsClear = false;
+  bool _chordShowSlotNames = true;
   List<int> _chordTargetPcs = [];
   List<int> _chordTargetMidis = [];
   final Set<int> _chordLockedPcs = {};
@@ -469,7 +517,59 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
   static List<int> _ints(dynamic v) => v is List ? [for (final x in v) if (x is num) x.toInt()] : <int>[];
   static String _s(dynamic v, [String d = '']) => v == null ? d : v.toString();
 
-  static String _fn(int midi) => MusicTheory.midiToFullName(midi);
+  static String _fn(int midi, {bool preferFlats = false}) =>
+      MusicTheory.midiToFullName(midi, preferFlats: preferFlats);
+
+  static bool _isSlashInversion(String sym) => LessonSessionScreen.formatChordSymbol(sym).contains('/');
+
+  bool _preferFlatsFor(Map<String, dynamic> ex, String inst, [String? keySig, List<int>? scaleNotes]) {
+    if (ex['prefer_flats'] is bool) return ex['prefer_flats'] as bool;
+    final ks = keySig ?? _s(ex['key_signature'], 'C');
+    if (ks.isNotEmpty && ks != 'C') {
+      final info = MusicTheory.getKeySignatureInfo(ks);
+      if (info['prefer_flats'] == true) return true;
+    }
+    if (scaleNotes != null && scaleNotes.isNotEmpty) {
+      final sid = _s(ex['scale_id']);
+      final rootPc = MusicTheory.posMod(scaleNotes.first, 12);
+      if (sid == 'minor' && const {0, 2, 5, 7, 10}.contains(rootPc)) return true;
+      if (sid == 'major' && const {1, 3, 5, 8, 10}.contains(rootPc)) return true;
+    }
+    return InstrumentRegistry.getModule(inst).preferFlats;
+  }
+
+  int? _tonicMidiFor(Map<String, dynamic> ex) {
+    if (ex['tonic_midi'] is num) return _i(ex['tonic_midi']);
+    if (ex['home_midi'] is num) return _i(ex['home_midi']);
+    return null;
+  }
+
+  static int _neededNumFrets(
+    String inst,
+    List<int> midis, {
+    int startFret = 1,
+    int minFrets = 4,
+  }) {
+    final opens = inst == MusicTheory.instrumentUkulele
+        ? MusicTheory.ukuleleOpenMidi
+        : MusicTheory.guitarOpenMidi;
+    var maxEnd = startFret + minFrets - 1;
+    for (final m in midis) {
+      if (m < 0 || opens.contains(m)) continue;
+      int? bestFret;
+      for (final o in opens) {
+        final f = m - o;
+        if (f >= startFret && (bestFret == null || f < bestFret)) {
+          bestFret = f;
+        }
+      }
+      if (bestFret != null && bestFret > maxEnd) maxEnd = bestFret;
+    }
+    return (maxEnd - startFret + 1).clamp(3, 12);
+  }
+
+  bool _pianoMicRequested() =>
+      AppState.instance.practiceInputMode == AppState.practiceModeMic || _hideCues;
 
   static double _stepHold(double cur, bool matched) =>
       matched ? cur + 0.05 : math.max(0.0, cur - 0.02);
@@ -490,16 +590,21 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
   int get _cueStage => AppState.instance.cueStage;
   bool get _guided => _cueStage == AppState.cueStageGuided;
 
-  bool _exerciseUsesMic(String type) =>
-      type == 'mic_pitch_match' ||
-      type == 'mic_melody_sing' ||
-      type == 'mic_vocal_glide' ||
-      type == 'staff_play_phrase' ||
-      type == 'bowed_play_along' ||
-      type == 'wind_brass_play' ||
-      type == 'echo_play' ||
-      _chordMicActive ||
-      _srMicTarget >= 0;
+  bool _exerciseUsesMic(String type) {
+    if (type == 'staff_play_phrase') {
+      return _phraseInst != MusicTheory.instrumentPiano || _pianoMicRequested();
+    }
+    if (type == 'echo_play') {
+      return _echoInst != MusicTheory.instrumentPiano || _pianoMicRequested();
+    }
+    return type == 'mic_pitch_match' ||
+        type == 'mic_melody_sing' ||
+        type == 'mic_vocal_glide' ||
+        type == 'bowed_play_along' ||
+        type == 'wind_brass_play' ||
+        _chordMicActive ||
+        _srMicTarget >= 0;
+  }
 
   void _setQuietMode(bool enabled, {bool rebuild = true}) {
     void apply() {
@@ -552,6 +657,7 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
     _fingerHints = const {};
     _hasChordSlots = false;
     _chordSlotsClear = false;
+    _chordShowSlotNames = true;
     _chordTargetPcs = [];
     _chordTargetMidis = [];
     _chordLockedPcs.clear();
@@ -598,6 +704,14 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
     _hasMeter = false;
     _hasLane = false;
     _hasTone = false;
+    _lane
+      ..blindMode = false
+      ..revealedFirst = false
+      ..tonicMidi = null;
+    _meter
+      ..hideTargetName = false
+      ..tonicMidi = null
+      ..preferFlats = false;
     _tone.reset();
     _composeSteps = List<int>.filled(8, -1);
     _fretKey = GlobalKey<FrettedBoardState>();
@@ -685,14 +799,25 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
       ex.containsKey('audio_guitar_chord') ||
       ex.containsKey('audio_ukulele_chord') ||
       const {
-        'piano_find', 'piano_chord_build', 'guitar_chord_build', 'ukulele_chord_build', 'mic_pitch_match',
+        'piano_find', 'piano_chord_build', 'guitar_string_find', 'ukulele_string_find',
+        'guitar_chord_build', 'ukulele_chord_build', 'mic_pitch_match',
         'mic_melody_sing', 'mic_vocal_glide', 'bowed_play_along', 'wind_brass_play', 'chord_progression',
         'scale_play', 'staff_play_phrase', 'echo_play',
       }.contains(type);
 
+  static const Set<String> _hearPieceTypes = {
+    'staff_play_phrase',
+    'bowed_play_along',
+    'wind_brass_play',
+    'scale_play',
+    'chord_progression',
+    'mic_melody_sing',
+    'mic_vocal_glide',
+  };
+
   static const Set<String> _sightReadToggleTypes = {
     'piano_find', 'piano_chord_build', 'guitar_chord_build', 'ukulele_chord_build', 'chord_progression',
-    'scale_play', 'bowed_play_along', 'wind_brass_play', 'staff_play_phrase', 'echo_play',
+    'scale_play', 'bowed_play_along', 'wind_brass_play', 'staff_play_phrase',
   };
 
   /// Dismisses the Teach-First card and reveals the interactive exercise.
@@ -829,13 +954,67 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
   // Prompt audio & Key Anchor
   // ---------------------------------------------------------------------------
 
+  void _playScheduledChord(AudioEngine ae, String sym, String instOrTimbre, {double delaySec = 0.0, double duration = 1.05}) {
+    if (delaySec <= 0.001) {
+      if (instOrTimbre == 'guitar') {
+        ae.playGuitarChord(sym, duration: duration);
+      } else if (instOrTimbre == 'ukulele') {
+        ae.playUkuleleChord(sym, duration: duration);
+      } else {
+        var midis = _pianoChordMidis(sym);
+        if (midis.isEmpty && sym.trim().isNotEmpty) midis = MusicTheory.chordSymbolToMidis(sym, 4);
+        if (midis.isNotEmpty) ae.playChord(midis, duration: duration, strumStep: 0.03);
+      }
+      return;
+    }
+    List<int> midis;
+    String chordTimbre;
+    double strumStep;
+    if (instOrTimbre == 'guitar') {
+      midis = MusicTheory.guitarChordMidis(sym);
+      if (midis.isEmpty && sym.trim().isNotEmpty) midis = MusicTheory.chordSymbolToMidis(sym, 3);
+      chordTimbre = 'guitar';
+      strumStep = 0.026;
+    } else if (instOrTimbre == 'ukulele') {
+      midis = MusicTheory.ukuleleChordMidis(sym);
+      if (midis.isEmpty && sym.trim().isNotEmpty) midis = MusicTheory.chordSymbolToMidis(sym, 4);
+      chordTimbre = 'ukulele';
+      strumStep = 0.022;
+    } else {
+      midis = _pianoChordMidis(sym);
+      if (midis.isEmpty && sym.trim().isNotEmpty) midis = MusicTheory.chordSymbolToMidis(sym, 4);
+      chordTimbre = 'piano';
+      strumStep = 0.03;
+    }
+    if (midis.isEmpty) return;
+    final vel = 0.72 / math.max(1.0, math.sqrt(midis.length) * 0.65);
+    for (var j = 0; j < midis.length; j++) {
+      ae.playNote(midis[j], duration: duration, timbre: chordTimbre, volume: vel, delay: delaySec + j * strumStep);
+    }
+  }
+
   void _playPromptAudio() {
     if (_exIndex >= _exercises.length) return;
     final ex = _exercises[_exIndex];
-    final timbre = _s(ex['timbre'], 'piano');
+    final rawTimbre = _s(ex['timbre']).trim();
+    final timbre = rawTimbre.isNotEmpty ? rawTimbre : InstrumentRegistry.getModule(_instrumentId).timbre;
     final type = _s(ex['type']);
     _gateMicForPromptAudio(ex, type);
     final ae = AudioEngine.instance;
+    if (type == 'staff_play_phrase') {
+      var tSec = 0.0;
+      const beatSec = 0.48;
+      for (var i = 0; i < _phraseNotes.length; i++) {
+        final m = _phraseNotes[i];
+        final dBeats = (i < _phraseDurs.length && _phraseDurs[i] > 0) ? _phraseDurs[i] : 1.0;
+        final stepSec = dBeats * beatSec;
+        if (m >= 0) {
+          ae.playNote(m, duration: math.max(0.18, stepSec * 0.9), timbre: timbre, volume: 0.85, delay: tSec);
+        }
+        tSec += stepSec;
+      }
+      return;
+    }
     if (ex['audio_note'] is num) {
       ae.playNote(_i(ex['audio_note']), duration: 1.0, timbre: timbre);
     } else if (ex['audio_melody'] is List) {
@@ -852,32 +1031,37 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
           ae.playNote(_i(ex['target_midi'], 60), duration: 1.0);
         case 'piano_chord_build':
           ae.playChord(_ints(ex['target_midis']), duration: 1.4, strumStep: 0.03);
+        case 'guitar_string_find':
+          final sIdx = _i(ex['target_string']).clamp(0, MusicTheory.guitarOpenMidi.length - 1);
+          ae.playNote(MusicTheory.guitarOpenMidi[sIdx], duration: 1.2, timbre: 'guitar');
+        case 'ukulele_string_find':
+          final sIdx = _i(ex['target_string']).clamp(0, MusicTheory.ukuleleOpenMidi.length - 1);
+          ae.playNote(MusicTheory.ukuleleOpenMidi[sIdx], duration: 1.2, timbre: 'ukulele');
         case 'guitar_chord_build':
           ae.playGuitarChord(_s(ex['chord_symbol']));
         case 'ukulele_chord_build':
           ae.playUkuleleChord(_s(ex['chord_symbol']), duration: 1.5);
         case 'chord_progression':
-          if (_comboStep < _comboChords.length) {
-            final sym = _comboChords[_comboStep];
-            if (timbre == 'guitar') {
-              ae.playGuitarChord(sym, duration: 1.5);
-            } else if (timbre == 'ukulele') {
-              ae.playUkuleleChord(sym, duration: 1.45);
-            } else {
-              ae.playChord(_pianoChordMidis(sym), duration: 1.4, strumStep: 0.03);
+          final inst = _s(ex['instrument_id'], timbre);
+          final chordInst = (inst == 'guitar' || timbre == 'guitar')
+              ? 'guitar'
+              : ((inst == 'ukulele' || timbre == 'ukulele') ? 'ukulele' : 'piano');
+          if (_comboStep > 0 && _comboStep < _comboChords.length) {
+            _playScheduledChord(ae, _comboChords[_comboStep], chordInst, duration: 1.45);
+          } else {
+            for (var i = 0; i < _comboChords.length; i++) {
+              _playScheduledChord(ae, _comboChords[i], chordInst, delaySec: i * 1.1, duration: 1.05);
             }
           }
         case 'scale_play':
           ae.playMelody(_ints(ex['target_midis']), stepSec: 0.34, timbre: timbre, noteDuration: 0.32);
-        case 'staff_play_phrase':
-          ae.playMelody(_phraseNotes, stepSec: 0.48, timbre: timbre, noteDuration: 0.44);
         case 'bowed_play_along':
         case 'wind_brass_play':
           ae.playMelody(_ints(ex['target_midis']), stepSec: 0.48, timbre: timbre, noteDuration: 0.44);
         case 'mic_pitch_match':
-          ae.playNote(_i(ex['target_midi'], 60), duration: 1.15, timbre: 'voice');
+          ae.playNote(_i(ex['target_midi'], 60), duration: 1.15, timbre: timbre);
         case 'mic_melody_sing':
-          ae.playMelody(_ints(ex['target_midis']), stepSec: 0.58, timbre: 'voice', noteDuration: 0.52);
+          ae.playMelody(_ints(ex['target_midis']), stepSec: 0.58, timbre: timbre, noteDuration: 0.52);
         case 'mic_vocal_glide':
           final gs = _i(ex['start_midi'], 60);
           ae.playMelody([gs, _i(ex['peak_midi'], gs + 7), _i(ex['end_midi'], gs)],
@@ -891,15 +1075,36 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
   /// While the prompt sounds through the speakers, ignore mic frames (no self-hearing).
   void _gateMicForPromptAudio(Map<String, dynamic> ex, String type) {
     var dur = 1.7;
-    if (ex['audio_melody'] is List) {
-      dur = (ex['audio_melody'] as List).length * 0.55 + 0.6;
+    if (type == 'staff_play_phrase') {
+      final totalBeats = _phraseDurs.isEmpty
+          ? math.max(1, _phraseNotes.length).toDouble()
+          : _phraseDurs.fold<double>(0.0, (a, b) => a + (b > 0 ? b : 1.0));
+      dur = totalBeats * 0.48 + 0.65;
+    } else if (type == 'wind_brass_play' || type == 'bowed_play_along') {
+      dur = math.max(1, _ints(ex['target_midis']).length) * 0.48 + 0.65;
+    } else if (type == 'mic_melody_sing') {
+      dur = math.max(1, _ints(ex['target_midis']).length) * 0.58 + 0.65;
+    } else if (type == 'mic_vocal_glide') {
+      dur = 2.2;
+    } else if (type == 'chord_progression') {
+      final count = _comboStep > 0 ? 1 : math.max(1, _comboChords.length);
+      dur = count * 1.1 + 0.6;
+    } else if (type == 'scale_play') {
+      dur = math.max(1, _ints(ex['target_midis']).length) * 0.34 + 0.65;
     } else if (type == 'echo_play') {
-      dur = _echoNotes.length * 0.55 + 0.6;
-    } else if (type == 'guitar_chord_build' || type == 'ukulele_chord_build' || ex.containsKey('audio_guitar_chord')) {
+      final melody = ex['audio_melody'] is List ? _ints(ex['audio_melody']) : _echoNotes;
+      dur = math.max(1, melody.length) * 0.55 + 0.6;
+    } else if (ex['audio_melody'] is List) {
+      dur = (ex['audio_melody'] as List).length * 0.55 + 0.6;
+    } else if (type == 'guitar_chord_build' ||
+        type == 'ukulele_chord_build' ||
+        ex.containsKey('audio_guitar_chord') ||
+        ex.containsKey('audio_ukulele_chord')) {
       dur = 2.0;
     }
-    _micIgnoreUntilMs = _nowMs + (dur * 1000).round();
-    MicPitchEngine.instance.suppressForMs((dur * 1000).round());
+    final ms = (dur * 1000).round();
+    _micIgnoreUntilMs = math.max(_micIgnoreUntilMs, _nowMs + ms);
+    MicPitchEngine.instance.suppressForMs(ms);
   }
 
   bool _isKeyAnchorExercise(String type) =>
@@ -907,6 +1112,7 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
       const {'mic_pitch_match', 'mic_melody_sing', 'mic_vocal_glide', 'echo_play'}.contains(type);
 
   int _keyAnchorRootFor(Map<String, dynamic> ex, String type) {
+    if (ex['tonic_midi'] is num) return _i(ex['tonic_midi']);
     if (ex['home_midi'] is num) return _i(ex['home_midi']);
     if (type == 'mic_vocal_glide') return _i(ex['start_midi'], 60);
     if (ex['target_midi'] is num) return _i(ex['target_midi']);
@@ -953,18 +1159,21 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
       }
     }
     if (type == 'chord_progression') {
-      for (final sym in (ex['chords'] as List? ?? const [])) {
+      for (final rawSym in (ex['chords'] as List? ?? const [])) {
+        final sym = '$rawSym';
+        final disp = LessonSessionScreen.formatChordSymbol(sym);
         final pid = 'chord_$sym';
         if (!out.any((e) => e['id'] == pid)) {
-          out.add({'id': pid, 'kind': 'chord', 'label': '$sym chord', 'meta': {'chord_symbol': '$sym'}});
+          out.add({'id': pid, 'kind': 'chord', 'label': '$disp chord', 'meta': {'chord_symbol': sym}});
         }
       }
       return out;
     }
     if (ex['chord_symbol'] != null) {
       final c = _s(ex['chord_symbol']);
+      final disp = LessonSessionScreen.formatChordSymbol(c);
       return [
-        {'id': 'chord_$c', 'kind': 'chord', 'label': '$c chord', 'meta': {'chord_symbol': c}}
+        {'id': 'chord_$c', 'kind': 'chord', 'label': '$disp chord', 'meta': {'chord_symbol': c}}
       ];
     }
     if (ex['rhythm_symbol'] != null) {
@@ -1065,12 +1274,23 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
       ..setTargetMidi(targetMidi, instrumentId: inst);
   }
 
-  void _mountVoiceLane(List<int> targets, {required double holdSec, required double meterTol, String? inst}) {
+  void _mountVoiceLane(
+    List<int> targets, {
+    required double holdSec,
+    required double meterTol,
+    String? inst,
+    int? tonicMidi,
+    bool preferFlats = false,
+  }) {
     final who = inst ?? _instrumentId;
     _hasLane = true;
     _hasTone = true;
     _lane.toleranceCents = 55;
-    _lane.configureTargets(targets, holdSec: holdSec);
+    _lane.tonicMidi = tonicMidi;
+    _lane.configureTargets(targets, holdSec: holdSec, tonicMidi: tonicMidi);
+    _meter
+      ..tonicMidi = tonicMidi
+      ..preferFlats = preferFlats;
     _enableMeter(targets.first, inst: who, toleranceCents: meterTol);
   }
 
@@ -1098,11 +1318,16 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
     _phraseDurs = durs;
     _phraseExactOct = notes.reduce(math.max) - notes.reduce(math.min) > 12;
     final nmode = MusicTheory.getNotationMode(_phraseInst);
+    final pf = _preferFlatsFor(ex, _phraseInst);
     if (nmode == MusicTheory.notationPitchBarOnly) {
-      _mountVoiceLane(_phraseNotes, holdSec: 0.50, meterTol: 32, inst: _phraseInst);
+      _mountVoiceLane(_phraseNotes,
+          holdSec: 0.50, meterTol: 32, inst: _phraseInst, tonicMidi: _tonicMidiFor(ex), preferFlats: pf);
     } else {
       _hasTone = true;
       if (nmode == MusicTheory.notationStaffAndThinPitch) {
+        _meter
+          ..preferFlats = pf
+          ..hideTargetName = true;
         _enableMeter(_phraseNotes.first, inst: _phraseInst, toleranceCents: 26);
         _phraseStatus = 'Read the highlighted black-ink note and play into your mic — or use the quiet-room tap below!';
       } else {
@@ -1112,7 +1337,9 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
       }
       if (_phraseBeatOn) _startPhraseBeat();
     }
-    _startMic(_phraseInst);
+    if (_phraseInst != MusicTheory.instrumentPiano || _pianoMicRequested()) {
+      _startMic(_phraseInst);
+    }
   }
 
   void _mountPianoFind(Map<String, dynamic> ex) {
@@ -1149,8 +1376,11 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
   void _mountPianoChordBuild(Map<String, dynamic> ex) {
     final targets = _ints(ex['target_midis']);
     final showGuide = ex['show_guide'] != false && _guided;
-    if (showGuide) _pianoGuides = List.of(targets);
-    if (_guided) _fingerHints = LessonSessionScreen.fingerHintsForChord(targets);
+    _chordShowSlotNames = showGuide;
+    if (showGuide) {
+      _pianoGuides = List.of(targets);
+      _fingerHints = LessonSessionScreen.fingerHintsForChord(targets);
+    }
     _hasChordSlots = true;
     _chordSlotsClear = true;
     _setChordSlotTargets(targets);
@@ -1159,6 +1389,7 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
 
   void _mountFrettedChordBuild(Map<String, dynamic> ex, String kind) {
     final sym = _s(ex['chord_symbol']);
+    _chordShowSlotNames = ex['show_guide'] != false && _guided;
     if (_chordMicModeEnabled) {
       _hasChordSlots = true;
       _setChordSlotTargets(
@@ -1176,6 +1407,7 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
     _comboMetroOn = false;
     _comboMetroAccum = 0.0;
     _comboBeatIdx = 0;
+    _chordShowSlotNames = _guided;
     final first = _comboChords.first;
     if (inst == MusicTheory.instrumentGuitar || inst == MusicTheory.instrumentUkulele) {
       if (_chordMicModeEnabled) {
@@ -1206,13 +1438,17 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
   }
 
   void _mountScalePlay(Map<String, dynamic> ex) {
-    final inst = _s(ex['instrument_id'], MusicTheory.instrumentPiano);
+    final inst = _s(ex['instrument_id'], _instrumentId);
     _scaleNotes = _ints(ex['target_midis']);
     if (_scaleNotes.isEmpty) _scaleNotes = [60, 62, 64, 65, 67, 69, 71, 72];
     _scaleStep = 0;
     _scaleMultiOct = _scaleNotes.reduce(math.max) - _scaleNotes.reduce(math.min) > 12;
-    if (_hideCues) {
+    final isWindOrBrass = inst == MusicTheory.instrumentFlute ||
+        inst == MusicTheory.instrumentDizi ||
+        inst == MusicTheory.instrumentTrumpet;
+    if (_hideCues || isWindOrBrass) {
       if (MusicTheory.usesThinPitchBar(inst)) {
+        _meter.preferFlats = _preferFlatsFor(ex, inst, null, _scaleNotes);
         _enableMeter(_scaleNotes.first, inst: inst, toleranceCents: 32);
       }
       _hasTone = true;
@@ -1243,6 +1479,7 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
         ? 'Press START METRONOME for a 4-beat count-in, or play at your own pace!'
         : 'Practice Mode: Play each note cleanly in tune (green zone) — or tap the fingerboard in Quiet Mode!';
     _hasTone = true;
+    _meter.preferFlats = _preferFlatsFor(ex, _bowedInst);
     _enableMeter(_bowedNotes.first, inst: _bowedInst, toleranceCents: 22);
     _startMic(_bowedInst);
   }
@@ -1263,10 +1500,16 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
     _micTargets = targets.isEmpty ? [_i(ex['target_midi'], 60)] : targets;
     final hold = melody ? _d(ex['hold_per_note'], 0.55) : _d(ex['hold_seconds'], 0.72);
     final nmode = MusicTheory.getNotationMode(_instrumentId);
+    final tonic = _tonicMidiFor(ex);
+    final pf = _preferFlatsFor(ex, _instrumentId);
     _hasLane = true; // headless hold-lock for staff instruments, visible for Singing
-    _lane.toleranceCents = 55;
-    _lane.configureTargets(_micTargets, holdSec: hold);
+    _lane.toleranceCents = nmode == MusicTheory.notationStaffAndThinPitch ? 26 : 55;
+    _lane.tonicMidi = tonic;
+    _lane.configureTargets(_micTargets, holdSec: hold, tonicMidi: tonic);
     if (nmode != MusicTheory.notationStaffOnly) {
+      _meter
+        ..tonicMidi = tonic
+        ..preferFlats = pf;
       _enableMeter(_micTargets.first,
           inst: _instrumentId, toleranceCents: nmode == MusicTheory.notationPitchBarOnly ? 30 : 26);
     }
@@ -1278,11 +1521,14 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
     final s = _i(ex['start_midi'], 60);
     final p = _i(ex['peak_midi'], s + 7);
     final e = _i(ex['end_midi'], s);
+    final tonic = _tonicMidiFor(ex);
     _glideTargets = [s, p, e];
     _hasLane = true;
     _hasTone = true;
     _lane.toleranceCents = 55;
+    _lane.tonicMidi = tonic;
     _lane.configureSiren(s, p, e);
+    _meter.tonicMidi = tonic;
     _enableMeter(s, inst: MusicTheory.instrumentVoice, toleranceCents: 35);
     _startMic(MusicTheory.instrumentVoice);
   }
@@ -1297,19 +1543,34 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
     _echoMicHold = 0.0;
     _echoExactOct = ex['exact_octave'] == true;
     final melody = ex['audio_melody'] is List ? _ints(ex['audio_melody']) : _echoNotes;
-    _micIgnoreUntilMs = _nowMs + ((0.22 + melody.length * 0.55 + 0.6) * 1000).round();
+    final suppressMs = ((0.22 + melody.length * 0.55 + 0.6) * 1000).round();
+    _micIgnoreUntilMs = _nowMs + suppressMs;
     final nmode = MusicTheory.getNotationMode(_echoInst);
+    final pf = _preferFlatsFor(ex, _echoInst);
     if (nmode == MusicTheory.notationPitchBarOnly) {
-      _mountVoiceLane(_echoNotes, holdSec: 0.42, meterTol: 32, inst: _echoInst);
+      _mountVoiceLane(_echoNotes,
+          holdSec: 0.42, meterTol: 32, inst: _echoInst, tonicMidi: _tonicMidiFor(ex), preferFlats: pf);
+      _lane
+        ..blindMode = true
+        ..revealedFirst = false;
+      _meter
+        ..hideTargetName = true
+        ..setTargetMidi(-1, instrumentId: _echoInst);
     } else if (nmode == MusicTheory.notationStaffAndThinPitch) {
       _hasTone = true;
-      _enableMeter(_echoNotes.first, inst: _echoInst, toleranceCents: 28);
+      _meter
+        ..preferFlats = pf
+        ..hideTargetName = true;
+      _enableMeter(-1, inst: _echoInst, toleranceCents: 28);
     } else if (_echoInst == MusicTheory.instrumentFlute ||
         _echoInst == MusicTheory.instrumentDizi ||
         _echoInst == MusicTheory.instrumentTrumpet) {
       _hasTone = true;
     }
-    _startMic(_echoInst);
+    if (_echoInst != MusicTheory.instrumentPiano || _pianoMicRequested()) {
+      MicPitchEngine.instance.suppressForMs(suppressMs);
+      _startMic(_echoInst);
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -1334,14 +1595,15 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
     final target = _i(ex['target_midi'], 60);
     final earOnly = ex['ear_only'] == true;
     final exact = ex['exact_octave'] == true;
-    final ok = midi == target || (!exact && midi % 12 == target % 12 && !earOnly);
+    final requireExact = exact || earOnly;
+    final ok = requireExact ? midi == target : (midi == target || midi % 12 == target % 12);
     if (ok) {
       _hlCorrect = [midi];
       handleAnswer(true, "Yes! That's ${_fn(target)} (${MusicTheory.midiToSolfege(target)})!");
     } else {
       _hlWrong = [midi];
       _hlCorrect = [target];
-      final wrongLbl = exact ? _fn(midi) : MusicTheory.midiToNoteName(midi);
+      final wrongLbl = requireExact ? _fn(midi) : MusicTheory.midiToNoteName(midi);
       handleAnswer(false, 'You pressed $wrongLbl — the target note was ${_fn(target)}!');
     }
   }
@@ -1361,7 +1623,12 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
     if (_answered) return;
     setState(() => _pianoSelected = sel.toList()..sort());
     if (_chordAutoPending || _chordTargetMidis.isEmpty) return;
-    if (LessonSessionScreen.pianoMatchesChord(_currentChordInput(_pianoSelected), _chordTargetMidis)) {
+    final sym = _currentChordSymbol(currentExercise);
+    if (LessonSessionScreen.pianoMatchesChord(
+      _currentChordInput(_pianoSelected),
+      _chordTargetMidis,
+      requireBassInversion: _isSlashInversion(sym),
+    )) {
       _triggerChordAutoComplete();
     }
   }
@@ -1413,12 +1680,13 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
         return;
       }
       final via = byMic ? ' (heard on your real instrument!)' : '';
+      final disp = LessonSessionScreen.formatChordSymbol(sym);
       if (type == 'guitar_chord_build') {
-        handleAnswer(true, 'Awesome! You played the $sym guitar chord$via');
+        handleAnswer(true, 'Awesome! You played the $disp guitar chord$via');
       } else if (type == 'ukulele_chord_build') {
-        handleAnswer(true, 'Island vibes! You played the $sym ukulele chord$via');
+        handleAnswer(true, 'Island vibes! You played the $disp ukulele chord$via');
       } else {
-        handleAnswer(true, 'Beautiful $sym chord$via! ${_s(ex['hint'])}'.trim());
+        handleAnswer(true, 'Beautiful $disp chord$via! ${_s(ex['hint'])}'.trim());
       }
     });
   }
@@ -1427,12 +1695,18 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
     if (_answered) return;
     final targets = _ints(ex['target_midis']);
     final sym = _s(ex['chord_symbol']);
+    final disp = LessonSessionScreen.formatChordSymbol(sym);
+    final reqInv = _isSlashInversion(sym);
+    final input = _currentChordInput(_pianoSelected);
     AudioEngine.instance.playChord(targets, duration: 1.4, strumStep: 0.03);
     _hlCorrect = List.of(targets);
-    if (LessonSessionScreen.pianoMatchesChord(_currentChordInput(_pianoSelected), targets)) {
-      handleAnswer(true, 'Beautiful $sym chord! ${_s(ex['hint'])}'.trim());
+    if (LessonSessionScreen.pianoMatchesChord(input, targets, requireBassInversion: reqInv)) {
+      handleAnswer(true, 'Beautiful $disp chord! ${_s(ex['hint'])}'.trim());
+    } else if (reqInv && LessonSessionScreen.pianoMatchesChord(input, targets)) {
+      final bassName = targets.isEmpty ? '' : MusicTheory.midiToNoteName(targets.reduce(math.min));
+      handleAnswer(false, 'Right chord notes, but put $bassName as the LOWEST key for $disp!');
     } else {
-      handleAnswer(false, 'Almost! Look at the green keys for $sym (${_s(ex['hint'])}).');
+      handleAnswer(false, 'Almost! Look at the green keys for $disp (${_s(ex['hint'])}).');
     }
   }
 
@@ -1481,14 +1755,19 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
       }
     } else {
       final target = _pianoChordMidis(sym);
-      if (LessonSessionScreen.pianoMatchesChord(_currentChordInput(_pianoSelected), target)) {
+      final disp = LessonSessionScreen.formatChordSymbol(sym);
+      if (LessonSessionScreen.pianoMatchesChord(
+        _currentChordInput(_pianoSelected),
+        target,
+        requireBassInversion: _isSlashInversion(sym),
+      )) {
         AudioEngine.instance.playChord(target, duration: 1.3, strumStep: 0.03);
         _advanceChordCombo(inst);
       } else {
         AudioEngine.instance.playSfx('wrong');
         setState(() {
           _mood = 'oops';
-          _showHint('Try $sym: ${MusicTheory.pianoChords[sym]?['hint'] ?? ''}');
+          _showHint('Try $disp: ${MusicTheory.pianoChords[sym]?['hint'] ?? ''}');
         });
       }
     }
@@ -1501,7 +1780,8 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
     _mood = 'happy';
     if (_comboStep >= _comboChords.length) {
       _comboMetroOn = false;
-      handleAnswer(true, 'Smooth chord combination! You nailed ${_comboChords.join(' -> ')}!');
+      final seq = _comboChords.map(LessonSessionScreen.formatChordSymbol).join(' -> ');
+      handleAnswer(true, 'Smooth chord combination! You nailed $seq!');
       return;
     }
     final next = _comboChords[_comboStep];
@@ -1517,7 +1797,7 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
       _pianoSelected = [];
       _hlCorrect = [];
       _hlWrong = [];
-      _pianoGuides = _hideCues ? [] : List.of(t);
+      _pianoGuides = _guided ? List.of(t) : [];
       _fingerHints = _guided ? LessonSessionScreen.fingerHintsForChord(t) : const {};
       _setChordSlotTargets(t);
     }
@@ -1548,13 +1828,14 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
     _srMicHold = 0.0;
     if (_hasMeter) _meter.setTargetMidi(next, instrumentId: inst);
     _hlWrong = [];
-    if (!_hideCues) _pianoGuides = [next];
+    _pianoGuides = _guided ? [next] : [];
     if (mounted) setState(() {});
   }
 
   void _onPhraseNoteInput(int midi, String source) {
     if (_answered || !_phraseActive || _phraseStep >= _phraseNotes.length) return;
     final target = _phraseNotes[_phraseStep];
+    final pf = _preferFlatsFor(currentExercise, _phraseInst);
     final matched = midi == target || (!_phraseExactOct && midi % 12 == target % 12);
     if (matched) {
       if (_phraseBeatRunning) _registerPhraseTiming(source, _phraseStep);
@@ -1578,7 +1859,7 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
         return;
       }
       final next = _phraseNotes[_phraseStep];
-      _phraseStatus = 'Nice! ${_fn(target)} nailed — now read the next highlighted note!';
+      _phraseStatus = 'Nice! ${_fn(target, preferFlats: pf)} nailed — now read the next highlighted note!';
       if (_hasMeter) _meter.setTargetMidi(next, instrumentId: _phraseInst);
     } else {
       AppState.instance.recordNoteAttempt(target, false, instrumentId: _instrumentId);
@@ -1586,7 +1867,7 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
       _mood = 'thinking';
       _hlWrong = [midi];
       _phraseStatus =
-          'That was ${MusicTheory.midiToNoteName(midi)} — look closely at the highlighted note on the staff and try again!';
+          'That was ${MusicTheory.midiToNoteName(midi, preferFlats: pf)} — look closely at the highlighted note on the staff and try again!';
     }
     if (mounted) setState(() {});
   }
@@ -1626,7 +1907,7 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
       case 'mic_pitch_match':
       case 'mic_melody_sing':
         if (step + 1 < _micTargets.length) {
-          _meter.setTargetMidi(_micTargets[step + 1], instrumentId: _instrumentId);
+          if (_hasMeter) _meter.setTargetMidi(_micTargets[step + 1], instrumentId: _instrumentId);
           _fallbackStep = step + 1;
         }
       case 'mic_vocal_glide':
@@ -1691,10 +1972,16 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
       } else {
         _laneOffset = _fallbackStep;
         _lane.configureTargets(_micTargets.sublist(_fallbackStep), holdSec: 0.55);
+        if (_hasMeter) _meter.setTargetMidi(_micTargets[_fallbackStep], instrumentId: _instrumentId);
         setState(() {});
       }
     } else {
-      handleAnswer(false, 'Close! Look for ${_fn(expected)} (${MusicTheory.midiToSolfege(expected)}) on the keys!');
+      final pf = _preferFlatsFor(currentExercise, _instrumentId);
+      final tonic = _tonicMidiFor(currentExercise);
+      final sol = tonic != null
+          ? MusicTheory.midiToMovableSolfege(expected, tonic)
+          : MusicTheory.midiToSolfege(expected);
+      handleAnswer(false, 'Close! Look for ${_fn(expected, preferFlats: pf)} ($sol)!');
     }
   }
 
@@ -1740,6 +2027,7 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
     _bowedActive = false;
     _bowedMetroRunning = false;
     _stopMic();
+    final pf = _preferFlatsFor(currentExercise, _bowedInst);
     var good = 0;
     final tips = <String>[];
     for (var i = 0; i < _bowedNotes.length; i++) {
@@ -1748,7 +2036,7 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
       final hits = st['hits']!.toInt();
       final ratio = hits / math.max(1, samples);
       if (samples == 0) {
-        tips.add('${_fn(_bowedNotes[i])} (missed)');
+        tips.add('${_fn(_bowedNotes[i], preferFlats: pf)} (missed)');
       } else if (ratio >= 0.45) {
         good++;
       } else {
@@ -1756,7 +2044,7 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
         final dir = avg > 0
             ? 'sharp (+${avg.round()}c — slide finger slightly back)'
             : 'flat (${avg.round()}c — roll finger slightly forward)';
-        if (tips.length < 2) tips.add('${_fn(_bowedNotes[i])} tended $dir');
+        if (tips.length < 2) tips.add('${_fn(_bowedNotes[i], preferFlats: pf)} tended $dir');
       }
     }
     final passed = good >= math.max(1, (_bowedNotes.length * 0.6).ceil());
@@ -1783,6 +2071,7 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
   void _echoInput(int midi, String source) {
     if (_answered || !_echoActive || _echoStep >= _echoNotes.length) return;
     final expected = _echoNotes[_echoStep];
+    final pf = _preferFlatsFor(currentExercise, _echoInst);
     final ok = midi >= 0 && (midi == expected || (!_echoExactOct && midi % 12 == expected % 12));
     if (ok) {
       _hlWrong = [];
@@ -1791,10 +2080,10 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
       _echoMicHold = 0.0;
       if (_echoStep >= _echoNotes.length) {
         _echoActive = false;
-        handleAnswer(true, 'Perfect echo! You played back ${_echoNotes.map(_fn).join(' → ')} by ear!');
+        handleAnswer(
+            true, 'Perfect echo! You played back ${_echoNotes.map((m) => _fn(m, preferFlats: pf)).join(' → ')} by ear!');
         return;
       }
-      if (_hasMeter) _meter.setTargetMidi(_echoNotes[_echoStep], instrumentId: _echoInst);
       if (mounted) setState(() {});
       return;
     }
@@ -1806,7 +2095,8 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
     if (_echoMistakes >= 3) {
       _echoActive = false;
       _echoRevealed = true;
-      handleAnswer(false, 'The melody was ${_echoNotes.map(_fn).join(' → ')} — tap Listen and echo it back next time!');
+      handleAnswer(false,
+          'The melody was ${_echoNotes.map((m) => _fn(m, preferFlats: pf)).join(' → ')} — tap Listen and echo it back next time!');
     } else {
       _showHint('Not quite! Listen again (Replay Melody) — ${3 - _echoMistakes} tries left before we reveal it.');
       setState(() {});
@@ -1814,10 +2104,15 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
   }
 
   void _simulateEcho() {
-    if (_answered || !_echoActive) return;
-    while (_echoActive && _echoStep < _echoNotes.length) {
-      _echoInput(_echoNotes[_echoStep], 'sim');
-    }
+    if (_answered || !_echoActive || _echoNotes.isEmpty) return;
+    final timbre = _s(currentExercise['timbre'], InstrumentRegistry.getModule(_echoInst).timbre);
+    final pf = _preferFlatsFor(currentExercise, _echoInst);
+    AudioEngine.instance.playMelody(_echoNotes, stepSec: 0.4, timbre: timbre, noteDuration: 0.38);
+    _stopMic();
+    _echoActive = false;
+    _echoStep = _echoNotes.length;
+    handleAnswer(
+        true, 'Perfect echo! You echoed ${_echoNotes.map((m) => _fn(m, preferFlats: pf)).join(' → ')}!');
   }
 
   // --- Phrase beat guide ---
@@ -1933,8 +2228,10 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
               _bowedStep = noteIdx;
               _syncBowed();
             }
+            final pf = _preferFlatsFor(currentExercise, _bowedInst);
+            final noteLbl = _guided ? _fn(_bowedNotes[_bowedStep], preferFlats: pf) : 'Note #${_bowedStep + 1}';
             _bowedMetroLbl =
-                'Play ${_fn(_bowedNotes[_bowedStep])} (Beat ${(tick % 2) + 1}) — keep the needle in the green!';
+                'Play $noteLbl (Beat ${(tick % 2) + 1}) — keep the needle in the green!';
           }
         }
         dirty = true;
@@ -1960,6 +2257,7 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
 
   void _onMicPitch(Map<String, dynamic> info) {
     if (!mounted || _answered || _showingTeachCard || _summaryParams != null) return;
+    if (_nowMs < _micIgnoreUntilMs) return;
     if (_anchorMuteUntilMs > 0 && _nowMs < _anchorMuteUntilMs) return;
     final detected = info['detected'] == true;
     final midiF = _d(info['midi_float'], -1.0);
@@ -2000,13 +2298,14 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
         final target = _bowedNotes[_bowedStep];
         final cents = MusicTheory.signedCentsError(midiF, target);
         final inTune = cents.abs() <= 28.0;
-        if (!_bowedMetroOn || (_bowedMetroRunning && _bowedMetroBeat >= 0.0)) {
+        final freePace = !_bowedMetroOn || !_bowedMetroRunning;
+        if (freePace || _bowedMetroBeat >= 0.0) {
           final st = _bowedStats[_bowedStep];
           st['samples'] = st['samples']! + 1;
           st['sum_cents'] = st['sum_cents']! + cents;
           if (inTune) st['hits'] = st['hits']! + 1;
         }
-        if (!_bowedMetroOn) {
+        if (freePace) {
           _bowedHold = _stepHold(_bowedHold, inTune);
           if (_bowedHold >= 0.55) _advanceBowedNote();
         }
@@ -2051,9 +2350,11 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
     }
 
     if (_srMicTarget >= 0 && _srKind.isNotEmpty && detected) {
+      final exExact = currentExercise['exact_octave'] == true || currentExercise['ear_only'] == true;
+      final allowOct = _srKind == 'piano_find' ? !exExact : (_srKind == 'scale_play' ? !_scaleMultiOct : true);
       _srMicHold = _stepHold(
         _srMicHold,
-        MusicTheory.pitchMatchesTarget(midiF, _srMicTarget, toleranceCents: 38.0, allowOctaveEquiv: true),
+        MusicTheory.pitchMatchesTarget(midiF, _srMicTarget, toleranceCents: 38.0, allowOctaveEquiv: allowOct),
       );
       if (_srMicHold >= 0.35) {
         _srMicHold = 0.0;
@@ -2062,7 +2363,7 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
           _srMicTarget = -1;
           handleAnswer(true, 'Sight-reading mastery! You played ${_fn(tm)} right from the staff!');
         } else if (_srKind == 'scale_play') {
-          _advanceScaleStep(_instrumentId);
+          _advanceScaleStep(_s(currentExercise['instrument_id'], _instrumentId));
         }
       }
     }
@@ -2159,10 +2460,16 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
         final active = MidiInputEngine.instance.activeMidis;
         setState(() => _pianoSelected = List.of(active));
         final targets = _ints(ex['target_midis']);
-        if (LessonSessionScreen.pianoMatchesChord(active, targets)) {
+        final sym = _s(ex['chord_symbol']);
+        final disp = LessonSessionScreen.formatChordSymbol(sym);
+        if (LessonSessionScreen.pianoMatchesChord(
+          active,
+          targets,
+          requireBassInversion: _isSlashInversion(sym),
+        )) {
           ae.playChord(targets, duration: 1.4, strumStep: 0.03);
           _hlCorrect = List.of(targets);
-          handleAnswer(true, 'Beautiful ${_s(ex['chord_symbol'])} chord via MIDI! ${_s(ex['hint'])}'.trim());
+          handleAnswer(true, 'Beautiful $disp chord via MIDI! ${_s(ex['hint'])}'.trim());
         }
       case 'scale_play':
         ae.playNote(midi, duration: 0.65, timbre: timbre, volume: vel);
@@ -2177,7 +2484,12 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
           var target = _pianoChordMidis(sym);
           if (target.isEmpty && inst == MusicTheory.instrumentGuitar) target = MusicTheory.guitarChordMidis(sym);
           if (target.isEmpty && inst == MusicTheory.instrumentUkulele) target = MusicTheory.ukuleleChordMidis(sym);
-          if (target.isNotEmpty && LessonSessionScreen.pianoMatchesChord(active, target)) {
+          if (target.isNotEmpty &&
+              LessonSessionScreen.pianoMatchesChord(
+                active,
+                target,
+                requireBassInversion: _isSlashInversion(sym),
+              )) {
             ae.playChord(target, duration: 1.3, timbre: timbre, strumStep: 0.03);
             _advanceChordCombo(inst);
           }
@@ -2395,7 +2707,7 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
       if (_hasAudio(ex, type)) {
         buttons.add(StorybookButton(
           key: const Key('listen_again_btn'),
-          label: 'Listen Again',
+          label: _hearPieceTypes.contains(type) ? 'Hear Piece' : 'Listen Again',
           onPressed: _playPromptAudio,
           fillColor: UITheme.blue,
           shadowColor: UITheme.blueShadow,
@@ -2429,7 +2741,8 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
           ),
         ));
       }
-      if (_sightReadToggleTypes.contains(type)) {
+      if (_sightReadToggleTypes.contains(type) &&
+          MusicTheory.getNotationMode(_instrumentId) != MusicTheory.notationPitchBarOnly) {
         buttons.add(buildCueStageButton(
           key: const Key('cue_stage_btn'),
           cueStage: stage,
@@ -2573,11 +2886,20 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
 
   Widget _toneCoach() => ToneCoachPill(key: const Key('tone_coach_pill'), controller: _tone, autoHideWhenGood: true);
 
-  Widget _thinMeter() => PitchMeterWidget(key: const Key('thin_pitch_meter'), controller: _meter, thinMode: true);
+  Widget _thinMeter({bool hideTargetName = false}) => PitchMeterWidget(
+        key: const Key('thin_pitch_meter'),
+        controller: _meter,
+        thinMode: true,
+        hideTargetName: hideTargetName,
+      );
 
   /// Singing: 54px thin meter on small mobile, full 118px meter on tablet/desktop.
-  Widget _voiceMeter(bool small) =>
-      PitchMeterWidget(key: const Key('voice_pitch_meter'), controller: _meter, thinMode: small);
+  Widget _voiceMeter(bool small, {bool hideTargetName = false}) => PitchMeterWidget(
+        key: const Key('voice_pitch_meter'),
+        controller: _meter,
+        thinMode: small,
+        hideTargetName: hideTargetName,
+      );
 
   Widget _voiceLane(bool small) => VocalPitchLaneWidget(
         key: ValueKey('vocal_lane_$_exToken'),
@@ -2638,9 +2960,56 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
         ),
       );
 
-  Widget _bowedStaffColumn(Widget staff) => Column(
+  Widget _bowedStaffColumn(Widget staff, {bool hideTargetName = false}) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [staff, const SizedBox(height: 10), _thinMeter(), const SizedBox(height: 10), _toneCoach()],
+        children: [
+          staff,
+          const SizedBox(height: 10),
+          _thinMeter(hideTargetName: hideTargetName),
+          const SizedBox(height: 10),
+          _toneCoach(),
+        ],
+      );
+
+  Widget _windInteractiveControls(String inst, {Key? blowKey}) => Wrap(
+        alignment: WrapAlignment.center,
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          if (inst == MusicTheory.instrumentDizi) ...[
+            StorybookSoftButton(
+              key: const Key('dizi_overblow_btn'),
+              label: _diziOverblow ? 'Breath: Overblow (High)' : 'Breath: Gentle (Mid)',
+              onPressed: () {
+                setState(() => _diziOverblow = !_diziOverblow);
+                _windKey.currentState?.setUserOverblow(_diziOverblow);
+                AudioEngine.instance.playSfx('tap');
+              },
+              tintBg: UITheme.skyTint,
+              textColor: UITheme.blueShadow,
+              fontSize: 13,
+            ),
+            StorybookSoftButton(
+              key: const Key('dizi_clear_holes_btn'),
+              label: 'Clear Holes',
+              onPressed: () {
+                setState(() => _diziOverblow = false);
+                _windKey.currentState?.clearUserFingering();
+                AudioEngine.instance.playSfx('tap');
+              },
+              tintBg: UITheme.bgSubtle,
+              textColor: UITheme.textDark,
+              fontSize: 13,
+            ),
+          ],
+          StorybookButton(
+            key: blowKey,
+            label: 'BLOW & CHECK',
+            onPressed: () => _windKey.currentState?.blowAndCheck(),
+            fontSize: 14,
+            height: 44,
+          ),
+        ],
       );
 
   Widget _frettedChordActions(
@@ -2840,8 +3209,15 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
   // --- Play-from-staff phrase ---
   List<Widget> _stagePhrase(Map<String, dynamic> ex, bool small, bool isMob, double w) {
     final out = <Widget>[];
-    final clef = _s(ex['clef'] ?? ex['staff_clef'], 'treble');
-    final keySig = _s(ex['key_signature'], 'C');
+    final mod = InstrumentRegistry.getModule(_phraseInst);
+    final clef = _s(ex['clef'] ?? ex['staff_clef'], mod.defaultClef);
+    final keySig = _s(
+      ex['key_signature'],
+      _phraseInst == MusicTheory.instrumentDizi
+          ? 'D'
+          : (_phraseInst == MusicTheory.instrumentTrumpet ? 'Bb' : 'C'),
+    );
+    final pf = _preferFlatsFor(ex, _phraseInst, keySig);
     final timeSig = _s(ex['time_signature'], '4/4');
     final nmode = MusicTheory.getNotationMode(_phraseInst);
     final noteNo = math.min(_phraseStep + 1, _phraseNotes.length);
@@ -2902,7 +3278,8 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
       clef: clef,
       keySignature: keySig,
       timeSignature: timeSig,
-      preferFlats: ex['prefer_flats'] == true,
+      preferFlats: pf,
+      displayOctaveShift: mod.writtenStaffMidiOffset,
       colorNotes: _shouldColorStaff(ex),
       highlightIndex: _phraseStep < _phraseNotes.length ? _phraseStep : -1,
       completedCount: _phraseStep,
@@ -2920,7 +3297,7 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
 
     final cur = _phraseStep < _phraseNotes.length ? _phraseNotes[_phraseStep] : _phraseNotes.last;
     if (nmode == MusicTheory.notationStaffAndThinPitch) {
-      final left = _bowedStaffColumn(staff);
+      final left = _bowedStaffColumn(staff, hideTargetName: true);
       final board = _hideCues
           ? const SizedBox.shrink()
           : BowedStringWidget(
@@ -2930,6 +3307,7 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
               liveMidiFloat: _liveMidiF,
               liveDetected: _liveDetected,
               showFingerTapes: _guided,
+              sightReadMode: ex['force_black_ink'] == true || !_guided,
               onNoteTapped: (m) => _onPhraseNoteInput(m, 'tap'),
               height: 240,
             );
@@ -2962,17 +3340,19 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
     final inst = _phraseInst;
     if (inst == MusicTheory.instrumentGuitar || inst == MusicTheory.instrumentUkulele) {
       final isG = inst == MusicTheory.instrumentGuitar;
+      final sf = _i(ex['start_fret'], 1);
+      final nf = _neededNumFrets(inst, _phraseNotes, startFret: sf, minFrets: _i(ex['num_frets'], 5));
       out.add(buildFrettedBoard(
         key: ValueKey('phrase_fret_$_exToken'),
         instrumentId: inst,
         mode: FretboardMode.freePlay,
-        startFret: 1,
-        numFrets: 5,
+        startFret: sf,
+        numFrets: nf,
         title: isG
             ? 'Read the staff above & tap the matching Guitar fret!'
             : 'Read the staff above & tap the matching Ukulele fret!',
         onStringFretTapped: (s, f, m) => _onPhraseNoteInput(m, 'tap'),
-        height: 236,
+        height: nf > 7 ? 300 : (nf > 4 ? 265 : 236),
       ));
     } else if (inst == MusicTheory.instrumentFlute || inst == MusicTheory.instrumentDizi) {
       final interactive = _cueStage == AppState.cueStageBridge;
@@ -3002,27 +3382,7 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
         height: 158,
       ));
       if (interactive) {
-        out.add(Wrap(alignment: WrapAlignment.center, spacing: 8, runSpacing: 8, children: [
-          if (inst == MusicTheory.instrumentDizi)
-            StorybookSoftButton(
-              label: _diziOverblow ? 'Breath: Overblow (High)' : 'Breath: Gentle (Mid)',
-              onPressed: () {
-                setState(() => _diziOverblow = !_diziOverblow);
-                _windKey.currentState?.setUserOverblow(_diziOverblow);
-                AudioEngine.instance.playSfx('tap');
-              },
-              tintBg: UITheme.skyTint,
-              textColor: UITheme.blueShadow,
-              fontSize: 13,
-            ),
-          StorybookButton(
-            key: const Key('blow_check_btn'),
-            label: 'BLOW & CHECK',
-            onPressed: () => _windKey.currentState?.blowAndCheck(),
-            fontSize: 14,
-            height: 44,
-          ),
-        ]));
+        out.add(_windInteractiveControls(inst, blowKey: const Key('blow_check_btn')));
       }
     } else if (inst == MusicTheory.instrumentTrumpet) {
       out.add(TrumpetValveWidget(
@@ -3030,18 +3390,22 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
         targetMidi: cur,
         mode: TrumpetValveWidget.modeInteractive,
         showGuide: _guided,
+        hideTargetName: !_guided,
+        autoPlayAudio: false,
         onNoteBlown: (m, v) {
           if (_answered || !_phraseActive) return;
           final st = _trumpetKey.currentState;
           if (st != null && st.matchesTarget()) {
+            AudioEngine.instance.playNote(m, duration: 0.85, timbre: 'trumpet', volume: 0.88);
             _onPhraseNoteInput(m, 'tap');
           } else {
             AppState.instance.recordNoteAttempt(_phraseNotes[_phraseStep], false, instrumentId: _instrumentId);
             AudioEngine.instance.playSfx('wrong');
             setState(() {
               _mood = 'oops';
-              _phraseStatus =
-                  'Check the brass valves (${MusicTheory.trumpetValves(_phraseNotes[_phraseStep])['combo']}) and try again!';
+              _phraseStatus = _guided
+                  ? 'Check the brass valves (${MusicTheory.trumpetValves(_phraseNotes[_phraseStep])['combo']}) and try again!'
+                  : 'Not quite — read the note on the staff and try another valve combo!';
             });
           }
         },
@@ -3107,7 +3471,8 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
 
   // --- Chord slot strip ---
   Widget _chordSlotStrip(bool small) {
-    final user = {for (final m in _currentChordInput(_pianoSelected)) m % 12};
+    final input = _currentChordInput(_pianoSelected);
+    final user = {for (final m in input) MusicTheory.posMod(m, 12)};
     final fs = small ? 15.0 : 16.0;
     final pills = <Widget>[];
     for (var i = 0; i < _chordTargetPcs.length; i++) {
@@ -3115,13 +3480,22 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
       if (user.contains(_chordTargetPcs[i])) {
         pills.add(_slotPill('$name ✓', UITheme.green, Colors.white, key: Key('chord_slot_$i'), fs: fs));
       } else {
-        pills.add(_slotPill(_guided ? '$name ?' : '?', const Color(0xFFEFE6D4), UITheme.textDark,
+        pills.add(_slotPill(_chordShowSlotNames ? '$name ?' : '?', const Color(0xFFEFE6D4), UITheme.textDark,
             key: Key('chord_slot_$i'), fs: fs));
       }
     }
     final extras = [for (final pc in user) if (!_chordTargetPcs.contains(pc)) MusicTheory.midiToNoteName(60 + pc)];
     if (extras.isNotEmpty) {
       pills.add(_slotPill('Extra: ${extras.join(', ')} ✗', const Color(0xFFF6DADA), UITheme.redShadow, fs: 13));
+    } else if (_chordTargetMidis.isNotEmpty && input.isNotEmpty) {
+      final sym = _currentChordSymbol(currentExercise);
+      if (_isSlashInversion(sym) &&
+          LessonSessionScreen.pianoMatchesChord(input, _chordTargetMidis) &&
+          !LessonSessionScreen.pianoMatchesChord(input, _chordTargetMidis, requireBassInversion: true)) {
+        final bass = MusicTheory.midiToNoteName(_chordTargetMidis.reduce(math.min));
+        final disp = LessonSessionScreen.formatChordSymbol(sym);
+        pills.add(_slotPill('Put $bass lowest for $disp!', UITheme.goldTint, UITheme.orangeShadow, fs: 13));
+      }
     }
     if (_chordSlotsClear) {
       pills.add(Tooltip(
@@ -3165,6 +3539,7 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
         midis: targets,
         clef: lo < 57 ? 'grand' : 'treble',
         colorNotes: _shouldColorStaff(ex),
+        stackedChord: true,
         height: lo < 57 ? 184 : (isMob ? 124 : 148),
       ),
       _chordSlotStrip(small),
@@ -3204,14 +3579,22 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
   // --- String find ---
   List<Widget> _stageStringFind(Map<String, dynamic> ex, String kind) {
     final target = _i(ex['target_string']);
+    final targetFret = _i(ex['target_fret'], 0);
     final names = kind == 'guitar' ? MusicTheory.guitarStringNames : MusicTheory.ukuleleStringNames;
     void onTap(int s, int f, int m) {
       if (_answered) return;
       setState(() => _highlightString = target);
       final tName = target < names.length ? names[target] : '?';
       final sName = s < names.length ? names[s] : '?';
-      if (s == target) {
-        handleAnswer(true, "Nailed it! That's the $tName string!");
+      if (s == target && f == targetFret) {
+        final detail = targetFret == 0
+            ? "Nailed it! That's the open $tName string!"
+            : "Nailed it! That's the $tName string at Fret $targetFret!";
+        handleAnswer(true, detail);
+      } else if (s == target && f != targetFret) {
+        final want = targetFret == 0 ? 'open (above the nut)' : 'at Fret $targetFret';
+        final tapped = f == 0 ? 'open' : 'Fret $f';
+        handleAnswer(false, 'Right string ($tName), wrong fret ($tapped) — pluck it $want!');
       } else {
         handleAnswer(false, 'That was the $sName string — the glowing green one is $tName!');
       }
@@ -3232,8 +3615,14 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
     ];
   }
 
-  Widget _fretted(String kind, String chord,
-      {required bool hideGuide, ValueChanged<List<int>>? onChanged, double height = 260}) {
+  Widget _fretted(
+    String kind,
+    String chord, {
+    required bool hideGuide,
+    List<int> anchorStrings = const <int>[],
+    ValueChanged<List<int>>? onChanged,
+    double height = 260,
+  }) {
     final n = kind == 'guitar' ? 6 : 4;
     return buildFrettedBoard(
       key: _fretKey,
@@ -3241,6 +3630,7 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
       mode: FretboardMode.chordBuild,
       targetChord: chord,
       guideFrets: hideGuide ? List<int>.filled(n, -1) : null,
+      anchorStrings: hideGuide ? const <int>[] : anchorStrings,
       onFretsChanged: onChanged,
       height: height,
     );
@@ -3249,7 +3639,7 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
   // --- Guitar / Ukulele chord build ---
   List<Widget> _stageFrettedChord(Map<String, dynamic> ex, String kind, bool small) {
     final sym = _s(ex['chord_symbol']);
-    final showGuide = ex['show_guide'] != false && !_hideCues;
+    final showGuide = ex['show_guide'] != false && _guided;
     return [
       if (_hasChordSlots) _chordSlotStrip(small),
       if (_chordMicActive) _chordMicBanner(),
@@ -3270,7 +3660,7 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
       final done = i < _comboStep;
       final active = i == _comboStep;
       stepper.add(_slotPill(
-        _comboChords[i],
+        LessonSessionScreen.formatChordSymbol(_comboChords[i]),
         done ? UITheme.green : (active ? UITheme.blue : const Color(0xFFCBD5E4)),
         done || active ? Colors.white : UITheme.textDark,
         key: Key('combo_pill_$i'),
@@ -3308,13 +3698,22 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
       final tip = _comboStep + 1 < _comboChords.length
           ? LessonSessionScreen.anchorTipText(inst, cur, _comboChords[_comboStep + 1])
           : '';
+      final anchors = _comboStep + 1 < _comboChords.length
+          ? LessonSessionScreen.anchorStringsBetween(inst, cur, _comboChords[_comboStep + 1])
+          : const <int>[];
       if (tip.isNotEmpty) {
         out.add(_banner(tip, UITheme.goldTint, UITheme.orangeShadow, key: const Key('anchor_tip')));
       }
       if (_hasChordSlots) out.add(_chordSlotStrip(small));
       if (_chordMicActive) out.add(_chordMicBanner());
-      out.add(_fretted(kind, cur,
-          hideGuide: _hideCues, onChanged: (_) => _onFrettedShapeChanged(inst), height: kind == 'guitar' ? 250 : 245));
+      out.add(_fretted(
+        kind,
+        cur,
+        hideGuide: !_guided,
+        anchorStrings: anchors,
+        onChanged: (_) => _onFrettedShapeChanged(inst),
+        height: kind == 'guitar' ? 250 : 245,
+      ));
       out.add(_frettedChordActions(kind,
           confirmKey: const Key('combo_next_btn'),
           confirmLabel: 'PLAY CHORD & SWITCH',
@@ -3325,9 +3724,12 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
     out.add(_chordSlotStrip(small));
     if (_chordMicActive) out.add(_chordMicBanner());
     if (!_hideCues) {
-      final (ps, pe) = _chordPianoRange(_pianoChordMidis(cur));
+      final allMidis = <int>[
+        for (final sym in _comboChords) ..._pianoChordMidis(sym),
+      ];
+      final (ps, pe) = _chordPianoRange(allMidis);
       out.add(_piano(
-        key: ValueKey('piano_${_exToken}_$_comboStep'),
+        key: ValueKey('piano_${_exToken}_combo'),
         start: ps,
         end: pe,
         height: isMob ? 178 : 215,
@@ -3349,38 +3751,59 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
 
   // --- Scale ---
   List<Widget> _stageScale(Map<String, dynamic> ex, bool isMob) {
-    final inst = _s(ex['instrument_id'], MusicTheory.instrumentPiano);
+    final inst = _s(ex['instrument_id'], _instrumentId);
+    final mod = InstrumentRegistry.getModule(inst);
     final lo = _scaleNotes.reduce(math.min);
     final hi = _scaleNotes.reduce(math.max);
-    var clef = 'treble';
-    if (lo < 60 && hi >= 62) {
-      clef = 'grand';
-    } else if (hi < 60) {
-      clef = 'bass';
+    var clef = _s(ex['clef'], mod.defaultClef);
+    if (mod.supportsGrandStaff) {
+      if (lo < 60 && hi >= 62) {
+        clef = 'grand';
+      } else if (hi < 60) {
+        clef = 'bass';
+      }
+    } else if (clef == 'grand') {
+      clef = mod.defaultClef;
     }
+    final keySig = _s(
+      ex['key_signature'],
+      inst == MusicTheory.instrumentDizi
+          ? 'D'
+          : (inst == MusicTheory.instrumentTrumpet ? 'Bb' : 'C'),
+    );
+    final pf = _preferFlatsFor(ex, inst, keySig, _scaleNotes);
+    const staffCap = 16;
+    final winStart = _scaleNotes.length > staffCap ? (_scaleStep ~/ staffCap) * staffCap : 0;
+    final staffNotes = _scaleNotes.sublist(winStart, math.min(_scaleNotes.length, winStart + staffCap));
+    final localStep = _scaleStep - winStart;
     final out = <Widget>[
       StaffWidget(
         key: const Key('scale_staff'),
-        midis: _scaleNotes.take(16).toList(),
+        midis: staffNotes,
         clef: clef,
+        keySignature: keySig,
+        preferFlats: pf,
+        displayOctaveShift: mod.writtenStaffMidiOffset,
         colorNotes: _shouldColorStaff(ex),
-        highlightIndex: _scaleStep < 16 ? _scaleStep : -1,
-        completedCount: _scaleStep,
+        highlightIndex: localStep >= 0 && localStep < staffNotes.length ? localStep : -1,
+        completedCount: localStep.clamp(0, staffNotes.length),
         height: clef == 'grand' ? 174 : (_hideCues ? 136 : 124),
       ),
     ];
     out.add(_stepPillWrap(
       count: _scaleNotes.length,
       step: _scaleStep,
-      labelFor: (i) => _hideCues
+      labelFor: (i) => !_guided
           ? '${i + 1}'
-          : (_scaleMultiOct ? _fn(_scaleNotes[i]) : MusicTheory.midiToNoteName(_scaleNotes[i])),
+          : (_scaleMultiOct
+              ? _fn(_scaleNotes[i], preferFlats: pf)
+              : MusicTheory.midiToNoteName(_scaleNotes[i], preferFlats: pf)),
       activeColor: UITheme.blue,
       keyFor: (i) => Key('scale_pill_$i'),
       fontSize: _scaleMultiOct ? 13 : 14,
     ));
     if (_hideCues) {
-      if (_hasMeter) out.add(_thinMeter());
+      if (_hasMeter) out.add(_thinMeter(hideTargetName: true));
       out.add(_label(
           'Sight-Reading Mode: Visual instrument hidden! Read the scale on the staff & play your real instrument (Mic) or PC keys!',
           color: UITheme.purpleShadow));
@@ -3388,19 +3811,99 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
       return out;
     }
     final sf = _i(ex['start_fret'], 1);
-    final nf = _i(ex['num_frets'], 4);
     final next = _scaleStep < _scaleNotes.length ? _scaleNotes[_scaleStep] : _scaleNotes.last;
     if (inst == MusicTheory.instrumentGuitar || inst == MusicTheory.instrumentUkulele) {
+      final nf = _neededNumFrets(inst, _scaleNotes, startFret: sf, minFrets: _i(ex['num_frets'], 4));
       out.add(buildFrettedBoard(
         key: ValueKey('scale_fret_$_exToken'),
         instrumentId: inst,
         mode: FretboardMode.freePlay,
+        guideMidi: _guided ? next : null,
         startFret: sf,
         numFrets: nf,
-        title: inst == MusicTheory.instrumentGuitar ? 'Tap fret for: ${_fn(next)}' : 'Tap Ukulele fret for: ${_fn(next)}',
+        title: inst == MusicTheory.instrumentGuitar
+            ? (_guided
+                ? 'Tap fret for: ${_fn(next, preferFlats: pf)}'
+                : 'Read the staff above & tap the Guitar fret!')
+            : (_guided
+                ? 'Tap Ukulele fret for: ${_fn(next, preferFlats: pf)}'
+                : 'Read the staff above & tap the Ukulele fret!'),
         onStringFretTapped: (s, f, m) => _onScaleInput(m, inst),
-        height: nf > 4 ? 275 : 240,
+        height: nf > 7 ? 310 : (nf > 4 ? 275 : 240),
       ));
+    } else if (inst == MusicTheory.instrumentFlute || inst == MusicTheory.instrumentDizi) {
+      final interactive = _cueStage == AppState.cueStageBridge;
+      out.add(_toneCoach());
+      out.add(WindFingeringWidget(
+        key: _windKey,
+        instrumentId: inst,
+        targetMidi: next,
+        interactiveMode: interactive,
+        showFingering: _guided,
+        onNotePlayed: interactive ? null : (m) => _onScaleInput(m, inst),
+        onFingeringSubmitted: interactive
+            ? (matched, detail) {
+                if (_answered || _scaleStep >= _scaleNotes.length) return;
+                if (matched) {
+                  _advanceScaleStep(inst);
+                } else {
+                  AudioEngine.instance.playSfx('wrong');
+                  setState(() {
+                    _mood = 'thinking';
+                    _showHint('Check the fingering (${detail['hint_label'] ?? ''}) and tap Blow again!');
+                  });
+                }
+              }
+            : null,
+        height: 160,
+      ));
+      if (interactive) {
+        out.add(_windInteractiveControls(inst, blowKey: const Key('blow_check_btn')));
+      }
+      out.add(_quietRoomButton('Quiet Room: Play Note', () {
+        if (_answered || _scaleStep >= _scaleNotes.length) return;
+        AudioEngine.instance.playNote(next, duration: 0.7, timbre: inst);
+        _advanceScaleStep(inst);
+      }));
+    } else if (inst == MusicTheory.instrumentTrumpet) {
+      out.add(_toneCoach());
+      out.add(TrumpetValveWidget(
+        key: _trumpetKey,
+        targetMidi: next,
+        mode: _guided ? TrumpetValveWidget.modeDiagram : TrumpetValveWidget.modeInteractive,
+        showGuide: _guided,
+        hideTargetName: !_guided,
+        autoPlayAudio: false,
+        onNoteBlown: (m, v) {
+          if (_answered || _scaleStep >= _scaleNotes.length) return;
+          if (_guided) {
+            AudioEngine.instance.playNote(next, duration: 0.8, timbre: 'trumpet', volume: 0.88);
+            _advanceScaleStep(inst);
+          } else {
+            final st = _trumpetKey.currentState;
+            if (st != null && st.matchesTarget()) {
+              AudioEngine.instance.playNote(next, duration: 0.8, timbre: 'trumpet', volume: 0.88);
+              _advanceScaleStep(inst);
+            } else {
+              AudioEngine.instance.playSfx('wrong');
+              setState(() {
+                _mood = 'oops';
+                _showHint('Not quite — read the note on the staff and try another valve combo!');
+              });
+            }
+          }
+        },
+        height: 174,
+      ));
+      if (!_guided) {
+        out.add(_blowButton('BLOW TRUMPET & CHECK', () => _trumpetKey.currentState?.blowCurrent(),
+            key: const Key('blow_check_btn'), height: 48));
+      }
+      out.add(_quietRoomButton('Quiet Room: Play Note', () {
+        if (_answered || _scaleStep >= _scaleNotes.length) return;
+        AudioEngine.instance.playNote(next, duration: 0.7, timbre: 'trumpet');
+        _advanceScaleStep(inst);
+      }));
     } else {
       out.add(_piano(
         start: _i(ex['piano_start_midi'], 60),
@@ -3416,6 +3919,8 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
   // --- Bowed play-along (Violin / Cello) ---
   List<Widget> _stageBowed(Map<String, dynamic> ex, double w) {
     final hide = _hideCues;
+    final keySig = _s(ex['key_signature'], 'C');
+    final pf = _preferFlatsFor(ex, _bowedInst, keySig);
     final out = <Widget>[];
     out.add(Wrap(alignment: WrapAlignment.center, spacing: 8, runSpacing: 8, children: [
       StorybookButton(
@@ -3425,7 +3930,7 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
           _bowedMetroOn = !_bowedMetroOn;
           _bowedMetroRunning = false;
           _bowedMetroLbl = _bowedMetroOn
-              ? 'Press START METRONOME for a 4-beat count-in, then play each note in time!'
+              ? 'Press START METRONOME for a 4-beat count-in, or play at your own pace!'
               : 'Practice Mode: Play each note cleanly in tune at your own pace!';
         }),
         fillColor: _bowedMetroOn ? UITheme.orange : UITheme.blue,
@@ -3458,18 +3963,29 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
     out.add(_stepPillWrap(
       count: _bowedNotes.length,
       step: _bowedStep,
-      labelFor: (i) => hide ? '#${i + 1}' : _fn(_bowedNotes[i]),
+      labelFor: (i) => !_guided ? '#${i + 1}' : _fn(_bowedNotes[i], preferFlats: pf),
       activeColor: _bowedInst == MusicTheory.instrumentViolin ? UITheme.red : UITheme.purple,
     ));
     final cur = _bowedStep < _bowedNotes.length ? _bowedNotes[_bowedStep] : _bowedNotes.last;
     final clef = _s(ex['clef'], _bowedInst == MusicTheory.instrumentCello ? 'bass' : 'treble');
-    final left = _bowedStaffColumn(StaffWidget(
-      key: const Key('bowed_staff'),
-      midis: [cur],
-      clef: clef,
-      colorNotes: _shouldColorStaff(ex),
-      height: hide ? 172 : 160,
-    ));
+    const staffCap = 12;
+    final winStart = _bowedNotes.length > staffCap ? (_bowedStep ~/ staffCap) * staffCap : 0;
+    final staffNotes = _bowedNotes.sublist(winStart, math.min(_bowedNotes.length, winStart + staffCap));
+    final localStep = _bowedStep - winStart;
+    final left = _bowedStaffColumn(
+      StaffWidget(
+        key: const Key('bowed_staff'),
+        midis: staffNotes,
+        clef: clef,
+        keySignature: keySig,
+        preferFlats: pf,
+        colorNotes: _shouldColorStaff(ex),
+        highlightIndex: localStep >= 0 && localStep < staffNotes.length ? localStep : -1,
+        completedCount: localStep.clamp(0, staffNotes.length),
+        height: hide ? 172 : 160,
+      ),
+      hideTargetName: !_guided,
+    );
     final board = hide
         ? const SizedBox.shrink()
         : BowedStringWidget(
@@ -3478,12 +3994,24 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
             targetMidi: cur,
             liveMidiFloat: _liveMidiF,
             liveDetected: _liveDetected,
+            showFingerTapes: _guided,
+            sightReadMode: !_guided,
             onNoteTapped: (m) {
               if (_answered || !_bowedActive) return;
-              if (_bowedStep < _bowedNotes.length && m == _bowedNotes[_bowedStep]) {
-                _bowedStats[_bowedStep]['hits'] = 5;
-                _bowedStats[_bowedStep]['samples'] = 5;
-                _advanceBowedNote();
+              if (_bowedStep < _bowedNotes.length) {
+                if (m == _bowedNotes[_bowedStep]) {
+                  _bowedStats[_bowedStep]['hits'] = 5;
+                  _bowedStats[_bowedStep]['samples'] = 5;
+                  _advanceBowedNote();
+                } else {
+                  AudioEngine.instance.playSfx('wrong');
+                  setState(() {
+                    _mood = 'thinking';
+                    _bowedMetroLbl = _guided
+                        ? 'That was ${_fn(m, preferFlats: pf)} — aim for ${_fn(_bowedNotes[_bowedStep], preferFlats: pf)}!'
+                        : 'That was ${_fn(m, preferFlats: pf)} — read the highlighted note on the staff and try again!';
+                  });
+                }
               }
             },
             height: 268,
@@ -3510,18 +4038,27 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
   // --- Winds & brass (set-pitch: staff only, NO pitch bar) ---
   List<Widget> _stageWindBrass(Map<String, dynamic> ex) {
     final hide = _hideCues;
-    final interactiveValves = ex['interactive_valves'] == true;
+    final keySig = _s(
+      ex['key_signature'],
+      _wbInst == MusicTheory.instrumentDizi
+          ? 'D'
+          : (_wbInst == MusicTheory.instrumentTrumpet ? 'Bb' : 'C'),
+    );
+    final pf = _preferFlatsFor(ex, _wbInst, keySig);
+    final interactiveValves = ex['interactive_valves'] == true || !_guided;
     final cur = _wbStep < _wbNotes.length ? _wbNotes[_wbStep] : _wbNotes.last;
     final out = <Widget>[
       _stepPillWrap(
         count: _wbNotes.length,
         step: _wbStep,
-        labelFor: (i) => hide ? '#${i + 1}' : _fn(_wbNotes[i]),
+        labelFor: (i) => !_guided ? '#${i + 1}' : _fn(_wbNotes[i], preferFlats: pf),
         activeColor: UITheme.blue,
       ),
       StaffWidget(
         key: const Key('wb_staff'),
         midis: [cur],
+        keySignature: keySig,
+        preferFlats: pf,
         colorNotes: _shouldColorStaff(ex),
         height: hide ? 140 : 124,
       ),
@@ -3536,21 +4073,27 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
         key: _trumpetKey,
         targetMidi: cur,
         mode: interactive ? TrumpetValveWidget.modeInteractive : TrumpetValveWidget.modeDiagram,
-        showGuide: true,
+        showGuide: _guided,
+        hideTargetName: !_guided,
+        autoPlayAudio: false,
         onNoteBlown: (m, v) {
           if (_answered || !_wbActive) return;
           if (interactive) {
             final st = _trumpetKey.currentState;
             if (st != null && st.matchesTarget()) {
+              AudioEngine.instance.playNote(cur, duration: 0.85, timbre: 'trumpet', volume: 0.88);
               _advanceWbNote();
             } else {
               AudioEngine.instance.playSfx('wrong');
               setState(() {
                 _mood = 'oops';
-                _showHint('Check the brass valve combo: ${MusicTheory.trumpetValves(cur)['combo']}!');
+                _showHint(_guided
+                    ? 'Check the brass valve combo: ${MusicTheory.trumpetValves(cur)['combo']}!'
+                    : 'Not quite — read the note on the staff and try another valve combo!');
               });
             }
           } else {
+            AudioEngine.instance.playNote(cur, duration: 0.85, timbre: 'trumpet', volume: 0.88);
             _advanceWbNote();
           }
         },
@@ -3561,17 +4104,38 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
             key: const Key('blow_check_btn'), height: 48));
       }
     } else {
+      final interactive = _cueStage == AppState.cueStageBridge;
       out.add(WindFingeringWidget(
         key: _windKey,
         instrumentId: _wbInst,
         targetMidi: cur,
-        showFingering: true,
-        onNotePlayed: (m) {
-          if (_answered || !_wbActive) return;
-          _advanceWbNote();
-        },
+        interactiveMode: interactive,
+        showFingering: _guided,
+        onNotePlayed: interactive
+            ? null
+            : (m) {
+                if (_answered || !_wbActive) return;
+                _advanceWbNote();
+              },
+        onFingeringSubmitted: interactive
+            ? (matched, detail) {
+                if (_answered || !_wbActive) return;
+                if (matched) {
+                  _advanceWbNote();
+                } else {
+                  AudioEngine.instance.playSfx('wrong');
+                  setState(() {
+                    _mood = 'thinking';
+                    _showHint('Check the fingering (${detail['hint_label'] ?? ''}) and tap Blow again!');
+                  });
+                }
+              }
+            : null,
         height: 160,
       ));
+      if (interactive) {
+        out.add(_windInteractiveControls(_wbInst, blowKey: const Key('blow_check_btn')));
+      }
     }
     out.add(_quietRoomButton('Quiet Room: Play Note', () {
       if (_answered || !_wbActive) return;
@@ -3608,16 +4172,29 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
   // --- Mic pitch / melody ---
   List<Widget> _stageMicPitch(Map<String, dynamic> ex, bool small) {
     final nmode = MusicTheory.getNotationMode(_instrumentId);
+    final mod = InstrumentRegistry.getModule(_instrumentId);
+    final keySig = _s(
+      ex['key_signature'],
+      _instrumentId == MusicTheory.instrumentDizi
+          ? 'D'
+          : (_instrumentId == MusicTheory.instrumentTrumpet ? 'Bb' : 'C'),
+    );
+    final pf = _preferFlatsFor(ex, _instrumentId, keySig);
     final out = <Widget>[];
     final remaining = _micTargets.sublist(math.min(_fallbackStep, _micTargets.length - 1));
+    final curTarget = remaining.first;
     if (nmode != MusicTheory.notationPitchBarOnly) {
-      final clef = _instrumentId == MusicTheory.instrumentCello
-          ? 'bass'
-          : (_instrumentId == MusicTheory.instrumentPiano && _micTargets.first < 60 ? 'grand' : 'treble');
+      final clef = _s(
+        ex['clef'],
+        mod.supportsGrandStaff && _micTargets.reduce(math.min) < 60 ? 'grand' : mod.defaultClef,
+      );
       out.add(StaffWidget(
         key: const Key('mic_staff'),
         midis: remaining,
         clef: clef,
+        keySignature: keySig,
+        preferFlats: pf,
+        displayOctaveShift: mod.writtenStaffMidiOffset,
         colorNotes: _shouldColorStaff(ex),
         height: clef == 'grand' ? 174 : 150,
       ));
@@ -3625,7 +4202,7 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
         out.add(_thinMeter());
       } else {
         out.add(_label(
-            'Play ${_fn(_micTargets.first)} on your ${InstrumentRegistry.getModule(_instrumentId).displayName} (Mic listening) or use the Quiet Room keys below!'));
+            'Play ${_fn(curTarget, preferFlats: pf)} on your ${mod.displayName} (Mic listening) or use Quiet Room below!'));
       }
     } else {
       // Tier 3 Singing: live pitch lane (target note & solfège + voice curve) + meter.
@@ -3636,9 +4213,19 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
     if (nmode == MusicTheory.notationPitchBarOnly) {
       out.add(_quietRoomButton('Quiet Room: Simulate Pitch', simulatePitch, expand: true));
     }
+    final fallbackToggleLabel = switch (_instrumentId) {
+      MusicTheory.instrumentGuitar => 'No Mic / Quiet Room? Tap Guitar Fretboard Instead',
+      MusicTheory.instrumentUkulele => 'No Mic / Quiet Room? Tap Ukulele Fretboard Instead',
+      MusicTheory.instrumentViolin => 'No Mic / Quiet Room? Tap Violin Fingerboard Instead',
+      MusicTheory.instrumentCello => 'No Mic / Quiet Room? Tap Cello Fingerboard Instead',
+      MusicTheory.instrumentFlute => 'No Mic / Quiet Room? Tap Flute Fingering Instead',
+      MusicTheory.instrumentDizi => 'No Mic / Quiet Room? Tap Dizi Fingering Instead',
+      MusicTheory.instrumentTrumpet => 'No Mic / Quiet Room? Tap Trumpet Valves Instead',
+      _ => 'No Mic / Quiet Room? Tap Piano Keys Instead',
+    };
     out.add(StorybookSoftButton(
       key: const Key('fallback_toggle_btn'),
-      label: _usingFallback ? 'Switch Back to Live Microphone' : 'No Mic / Quiet Room? Tap Piano Keys Instead',
+      label: _usingFallback ? 'Switch Back to Live Microphone' : fallbackToggleLabel,
       onPressed: _toggleFallback,
       tintBg: UITheme.bgSubtle,
       textColor: UITheme.textDark,
@@ -3647,18 +4234,62 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
       expand: true,
     ));
     if (_usingFallback) {
-      final lo = _micTargets.reduce(math.min);
-      final start = (lo - 2).clamp(48, 60);
-      out.add(PianoWidget(
-        key: ValueKey('fallback_piano_$_exToken'),
-        startMidi: start,
-        endMidi: start + 16,
-        colorKeys: AppState.instance.colorKeysEnabled,
-        guideMidis: [_micTargets[math.min(_fallbackStep, _micTargets.length - 1)]],
-        keyboardInputEnabled: true,
-        onNotePressed: _onFallbackPiano,
-        height: 155,
-      ));
+      if (_instrumentId == MusicTheory.instrumentGuitar || _instrumentId == MusicTheory.instrumentUkulele) {
+        final nf = _neededNumFrets(_instrumentId, _micTargets, startFret: 1, minFrets: 4);
+        out.add(buildFrettedBoard(
+          key: ValueKey('fallback_fret_$_exToken'),
+          instrumentId: _instrumentId,
+          mode: FretboardMode.freePlay,
+          guideMidi: curTarget,
+          startFret: 1,
+          numFrets: nf,
+          title: 'Tap ${_fn(curTarget, preferFlats: pf)} on the ${mod.displayName}!',
+          onStringFretTapped: (s, f, m) => _onFallbackPiano(m),
+          height: nf > 7 ? 300 : (nf > 4 ? 265 : 236),
+        ));
+      } else if (_instrumentId == MusicTheory.instrumentViolin || _instrumentId == MusicTheory.instrumentCello) {
+        out.add(BowedStringWidget(
+          key: ValueKey('fallback_bowed_$_exToken'),
+          instrumentId: _instrumentId,
+          targetMidi: curTarget,
+          showFingerTapes: true,
+          onNoteTapped: _onFallbackPiano,
+          height: 240,
+        ));
+      } else if (_instrumentId == MusicTheory.instrumentFlute || _instrumentId == MusicTheory.instrumentDizi) {
+        out.add(WindFingeringWidget(
+          key: ValueKey('fallback_wind_$_exToken'),
+          instrumentId: _instrumentId,
+          targetMidi: curTarget,
+          showFingering: true,
+          onNotePlayed: _onFallbackPiano,
+          height: 160,
+        ));
+      } else if (_instrumentId == MusicTheory.instrumentTrumpet) {
+        out.add(TrumpetValveWidget(
+          key: ValueKey('fallback_trumpet_$_exToken'),
+          targetMidi: curTarget,
+          mode: TrumpetValveWidget.modeDiagram,
+          showGuide: true,
+          onNoteBlown: (m, v) => _onFallbackPiano(m),
+          height: 174,
+        ));
+      } else {
+        final lo = _micTargets.reduce(math.min);
+        final hi = _micTargets.reduce(math.max);
+        final start = (lo - 2).clamp(36, 64);
+        final end = math.max(start + 16, hi + 2).clamp(48, 88);
+        out.add(PianoWidget(
+          key: ValueKey('fallback_piano_$_exToken'),
+          startMidi: start,
+          endMidi: end,
+          colorKeys: AppState.instance.colorKeysEnabled,
+          guideMidis: [curTarget],
+          keyboardInputEnabled: true,
+          onNotePressed: _onFallbackPiano,
+          height: 155,
+        ));
+      }
     }
     return out;
   }
@@ -3722,14 +4353,19 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
     final timbre = _s(ex['timbre'], InstrumentRegistry.getModule(_echoInst).timbre);
     final melody = ex['audio_melody'] is List ? _ints(ex['audio_melody']) : _echoNotes;
     final nmode = MusicTheory.getNotationMode(_echoInst);
+    final pf = _preferFlatsFor(ex, _echoInst);
+    final revealFirst = _echoFirstShown && _echoStep == 0;
     final slots = <Widget>[];
     for (var i = 0; i < _echoNotes.length; i++) {
       if (i < _echoStep) {
-        slots.add(_slotPill('${_fn(_echoNotes[i])} ✓', UITheme.green, Colors.white, key: Key('echo_slot_$i')));
+        slots.add(_slotPill('${_fn(_echoNotes[i], preferFlats: pf)} ✓', UITheme.green, Colors.white,
+            key: Key('echo_slot_$i')));
       } else if (_echoRevealed) {
-        slots.add(_slotPill(_fn(_echoNotes[i]), const Color(0xFFF6DADA), UITheme.redShadow, key: Key('echo_slot_$i')));
-      } else if (i == 0 && _echoFirstShown && _echoStep == 0) {
-        slots.add(_slotPill('${_fn(_echoNotes[0])} ?', UITheme.goldTint, UITheme.orangeShadow, key: Key('echo_slot_$i')));
+        slots.add(_slotPill(_fn(_echoNotes[i], preferFlats: pf), const Color(0xFFF6DADA), UITheme.redShadow,
+            key: Key('echo_slot_$i')));
+      } else if (i == 0 && revealFirst) {
+        slots.add(_slotPill('${_fn(_echoNotes[0], preferFlats: pf)} ?', UITheme.goldTint, UITheme.orangeShadow,
+            key: Key('echo_slot_$i')));
       } else {
         slots.add(_slotPill('?', const Color(0xFFEFE6D4), UITheme.textDark, key: Key('echo_slot_$i')));
       }
@@ -3741,7 +4377,9 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
         label: 'Replay Melody',
         onPressed: () {
           if (_answered) return;
-          _micIgnoreUntilMs = _nowMs + ((melody.length * 0.55 + 0.6) * 1000).round();
+          final ms = ((melody.length * 0.55 + 0.6) * 1000).round();
+          _micIgnoreUntilMs = math.max(_micIgnoreUntilMs, _nowMs + ms);
+          MicPitchEngine.instance.suppressForMs(ms);
           AudioEngine.instance.playMelody(melody, stepSec: 0.55, timbre: timbre, noteDuration: 0.5);
         },
         borderColor: UITheme.blue,
@@ -3758,9 +4396,13 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
                 final fm = _echoNotes.first;
                 setState(() {
                   _echoFirstShown = true;
-                  if (_echoStep == 0) _pianoGuides = [fm];
+                  if (_echoStep == 0) {
+                    _pianoGuides = [fm];
+                    if (_hasLane) _lane.revealedFirst = true;
+                  }
                 });
-                _micIgnoreUntilMs = _nowMs + 1100;
+                _micIgnoreUntilMs = math.max(_micIgnoreUntilMs, _nowMs + 1100);
+                MicPitchEngine.instance.suppressForMs(1100);
                 AudioEngine.instance.playNote(fm, duration: 0.9, timbre: timbre, volume: 0.85);
               },
         tintBg: UITheme.goldTint,
@@ -3769,38 +4411,45 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
         height: 46,
       ),
     ]));
-    out.add(_label('Listen, then play it back by ear! Tap, use MIDI, or play/sing into the Mic.', size: 14));
+    out.add(_label(
+      nmode == MusicTheory.notationPitchBarOnly
+          ? 'Listen, then sing it back by ear! (Or use Quiet Room below.)'
+          : 'Listen, then play it back by ear! Tap, use MIDI, or play into the Mic.',
+      size: 14,
+    ));
 
     if (nmode == MusicTheory.notationPitchBarOnly) {
       out.add(_voiceLane(small));
-      out.add(_voiceMeter(small));
+      out.add(_voiceMeter(small, hideTargetName: true));
       out.add(_toneCoach());
       out.add(_quietRoomButton('Quiet Room: Simulate Echo', _simulateEcho, expand: true));
     } else if (_echoInst == MusicTheory.instrumentGuitar || _echoInst == MusicTheory.instrumentUkulele) {
+      final nf = _neededNumFrets(_echoInst, _echoNotes, startFret: 1, minFrets: 4);
       out.add(buildFrettedBoard(
         key: ValueKey('echo_fret_$_exToken'),
         instrumentId: _echoInst,
         mode: FretboardMode.freePlay,
+        guideMidi: revealFirst ? _echoNotes.first : null,
         startFret: 1,
-        numFrets: 4,
+        numFrets: nf,
         title: _echoInst == MusicTheory.instrumentGuitar
             ? 'Echo it back on the fretboard!'
             : 'Echo it back on the ukulele!',
         onStringFretTapped: (s, f, m) => _echoInput(m, 'touch'),
-        height: 240,
+        height: nf > 7 ? 300 : (nf > 4 ? 265 : 240),
       ));
     } else if (nmode == MusicTheory.notationStaffAndThinPitch) {
       out.add(BowedStringWidget(
         key: ValueKey('echo_bowed_$_exToken'),
         instrumentId: _echoInst,
-        targetMidi: _echoNotes.reduce(math.max),
+        targetMidi: revealFirst ? _echoNotes.first : -1,
         liveMidiFloat: _liveMidiF,
         liveDetected: _liveDetected,
-        sightReadMode: true,
+        sightReadMode: !revealFirst,
         onNoteTapped: (m) => _echoInput(m, 'touch'),
         height: isMob ? 210 : 240,
       ));
-      out.add(_thinMeter());
+      out.add(_thinMeter(hideTargetName: true));
       out.add(_toneCoach());
     } else if (_echoInst == MusicTheory.instrumentFlute || _echoInst == MusicTheory.instrumentDizi) {
       final cur = _echoStep < _echoNotes.length ? _echoNotes[_echoStep] : _echoNotes.last;
@@ -3809,14 +4458,14 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
         instrumentId: _echoInst,
         targetMidi: cur,
         interactiveMode: true,
-        showFingering: false,
+        showFingering: revealFirst,
         onFingeringSubmitted: (matched, detail) {
           if (!_echoActive || _echoStep >= _echoNotes.length) return;
           _echoInput(matched ? _echoNotes[_echoStep] : _i(detail['user_midi'], -1), 'touch');
         },
         height: 160,
       ));
-      out.add(_blowButton('BLOW & CHECK', () => _windKey.currentState?.blowAndCheck(), fontSize: 14, height: 44));
+      out.add(_windInteractiveControls(_echoInst));
       out.add(_toneCoach());
     } else if (_echoInst == MusicTheory.instrumentTrumpet) {
       final cur = _echoStep < _echoNotes.length ? _echoNotes[_echoStep] : _echoNotes.last;
@@ -3824,12 +4473,18 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
         key: _trumpetKey,
         targetMidi: cur,
         mode: TrumpetValveWidget.modeInteractive,
-        showGuide: false,
+        showGuide: revealFirst,
         hideTargetName: true,
+        autoPlayAudio: false,
         onNoteBlown: (m, v) {
           if (!_echoActive || _echoStep >= _echoNotes.length) return;
           final st = _trumpetKey.currentState;
-          _echoInput(st != null && st.matchesTarget() ? _echoNotes[_echoStep] : -1, 'touch');
+          if (st != null && st.matchesTarget()) {
+            AudioEngine.instance.playNote(_echoNotes[_echoStep], duration: 0.85, timbre: 'trumpet', volume: 0.88);
+            _echoInput(_echoNotes[_echoStep], 'touch');
+          } else {
+            _echoInput(-1, 'touch');
+          }
         },
         height: 174,
       ));
