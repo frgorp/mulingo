@@ -6,6 +6,7 @@ import '../core/ui_theme.dart';
 import '../instruments/instrument_registry.dart';
 import '../state/app_state.dart';
 import '../widgets/avatar_badge_widget.dart';
+import '../widgets/instrument_catalog_dialog.dart';
 import '../widgets/instrument_icon_widget.dart';
 import '../widgets/nav_icon_widget.dart';
 import 'navigation_callbacks.dart';
@@ -162,7 +163,7 @@ class _BadgesBody extends StatelessWidget {
         const SizedBox(height: 16),
         _buildMemoryCard(),
         const SizedBox(height: 16),
-        _buildMasteryCard(p),
+        _buildMasteryCard(context, p),
         const SizedBox(height: 16),
         _buildTrophyShelfCard(p),
         const SizedBox(height: 8),
@@ -724,28 +725,29 @@ class _BadgesBody extends StatelessWidget {
 
   List<String> _shownInstruments(Map<String, dynamic> p) {
     final activeInst = _app.activeInstrument;
-    final registered = InstrumentRegistry.getAllIds();
+    final enabled = _app.enabledInstruments;
     final played = (p['instruments_played'] as List?) ?? const [];
     final instProg =
         p['instrument_progress'] is Map ? p['instrument_progress'] as Map : const {};
-    // Active instrument first, then any played/in-progress instruments, then
-    // the remaining instruments so all 9 mastery tracks stay visible.
+    // Show enabled instruments only (active first, then ones with progress, then remaining enabled)
+    // so Progress stays clutter-free even when dozens of instrument modules exist.
     final shown = <String>[];
-    if (registered.contains(activeInst)) shown.add(activeInst);
-    for (final iid in registered) {
+    if (enabled.contains(activeInst)) shown.add(activeInst);
+    for (final iid in enabled) {
       if (!shown.contains(iid) &&
           (played.contains(iid) || instProg.containsKey(iid))) {
         shown.add(iid);
       }
     }
-    for (final iid in registered) {
+    for (final iid in enabled) {
       if (!shown.contains(iid)) shown.add(iid);
     }
     return shown;
   }
 
-  Widget _buildMasteryCard(Map<String, dynamic> p) {
+  Widget _buildMasteryCard(BuildContext context, Map<String, dynamic> p) {
     final shown = _shownInstruments(p);
+    final totalCount = InstrumentRegistry.getAllIds().length;
     final maxCols = _innerW >= 880.0 ? 3 : (_innerW >= 560.0 ? 2 : 1);
     final cols = math.max(1, math.min(shown.length, maxCols));
     final activeInst = _app.activeInstrument;
@@ -755,10 +757,28 @@ class _BadgesBody extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _heading('Instrument Mastery', 18),
+          Row(
+            children: [
+              Expanded(child: _heading('Instrument Mastery', 18)),
+              const SizedBox(width: 8),
+              StorybookSoftButton(
+                key: const Key('badges_manage_inst_btn'),
+                label: 'Manage (${shown.length}/$totalCount)',
+                tintBg: UITheme.purpleTint,
+                textColor: UITheme.purpleShadow,
+                fontSize: 12.5,
+                radius: 12,
+                height: 36,
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                onPressed: () => InstrumentCatalogDialog.showManage(context),
+              ),
+            ],
+          ),
           const SizedBox(height: 2),
           _label(
-              'Your rank, completed lessons, and stars across all instruments.',
+              shown.length < totalCount
+                  ? 'Your rank, completed lessons, and stars across your ${shown.length} active instruments.'
+                  : 'Your rank, completed lessons, and stars across all instruments.',
               13),
           const SizedBox(height: 12),
           storybookGrid(

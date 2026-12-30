@@ -38,6 +38,9 @@ class PianoModule extends InstrumentModule {
   @override
   String get category => 'chord';
 
+  @override
+  String get familyId => 'keys';
+
   // ===========================================================================
   // 2. 3-TIER NOTATION POLICY & CAPABILITIES
   // ===========================================================================

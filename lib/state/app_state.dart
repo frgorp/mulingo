@@ -113,6 +113,7 @@ class AppState extends ChangeNotifier {
       moduleBadgeDefsProvider;
   static List<String> Function(String sessionId, String instrumentUsed)?
       moduleUnlockedBadgesProvider;
+  static List<String> Function()? registeredInstrumentIdsProvider;
 
   String? saveFilePathOverride;
   bool persistenceEnabled = true;
@@ -456,6 +457,18 @@ class AppState extends ChangeNotifier {
           ? List<String>.from(
               (p['instruments_played'] as List).map((e) => e.toString()))
           : <String>[];
+      if (p['enabled_instruments'] is List) {
+        final clean = <String>[];
+        for (final item in (p['enabled_instruments'] as List)) {
+          final s = item.toString().trim();
+          if (s.isNotEmpty && !clean.contains(s)) clean.add(s);
+        }
+        p['enabled_instruments'] = clean.isEmpty ? null : clean;
+      } else {
+        p['enabled_instruments'] = null;
+      }
+      p['enabled_instruments_updated_at'] =
+          math.max(0, (p['enabled_instruments_updated_at'] as num?)?.toInt() ?? 0);
       final goal = (p['daily_xp_goal'] as num?)?.toInt() ?? 0;
       p['daily_xp_goal'] = goal > 0 ? goal : defaultDailyXpGoal;
       p['daily_xp_by_date'] = (p['daily_xp_by_date'] is Map)
@@ -591,18 +604,32 @@ class AppState extends ChangeNotifier {
     String instrumentId = MusicTheory.instrumentPiano,
     String vocalRangeId = 'soprano',
     bool markOnboarded = true,
+    List<String>? enabledInstruments,
   }) {
     var cleanName = profileName.trim();
     if (cleanName.isEmpty) cleanName = 'Learner Musician';
     final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
     final newId = 'prof_${nowSec}_${math.Random().nextInt(99999)}';
     final companionId = companionIds.contains(avatarId) ? avatarId : 'pip';
+    List<String>? cleanEnabled;
+    if (enabledInstruments != null) {
+      cleanEnabled = <String>[];
+      for (final raw in enabledInstruments) {
+        final s = raw.trim();
+        if (s.isNotEmpty && !cleanEnabled.contains(s)) cleanEnabled.add(s);
+      }
+      if (!cleanEnabled.contains(instrumentId)) {
+        cleanEnabled.insert(0, instrumentId);
+      }
+    }
     final profile = <String, dynamic>{
       'id': newId,
       'name': cleanName,
       'avatar': avatarId,
       'companion': companionId,
       'instrument': instrumentId,
+      'enabled_instruments': cleanEnabled,
+      'enabled_instruments_updated_at': cleanEnabled != null ? nowSec : 0,
       'vocal_range': vocalRangeId,
       'color_keys': true,
       'hide_visual_cues': false,
@@ -666,10 +693,116 @@ class AppState extends ChangeNotifier {
       (getActiveProfile()['instrument'] ?? MusicTheory.instrumentPiano)
           .toString();
 
+  List<String> _allRegisteredInstrumentIds() {
+    final ids = registeredInstrumentIdsProvider?.call();
+    if (ids != null && ids.isNotEmpty) return List<String>.from(ids);
+    return List<String>.from(MusicTheory.instrumentOrder);
+  }
+
+  /// True when the active profile has explicitly curated its enabled instruments list.
+  bool get hasCustomEnabledInstruments {
+    final raw = getActiveProfile()['enabled_instruments'];
+    return raw is List && raw.isNotEmpty;
+  }
+
+  /// Ordered list of enabled instruments for the active profile.
+  /// Always non-empty and always contains [activeInstrument].
+  /// When a profile has not customized its list, all registered instruments are enabled.
+  List<String> get enabledInstruments {
+    final registered = _allRegisteredInstrumentIds();
+    final active = activeInstrument;
+    final raw = getActiveProfile()['enabled_instruments'];
+    if (raw is! List || raw.isEmpty) {
+      final all = List<String>.from(registered);
+      if (active.isNotEmpty && !all.contains(active)) all.insert(0, active);
+      return all;
+    }
+    final regSet = registered.toSet();
+    final out = <String>[];
+    for (final item in raw) {
+      final id = item.toString().trim();
+      if (id.isNotEmpty && regSet.contains(id) && !out.contains(id)) {
+        out.add(id);
+      }
+    }
+    if (active.isNotEmpty && regSet.contains(active) && !out.contains(active)) {
+      out.insert(0, active);
+    }
+    if (out.isEmpty && registered.isNotEmpty) {
+      out.add(registered.first);
+    }
+    return out;
+  }
+
+  bool isInstrumentEnabled(String instrumentId) =>
+      enabledInstruments.contains(instrumentId.trim());
+
+  /// Turns [instrumentId] ON or OFF for the active profile without erasing any progress.
+  /// Returns `false` if turning it off would leave zero enabled instruments.
+  bool setInstrumentEnabled(String instrumentId, bool enabled) {
+    final iid = instrumentId.trim();
+    final p = getActiveProfile();
+    if (p.isEmpty || iid.isEmpty) return false;
+    final current = List<String>.from(enabledInstruments);
+    if (enabled) {
+      if (!current.contains(iid)) current.add(iid);
+    } else {
+      if (current.length <= 1 && current.contains(iid)) return false;
+      current.remove(iid);
+      if (current.isEmpty) return false;
+      if (activeInstrument == iid) {
+        p['instrument'] = current.first;
+      }
+    }
+    p['enabled_instruments'] = current;
+    p['enabled_instruments_updated_at'] =
+        DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    saveState();
+    notifyListeners();
+    return true;
+  }
+
+  /// Replaces the active profile's enabled instrument set (always keeps at least 1).
+  void setEnabledInstruments(Iterable<String> ids) {
+    final p = getActiveProfile();
+    if (p.isEmpty) return;
+    final registered = _allRegisteredInstrumentIds().toSet();
+    final next = <String>[];
+    for (final raw in ids) {
+      final id = raw.trim();
+      if (id.isNotEmpty && registered.contains(id) && !next.contains(id)) {
+        next.add(id);
+      }
+    }
+    if (next.isEmpty) return;
+    if (!next.contains(activeInstrument)) {
+      p['instrument'] = next.first;
+    }
+    p['enabled_instruments'] = next;
+    p['enabled_instruments_updated_at'] =
+        DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    saveState();
+    notifyListeners();
+  }
+
+  /// Enables every currently registered instrument module on the active profile.
+  void enableAllInstruments() =>
+      setEnabledInstruments(_allRegisteredInstrumentIds());
+
   void setActiveInstrument(String instrumentId) {
     final p = getActiveProfile();
     if (p.isEmpty) return;
     p['instrument'] = instrumentId;
+    final raw = p['enabled_instruments'];
+    if (raw is List && raw.isNotEmpty) {
+      final cur = [for (final e in raw) e.toString()];
+      if (!cur.contains(instrumentId)) {
+        cur.add(instrumentId);
+        p['enabled_instruments'] = cur;
+        p['enabled_instruments_updated_at'] =
+            DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      }
+    }
     saveState();
     notifyListeners();
   }

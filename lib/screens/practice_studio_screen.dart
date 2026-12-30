@@ -29,6 +29,7 @@ import '../services/mic_pitch_engine.dart';
 import '../state/app_state.dart';
 import '../widgets/bowed_string_widget.dart';
 import '../widgets/guitar_fretboard_widget.dart';
+import '../widgets/instrument_catalog_dialog.dart';
 import '../widgets/otamatone_widget.dart';
 import '../widgets/piano_widget.dart';
 import '../widgets/pitch_meter_widget.dart';
@@ -386,8 +387,14 @@ class PracticeStudioScreenState extends State<PracticeStudioScreen> {
       builder: (context, constraints) {
         final w = constraints.maxWidth.isFinite ? constraints.maxWidth : MediaQuery.sizeOf(context).width;
         final smallMob = w < UITheme.breakpointSmallPhone;
-        final mods = InstrumentRegistry.getAllModules();
+        final enabledIds = AppState.instance.enabledInstruments;
+        final mods = [
+          for (final iid in enabledIds) InstrumentRegistry.getModule(iid),
+        ];
         final mod = InstrumentRegistry.getModule(_activeTab);
+        if (!mods.any((m) => m.id == mod.id)) {
+          mods.insert(0, mod);
+        }
         return SingleChildScrollView(
           padding: EdgeInsets.fromLTRB(0, smallMob ? 0 : 2, 0, 12),
           child: Column(
@@ -411,6 +418,7 @@ class PracticeStudioScreenState extends State<PracticeStudioScreen> {
 
   Widget _buildHeader(double w, List<InstrumentModule> mods, InstrumentModule mod) {
     final compact = w < 600.0;
+    final totalCount = InstrumentRegistry.getAllIds().length;
     final titleCol = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
@@ -418,7 +426,9 @@ class PracticeStudioScreenState extends State<PracticeStudioScreen> {
         Text('Free-Play Studio', style: UITheme.displayStyle(size: 20)),
         const SizedBox(height: 2),
         Text(
-          'Explore chords, scales, fingerings, and live intonation across all ${mods.length} instruments.',
+          mods.length < totalCount
+              ? 'Explore chords, scales, fingerings & intonation across your ${mods.length} active instruments.'
+              : 'Explore chords, scales, fingerings, and live intonation across all ${mods.length} instruments.',
           style: UITheme.bodyStyle(size: 12.5, color: UITheme.textMuted),
         ),
       ],
@@ -429,8 +439,15 @@ class PracticeStudioScreenState extends State<PracticeStudioScreen> {
           value: mod.id,
           borderColor: mod.color,
           height: 40,
-          entries: [for (final m in mods) (m.id, 'Instrument: ${m.displayName}')],
+          entries: [
+            for (final m in mods) (m.id, 'Instrument: ${m.displayName}'),
+            const ('__manage__', '+ Manage Instruments…'),
+          ],
           onChanged: (v) {
+            if (v == '__manage__') {
+              InstrumentCatalogDialog.showManage(context);
+              return;
+            }
             if (v != null) selectStudioTab(v);
           },
         );

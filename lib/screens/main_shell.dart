@@ -10,6 +10,7 @@ import '../services/midi_input_engine.dart';
 import '../state/app_state.dart';
 import '../widgets/avatar_badge_widget.dart';
 import '../widgets/celebration_particles.dart';
+import '../widgets/instrument_catalog_dialog.dart';
 import '../widgets/instrument_icon_widget.dart';
 import '../widgets/nav_icon_widget.dart';
 import '../widgets/onboarding_overlay.dart';
@@ -316,89 +317,183 @@ class MainShellState extends State<MainShell> {
   }
 
   Future<void> _showInstrumentPickerPopover(BuildContext context) async {
-    final ids = InstrumentRegistry.getAllIds();
-    final current = AppState.instance.activeInstrument;
+    final initialCurrent = AppState.instance.activeInstrument;
     final chosen = await showDialog<String>(
       context: context,
       barrierColor: Colors.black.withValues(alpha: 0.35),
       builder: (ctx) {
-        final w = MediaQuery.of(ctx).size.width;
-        final cols = w >= 720 ? 3 : (w >= 460 ? 2 : 1);
-        return Dialog(
-          backgroundColor: UITheme.bgSurface,
-          insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(24),
-            side: const BorderSide(color: UITheme.borderSoft, width: 1.5),
-          ),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 680, maxHeight: 620),
-            child: Padding(
-              padding: const EdgeInsets.all(20),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          'Choose Your Instrument',
-                          style: UITheme.displayStyle(size: 20),
-                        ),
-                      ),
-                      IconButton(
-                        onPressed: () => Navigator.of(ctx).pop(),
-                        icon: const NavIconWidget(
-                          'close',
-                          size: 18,
-                          color: UITheme.textMuted,
-                        ),
-                      ),
-                    ],
+        var search = '';
+        return StatefulBuilder(
+          builder: (ctx, setDlgState) {
+            return ListenableBuilder(
+              listenable: AppState.instance,
+              builder: (ctx, _) {
+                final app = AppState.instance;
+                final enabledIds = app.enabledInstruments;
+                final totalCount = InstrumentRegistry.getAllIds().length;
+                final current = app.activeInstrument;
+                final showSearch = enabledIds.length > 6;
+                final q = search.trim().toLowerCase();
+                final visibleIds = q.isEmpty
+                    ? enabledIds
+                    : [
+                        for (final iid in enabledIds)
+                          if (InstrumentRegistry.getModule(iid)
+                                  .displayName
+                                  .toLowerCase()
+                                  .contains(q) ||
+                              InstrumentRegistry.getModule(iid)
+                                  .familyLabel
+                                  .toLowerCase()
+                                  .contains(q))
+                            iid,
+                      ];
+
+                final w = MediaQuery.of(ctx).size.width;
+                final maxCols = w >= 720 ? 3 : (w >= 460 ? 2 : 1);
+                final cols = visibleIds.isEmpty
+                    ? 1
+                    : (visibleIds.length < maxCols ? visibleIds.length : maxCols);
+
+                return Dialog(
+                  backgroundColor: UITheme.bgSurface,
+                  insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(24),
+                    side: const BorderSide(color: UITheme.borderSoft, width: 1.5),
                   ),
-                  const SizedBox(height: 4),
-                  Text(
-                    'Each instrument keeps its own guided path, XP, stars & skill memory.',
-                    style: UITheme.bodyStyle(size: 13, color: UITheme.textMuted),
-                  ),
-                  const SizedBox(height: 14),
-                  Flexible(
-                    child: SingleChildScrollView(
-                      child: LayoutBuilder(
-                        builder: (c2, box) {
-                          const gap = 10.0;
-                          final itemW =
-                              (box.maxWidth - gap * (cols - 1)) / cols;
-                          return Wrap(
-                            spacing: gap,
-                            runSpacing: gap,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 680, maxHeight: 620),
+                    child: Padding(
+                      padding: const EdgeInsets.all(20),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
                             children: [
-                              for (final iid in ids)
-                                _buildInstrumentChoiceTile(
-                                  ctx,
-                                  iid,
-                                  iid == current,
-                                  itemW,
+                              Expanded(
+                                child: Wrap(
+                                  spacing: 8,
+                                  runSpacing: 4,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  children: [
+                                    Text(
+                                      'My Instruments',
+                                      style: UITheme.displayStyle(size: 20),
+                                    ),
+                                    StorybookPill(
+                                      key: const Key('inst_pick_count_pill'),
+                                      text: '${enabledIds.length} / $totalCount',
+                                      backgroundColor: UITheme.skyTint,
+                                      textColor: UITheme.blueShadow,
+                                      fontSize: 12,
+                                    ),
+                                  ],
                                 ),
+                              ),
+                              IconButton(
+                                onPressed: () => Navigator.of(ctx).pop(),
+                                icon: const NavIconWidget(
+                                  'close',
+                                  size: 18,
+                                  color: UITheme.textMuted,
+                                ),
+                              ),
                             ],
-                          );
-                        },
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            'Each instrument keeps its own guided path, XP, stars & skill memory.',
+                            style: UITheme.bodyStyle(size: 13, color: UITheme.textMuted),
+                          ),
+                          if (showSearch) ...[
+                            const SizedBox(height: 10),
+                            TextField(
+                              key: const Key('inst_pick_search'),
+                              style: UITheme.bodyStyle(size: 14),
+                              decoration: const InputDecoration(
+                                isDense: true,
+                                fillColor: UITheme.bgSubtle,
+                                hintText: 'Filter my instruments...',
+                                prefixIcon: Icon(Icons.search_rounded, size: 18, color: UITheme.textMuted),
+                              ),
+                              onChanged: (v) => setDlgState(() => search = v),
+                            ),
+                          ],
+                          const SizedBox(height: 12),
+                          Flexible(
+                            child: visibleIds.isEmpty
+                                ? Padding(
+                                    padding: const EdgeInsets.symmetric(vertical: 20),
+                                    child: Center(
+                                      child: Text(
+                                        'No enabled instruments match "$search".',
+                                        style: UITheme.bodyStyle(size: 13, color: UITheme.textMuted),
+                                      ),
+                                    ),
+                                  )
+                                : SingleChildScrollView(
+                                    child: LayoutBuilder(
+                                      builder: (c2, box) {
+                                        const gap = 10.0;
+                                        final itemW =
+                                            (box.maxWidth - gap * (cols - 1)) / cols;
+                                        return Wrap(
+                                          spacing: gap,
+                                          runSpacing: gap,
+                                          children: [
+                                            for (final iid in visibleIds)
+                                              _buildInstrumentChoiceTile(
+                                                ctx,
+                                                iid,
+                                                iid == current,
+                                                itemW,
+                                              ),
+                                          ],
+                                        );
+                                      },
+                                    ),
+                                  ),
+                          ),
+                          const SizedBox(height: 14),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: StorybookSoftButton(
+                                  key: const Key('inst_pick_manage_btn'),
+                                  label: totalCount > enabledIds.length
+                                      ? '+ Add / Manage Instruments (${totalCount - enabledIds.length} more)'
+                                      : 'Manage Instruments (Turn On / Off)',
+                                  tintBg: UITheme.purpleTint,
+                                  textColor: UITheme.purpleShadow,
+                                  fontSize: 13.5,
+                                  height: 44,
+                                  expand: true,
+                                  onPressed: () => InstrumentCatalogDialog.showManage(ctx),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
                       ),
                     ),
                   ),
-                ],
-              ),
-            ),
-          ),
+                );
+              },
+            );
+          },
         );
       },
     );
-    if (chosen != null && chosen != current) {
+    if (chosen != null && chosen != AppState.instance.activeInstrument) {
       _stopBackgroundHubs();
       AppState.instance.setActiveInstrument(chosen);
       AudioEngine.instance.preloadTimbre(chosen);
       AudioEngine.instance.playSfx('tap');
+    } else if (AppState.instance.activeInstrument != initialCurrent) {
+      _stopBackgroundHubs();
+      AudioEngine.instance.preloadTimbre(AppState.instance.activeInstrument);
     }
   }
 

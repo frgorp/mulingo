@@ -731,6 +731,30 @@ btn.addEventListener("click",async function(){btn.disabled=true;try{var r=await 
     out['onboarding_completed'] =
         (a['onboarding_completed'] == true) || (b['onboarding_completed'] == true);
 
+    // Enabled instruments preference (newer explicit toggle list wins across devices)
+    final aEnTs = (a['enabled_instruments_updated_at'] as num?)?.toInt() ?? 0;
+    final bEnTs = (b['enabled_instruments_updated_at'] as num?)?.toInt() ?? 0;
+    final aEn = a['enabled_instruments'] is List
+        ? [for (final e in a['enabled_instruments'] as List) e.toString()]
+        : null;
+    final bEn = b['enabled_instruments'] is List
+        ? [for (final e in b['enabled_instruments'] as List) e.toString()]
+        : null;
+    if (bEn != null && bEn.isNotEmpty && (aEn == null || bEnTs > aEnTs)) {
+      out['enabled_instruments'] = List<String>.from(bEn);
+      out['enabled_instruments_updated_at'] = bEnTs;
+    } else if (aEn != null && aEn.isNotEmpty && (bEn == null || aEnTs > bEnTs)) {
+      out['enabled_instruments'] = List<String>.from(aEn);
+      out['enabled_instruments_updated_at'] = aEnTs;
+    } else if (aEn != null && bEn != null) {
+      final union = <String>[...aEn];
+      for (final item in bEn) {
+        if (!union.contains(item)) union.add(item);
+      }
+      out['enabled_instruments'] = union.isEmpty ? null : union;
+      out['enabled_instruments_updated_at'] = math.max(aEnTs, bEnTs);
+    }
+
     // Modular per-instrument progress union (preserves unknown/future instruments!)
     final aIp = a['instrument_progress'] is Map
         ? a['instrument_progress'] as Map

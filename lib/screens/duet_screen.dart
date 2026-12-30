@@ -29,6 +29,7 @@ import '../state/app_state.dart';
 import '../widgets/bowed_string_widget.dart';
 import '../widgets/duet_timeline_widget.dart';
 import '../widgets/guitar_fretboard_widget.dart';
+import '../widgets/instrument_catalog_dialog.dart';
 import '../widgets/mascot_widget.dart';
 import '../widgets/otamatone_widget.dart';
 import '../widgets/piano_widget.dart';
@@ -1198,7 +1199,14 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
             ],
           );
 
-    final modules = InstrumentRegistry.getAllModules();
+    final enabledIds = AppState.instance.enabledInstruments;
+    final modules = [
+      for (final iid in enabledIds) InstrumentRegistry.getModule(iid),
+    ];
+    if (!modules.any((m) => m.id == p.inst)) {
+      modules.insert(0, mod);
+    }
+    final hasMoreInCatalog = modules.length < InstrumentRegistry.getAllIds().length;
     final cfgRow = Wrap(
       spacing: 6,
       runSpacing: 6,
@@ -1219,8 +1227,22 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
                   value: m.id,
                   child: Text(m.displayName, maxLines: 1, overflow: TextOverflow.ellipsis),
                 ),
+              if (hasMoreInCatalog)
+                const DropdownMenuItem<String>(
+                  value: '__browse__',
+                  child: Text('More instruments…', maxLines: 1, overflow: TextOverflow.ellipsis),
+                ),
             ],
-            onChanged: (id) {
+            onChanged: (id) async {
+              if (id == '__browse__') {
+                final picked = await InstrumentCatalogDialog.showPicker(
+                  context,
+                  selectedId: p.inst,
+                  title: 'Choose Player ${p.num} Instrument',
+                );
+                if (picked != null && mounted) setPlayerInstrument(p.num, picked);
+                return;
+              }
               if (id != null) setPlayerInstrument(p.num, id);
             },
           ),

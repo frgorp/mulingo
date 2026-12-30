@@ -67,6 +67,7 @@ class InstrumentRegistry {
     AppState.theoryUnitsProvider =
         () => Curriculum.getTheoryAndCompositionUnits();
     AppState.moduleBadgeDefsProvider = getAllBadgeDefinitions;
+    AppState.registeredInstrumentIdsProvider = getAllIds;
     AppState.moduleUnlockedBadgesProvider =
         (String sessionId, String instrumentUsed) {
       final out = <String>[];
@@ -158,6 +159,19 @@ class InstrumentRegistry {
       for (final iid in _order)
         if (_modules[iid] != null) _modules[iid]!,
     ];
+  }
+
+  /// Dynamically derives distinct instrument families from all registered modules
+  /// in registration order so the catalog scales automatically as new modules are added.
+  static List<({String id, String label})> getFamilies() {
+    final seen = <String>{};
+    final out = <({String id, String label})>[];
+    for (final mod in getAllModules()) {
+      if (seen.add(mod.familyId)) {
+        out.add((id: mod.familyId, label: mod.familyLabel));
+      }
+    }
+    return out;
   }
 
   static bool hasModule(String instrumentId) {

@@ -90,8 +90,11 @@ class OnboardingOverlay extends StatefulWidget {
 
 class OnboardingOverlayState extends State<OnboardingOverlay> {
   final TextEditingController _name = TextEditingController();
+  final TextEditingController _instSearch = TextEditingController();
   final ScrollController _scroll = ScrollController();
   int _step = 1;
+  String _familyFilter = 'all';
+  String _instQuery = '';
   late String _instrument;
   late String _companion;
   late int _goal;
@@ -125,6 +128,7 @@ class OnboardingOverlayState extends State<OnboardingOverlay> {
   @override
   void dispose() {
     _name.dispose();
+    _instSearch.dispose();
     _scroll.dispose();
     super.dispose();
   }
@@ -209,6 +213,9 @@ class OnboardingOverlayState extends State<OnboardingOverlay> {
   /// Persists every selection and marks onboarding completed.
   void complete() {
     final app = AppState.instance;
+    if (!app.hasCustomEnabledInstruments) {
+      app.setEnabledInstruments([_instrument]);
+    }
     app.setActiveInstrument(_instrument);
     app.setCompanionId(_companion);
     app.setDailyXpGoal(_goal);
@@ -405,7 +412,18 @@ class OnboardingOverlayState extends State<OnboardingOverlay> {
   }
 
   Widget _buildStep1(bool smallMob, bool narrow) {
-    final mods = InstrumentRegistry.getAllModules();
+    final allMods = InstrumentRegistry.getAllModules();
+    final families = InstrumentRegistry.getFamilies();
+    final q = _instQuery.trim().toLowerCase();
+    final mods = [
+      for (final m in allMods)
+        if ((_familyFilter == 'all' || m.familyId == _familyFilter) &&
+            (q.isEmpty ||
+                m.displayName.toLowerCase().contains(q) ||
+                m.tagline.toLowerCase().contains(q) ||
+                m.familyLabel.toLowerCase().contains(q)))
+          m,
+    ];
     final cols = narrow ? 2 : 3;
     return Column(
       key: const Key('onboarding_step1'),
@@ -428,7 +446,7 @@ class OnboardingOverlayState extends State<OnboardingOverlay> {
                       style: UITheme.displayStyle(size: smallMob ? 22 : 24)),
                   const SizedBox(height: 3),
                   Text(
-                    'Tap any instrument to hear its voice — you can explore all ${mods.length} anytime!',
+                    'Tap to hear its voice — start focused on one, and turn on any of the ${allMods.length} instruments anytime!',
                     style: UITheme.bodyStyle(size: smallMob ? 15 : 14, color: UITheme.textMuted),
                   ),
                 ],
@@ -453,6 +471,39 @@ class OnboardingOverlayState extends State<OnboardingOverlay> {
         ),
         const SizedBox(height: 14),
         _sectionHeader('Choose your first instrument', smallMob),
+        if (allMods.length > 6) ...[
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                _onboardFamChip('all', 'All (${allMods.length})'),
+                for (final f in families) ...[
+                  const SizedBox(width: 6),
+                  _onboardFamChip(f.id, f.label),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(height: 8),
+        ],
+        if (allMods.length > 10) ...[
+          SizedBox(
+            height: 40,
+            child: TextField(
+              key: const Key('onboarding_inst_search'),
+              controller: _instSearch,
+              style: UITheme.bodyStyle(size: 14),
+              decoration: const InputDecoration(
+                isDense: true,
+                fillColor: UITheme.bgSubtle,
+                hintText: 'Search instruments...',
+                prefixIcon: Icon(Icons.search_rounded, size: 18, color: UITheme.textMuted),
+              ),
+              onChanged: (v) => setState(() => _instQuery = v),
+            ),
+          ),
+          const SizedBox(height: 8),
+        ],
         _grid(
           cols: cols,
           gap: narrow ? 8 : 12,
@@ -461,6 +512,32 @@ class OnboardingOverlayState extends State<OnboardingOverlay> {
           ],
         ),
       ],
+    );
+  }
+
+  Widget _onboardFamChip(String id, String label) {
+    final active = _familyFilter == id;
+    return GestureDetector(
+      key: Key('onboarding_fam_$id'),
+      onTap: () => setState(() => _familyFilter = id),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(
+          color: active ? UITheme.blue : UITheme.bgSubtle,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+            color: active ? UITheme.blue : UITheme.borderHairline,
+            width: 1.1,
+          ),
+        ),
+        child: Text(
+          label,
+          style: UITheme.bodyBoldStyle(
+            size: 12,
+            color: active ? Colors.white : UITheme.textMuted,
+          ),
+        ),
+      ),
     );
   }
 

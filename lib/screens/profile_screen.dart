@@ -13,6 +13,7 @@ import '../services/local_secrets.dart';
 import '../services/midi_input_engine.dart';
 import '../state/app_state.dart';
 import '../widgets/avatar_badge_widget.dart';
+import '../widgets/instrument_catalog_dialog.dart';
 import '../widgets/instrument_icon_widget.dart';
 import 'screen_helpers.dart';
 
@@ -364,6 +365,7 @@ class ProfileScreenState extends State<ProfileScreen> {
       avatarId: _selectedAvatar,
       instrumentId: _selectedInstrument,
       vocalRangeId: _selectedRange,
+      enabledInstruments: [_selectedInstrument],
     );
     _nameCtrl.clear();
     AudioEngine.instance.playSfx('correct');
@@ -930,6 +932,8 @@ class ProfileScreenState extends State<ProfileScreen> {
         children: [
           prefHdr,
           _vgap(12),
+          _buildMyInstrumentsPanel(),
+          _vgap(12),
           scalePanel,
           _vgap(12),
           goalSection,
@@ -951,6 +955,138 @@ class ProfileScreenState extends State<ProfileScreen> {
           _buildAudioSyncPanel(),
           _vgap(12),
           _buildMidiPanel(),
+        ],
+      ),
+    );
+  }
+
+  static const int _maxVisibleInstChips = 5;
+
+  Widget _buildMyInstrumentsPanel() {
+    final app = AppState.instance;
+    final enabled = app.enabledInstruments;
+    final totalCount = InstrumentRegistry.getAllIds().length;
+    final visible = enabled.take(_maxVisibleInstChips).toList();
+    final extraCount = enabled.length - visible.length;
+    final vertical = _vpW < 540.0;
+
+    final chips = Wrap(
+      spacing: 6,
+      runSpacing: 6,
+      children: [
+        for (final iid in visible)
+          Builder(builder: (_) {
+            final mod = InstrumentRegistry.getModule(iid);
+            final isCur = iid == app.activeInstrument;
+            return Container(
+              key: Key('profile_inst_chip_$iid'),
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+              decoration: BoxDecoration(
+                color: isCur ? UITheme.tintSurface(mod.color, 0.88) : UITheme.bgSurface,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: isCur ? mod.color : UITheme.borderHairline,
+                  width: isCur ? 1.4 : 1.0,
+                ),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  InstrumentIconWidget(iid, size: 18),
+                  const SizedBox(width: 6),
+                  Text(
+                    mod.displayName,
+                    style: UITheme.bodyBoldStyle(
+                      size: _isMobile ? 13 : 12.5,
+                      color: isCur ? UITheme.darken(mod.color, 0.2) : UITheme.textDark,
+                    ),
+                  ),
+                ],
+              ),
+            );
+          }),
+        if (extraCount > 0)
+          StorybookPill(
+            key: const Key('profile_inst_more_pill'),
+            text: '+$extraCount more',
+            backgroundColor: UITheme.bgSurface,
+            textColor: UITheme.textMuted,
+            fontSize: 12,
+          ),
+      ],
+    );
+
+    final manageBtn = StorybookButton(
+      key: const Key('profile_manage_inst_btn'),
+      label: 'Manage Instruments',
+      fillColor: UITheme.purple,
+      shadowColor: UITheme.purpleShadow,
+      fontSize: _isMobile ? _btnFs : 13,
+      radius: 12,
+      height: _isMobile ? _btnH : 40,
+      expand: vertical,
+      onPressed: () {
+        _tap();
+        InstrumentCatalogDialog.showManage(context);
+      },
+    );
+
+    final header = Wrap(
+      spacing: 8,
+      runSpacing: 4,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        _heading('My Instruments', _subFs),
+        StorybookPill(
+          key: const Key('profile_enabled_inst_pill'),
+          text: '${enabled.length} / $totalCount active',
+          backgroundColor: UITheme.purpleTint,
+          textColor: UITheme.purpleShadow,
+          fontSize: 11.5,
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        ),
+      ],
+    );
+
+    return _subPanel(
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (vertical) ...[
+            header,
+            _vgap(4),
+            _body(
+              'Turn instruments on or off anytime — hidden instruments keep all XP & stars safely saved.',
+              size: _isMobile ? 14.5 : 12,
+            ),
+            _vgap(8),
+            chips,
+            _vgap(10),
+            manageBtn,
+          ] else ...[
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      header,
+                      _vgap(3),
+                      _body(
+                        'Turn instruments on or off anytime — hidden instruments keep all XP & stars safely saved.',
+                        size: 12,
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 10),
+                manageBtn,
+              ],
+            ),
+            _vgap(8),
+            chips,
+          ],
         ],
       ),
     );
@@ -1802,26 +1938,56 @@ class ProfileScreenState extends State<ProfileScreen> {
       ],
     );
 
-    final instRow = Wrap(
-      spacing: 8,
-      runSpacing: 8,
-      children: [
-        for (final mod in InstrumentRegistry.getAllModules())
-          picker(
-            key: Key('create_inst_${mod.id}'),
-            label: mod.displayName,
-            leading: InstrumentIconWidget(mod.id, size: 26),
-            selected: mod.id == _selectedInstrument,
-            color: mod.color,
-            minWidth: _isMobile ? 138 : 118,
-            height: _isMobile ? pickH : 42,
-            fontSize: _isMobile ? pickFs : 13,
-            onTap: () {
+    final selMod = InstrumentRegistry.getModule(_selectedInstrument);
+    final instRow = _subPanel(
+      color: UITheme.bgSurface,
+      Row(
+        children: [
+          InstrumentIconWidget(selMod.id, size: 32),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  selMod.displayName,
+                  key: const Key('create_inst_selected_lbl'),
+                  style: UITheme.displayStyle(size: _isMobile ? 16 : 15),
+                ),
+                Text(
+                  '${selMod.familyLabel} · ${selMod.tagline}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: UITheme.bodyStyle(size: _isMobile ? 13 : 12, color: UITheme.textMuted),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          StorybookSoftButton(
+            key: const Key('create_inst_picker_btn'),
+            label: 'Choose…',
+            tintBg: UITheme.skyTint,
+            textColor: UITheme.blueShadow,
+            fontSize: _isMobile ? _btnFs : 13,
+            radius: 12,
+            height: _isMobile ? _btnH : 40,
+            onPressed: () async {
               _tap();
-              setState(() => _selectedInstrument = mod.id);
+              final picked = await InstrumentCatalogDialog.showPicker(
+                context,
+                selectedId: _selectedInstrument,
+                title: 'Choose Starter Instrument',
+                subtitle: 'New profiles start cleanly with this instrument — you can turn on more anytime.',
+              );
+              if (picked != null && mounted) {
+                setState(() => _selectedInstrument = picked);
+              }
             },
           ),
-      ],
+        ],
+      ),
     );
 
     final rangeRow = Wrap(

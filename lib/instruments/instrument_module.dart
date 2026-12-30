@@ -59,8 +59,55 @@ class InstrumentModule {
 
   String get timbre => id;
 
-  /// "chord" | "bowed" | "wind" | "brass" | "voice" | "melody"
+  /// "chord" | "bowed" | "wind" | "brass" | "voice" | "melody" | "synth"
   String get category => 'melody';
+
+  /// Scalable grouping family ID for the Instrument Catalog & Manage Settings
+  /// (e.g., `'voice'`, `'keys'`, `'strings'`, `'winds'`, `'fun'`, or any custom family).
+  String get familyId {
+    switch (category.toLowerCase()) {
+      case 'voice':
+        return 'voice';
+      case 'keys':
+      case 'keyboard':
+        return 'keys';
+      case 'chord':
+        return id == MusicTheory.instrumentPiano ? 'keys' : 'strings';
+      case 'bowed':
+      case 'strings':
+        return 'strings';
+      case 'wind':
+      case 'brass':
+      case 'winds':
+        return 'winds';
+      case 'synth':
+      case 'fun':
+        return 'fun';
+      default:
+        final clean = category.trim().toLowerCase();
+        return clean.isEmpty ? 'other' : clean;
+    }
+  }
+
+  /// Human-readable family label shown in scalable Instrument Catalog filter tabs.
+  String get familyLabel {
+    switch (familyId) {
+      case 'voice':
+        return 'Voice';
+      case 'keys':
+        return 'Keys';
+      case 'strings':
+        return 'Strings';
+      case 'winds':
+        return 'Winds & Brass';
+      case 'fun':
+        return 'Fun & Synth';
+      default:
+        final s = familyId.replaceAll('_', ' ').trim();
+        if (s.isEmpty) return 'Other';
+        return s[0].toUpperCase() + s.substring(1);
+    }
+  }
 
   Map<String, dynamic> get metadata => {
         'id': id,
@@ -70,6 +117,8 @@ class InstrumentModule {
         'accent': accentColor,
         'timbre': timbre,
         'category': category,
+        'family': familyId,
+        'family_label': familyLabel,
         'notation_mode': notationMode,
         'default_clef': defaultClef,
       };
