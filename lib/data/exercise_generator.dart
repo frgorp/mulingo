@@ -30,10 +30,49 @@ class ExerciseGenerator {
   // Internal helpers
   // ===========================================================================
 
-  static String _fn(int m) => MusicTheory.midiToFullName(m);
-  static String _nn(int m) => MusicTheory.midiToNoteName(m);
+  static String _fn(int m, {bool preferFlats = false}) =>
+      MusicTheory.midiToFullName(m, preferFlats: preferFlats);
+  static String _nn(int m, {bool preferFlats = false}) =>
+      MusicTheory.midiToNoteName(m, preferFlats: preferFlats);
   static String _sol(int m) => MusicTheory.midiToSolfege(m);
+  static String _solM(int m, [int? tonicMidi]) => tonicMidi != null
+      ? MusicTheory.midiToMovableSolfege(m, tonicMidi)
+      : MusicTheory.midiToSolfege(m);
   static int _clampi(int v, int lo, int hi) => v < lo ? lo : (v > hi ? hi : v);
+
+  /// Simultaneous 3-note harmony chord ear quizzes use `'piano'` for monophonic
+  /// and bowed instruments so learners hear clean polyphonic chords.
+  static String _chordQuizTimbre(String timbre) {
+    final tmod = InstrumentRegistry.getModuleByTimbre(timbre);
+    if (tmod == null) return timbre;
+    if (tmod.id == MusicTheory.instrumentPiano || tmod.isChordInstrument) {
+      return timbre;
+    }
+    return 'piano';
+  }
+
+  /// Resolves the singer's home tonic MIDI: honors the personal calibrated
+  /// vocal range from [AppState] when available, falling back to [vocalRangeId].
+  static int _resolveVocalHome(String vocalRangeId) {
+    final pr = _appPersonalVocalRange();
+    if (pr['calibrated'] == true) {
+      final lo = _toInt(pr['low'], 60);
+      final hi = _toInt(pr['high'], lo + 12);
+      final comfortable = (hi - lo) >= 14 ? lo + 2 : lo;
+      return _clampi(comfortable, 36, math.max(36, hi - 5));
+    }
+    final vrange = MusicTheory.getVocalRange(vocalRangeId);
+    return _toInt(vrange['home_midi'], 60);
+  }
+
+  /// Attaches `'tonic_midi'` to vocal exercises so Movable-Do pitch lanes and
+  /// pitch meters agree with prompt solfège across every vocal range.
+  static List<_Ex> _attachVocalTonic(List<_Ex> exs, int home) {
+    for (final ex in exs) {
+      ex.putIfAbsent('tonic_midi', () => home);
+    }
+    return exs;
+  }
 
   static List<int> _scale(int root, String scaleId, bool desc, [int octaves = 1]) =>
       MusicTheory.getScaleMidis(root,
@@ -143,45 +182,62 @@ class ExerciseGenerator {
     final genId = _str(lesson['generator'] ?? 'basics_high_low');
     final mod = InstrumentRegistry.getModule(instrumentId);
     final timbre = mod.timbre;
-    final vrange = MusicTheory.getVocalRange(vocalRangeId);
-    final home = _toInt(vrange['home_midi'], 60);
+    final isVoice = instrumentId == MusicTheory.instrumentVoice;
+    final home = isVoice
+        ? _resolveVocalHome(vocalRangeId)
+        : _toInt(MusicTheory.getVocalRange(vocalRangeId)['home_midi'], 60);
+
+    List<_Ex> finalize(List<_Ex> exs) =>
+        isVoice ? _attachVocalTonic(exs, home) : exs;
 
     final genMod = InstrumentRegistry.findModuleForGenerator(genId);
     if (genMod != null) {
       final modExs = genMod.generateLessonExercises(genId, home);
-      if (modExs.isNotEmpty) return modExs;
+      if (modExs.isNotEmpty) return finalize(modExs);
     }
 
     switch (genId) {
       case 'basics_high_low':
-        return _genHighLow(timbre);
+        return finalize(_genHighLow(timbre));
       case 'basics_notes':
-        return _genBasicsNotes(instrumentId, timbre, home);
+        return finalize(_genBasicsNotes(instrumentId, timbre, home));
       case 'basics_first_octave':
-        return _genBasicsFirstOctave(instrumentId, timbre, home);
+        return finalize(_genBasicsFirstOctave(instrumentId, timbre, home));
       case 'basics_simple_melodies':
-        return _genBasicsSimpleMelodies(instrumentId, timbre, home);
+        return finalize(_genBasicsSimpleMelodies(instrumentId, timbre, home));
       case 'basics_pitch_match':
-        return _genPitchMatchMix(instrumentId, timbre, home);
+        return finalize(_genPitchMatchMix(instrumentId, timbre, home));
       case 'ear_echo_play':
-        return _genEarEchoPlay(instrumentId, vocalRangeId);
+        return finalize(_genEarEchoPlay(instrumentId, vocalRangeId));
       case 'world_east_asian':
-        return _genWorldScaleLesson(
-            ['chinese_gong', 'japanese_hirajoshi', 'japanese_yo'], instrumentId, timbre);
+        return finalize(_genWorldScaleLesson(
+            ['chinese_gong', 'japanese_hirajoshi', 'japanese_yo'],
+            instrumentId,
+            timbre,
+            home,
+            vocalRangeId));
       case 'world_hijaz_raga':
-        return _genWorldScaleLesson(
-            ['indian_bhairav', 'arabic_hijaz', 'spanish_flamenco'], instrumentId, timbre);
+        return finalize(_genWorldScaleLesson(
+            ['indian_bhairav', 'arabic_hijaz', 'spanish_flamenco'],
+            instrumentId,
+            timbre,
+            home,
+            vocalRangeId));
       case 'world_blues_celtic':
-        return _genWorldScaleLesson(
-            ['blues_scale', 'celtic_dorian', 'indian_yaman'], instrumentId, timbre);
+        return finalize(_genWorldScaleLesson(
+            ['blues_scale', 'celtic_dorian', 'indian_yaman'],
+            instrumentId,
+            timbre,
+            home,
+            vocalRangeId));
       case 'world_ear_explorer':
-        return _genWorldEarQuiz();
+        return finalize(_genWorldEarQuiz());
       case 'scales_major_play':
-        return _genScaleLesson('major', instrumentId, home);
+        return finalize(_genScaleLesson('major', instrumentId, home));
       case 'scales_minor_play':
-        return _genScaleLesson('minor', instrumentId, home);
+        return finalize(_genScaleLesson('minor', instrumentId, home));
       case 'staff_treble_spaces':
-        return _genStaffNotes([65, 69, 72, 76], 'treble', timbre, {
+        return finalize(_genStaffNotes([65, 69, 72, 76], 'treble', timbre, {
           'title': 'Meet the Treble Spaces: F – A – C – E',
           'body':
               'The 4 spaces between the Treble staff lines spell F-A-C-E from bottom to top. Tap Listen to hear them climb!',
@@ -191,9 +247,9 @@ class ExerciseGenerator {
           'time_signature': '',
           'rhythm_symbol': '',
           'timbre': timbre,
-        });
+        }));
       case 'staff_treble_lines':
-        return _genStaffNotes([64, 67, 71, 74, 77], 'treble', timbre, {
+        return finalize(_genStaffNotes([64, 67, 71, 74, 77], 'treble', timbre, {
           'title': 'Meet the Treble Lines: E – G – B – D – F',
           'body':
               'The 5 Treble lines spell Every Good Boy Does Fine from bottom to top. Tap Listen to hear all 5 line notes!',
@@ -203,11 +259,11 @@ class ExerciseGenerator {
           'time_signature': '',
           'rhythm_symbol': '',
           'timbre': timbre,
-        });
+        }));
       case 'staff_play_first_notes':
-        return _genStaffPlayFirstNotes(instrumentId, timbre, home);
+        return finalize(_genStaffPlayFirstNotes(instrumentId, timbre, home));
       case 'staff_bass_basics':
-        return _genStaffNotes([43, 45, 47, 48, 50, 52, 55], 'bass', timbre, {
+        return finalize(_genStaffNotes([43, 45, 47, 48, 50, 52, 55], 'bass', timbre, {
           'title': 'Meet the Bass Clef: Low Notes (G – B – D – F – A)',
           'body':
               'The two Bass Clef dots frame the F3 line! Bass lines are G-B-D-F-A (Good Boys Do Fine Always) and spaces are A-C-E-G.',
@@ -217,57 +273,57 @@ class ExerciseGenerator {
           'time_signature': '',
           'rhythm_symbol': '',
           'timbre': timbre,
-        });
+        }));
       case 'staff_keys_accidentals':
-        return _genStaffKeysAccidentals(instrumentId, timbre);
+        return finalize(_genStaffKeysAccidentals(instrumentId, timbre));
       case 'staff_ledger_lines':
-        return _genStaffLedgerAndGrand(timbre, false);
+        return finalize(_genStaffLedgerAndGrand(instrumentId, timbre, false));
       case 'multi_oct_range_explorer':
-        return _genMultiOctRangeExplorer(instrumentId, timbre, home);
+        return finalize(_genMultiOctRangeExplorer(instrumentId, timbre, home));
       case 'multi_oct_2oct_scales':
-        return _genMultiOct2octScales(instrumentId, timbre, home);
+        return finalize(_genMultiOct2octScales(instrumentId, timbre, home));
       case 'multi_oct_ledger_grand':
-        return _genStaffLedgerAndGrand(timbre, true);
+        return finalize(_genStaffLedgerAndGrand(instrumentId, timbre, true));
       case 'multi_oct_wide_intervals':
-        return _genWideIntervals(timbre);
+        return finalize(_genWideIntervals(instrumentId, timbre));
       case 'pop_four_chord_formula':
-        return _genPopFourChordFormula(instrumentId, timbre, home);
+        return finalize(_genPopFourChordFormula(instrumentId, timbre, home));
       case 'pop_grooves_strumming':
-        return _genPopGroovesStrumming();
+        return finalize(_genPopGroovesStrumming(instrumentId));
       case 'pop_color_chords':
-        return _genPopColorChords(instrumentId, timbre, home);
+        return finalize(_genPopColorChords(instrumentId, timbre, home));
       case 'pop_keys_and_capo':
-        return _genPopKeysAndCapo(timbre);
+        return finalize(_genPopKeysAndCapo(instrumentId, timbre));
       case 'rhythm_values':
-        return _genRhythmValues();
+        return finalize(_genRhythmValues());
       case 'rhythm_rests_ties':
-        return _genRhythmRestsTies();
+        return finalize(_genRhythmRestsTies());
       case 'rhythm_tap_steady':
-        return _genRhythmTaps(false);
+        return finalize(_genRhythmTaps(false));
       case 'rhythm_tap_groove':
-        return _genRhythmTaps(true);
+        return finalize(_genRhythmTaps(true));
       case 'intervals_steps_skips':
-        return _genIntervals([2, 3, 4], timbre);
+        return finalize(_genIntervals([2, 3, 4], timbre));
       case 'intervals_fifths_octaves':
-        return _genIntervals([5, 7, 12, 4], timbre);
+        return finalize(_genIntervals([5, 7, 12, 4], timbre));
       case 'scales_major_minor':
-        return _genMajorMinor(timbre);
+        return finalize(_genMajorMinor(timbre));
       case 'scales_chord_boss':
-        return _genBoss(instrumentId, timbre, home);
+        return finalize(_genBoss(instrumentId, timbre, home));
       case 'theory_steps_accidentals':
-        return _genTheorySteps(timbre);
+        return finalize(_genTheorySteps(timbre));
       case 'theory_moods_major_minor':
-        return _genTheoryMoods(timbre);
+        return finalize(_genTheoryMoods(timbre));
       case 'theory_tension_home':
-        return _genTheoryTension(timbre);
+        return finalize(_genTheoryTension(timbre));
       case 'theory_chords_harmony':
-        return _genTheoryHarmony(timbre);
+        return finalize(_genTheoryHarmony(timbre));
       case 'compose_happy_sad':
-        return _genComposeHappySad();
+        return finalize(_genComposeHappySad());
       case 'compose_festive_spooky':
-        return _genComposeFestiveSpooky();
+        return finalize(_genComposeFestiveSpooky());
       default:
-        return _genHighLow(timbre);
+        return finalize(_genHighLow(timbre));
     }
   }
 
@@ -278,12 +334,54 @@ class ExerciseGenerator {
     String vocalRangeId = 'soprano',
     math.Random? rng,
   }) {
-    final timbre = InstrumentRegistry.getModule(instrumentId).timbre;
-    final vrange = MusicTheory.getVocalRange(vocalRangeId);
-    final home = _toInt(vrange['home_midi'], 60);
+    final mod = InstrumentRegistry.getModule(instrumentId);
+    final timbre = mod.timbre;
+    final isBass = mod.defaultClef == 'bass';
+    final isVoice = mod.notationMode == MusicTheory.notationPitchBarOnly;
+    final home = isVoice
+        ? _resolveVocalHome(vocalRangeId)
+        : _toInt(MusicTheory.getVocalRange(vocalRangeId)['home_midi'], 60);
     final exs = <_Ex>[];
 
     if (mode == 'ear') {
+      if (isVoice) {
+        // Relative-ear contour, direction, interval & mood drills (no impossible
+        // perfect-pitch single-note quiz without a staff!).
+        exs.add(_makeHighLowEx(home, home + 7, 'voice'));
+        exs.add(_makeIntervalEx(home, 4, 'voice'));
+        exs.add(_makeHighLowEx(home + 9, home + 2, 'voice'));
+        exs.add(_makeIntervalEx(home, 7, 'voice'));
+        exs.add(_makeMajorMinorEx(home, 'major', 'piano'));
+        exs.add(_makeIntervalEx(home, 12, 'voice'));
+        return _attachVocalTonic(exs, home);
+      }
+      if (isBass) {
+        exs.add(_makeHighLowEx(48, 55, timbre));
+        exs.add(_makeEarNoteEx(52, [48, 50, 52, 55], timbre, 'bass'));
+        exs.add(_makeIntervalEx(48, 7, timbre, clef: 'bass'));
+        exs.add(_makeEarNoteEx(55, [50, 53, 55, 59], timbre, 'bass'));
+        exs.add(_makeMajorMinorEx(48, 'major', timbre));
+        exs.add(_makeIntervalEx(50, 4, timbre, clef: 'bass'));
+        return exs;
+      }
+      if (instrumentId == MusicTheory.instrumentDizi) {
+        exs.add(_makeHighLowEx(74, 81, 'dizi'));
+        exs.add(_makeEarNoteEx(78, [74, 76, 78, 81], 'dizi', 'treble'));
+        exs.add(_makeIntervalEx(74, 7, 'dizi'));
+        exs.add(_makeEarNoteEx(81, [74, 78, 81, 86], 'dizi', 'treble'));
+        exs.add(_makeMajorMinorEx(74, 'major', 'dizi'));
+        exs.add(_makeIntervalEx(74, 4, 'dizi'));
+        return exs;
+      }
+      if (instrumentId == MusicTheory.instrumentTrumpet) {
+        exs.add(_makeHighLowEx(58, 65, 'trumpet'));
+        exs.add(_makeEarNoteEx(62, [58, 60, 62, 65], 'trumpet', 'treble', true));
+        exs.add(_makeIntervalEx(58, 7, 'trumpet', preferFlats: true));
+        exs.add(_makeEarNoteEx(65, [58, 62, 65, 70], 'trumpet', 'treble', true));
+        exs.add(_makeMajorMinorEx(58, 'major', 'trumpet'));
+        exs.add(_makeIntervalEx(60, 4, 'trumpet', preferFlats: true));
+        return exs;
+      }
       exs.add(_makeHighLowEx(60, 67, timbre));
       exs.add(_makeEarNoteEx(64, [60, 62, 64, 67], timbre));
       exs.add(_makeIntervalEx(60, 7, timbre));
@@ -296,75 +394,350 @@ class ExerciseGenerator {
     if (mode == 'mic') {
       if (instrumentId == MusicTheory.instrumentViolin) {
         exs.add(_makeBowedEx(MusicTheory.instrumentViolin, [62, 64, 66, 67],
-            'Daily Violin Intonation: D – E – F# – G!', false, 72));
+            'Daily Violin Intonation: D – E – F# – G!', false, 72,
+            keySignature: 'D'));
         exs.add(_makeBowedEx(MusicTheory.instrumentViolin, [69, 71, 73, 74],
-            'A-String Intonation Check: A – B – C# – D!', true, 76));
+            'A-String Intonation Check: A – B – C# – D!', true, 76,
+            keySignature: 'D'));
         exs.add(_makeMicNoteEx(
             69, 'Tune your Violin A4 (440 Hz) right into the green zone!', 'violin'));
         exs.add(_makeMicNoteEx(62, 'Hold open D4 steady!', 'violin'));
         exs.add(_makeMicNoteEx(66, 'Nail High 2nd finger F#4 on D string!', 'violin'));
         exs.add(_makeBowedEx(MusicTheory.instrumentViolin, [62, 66, 69, 74],
-            'D Major Arpeggio Play-Along!', true, 76));
+            'D Major Arpeggio Play-Along!', true, 76,
+            keySignature: 'D',
+            customHint: 'Connect D – F# – A – D cleanly across D and A strings!'));
         return exs;
       }
       if (instrumentId == MusicTheory.instrumentCello) {
         exs.add(_makeBowedEx(MusicTheory.instrumentCello, [43, 45, 47, 48],
-            'Daily Cello Intonation: G – A – B – C!', false, 68));
+            'Daily Cello Intonation: G – A – B – C!', false, 68,
+            keySignature: 'G'));
         exs.add(_makeBowedEx(MusicTheory.instrumentCello, [50, 52, 54, 55],
-            'D-String Intonation: D – E – F# – G!', true, 72));
+            'D-String Intonation: D – E – F# – G!', true, 72,
+            keySignature: 'G'));
         exs.add(_makeMicNoteEx(57, 'Tune Cello A3 right in the green zone!', 'cello'));
         exs.add(_makeMicNoteEx(50, 'Hold open D3 steady!', 'cello'));
         exs.add(_makeMicNoteEx(
             43, 'Resonant open G2 — check your pitch meter!', 'cello'));
         exs.add(_makeBowedEx(MusicTheory.instrumentCello, [48, 52, 55, 60],
-            'C Major Arpeggio Play-Along!', true, 72));
+            'C Major Arpeggio Play-Along!', true, 72,
+            keySignature: 'C',
+            customHint: 'Sink warm bow weight cleanly across C3 – E3 – G3 – C4!'));
+        return exs;
+      }
+      if (instrumentId == MusicTheory.instrumentGuitar) {
+        exs.add(_makeMicNoteEx(
+            40, 'Tune & pluck open Low E (E2) clearly into your mic!', 'guitar'));
+        exs.add(_makeMicNoteEx(
+            45, 'Pluck open A (A2) and let the string ring cleanly!', 'guitar'));
+        exs.add(_makeMicNoteEx(
+            55, 'Pluck open G (G3) clearly into your mic!', 'guitar'));
+        exs.add(_makeScalePlayEx(MusicTheory.instrumentGuitar, [48, 50, 52, 53, 55],
+            'Daily Guitar Warm-Up: C3 – D3 – E3 – F3 – G3!', 'major',
+            startFret: 1,
+            numFrets: 4,
+            customHint: 'Pluck each open-position note cleanly behind frets 0–3!'));
+        exs.add(_makeChordProgressionEx(MusicTheory.instrumentGuitar, 'two_chord_jam'));
+        exs.add(_makeScalePlayEx(MusicTheory.instrumentGuitar, [64, 62, 60, 59, 55],
+            'Daily Guitar Melody: Walk smoothly down from High E4 to G3!', 'major',
+            startFret: 1,
+            numFrets: 4,
+            customHint: 'Keep your fingertips curved right behind each fret wire!'));
+        return exs;
+      }
+      if (instrumentId == MusicTheory.instrumentUkulele) {
+        exs.add(_makeMicNoteEx(
+            67, 'Tune & pluck open G4 cleanly on your Ukulele!', 'ukulele'));
+        exs.add(_makeMicNoteEx(
+            60, 'Pluck open C4 clearly into your mic!', 'ukulele'));
+        exs.add(_makeMicNoteEx(
+            69, 'Pluck bright open A4 and let it ring!', 'ukulele'));
+        exs.add(_makeScalePlayEx(MusicTheory.instrumentUkulele, [60, 62, 64, 65, 67],
+            'Daily Ukulele Warm-Up: C4 – D4 – E4 – F4 – G4!', 'major',
+            startFret: 1,
+            numFrets: 4,
+            customHint: 'Press right behind frets 1–3 for bright island tone!'));
+        exs.add(_makeChordProgressionEx(MusicTheory.instrumentUkulele, 'two_chord_jam'));
+        exs.add(_makeScalePlayEx(MusicTheory.instrumentUkulele, [60, 64, 67, 72],
+            'Daily Ukulele Arpeggio: C4 – E4 – G4 – C5!', 'major',
+            startFret: 1,
+            numFrets: 4,
+            customHint: 'Let each note of the C Major arpeggio ring cleanly!'));
+        return exs;
+      }
+      if (instrumentId == MusicTheory.instrumentFlute) {
+        exs.add(_makeWindBrassEx(MusicTheory.instrumentFlute, [71, 69, 67],
+            'Daily Flute Tone Check: B4 – A4 – G4 with warm steady air!',
+            keySignature: 'C'));
+        exs.add(_makeWindBrassEx(MusicTheory.instrumentFlute, [67, 69, 71, 72, 74],
+            'Daily Flute Scale Climb: G4 – A4 – B4 – C5 – D5!',
+            keySignature: 'G'));
+        exs.add(_makeMicNoteEx(69, 'Hold Concert A4 (440 Hz) steady on Flute!', 'flute'));
+        exs.add(_makeMicNoteEx(74, 'Focus your airstream and hold D5 clearly!', 'flute'));
+        exs.add(_makeWindBrassEx(MusicTheory.instrumentFlute, [62, 66, 69, 74],
+            'Daily Flute D Major Arpeggio (D4 – F#4 – A4 – D5)!',
+            keySignature: 'D',
+            customHint: 'Adjust air speed smoothly as you leap up into D5!'));
+        exs.add(_makeWindBrassEx(MusicTheory.instrumentFlute, [74, 72, 71, 69, 67],
+            'Daily Flute Cool-Down: Smooth walk down D5 -> G4!',
+            keySignature: 'G'));
+        return exs;
+      }
+      if (instrumentId == MusicTheory.instrumentDizi) {
+        exs.add(_makeWindBrassEx(MusicTheory.instrumentDizi, [74, 76, 78, 79, 81],
+            'Daily Dizi Warm-Up: D5 – E5 – F#5 – G5 – A5!',
+            keySignature: 'D'));
+        exs.add(_makeWindBrassEx(MusicTheory.instrumentDizi, [69, 71, 73, 74],
+            'Daily Dizi Low Seal: A4 (all 6 holes closed) -> B4 -> C#5 -> D5!',
+            keySignature: 'D'));
+        exs.add(_makeMicNoteEx(74, 'Hold shimmering Dizi tonic D5 (Jianpu 1) steady!', 'dizi'));
+        exs.add(_makeMicNoteEx(81, 'Focus your breath cleanly on A5 (Jianpu 5)!', 'dizi'));
+        exs.add(_makeWindBrassEx(MusicTheory.instrumentDizi, [74, 76, 78, 81, 83, 86],
+            'Daily Dizi Pentatonic Flow (D5 – E5 – F#5 – A5 – B5 – D6)!',
+            keySignature: 'D',
+            customHint: 'Keep your dimo buzzing brightly as you lift into overblow D6!'));
+        exs.add(_makeWindBrassEx(MusicTheory.instrumentDizi, [81, 78, 76, 74],
+            'Daily Dizi Resolution: Walk smoothly home A5 -> D5!',
+            keySignature: 'D'));
+        return exs;
+      }
+      if (instrumentId == MusicTheory.instrumentTrumpet) {
+        exs.add(_makeWindBrassEx(MusicTheory.instrumentTrumpet, [58, 60, 62, 63, 65],
+            'Daily Trumpet Warm-Up: Concert Bb3 – C4 – D4 – Eb4 – F4!',
+            preferFlats: true,
+            keySignature: 'Bb'));
+        exs.add(_makeWindBrassEx(MusicTheory.instrumentTrumpet, [58, 65, 70, 65, 58],
+            'Daily Trumpet Open-Valve Lip Slurs: Bb3 – F4 – Bb4 – F4 – Bb3!',
+            preferFlats: true,
+            keySignature: 'Bb',
+            customHint: 'Keep all 3 valves OPEN (0) and change partials with air speed & lip corners!'));
+        exs.add(_makeMicNoteEx(
+            58, 'Center your Concert Bb3 (Written C4, Open 0)!', 'trumpet',
+            preferFlats: true));
+        exs.add(_makeMicNoteEx(
+            65, 'Hold Concert F4 (Written G4, Open 0) with warm brass air!', 'trumpet',
+            preferFlats: true));
+        exs.add(_makeWindBrassEx(MusicTheory.instrumentTrumpet, [58, 62, 65, 70],
+            'Daily Trumpet Bb Major Arpeggio (Bb3 – D4 – F4 – Bb4)!',
+            preferFlats: true,
+            keySignature: 'Bb',
+            customHint: 'Connect each brass arpeggio tone cleanly with steady breath!'));
+        exs.add(_makeWindBrassEx(MusicTheory.instrumentTrumpet, [65, 63, 62, 60, 58],
+            'Daily Trumpet Cool-Down: F4 – Eb4 – D4 – C4 – Bb3!',
+            preferFlats: true,
+            keySignature: 'Bb'));
+        return exs;
+      }
+      if (instrumentId == MusicTheory.instrumentPiano) {
+        exs.add(_makeMicNoteEx(
+            60, 'Play Middle C4 cleanly on your Piano (or tap Quiet Room)!', 'piano'));
+        exs.add(_makeMicNoteEx(64, 'Play E4 steadily into your mic!', 'piano'));
+        exs.add(_makeMicNoteEx(67, 'Play G4 clearly!', 'piano'));
+        exs.add(_makeScalePlayEx(MusicTheory.instrumentPiano, [60, 62, 64, 65, 67],
+            'Daily Piano 5-Finger Warm-Up: C4 – D4 – E4 – F4 – G4!', 'major',
+            customHint: 'Keep curved, relaxed fingers 1–2–3–4–5 on the white keys!'));
+        exs.add(_makeScalePlayEx(MusicTheory.instrumentPiano, [67, 65, 64, 62, 60],
+            'Daily Piano Walk Home: G4 – F4 – E4 – D4 – C4!', 'major',
+            customHint: 'Step evenly down with smooth finger control!'));
+        exs.add(_makeScalePlayEx(MusicTheory.instrumentPiano, [60, 64, 67, 72],
+            'Daily Piano Major Arpeggio: C4 – E4 – G4 – C5!', 'major',
+            customHint: 'Flow smoothly across the bright C Major arpeggio up to C5!'));
+        return exs;
+      }
+      if (!isVoice) {
+        final cr = getComfortRange(instrumentId);
+        final rootM = _clampi(mod.getScaleRootMidi('major'), cr.min, math.max(cr.min, cr.max - 7));
+        final pf = mod.preferFlats;
+        exs.add(_makeMicNoteEx(
+            rootM, 'Warm up! Play ${_fn(rootM, preferFlats: pf)} cleanly!', timbre,
+            preferFlats: pf));
+        exs.add(_makeMicNoteEx(
+            rootM + 4, 'Match ${_fn(rootM + 4, preferFlats: pf)} cleanly!', timbre,
+            preferFlats: pf));
+        exs.add(_makeMicNoteEx(
+            rootM + 7, 'Climb up to ${_fn(rootM + 7, preferFlats: pf)}!', timbre,
+            preferFlats: pf));
+        exs.add(_makeScalePlayEx(instrumentId, [rootM, rootM + 2, rootM + 4],
+            'Play a 3-note rising warm-up on ${mod.displayName}!', 'major',
+            preferFlats: pf,
+            customHint: 'Play each note cleanly in order!'));
+        exs.add(_makeScalePlayEx(instrumentId, [rootM + 4, rootM + 2, rootM],
+            'Walk smoothly back home on ${mod.displayName}!', 'major',
+            preferFlats: pf,
+            customHint: 'Step down evenly back to your starting note!'));
+        exs.add(_makeScalePlayEx(instrumentId, [rootM, rootM + 4, rootM + 7],
+            'Play a bright Major Triad arpeggio on ${mod.displayName}!', 'major',
+            preferFlats: pf,
+            customHint: 'Connect the 3 triad notes smoothly!'));
         return exs;
       }
 
-      exs.add(_makeMicNoteEx(
-          home, 'Warm up! Sing or play ${_fn(home)} (${_sol(home)})', timbre));
+      // Voice (Singing) mic warm-up with personal vocal range + Movable-Do
+      exs.add(_makeMicNoteEx(home,
+          'Warm up! Sing ${_fn(home)} (${_solM(home, home)})', 'voice',
+          tonicMidi: home));
       exs.add(_makeMicNoteEx(home + 4,
-          'Match this bright note: ${_fn(home + 4)} (${_sol(home + 4)})', timbre));
-      exs.add(_makeMicNoteEx(
-          home + 7, 'Climb up to ${_fn(home + 7)} (${_sol(home + 7)})!', timbre));
+          'Match this bright note: ${_fn(home + 4)} (${_solM(home + 4, home)})', 'voice',
+          tonicMidi: home));
+      exs.add(_makeMicNoteEx(home + 7,
+          'Climb up to ${_fn(home + 7)} (${_solM(home + 7, home)})!', 'voice',
+          tonicMidi: home));
       exs.add(_makeMicMelodyEx([home, home + 2, home + 4],
-          'Sing Do – Re – Mi along the pitch lane!', 'voice'));
-      exs.add(_makeMicMelodyEx(
-          [home + 4, home + 2, home], 'Now glide back down: Mi – Re – Do!', 'voice'));
-      exs.add(_makeMicMelodyEx(
-          [home, home + 4, home + 7], 'Sing a bright Major Triad jump!', 'voice'));
-      return exs;
+          'Sing Do – Re – Mi along the pitch lane!', 'voice',
+          tonicMidi: home));
+      exs.add(_makeMicMelodyEx([home + 4, home + 2, home],
+          'Now glide back down: Mi – Re – Do!', 'voice',
+          tonicMidi: home));
+      exs.add(_makeMicMelodyEx([home, home + 4, home + 7],
+          'Sing a bright Major Triad jump (Do – Mi – Sol)!', 'voice',
+          tonicMidi: home));
+      return _attachVocalTonic(exs, home);
     }
 
-    // Mixed Daily Pitch Training
-    exs.add(_makeHighLowEx(62, 57, timbre));
+    // Mixed Daily Pitch Training — strictly instrument-native range & widgets!
+    if (isBass) {
+      exs.add(_makeHighLowEx(50, 45, timbre));
+    } else if (instrumentId == MusicTheory.instrumentDizi) {
+      exs.add(_makeHighLowEx(76, 71, 'dizi'));
+    } else if (instrumentId == MusicTheory.instrumentTrumpet) {
+      exs.add(_makeHighLowEx(65, 58, 'trumpet'));
+    } else if (instrumentId == MusicTheory.instrumentViolin) {
+      exs.add(_makeHighLowEx(62, 57, 'violin'));
+    } else if (isVoice) {
+      exs.add(_makeHighLowEx(home + 4, home, 'voice'));
+    } else {
+      exs.add(_makeHighLowEx(67, 62, timbre));
+    }
+
     if (instrumentId == MusicTheory.instrumentViolin) {
       exs.add(_makeBowedEx(MusicTheory.instrumentViolin, [62, 64, 66, 67],
-          'Daily Violin Check: Play D – E – F# – G in tune!', false, 72));
+          'Daily Violin Check: Play D – E – F# – G in tune!', false, 72,
+          keySignature: 'D'));
     } else if (instrumentId == MusicTheory.instrumentCello) {
       exs.add(_makeBowedEx(MusicTheory.instrumentCello, [48, 50, 52, 53],
-          'Daily Cello Check: Play C – D – E – F in tune!', false, 68));
+          'Daily Cello Check: Play C – D – E – F in tune!', false, 68,
+          keySignature: 'C'));
+    } else if (instrumentId == MusicTheory.instrumentFlute) {
+      exs.add(_makeWindBrassEx(MusicTheory.instrumentFlute, [67, 69, 71, 72],
+          'Daily Flute Check: Play G4 – A4 – B4 – C5 with steady air!',
+          keySignature: 'G'));
+    } else if (instrumentId == MusicTheory.instrumentDizi) {
+      exs.add(_makeWindBrassEx(MusicTheory.instrumentDizi, [74, 76, 78, 79],
+          'Daily Dizi Check: Play D5 – E5 – F#5 – G5 clearly!',
+          keySignature: 'D'));
+    } else if (instrumentId == MusicTheory.instrumentTrumpet) {
+      exs.add(_makeWindBrassEx(MusicTheory.instrumentTrumpet, [58, 60, 62, 63],
+          'Daily Trumpet Check: Play Concert Bb3 – C4 – D4 – Eb4!',
+          preferFlats: true,
+          keySignature: 'Bb'));
+    } else if (instrumentId == MusicTheory.instrumentGuitar) {
+      exs.add(_makeScalePlayEx(MusicTheory.instrumentGuitar, [48, 50, 52, 53],
+          'Daily Guitar Check: Play C3 – D3 – E3 – F3 in open position!', 'major',
+          startFret: 1,
+          numFrets: 4,
+          customHint: 'Pluck each note cleanly behind frets 0–3!'));
+    } else if (instrumentId == MusicTheory.instrumentUkulele) {
+      exs.add(_makeScalePlayEx(MusicTheory.instrumentUkulele, [60, 62, 64, 65],
+          'Daily Ukulele Check: Play C4 – D4 – E4 – F4!', 'major',
+          startFret: 1,
+          numFrets: 4,
+          customHint: 'Press cleanly behind frets 0–3 on C & E strings!'));
+    } else if (isVoice) {
+      exs.add(_makeMicNoteEx(
+          home, 'Sing ${_fn(home)} (${_solM(home, home)}) right into the green zone!', 'voice',
+          tonicMidi: home));
     } else {
-      exs.add(_makeMicNoteEx(home, 'Sing or play this target note into your mic!', timbre));
+      exs.add(_makeMicNoteEx(60, 'Daily Piano Check: Play Middle C4 into your mic!', timbre));
     }
-    exs.add(_makeIntervalEx(60, 7, timbre));
+
+    if (isBass) {
+      exs.add(_makeIntervalEx(48, 7, timbre, clef: 'bass'));
+    } else if (instrumentId == MusicTheory.instrumentDizi) {
+      exs.add(_makeIntervalEx(74, 7, 'dizi'));
+    } else if (instrumentId == MusicTheory.instrumentTrumpet) {
+      exs.add(_makeIntervalEx(58, 7, 'trumpet', preferFlats: true));
+    } else if (isVoice) {
+      exs.add(_makeIntervalEx(home, 7, 'voice'));
+    } else {
+      exs.add(_makeIntervalEx(60, 7, timbre));
+    }
+
     if (instrumentId == MusicTheory.instrumentGuitar) {
       exs.add(_makeChordProgressionEx(MusicTheory.instrumentGuitar, 'two_chord_jam'));
     } else if (instrumentId == MusicTheory.instrumentUkulele) {
       exs.add(_makeChordProgressionEx(MusicTheory.instrumentUkulele, 'two_chord_jam'));
     } else if (instrumentId == MusicTheory.instrumentPiano) {
       exs.add(_makePianoFindEx(67, 'Listen closely & tap this note on the piano!', true));
-    } else if (instrumentId == MusicTheory.instrumentViolin ||
-        instrumentId == MusicTheory.instrumentCello) {
-      exs.add(_makeMajorMinorEx(62, 'major', timbre));
-    } else {
+    } else if (instrumentId == MusicTheory.instrumentViolin) {
+      exs.add(_makeMajorMinorEx(62, 'major', 'violin'));
+    } else if (instrumentId == MusicTheory.instrumentCello) {
+      exs.add(_makeMajorMinorEx(50, 'major', 'cello'));
+    } else if (instrumentId == MusicTheory.instrumentFlute) {
+      exs.add(_makeWindBrassEx(MusicTheory.instrumentFlute, [74, 72, 71, 69, 67],
+          'Daily Flute Phrase: Step smoothly down D5 – C5 – B4 – A4 – G4!',
+          keySignature: 'G'));
+    } else if (instrumentId == MusicTheory.instrumentDizi) {
+      exs.add(_makeWindBrassEx(MusicTheory.instrumentDizi, [74, 76, 78, 81, 74],
+          'Daily Dizi Pentatonic Motif: D5 – E5 – F#5 – A5 – D5!',
+          keySignature: 'D'));
+    } else if (instrumentId == MusicTheory.instrumentTrumpet) {
+      exs.add(_makeWindBrassEx(MusicTheory.instrumentTrumpet, [58, 62, 65, 70],
+          'Daily Trumpet Fanfare: Concert Bb3 – D4 – F4 – Bb4!',
+          preferFlats: true,
+          keySignature: 'Bb'));
+    } else if (isVoice) {
       exs.add(_makeMicMelodyEx(
-          [home, home + 2, home + 4], 'Vocal Pitch Lane: Sing Do – Re – Mi!', 'voice'));
+          [home, home + 2, home + 4], 'Vocal Pitch Lane: Sing Do – Re – Mi!', 'voice',
+          tonicMidi: home));
+    } else {
+      exs.add(_makeMajorMinorEx(60, 'major', timbre));
     }
-    exs.add(_makeMajorMinorEx(65, 'minor', timbre));
-    exs.add(_makeMicNoteEx(
-        home + 4, 'Final Daily Pitch! Hold ${_fn(home + 4)} steady!', timbre));
-    return exs;
+
+    exs.add(_makeMajorMinorEx(
+        isBass ? 48 : (isVoice ? home : (instrumentId == MusicTheory.instrumentTrumpet ? 60 : 65)),
+        'minor',
+        timbre));
+
+    if (instrumentId == MusicTheory.instrumentViolin) {
+      exs.add(_makeBowedEx(MusicTheory.instrumentViolin, [69, 71, 73, 74],
+          'Final Daily Violin Check: Play A4 – B4 – C#5 – D5 cleanly in tune!', false, 74,
+          keySignature: 'D'));
+    } else if (instrumentId == MusicTheory.instrumentCello) {
+      exs.add(_makeBowedEx(MusicTheory.instrumentCello, [50, 52, 54, 55],
+          'Final Daily Cello Check: Play D3 – E3 – F#3 – G3 cleanly in tune!', false, 70,
+          keySignature: 'G'));
+    } else if (instrumentId == MusicTheory.instrumentGuitar) {
+      exs.add(_makeMicNoteEx(55, 'Final Daily Pitch! Pluck open G3 steadily!', 'guitar'));
+    } else if (instrumentId == MusicTheory.instrumentUkulele) {
+      exs.add(_makeMicNoteEx(64, 'Final Daily Pitch! Pluck open E4 steadily!', 'ukulele'));
+    } else if (instrumentId == MusicTheory.instrumentFlute) {
+      exs.add(_makeWindBrassEx(MusicTheory.instrumentFlute, [67, 71, 74, 79],
+          'Final Daily Flute Arpeggio: G4 – B4 – D5 – G5!',
+          keySignature: 'G'));
+    } else if (instrumentId == MusicTheory.instrumentDizi) {
+      exs.add(_makeWindBrassEx(MusicTheory.instrumentDizi, [74, 78, 81, 86],
+          'Final Daily Dizi Arpeggio: D5 – F#5 – A5 – D6!',
+          keySignature: 'D'));
+    } else if (instrumentId == MusicTheory.instrumentTrumpet) {
+      exs.add(_makeWindBrassEx(MusicTheory.instrumentTrumpet, [58, 65, 70],
+          'Final Daily Trumpet Open Slur: Concert Bb3 – F4 – Bb4!',
+          preferFlats: true,
+          keySignature: 'Bb'));
+    } else if (isVoice) {
+      exs.add(_makeMicNoteEx(home + 4,
+          'Final Daily Pitch! Hold ${_fn(home + 4)} (${_solM(home + 4, home)}) steady!', 'voice',
+          tonicMidi: home));
+    } else {
+      final cr = getComfortRange(instrumentId);
+      final target = instrumentId == MusicTheory.instrumentPiano
+          ? 64
+          : _clampi(cr.min + (cr.max - cr.min) ~/ 2, cr.min, cr.max);
+      exs.add(_makeMicNoteEx(target,
+          'Final Daily Pitch! Play ${_fn(target, preferFlats: mod.preferFlats)} steadily!', timbre,
+          preferFlats: mod.preferFlats));
+    }
+    return isVoice ? _attachVocalTonic(exs, home) : exs;
   }
 
   /// 60-Second Sight-Reading Sprint & Weak-Notes Trainer queue.
@@ -377,10 +750,16 @@ class ExerciseGenerator {
     final targetCount = math.max(1, count);
     final mod = InstrumentRegistry.getModule(instrumentId);
     final timbre = mod.timbre;
+    final isVoice = instrumentId == MusicTheory.instrumentVoice;
     final clef = mod.sprintClef;
-    final sprintRange = mod.sprintRange;
-    final keySig = instrumentId == MusicTheory.instrumentDizi ? 'D' : 'C';
-    const preferFlats = false;
+    final sprintRange = isVoice
+        ? getComfortRange(MusicTheory.instrumentVoice)
+        : mod.sprintRange;
+    final vocalHome = isVoice ? _resolveVocalHome(_appVocalRangeId()) : 60;
+    final keySig = instrumentId == MusicTheory.instrumentDizi
+        ? 'D'
+        : (instrumentId == MusicTheory.instrumentTrumpet ? 'Bb' : 'C');
+    final preferFlats = mod.preferFlats || keySig == 'Bb';
     final ksInfo = MusicTheory.getKeySignatureInfo(keySig);
     final ksAcc = (ksInfo['accidentals'] as Map?) ?? const {};
 
@@ -444,27 +823,38 @@ class ExerciseGenerator {
       prevMidi = picked;
     }
 
-    const allLetters = ['C', 'D', 'E', 'F', 'G', 'A', 'B'];
+    final choicePool = keySig == 'Bb'
+        ? const ['Bb', 'C', 'D', 'Eb', 'F', 'G', 'A']
+        : (keySig == 'D'
+            ? const ['D', 'E', 'F#', 'G', 'A', 'B', 'C#']
+            : const ['C', 'D', 'E', 'F', 'G', 'A', 'B']);
     final clefTitle = clef == 'grand' ? 'Grand' : _cap(clef);
     final out = <_Ex>[];
 
     for (var i = 0; i < selectedMidis.length; i++) {
       final m = selectedMidis[i];
-      final correctName = _nn(m);
+      final correctName = _nn(m, preferFlats: preferFlats);
       final choices = <String>[correctName];
-      for (final c in allLetters) {
+      for (final c in choicePool) {
         if (c != correctName && choices.length < 4) choices.add(c);
       }
       final shift = (i + m) % choices.length;
       final rotated = _rotate(choices, shift);
-      out.add(<String, dynamic>{
+      final solfege = isVoice
+          ? _solM(m, vocalHome)
+          : (keySig == 'Bb' ? _solM(m, 58) : _sol(m));
+      final card = <String, dynamic>{
         'type': 'sight_read_note',
-        'prompt': 'Sight-Read Sprint: Name or play this $clefTitle Staff note!',
-        'hint': "Read the note's line or space position in classic black ink!",
+        'prompt': isVoice
+            ? 'Pitch Sprint: Sing this note clearly into your mic!'
+            : 'Sight-Read Sprint: Name or play this $clefTitle Staff note!',
+        'hint': isVoice
+            ? 'Hear your home pitch, then lock your voice dot onto the glowing target bar!'
+            : "Read the note's line or space position in classic black ink!",
         'target_midi': m,
         'note_name': correctName,
-        'full_name': _fn(m),
-        'solfege': _sol(m),
+        'full_name': _fn(m, preferFlats: preferFlats),
+        'solfege': solfege,
         'clef': clef,
         'staff_clef': clef,
         'staff_midis': <int>[m],
@@ -477,7 +867,9 @@ class ExerciseGenerator {
         'audio_note': m,
         'choices': rotated,
         'correct_index': rotated.indexOf(correctName),
-      });
+      };
+      if (isVoice) card['tonic_midi'] = vocalHome;
+      out.add(card);
     }
     return out;
   }
@@ -509,11 +901,12 @@ class ExerciseGenerator {
   static List<_Ex> _genBasicsNotes(String instrumentId, String timbre, int home) {
     if (instrumentId == MusicTheory.instrumentGuitar) {
       return [
-        _makeGuitarStringEx(0, 'Tap the thickest string: Low E!'),
-        _makeGuitarStringEx(1, 'Now pluck the A string (2nd from left)!'),
-        _makeGuitarStringEx(2, 'Pluck the warm open D string!'),
-        _makeGuitarStringEx(3, 'Pluck the open G string!'),
-        _makeGuitarStringEx(5, 'Tap the thinnest, highest string: High e!'),
+        _makeGuitarStringEx(0, 'Tap the thickest string: Low E (String 6)!'),
+        _makeGuitarStringEx(1, 'Now pluck the open A string (String 5)!'),
+        _makeGuitarStringEx(2, 'Pluck the warm open D string (String 4)!'),
+        _makeGuitarStringEx(3, 'Pluck the open G string (String 3)!'),
+        _makeGuitarStringEx(4, 'Pluck the bright open B string (String 2)!'),
+        _makeGuitarStringEx(5, 'Tap the thinnest, highest string: High e (String 1)!'),
       ];
     }
     final mod = InstrumentRegistry.getModule(instrumentId);
@@ -532,11 +925,15 @@ class ExerciseGenerator {
     if (instrumentId == MusicTheory.instrumentVoice) {
       return [
         _makeMicNoteEx(home,
-            "Sing 'Do' (${_fn(home)}) — watch the Pitch Meter turn green!", 'voice'),
-        _makeMicNoteEx(home + 2, "Now step up to 'Re' (${_fn(home + 2)})!", 'voice'),
-        _makeMicNoteEx(home + 4, "Bright 'Mi' (${_fn(home + 4)}) — hold it steady!", 'voice'),
+            "Sing 'Do' (${_fn(home)}) — watch the Pitch Meter turn green!", 'voice',
+            tonicMidi: home),
+        _makeMicNoteEx(home + 2, "Now step up to 'Re' (${_fn(home + 2)})!", 'voice',
+            tonicMidi: home),
+        _makeMicNoteEx(home + 4, "Bright 'Mi' (${_fn(home + 4)}) — hold it steady!", 'voice',
+            tonicMidi: home),
         _makeMicMelodyEx(
-            [home, home + 2, home + 4], 'Put them together: Sing Do – Re – Mi!', 'voice'),
+            [home, home + 2, home + 4], 'Put them together: Sing Do – Re – Mi!', 'voice',
+            tonicMidi: home),
       ];
     }
     if (instrumentId == MusicTheory.instrumentPiano) {
@@ -544,8 +941,8 @@ class ExerciseGenerator {
         _makePianoFindEx(60, 'Find Middle C (Red Do) on the piano!', false),
         _makePianoFindEx(62, 'Find D (Orange Re) — right between the 2 black keys!', false),
         _makePianoFindEx(64, 'Find E (Yellow Mi) on the keyboard!', false),
-        _makePianoFindEx(67, 'Find G (Teal Sol) on the piano!', false),
-        _makePianoFindEx(65, 'Mystery Ear Note! Listen and tap the matching key!', true),
+        _makePianoFindEx(65, 'Find F (Green Fa) — right before the group of 3 black keys!', false),
+        _makePianoFindEx(67, 'Find G (Blue Sol) on the piano!', false),
       ];
     }
 
@@ -553,24 +950,35 @@ class ExerciseGenerator {
     final dname = mod.displayName;
     final pool = _basicsPoolFor(mod, home);
     final clef = mod.defaultClef;
+    final pf = mod.preferFlats;
     if (mod.notationMode == MusicTheory.notationPitchBarOnly) {
       return [
-        _makeMicNoteEx(pool[0], '$dname: Hold ${_fn(pool[0])} (${_sol(pool[0])}) steady!', timbre),
-        _makeMicNoteEx(pool[1], '$dname: Step up to ${_fn(pool[1])} (${_sol(pool[1])})!', timbre),
-        _makeMicNoteEx(pool[2], '$dname: Match ${_fn(pool[2])} (${_sol(pool[2])})!', timbre),
+        _makeMicNoteEx(
+            pool[0], '$dname: Hold ${_fn(pool[0], preferFlats: pf)} (${_solM(pool[0], pool[0])}) steady!', timbre,
+            tonicMidi: pool[0], preferFlats: pf),
+        _makeMicNoteEx(
+            pool[1], '$dname: Step up to ${_fn(pool[1], preferFlats: pf)} (${_solM(pool[1], pool[0])})!', timbre,
+            tonicMidi: pool[0], preferFlats: pf),
+        _makeMicNoteEx(
+            pool[2], '$dname: Match ${_fn(pool[2], preferFlats: pf)} (${_solM(pool[2], pool[0])})!', timbre,
+            tonicMidi: pool[0], preferFlats: pf),
         _makeMicMelodyEx(
-            [pool[0], pool[1], pool[2]], '$dname: Play Do – Re – Mi in order!', timbre),
+            [pool[0], pool[1], pool[2]], '$dname: Play Do – Re – Mi in order!', timbre,
+            tonicMidi: pool[0]),
       ];
     }
     return [
       _makeMicNoteEx(
-          pool[0], '$dname Basics: Hear & match ${_fn(pool[0])} (${_sol(pool[0])})!', timbre),
+          pool[0], '$dname Basics: Hear & match ${_fn(pool[0], preferFlats: pf)}!', timbre,
+          preferFlats: pf),
       _makeMicNoteEx(
-          pool[1], '$dname Basics: Play ${_fn(pool[1])} (${_sol(pool[1])}) cleanly!', timbre),
+          pool[1], '$dname Basics: Play ${_fn(pool[1], preferFlats: pf)} cleanly!', timbre,
+          preferFlats: pf),
       _makeMicNoteEx(
-          pool[2], '$dname Basics: Match ${_fn(pool[2])} (${_sol(pool[2])})!', timbre),
+          pool[2], '$dname Basics: Match ${_fn(pool[2], preferFlats: pf)}!', timbre,
+          preferFlats: pf),
       _makeEarNoteEx(pool[math.min(3, pool.length - 1)],
-          _slice(pool, 0, math.min(4, pool.length)), timbre, clef),
+          _slice(pool, 0, math.min(4, pool.length)), timbre, clef, pf),
     ];
   }
 
@@ -601,48 +1009,73 @@ class ExerciseGenerator {
   }
 
   static _Ex _makeInstrumentPhraseEx(
-      String instrumentId, List<int> notes, String prompt, String timbre,
-      [int bpm = 72]) {
+    String instrumentId,
+    List<int> notes,
+    String prompt,
+    String timbre, [
+    int bpm = 72,
+    String? customHint,
+    bool? preferFlats,
+    String? keySignature,
+    int? tonicMidi,
+  ]) {
     if (instrumentId == MusicTheory.instrumentViolin ||
         instrumentId == MusicTheory.instrumentCello) {
-      return _makeBowedEx(instrumentId, notes, prompt, false, bpm);
+      return _makeBowedEx(instrumentId, notes, prompt, false, bpm,
+          customHint: customHint,
+          preferFlats: preferFlats,
+          keySignature: keySignature);
     }
     if (instrumentId == MusicTheory.instrumentFlute ||
         instrumentId == MusicTheory.instrumentDizi ||
         instrumentId == MusicTheory.instrumentTrumpet) {
-      return _makeWindBrassEx(instrumentId, notes, prompt);
+      return _makeWindBrassEx(instrumentId, notes, prompt,
+          customHint: customHint,
+          preferFlats: preferFlats,
+          keySignature: keySignature);
     }
     if (instrumentId == MusicTheory.instrumentVoice) {
-      return _makeMicMelodyEx(notes, prompt, 'voice');
+      return _makeMicMelodyEx(notes, prompt, 'voice', tonicMidi: tonicMidi);
     }
     final mod = InstrumentRegistry.getModule(instrumentId);
     if (mod.notationMode == MusicTheory.notationPitchBarOnly) {
-      return _makeMicMelodyEx(notes, prompt, timbre);
+      return _makeMicMelodyEx(notes, prompt, timbre, tonicMidi: tonicMidi);
     }
-    return _makeScalePlayEx(instrumentId, notes, prompt, 'major');
+    return _makeScalePlayEx(instrumentId, notes, prompt, 'major',
+        customHint: customHint,
+        preferFlats: preferFlats,
+        keySignature: keySignature);
   }
 
   // Unit 1 Lesson 2: Hands-on First Octave Mastery (step-by-step lower 5 -> upper 4 -> full octave up & down!)
   static List<_Ex> _genBasicsFirstOctave(String instrumentId, String timbre, int home) {
     final mod = InstrumentRegistry.getModule(instrumentId);
     final dname = mod.displayName;
+    final pf = mod.preferFlats;
     final root = _getFirstOctaveRoot(instrumentId, home);
+    final keySig = _echoKeyForRoot(root);
     final asc = _scale(root, 'major', false);
     final upDown = _scale(root, 'major', true);
     final lowerFive = _slice(asc, 0, 5);
     final upperFour = _slice(asc, 4, 8);
-    final rLo = _fn(asc[0]);
-    final rMid = _fn(asc[4]);
-    final rHi = _fn(asc[7]);
+    final rLo = _fn(asc[0], preferFlats: pf);
+    final rMid = _fn(asc[4], preferFlats: pf);
+    final rHi = _fn(asc[7], preferFlats: pf);
+    final verb = instrumentId == MusicTheory.instrumentVoice ? 'Sing' : 'Play';
+    const octHint = 'Step smoothly one note at a time across your first octave!';
     return [
       _makeInstrumentPhraseEx(instrumentId, lowerFive,
-          '$dname First Octave (Part 1): Climb the first 5 notes ($rLo -> $rMid)!', timbre, 68),
+          '$dname First Octave (Part 1): Climb the first 5 notes ($rLo -> $rMid)!',
+          timbre, 68, octHint, pf, keySig, home),
       _makeInstrumentPhraseEx(instrumentId, upperFour,
-          '$dname First Octave (Part 2): Climb from $rMid up to high $rHi!', timbre, 68),
+          '$dname First Octave (Part 2): Climb from $rMid up to high $rHi!',
+          timbre, 68, octHint, pf, keySig, home),
       _makeInstrumentPhraseEx(instrumentId, asc,
-          '$dname Full First Octave: Play all 8 notes from $rLo to $rHi!', timbre, 72),
+          '$dname Full First Octave: $verb all 8 notes from $rLo to $rHi!',
+          timbre, 72, octHint, pf, keySig, home),
       _makeInstrumentPhraseEx(instrumentId, upDown,
-          '$dname First Octave Mastery: Climb Up to $rHi and Walk Back Home to $rLo!', timbre, 74),
+          '$dname First Octave Mastery: Climb Up to $rHi and Walk Back Home to $rLo!',
+          timbre, 74, octHint, pf, keySig, home),
     ];
   }
 
@@ -650,7 +1083,9 @@ class ExerciseGenerator {
   static List<_Ex> _genBasicsSimpleMelodies(String instrumentId, String timbre, int home) {
     final mod = InstrumentRegistry.getModule(instrumentId);
     final dname = mod.displayName;
+    final pf = mod.preferFlats;
     final root = _getFirstOctaveRoot(instrumentId, home);
+    final keySig = _echoKeyForRoot(root);
     final sc = _scale(root, 'major', false);
     // Scale degrees: 0=Do, 1=Re, 2=Mi, 3=Fa, 4=Sol, 5=La, 6=Ti, 7=High Do
     final hotCross = [sc[2], sc[1], sc[0], sc[2], sc[1], sc[0]];
@@ -658,14 +1093,46 @@ class ExerciseGenerator {
     final twinkle = [sc[0], sc[0], sc[4], sc[4], sc[5], sc[5], sc[4]];
     final odeJoy = [sc[2], sc[2], sc[3], sc[4], sc[4], sc[3], sc[2], sc[1], sc[0]];
     return [
-      _makeInstrumentPhraseEx(instrumentId, hotCross,
-          '$dname Simple Melody 1: Hot Cross Buns (Mi – Re – Do)!', timbre, 72),
       _makeInstrumentPhraseEx(
-          instrumentId, maryLamb, '$dname Simple Melody 2: Mary Had a Little Lamb!', timbre, 74),
-      _makeInstrumentPhraseEx(instrumentId, twinkle,
-          '$dname Simple Melody 3: Twinkle, Twinkle, Little Star!', timbre, 74),
-      _makeInstrumentPhraseEx(instrumentId, odeJoy,
-          '$dname Simple Melody 4: Ode to Joy (First-Octave Finale)!', timbre, 76),
+          instrumentId,
+          hotCross,
+          '$dname Simple Melody 1: Hot Cross Buns (Mi – Re – Do)!',
+          timbre,
+          72,
+          'Listen to the classic 3-note contour (Mi – Re – Do) and play each note smoothly!',
+          pf,
+          keySig,
+          home),
+      _makeInstrumentPhraseEx(
+          instrumentId,
+          maryLamb,
+          '$dname Simple Melody 2: Mary Had a Little Lamb!',
+          timbre,
+          74,
+          'Follow the gentle stepwise melody — repeat Mi three times cleanly at the end!',
+          pf,
+          keySig,
+          home),
+      _makeInstrumentPhraseEx(
+          instrumentId,
+          twinkle,
+          '$dname Simple Melody 3: Twinkle, Twinkle, Little Star!',
+          timbre,
+          74,
+          'Feel the bright Perfect 5th leap from Do up to Sol, then step up to La and back!',
+          pf,
+          keySig,
+          home),
+      _makeInstrumentPhraseEx(
+          instrumentId,
+          odeJoy,
+          '$dname Simple Melody 4: Ode to Joy (First-Octave Finale)!',
+          timbre,
+          76,
+          'Step smoothly up from Mi to Sol and walk evenly all the way home to Do!',
+          pf,
+          keySig,
+          home),
     ];
   }
 
@@ -708,17 +1175,37 @@ class ExerciseGenerator {
       return customExs;
     }
 
-    final exs = <_Ex>[
-      _makeMicNoteEx(home, 'Sing or play ${_fn(home)} into your mic!', timbre),
-      _makeMicNoteEx(home + 4, 'Can you match ${_fn(home + 4)}? Hold it steady!', timbre),
-      _makeMicNoteEx(home + 7, 'Leap up and match ${_fn(home + 7)}!', timbre),
-      _makeEarNoteEx(65, [60, 64, 65, 69], timbre),
-    ];
     if (instrumentId == MusicTheory.instrumentVoice) {
-      exs.add(_makeMicMelodyEx(
-          [home, home + 4, home + 7], 'Sing the rising Do – Mi – Sol pattern!', 'voice'));
+      return [
+        _makeMicNoteEx(home, 'Sing ${_fn(home)} (${_solM(home, home)}) into your mic!', 'voice',
+            tonicMidi: home),
+        _makeMicNoteEx(home + 4,
+            'Can you match ${_fn(home + 4)} (${_solM(home + 4, home)})? Hold it steady!', 'voice',
+            tonicMidi: home),
+        _makeMicNoteEx(home + 7,
+            'Leap up and match ${_fn(home + 7)} (${_solM(home + 7, home)})!', 'voice',
+            tonicMidi: home),
+        _makeIntervalEx(home, 5, 'voice'),
+        _makeMicMelodyEx(
+            [home, home + 4, home + 7], 'Sing the rising Do – Mi – Sol pattern!', 'voice',
+            tonicMidi: home),
+      ];
     }
-    return exs;
+
+    final mod = InstrumentRegistry.getModule(instrumentId);
+    final pf = mod.preferFlats;
+    final root = _getFirstOctaveRoot(instrumentId, home);
+    return [
+      _makeMicNoteEx(root, 'Play ${_fn(root, preferFlats: pf)} into your mic!', timbre,
+          preferFlats: pf),
+      _makeMicNoteEx(root + 4,
+          'Can you match ${_fn(root + 4, preferFlats: pf)}? Hold it steady!', timbre,
+          preferFlats: pf),
+      _makeMicNoteEx(root + 7,
+          'Leap up and match ${_fn(root + 7, preferFlats: pf)}!', timbre,
+          preferFlats: pf),
+      _makeEarNoteEx(root + 5, [root, root + 4, root + 5, root + 9], timbre, mod.defaultClef, pf),
+    ];
   }
 
   // --- Major & Minor Scales Generator (ALL instruments + custom InstrumentModules!) ---
@@ -734,11 +1221,15 @@ class ExerciseGenerator {
       final root2 = isMajor ? 55 : 62; // G Major or D Minor
       return [
         _makeBowedEx(MusicTheory.instrumentViolin, _scale(root1, scaleId, false),
-            'Violin ${_nn(root1)} ($scName): Play ascending in tune!', false, 72),
+            'Violin ${_nn(root1)} ($scName): Play ascending in tune!', false, 72,
+            keySignature: isMajor ? 'D' : 'Am'),
         _makeBowedEx(MusicTheory.instrumentViolin, _scale(root1, scaleId, true),
-            'Violin ${_nn(root1)} ($scName): Up & Down with Metronome!', true, 76),
+            'Violin ${_nn(root1)} ($scName): Up & Down with Metronome!', true, 76,
+            keySignature: isMajor ? 'D' : 'Am'),
         _makeBowedEx(MusicTheory.instrumentViolin, _scale(root2, scaleId, false),
-            'Challenge Scale: ${_nn(root2)} $scName!', true, 74),
+            'Challenge Scale: ${_nn(root2)} $scName!', true, 74,
+            preferFlats: !isMajor,
+            keySignature: isMajor ? 'G' : 'Dm'),
       ];
     }
 
@@ -747,102 +1238,164 @@ class ExerciseGenerator {
       final cRoot2 = isMajor ? 43 : 50; // G Major or D Minor
       return [
         _makeBowedEx(MusicTheory.instrumentCello, _scale(cRoot1, scaleId, false),
-            'Cello ${_nn(cRoot1)} ($scName): Bow ascending cleanly!', false, 68),
+            'Cello ${_nn(cRoot1)} ($scName): Bow ascending cleanly!', false, 68,
+            keySignature: isMajor ? 'C' : 'Am'),
         _makeBowedEx(MusicTheory.instrumentCello, _scale(cRoot1, scaleId, true),
-            'Cello ${_nn(cRoot1)} ($scName): Up & Down with Metronome!', true, 72),
+            'Cello ${_nn(cRoot1)} ($scName): Up & Down with Metronome!', true, 72,
+            keySignature: isMajor ? 'C' : 'Am'),
         _makeBowedEx(MusicTheory.instrumentCello, _scale(cRoot2, scaleId, false),
-            'Challenge Scale: ${_nn(cRoot2)} $scName!', true, 70),
+            'Challenge Scale: ${_nn(cRoot2)} $scName!', true, 70,
+            preferFlats: !isMajor,
+            keySignature: isMajor ? 'G' : 'Dm'),
       ];
     }
 
     if (instrumentId == MusicTheory.instrumentFlute) {
       final fRoot = isMajor ? 62 : 69; // D Major or A Minor
+      final ks = isMajor ? 'D' : 'Am';
       return [
         _makeWindBrassEx(MusicTheory.instrumentFlute, _scale(fRoot, scaleId, false),
-            'Flute ${_nn(fRoot)} $scName ($formula)'),
+            'Flute ${_nn(fRoot)} $scName ($formula)',
+            keySignature: ks),
         _makeWindBrassEx(MusicTheory.instrumentFlute, _scale(fRoot, scaleId, true),
-            'Flute ${_nn(fRoot)} $scName Up & Down!'),
+            'Flute ${_nn(fRoot)} $scName Up & Down!',
+            keySignature: ks),
         _makeMajorMinorEx(62, scaleId, 'flute'),
       ];
     }
 
     if (instrumentId == MusicTheory.instrumentDizi) {
       final dRoot = isMajor ? 74 : 69; // D5 Major or A4 Minor on D-key Dizi
+      final ks = isMajor ? 'D' : 'Am';
       return [
         _makeWindBrassEx(MusicTheory.instrumentDizi, _scale(dRoot, scaleId, false),
-            'Dizi ${_nn(dRoot)} $scName ($formula)'),
+            'Dizi ${_nn(dRoot)} $scName ($formula)',
+            keySignature: ks),
         _makeWindBrassEx(MusicTheory.instrumentDizi, _world('chinese_gong', 74, true),
-            'Bonus: Dizi Chinese Pentatonic Scale (Up & Down)!'),
+            'Bonus: Dizi Chinese Pentatonic Scale (Up & Down)!',
+            keySignature: 'D',
+            customHint:
+                '${_str(MusicTheory.worldScales['chinese_gong']?['formula'])} — flow gracefully with steady dimo tone!'),
         _makeMajorMinorEx(74, scaleId, 'dizi'),
       ];
     }
 
     if (instrumentId == MusicTheory.instrumentTrumpet) {
       final tRoot = isMajor ? 58 : 60; // Concert Bb3 Major (Written C4!) or Concert C4 Minor
+      final rootLbl = _nn(tRoot, preferFlats: true);
+      final ks = isMajor ? 'Bb' : 'Cm';
       return [
         _makeWindBrassEx(MusicTheory.instrumentTrumpet, _scale(tRoot, scaleId, false),
-            'Trumpet ${_nn(tRoot)} $scName ($formula)'),
+            'Trumpet $rootLbl $scName ($formula)',
+            preferFlats: true,
+            keySignature: ks),
         _makeWindBrassEx(MusicTheory.instrumentTrumpet, _scale(tRoot, scaleId, true),
-            'Trumpet ${_nn(tRoot)} $scName Up & Down!'),
-        _makeMajorMinorEx(60, scaleId, 'trumpet'),
+            'Trumpet $rootLbl $scName Up & Down!',
+            preferFlats: true,
+            keySignature: ks),
+        _makeMajorMinorEx(tRoot, scaleId, 'trumpet'),
       ];
     }
 
     if (instrumentId == MusicTheory.instrumentVoice) {
       final asc = _scale(home, scaleId, false);
+      if (isMajor) {
+        // Distinct from Unit 1 basics_first_octave: broken thirds, arpeggio leaps & upper cadence!
+        final brokenThirds = [asc[0], asc[2], asc[1], asc[3], asc[2], asc[4]];
+        final solfegeLeaps = [asc[0], asc[2], asc[4], asc[7], asc[4], asc[2], asc[0]];
+        final upperCadence = [asc[4], asc[5], asc[6], asc[7], asc[6], asc[5], asc[4], asc[0]];
+        return [
+          _makeMicMelodyEx(brokenThirds,
+              'Major Broken Thirds: Sing Do – Mi – Re – Fa – Mi – Sol!', 'voice',
+              tonicMidi: home),
+          _makeMicMelodyEx(solfegeLeaps,
+              'Major Arpeggio & Octave Leap: Sing Do – Mi – Sol – High Do – Sol – Mi – Do!',
+              'voice',
+              tonicMidi: home),
+          _makeMicMelodyEx(upperCadence,
+              'Upper-Scale Cadence: Climb Sol – La – Ti – High Do and resolve home to Do!',
+              'voice',
+              tonicMidi: home),
+        ];
+      }
       return [
         _makeMicMelodyEx(
-            _slice(asc, 0, 5), 'Sing the first 5 notes of $scName ($formula)!', 'voice'),
+            _slice(asc, 0, 5), 'Sing the first 5 notes of $scName ($formula)!', 'voice',
+            tonicMidi: home),
         _makeMicMelodyEx(
-            _slice(asc, 4, 8), 'Sing the top half of $scName up to the Octave!', 'voice'),
-        _makeMicMelodyEx(asc, 'Full 1-Octave $scName Sing-Through!', 'voice'),
+            _slice(asc, 4, 8), 'Sing the top half of $scName up to the Octave!', 'voice',
+            tonicMidi: home),
+        _makeMicMelodyEx(asc, 'Full 1-Octave $scName Sing-Through!', 'voice',
+            tonicMidi: home),
       ];
     }
 
     if (instrumentId == MusicTheory.instrumentGuitar) {
       final gRoot = isMajor ? 48 : 52; // C3 Major or E3 Minor
       final gScale = _scale(gRoot, scaleId, false);
-      final gRoot2 = isMajor ? 55 : 57;
+      final gRoot2 = isMajor ? 55 : 57; // G3 Major or A3 Minor (A4=69 needs fret 5!)
+      final frets = isMajor ? 4 : 5;
       return [
         _makeScalePlayEx(MusicTheory.instrumentGuitar, gScale,
-            'Guitar ${_nn(gRoot)} $scName ($formula)', scaleId),
+            'Guitar ${_nn(gRoot)} $scName ($formula)', scaleId,
+            startFret: 1, numFrets: frets, keySignature: isMajor ? 'C' : 'Em'),
         _makeScalePlayEx(MusicTheory.instrumentGuitar, _scale(gRoot2, scaleId, false),
-            'High-String ${_nn(gRoot2)} $scName!', scaleId),
+            'High-String ${_nn(gRoot2)} $scName!', scaleId,
+            startFret: 1, numFrets: frets, keySignature: isMajor ? 'G' : 'Am'),
         _makeMajorMinorEx(60, scaleId, 'guitar'),
       ];
     }
 
     if (instrumentId == MusicTheory.instrumentUkulele) {
-      final uRoot = isMajor ? 60 : 69; // C4 Major or A4 Minor
-      final uScale = _scale(uRoot, scaleId, false);
+      if (isMajor) {
+        return [
+          _makeScalePlayEx(MusicTheory.instrumentUkulele, _scale(60, 'major', false),
+              'Ukulele C $scName Ascending ($formula)!', 'major',
+              startFret: 1, numFrets: 4, keySignature: 'C'),
+          _makeScalePlayEx(MusicTheory.instrumentUkulele, _scale(60, 'major', true),
+              'Ukulele C $scName Up & Down (Open Position)!', 'major',
+              startFret: 1, numFrets: 4, keySignature: 'C'),
+          _makeMajorMinorEx(60, 'major', 'ukulele'),
+        ];
+      }
+      // Playable open-position C Natural Minor (60..72, frets 0–3) & D Natural Minor (62..74, frets 0–5)!
       return [
-        _makeScalePlayEx(MusicTheory.instrumentUkulele, uScale,
-            'Ukulele ${_nn(uRoot)} $scName ($formula)!', scaleId),
-        _makeScalePlayEx(MusicTheory.instrumentUkulele, _scale(60, scaleId, false),
-            'Play ${_nn(60)} $scName on Ukulele frets!', scaleId),
-        _makeMajorMinorEx(60, scaleId, 'ukulele'),
+        _makeScalePlayEx(MusicTheory.instrumentUkulele, _scale(60, 'minor', false),
+            'Ukulele C $scName (Open Position: $formula)!', 'minor',
+            startFret: 1, numFrets: 4, preferFlats: true, keySignature: 'Cm'),
+        _makeScalePlayEx(MusicTheory.instrumentUkulele, _scale(62, 'minor', false),
+            'Ukulele D $scName (Frets 0–5 — watch Bb)!', 'minor',
+            startFret: 1, numFrets: 5, preferFlats: true, keySignature: 'Dm'),
+        _makeMajorMinorEx(60, 'minor', 'ukulele'),
       ];
     }
 
     if (instrumentId == MusicTheory.instrumentPiano) {
-      var pRoot1 = isMajor ? 60 : 69; // C Major or A Minor (all white keys first!)
-      var pRoot2 = 62; // D Major / D Minor
-      if (pRoot1 == 69) {
-        pRoot1 = 60; // keep within PianoWidget range C4-E5 using C Minor or D Minor (62)
-        if (scaleId == 'minor') {
-          pRoot1 = 62; // D Natural Minor (D4..D5) fits C4..E5 cleanly!
-          pRoot2 = 64; // E Natural Minor (E4..E5) fits C4..E5 cleanly!
-        }
-      } else {
-        pRoot2 = 62; // D Major (D4..D5)
+      if (isMajor) {
+        // Drill G Major (1#) & F Major (1b) — distinct from Unit 1 C Major!
+        return [
+          _makeScalePlayEx(MusicTheory.instrumentPiano, _scale(67, 'major', false),
+              'Play the G $scName ascending (watch F# — $formula)!', 'major',
+              keySignature: 'G'),
+          _makeScalePlayEx(MusicTheory.instrumentPiano, _scale(67, 'major', true),
+              'Now play G $scName Up AND Down!', 'major',
+              keySignature: 'G'),
+          _makeScalePlayEx(MusicTheory.instrumentPiano, _scale(65, 'major', false),
+              'Bonus Key: Play the F $scName (watch Bb — $formula)!', 'major',
+              preferFlats: true, keySignature: 'F'),
+        ];
       }
+      // All-white-key A Natural Minor (A4..A5) + D Natural Minor (D4..D5, preferFlats: true)!
       return [
-        _makeScalePlayEx(MusicTheory.instrumentPiano, _scale(pRoot1, scaleId, false),
-            'Play the ${_nn(pRoot1)} $scName ascending ($formula)!', scaleId),
-        _makeScalePlayEx(MusicTheory.instrumentPiano, _scale(pRoot1, scaleId, true),
-            'Now play ${_nn(pRoot1)} $scName Up AND Down!', scaleId),
-        _makeScalePlayEx(MusicTheory.instrumentPiano, _scale(pRoot2, scaleId, false),
-            'Bonus Key: Play the ${_nn(pRoot2)} $scName!', scaleId),
+        _makeScalePlayEx(MusicTheory.instrumentPiano, _scale(69, 'minor', false),
+            'Play the A $scName ascending (all white keys — $formula)!', 'minor',
+            keySignature: 'Am'),
+        _makeScalePlayEx(MusicTheory.instrumentPiano, _scale(69, 'minor', true),
+            'Now play A $scName Up AND Down (all white keys)!', 'minor',
+            keySignature: 'Am'),
+        _makeScalePlayEx(MusicTheory.instrumentPiano, _scale(62, 'minor', false),
+            'Bonus Key: Play the D $scName (watch Bb — $formula)!', 'minor',
+            preferFlats: true, keySignature: 'Dm'),
       ];
     }
 
@@ -850,21 +1403,28 @@ class ExerciseGenerator {
     final mod = InstrumentRegistry.getModule(instrumentId);
     final timbre = mod.timbre;
     final dname = mod.displayName;
+    final pf = mod.preferFlats;
     final cRoot = mod.getScaleRootMidi(scaleId, twoOctave: false);
     final cAsc = _scale(cRoot, scaleId, false);
     final cUd = _scale(cRoot, scaleId, true);
     if (mod.notationMode == MusicTheory.notationPitchBarOnly) {
       return [
         _makeMicMelodyEx(_slice(cAsc, 0, 5),
-            '$dname: Match the first 5 notes of $scName ($formula)!', timbre),
-        _makeMicMelodyEx(_slice(cAsc, 4, 8), '$dname: Climb the top half of $scName!', timbre),
-        _makeMicMelodyEx(cAsc, '$dname: Full 1-Octave $scName!', timbre),
+            '$dname: Match the first 5 notes of $scName ($formula)!', timbre,
+            tonicMidi: cRoot),
+        _makeMicMelodyEx(_slice(cAsc, 4, 8), '$dname: Climb the top half of $scName!', timbre,
+            tonicMidi: cRoot),
+        _makeMicMelodyEx(cAsc, '$dname: Full 1-Octave $scName!', timbre,
+            tonicMidi: cRoot),
       ];
     }
     return [
-      _makeScalePlayEx(
-          instrumentId, cAsc, '$dname ${_nn(cRoot)} $scName ($formula)!', scaleId),
-      _makeScalePlayEx(instrumentId, cUd, '$dname ${_nn(cRoot)} $scName Up & Down!', scaleId),
+      _makeScalePlayEx(instrumentId, cAsc,
+          '$dname ${_nn(cRoot, preferFlats: pf)} $scName ($formula)!', scaleId,
+          preferFlats: pf),
+      _makeScalePlayEx(instrumentId, cUd,
+          '$dname ${_nn(cRoot, preferFlats: pf)} $scName Up & Down!', scaleId,
+          preferFlats: pf),
       _makeMajorMinorEx(cRoot, scaleId, timbre),
     ];
   }
@@ -958,11 +1518,14 @@ class ExerciseGenerator {
     var preferFlats = false;
     var introMidis = <int>[60, 62, 64, 65, 67];
     var phrases = <Map<String, dynamic>>[
-      _ph([60, 62, 64], [1.0, 1.0, 2.0], 'Read & Play from the Staff: Step up C – D – E!'),
-      _ph([64, 62, 60], [1.0, 1.0, 2.0], 'Hot Cross Buns from Black-Ink Staff: Play E – D – C!'),
-      _ph([64, 64, 65, 67], [1.0, 1.0, 1.0, 1.0], 'Ode to Joy Opening: Read & play E – E – F – G!'),
-      _ph([67, 65, 64, 62, 60], [1.0, 1.0, 1.0, 1.0, 2.0],
-          '5-Note Melody Walk Home: Read G – F – E – D – C!'),
+      _ph([60, 62, 64], [1.0, 1.0, 2.0],
+          'Read & play this 3-note ascending staff phrase!'),
+      _ph([64, 62, 60], [1.0, 1.0, 2.0],
+          'Hot Cross Buns from Black-Ink Staff: Read & play this 3-note descending phrase!'),
+      _ph([64, 64, 65, 67], [1.0, 1.0, 1.0, 1.0],
+          'Ode to Joy Opening: Read & play this 4-note staff motif!'),
+      _ph([67, 65, 64, 62, 60], [0.5, 0.5, 1.0, 1.0, 1.0],
+          '5-Note Melody Walk Home: Read & play all 5 staff notes in 4/4 time!'),
     ];
     var teachTitle = 'Read & Play Your First 5 Staff Notes (C – D – E – F – G)';
     var teachBody =
@@ -977,12 +1540,14 @@ class ExerciseGenerator {
         clef = 'bass';
         introMidis = [48, 50, 52, 53, 55];
         phrases = [
-          _ph([48, 50, 52], [1.0, 1.0, 2.0], 'Bass Staff Play-Along: Step up C3 – D3 – E3!'),
-          _ph([52, 50, 48], [1.0, 1.0, 2.0], 'Hot Cross Buns in Bass Clef: Play E3 – D3 – C3!'),
+          _ph([48, 50, 52], [1.0, 1.0, 2.0],
+              'Bass Staff Play-Along: Read & play this 3-note ascending phrase!'),
+          _ph([52, 50, 48], [1.0, 1.0, 2.0],
+              'Hot Cross Buns in Bass Clef: Read & play this 3-note descending phrase!'),
           _ph([52, 52, 53, 55], [1.0, 1.0, 1.0, 1.0],
-              'Ode to Joy Opening in Bass Clef: E3 – E3 – F3 – G3!'),
-          _ph([55, 53, 52, 50, 48], [1.0, 1.0, 1.0, 1.0, 2.0],
-              '5-Note Bass Walk Home: G3 – F3 – E3 – D3 – C3!'),
+              'Ode to Joy Opening in Bass Clef: Read & play this 4-note motif!'),
+          _ph([55, 53, 52, 50, 48], [0.5, 0.5, 1.0, 1.0, 1.0],
+              '5-Note Bass Walk Home: Read & play all 5 notes in 4/4 time!'),
         ];
         teachTitle = 'Read & Play Your First 5 Bass Staff Notes (C3 – G3)';
         teachBody =
@@ -992,12 +1557,13 @@ class ExerciseGenerator {
         introMidis = [62, 64, 65, 67, 69];
         phrases = [
           _ph([62, 64, 65], [1.0, 1.0, 2.0],
-              'Violin Staff Reading: Play D4 – E4 – F4 from the staff!'),
-          _ph([65, 64, 62], [1.0, 1.0, 2.0], 'Step Down on D String: Read & play F4 – E4 – D4!'),
+              'Violin Staff Reading: Read & play this 3-note ascending phrase!'),
+          _ph([65, 64, 62], [1.0, 1.0, 2.0],
+              'Step Down on D String: Read & play this 3-note descending phrase!'),
           _ph([64, 64, 65, 67], [1.0, 1.0, 1.0, 1.0],
-              'Ode to Joy Motif on Violin: Read E4 – E4 – F4 – G4!'),
-          _ph([69, 67, 65, 64, 62], [1.0, 1.0, 1.0, 1.0, 2.0],
-              'D-to-A Staff Walk Home: A4 – G4 – F4 – E4 – D4!'),
+              'Ode to Joy Motif on Violin: Read & play this 4-note staff phrase!'),
+          _ph([69, 67, 65, 64, 62], [0.5, 0.5, 1.0, 1.0, 1.0],
+              'D-to-A Staff Walk Home: Read & play all 5 notes in 4/4 time!'),
         ];
         teachTitle = 'Read & Play Your First 5 Violin Staff Notes (D4 – A4)';
         teachBody =
@@ -1006,12 +1572,14 @@ class ExerciseGenerator {
       case MusicTheory.instrumentFlute:
         introMidis = [67, 69, 71, 72, 74];
         phrases = [
-          _ph([67, 69, 71], [1.0, 1.0, 2.0], 'Flute Staff Reading: Step up G4 – A4 – B4!'),
-          _ph([71, 69, 67], [1.0, 1.0, 2.0], 'Hot Cross Buns on Flute: Read B4 – A4 – G4!'),
+          _ph([67, 69, 71], [1.0, 1.0, 2.0],
+              'Flute Staff Reading: Read & play this 3-note ascending phrase!'),
+          _ph([71, 69, 67], [1.0, 1.0, 2.0],
+              'Hot Cross Buns on Flute: Read & play this 3-note descending phrase!'),
           _ph([71, 71, 72, 74], [1.0, 1.0, 1.0, 1.0],
-              'Ode to Joy Motif on Flute: Read B4 – B4 – C5 – D5!'),
-          _ph([74, 72, 71, 69, 67], [1.0, 1.0, 1.0, 1.0, 2.0],
-              '5-Note Flute Walk Home: D5 – C5 – B4 – A4 – G4!'),
+              'Ode to Joy Motif on Flute: Read & play this 4-note staff phrase!'),
+          _ph([74, 72, 71, 69, 67], [0.5, 0.5, 1.0, 1.0, 1.0],
+              '5-Note Flute Walk Home: Read & play all 5 notes in 4/4 time!'),
         ];
         teachTitle = 'Read & Play Your First 5 Flute Staff Notes (G4 – D5)';
         teachBody =
@@ -1022,13 +1590,13 @@ class ExerciseGenerator {
         introMidis = [74, 76, 78, 79, 81];
         phrases = [
           _ph([74, 76, 78], [1.0, 1.0, 2.0],
-              'Dizi Staff Reading (Key of D): Play D5 – E5 – F#5 (Do–Re–Mi)!'),
+              'Dizi Staff Reading (Key of D): Read & play this 3-note ascending phrase!'),
           _ph([78, 76, 74], [1.0, 1.0, 2.0],
-              'Step Down on Dizi: Read F#5 – E5 – D5 (Mi–Re–Do)!'),
+              'Step Down on Dizi: Read & play this 3-note descending phrase!'),
           _ph([78, 78, 79, 81], [1.0, 1.0, 1.0, 1.0],
-              'Ode to Joy Motif on Dizi: Read F#5 – F#5 – G5 – A5!'),
-          _ph([81, 79, 78, 76, 74], [1.0, 1.0, 1.0, 1.0, 2.0],
-              '5-Note Dizi Walk Home: A5 – G5 – F#5 – E5 – D5!'),
+              'Ode to Joy Motif on Dizi: Read & play this 4-note staff phrase!'),
+          _ph([81, 79, 78, 76, 74], [0.5, 0.5, 1.0, 1.0, 1.0],
+              '5-Note Dizi Walk Home: Read & play all 5 notes in 4/4 time!'),
         ];
         teachTitle = 'Read & Play Your First 5 Dizi Staff Notes (D5 – A5)';
         teachBody =
@@ -1040,35 +1608,40 @@ class ExerciseGenerator {
         introMidis = [58, 60, 62, 63, 65];
         phrases = [
           _ph([58, 60, 62], [1.0, 1.0, 2.0],
-              'Trumpet Staff Reading (Key of Bb): Play Bb3 – C4 – D4!'),
-          _ph([62, 60, 58], [1.0, 1.0, 2.0], 'Hot Cross Buns on Trumpet: Read D4 – C4 – Bb3!'),
+              'Trumpet Staff Reading (Key of Bb): Read & play this 3-note ascending phrase!'),
+          _ph([62, 60, 58], [1.0, 1.0, 2.0],
+              'Hot Cross Buns on Trumpet: Read & play this 3-note descending phrase!'),
           _ph([62, 62, 63, 65], [1.0, 1.0, 1.0, 1.0],
-              'Ode to Joy Motif on Trumpet: Read D4 – D4 – Eb4 – F4!'),
-          _ph([65, 63, 62, 60, 58], [1.0, 1.0, 1.0, 1.0, 2.0],
-              '5-Note Trumpet Walk Home: F4 – Eb4 – D4 – C4 – Bb3!'),
+              'Ode to Joy Motif on Trumpet: Read & play this 4-note staff phrase!'),
+          _ph([65, 63, 62, 60, 58], [0.5, 0.5, 1.0, 1.0, 1.0],
+              '5-Note Trumpet Walk Home: Read & play all 5 notes in 4/4 time!'),
         ];
         teachTitle = 'Read & Play Your First 5 Trumpet Notes (Bb3 – F4)';
         teachBody =
             'Read each black-ink note on the staff in Key of Bb (2 flats: Bb and Eb) and match your 3 brass valves + breath!';
         break;
       case MusicTheory.instrumentVoice:
-        if (home <= 52) {
-          clef = 'bass';
-          introMidis = [48, 50, 52, 53, 55];
-          phrases = [
-            _ph([48, 50, 52], [1.0, 1.0, 2.0],
-                'Read & Sing from Bass Staff: Do – Re – Mi (C3 – D3 – E3)!'),
-            _ph([52, 50, 48], [1.0, 1.0, 2.0], 'Read & Sing Down: Mi – Re – Do (E3 – D3 – C3)!'),
-            _ph([52, 52, 53, 55], [1.0, 1.0, 1.0, 1.0],
-                'Ode to Joy Singing Motif: E3 – E3 – F3 – G3!'),
-            _ph([55, 53, 52, 50, 48], [1.0, 1.0, 1.0, 1.0, 2.0],
-                '5-Note Scale Walk Home: Sol – Fa – Mi – Re – Do!'),
-          ];
-        }
+        final sc = _scale(home, 'major', false);
+        introMidis = _slice(sc, 0, 5);
+        phrases = [
+          _ph([sc[0], sc[1], sc[2]], [1.0, 1.0, 2.0],
+              'Vocal Pitch Phrase: Sing this 3-note ascending motif!'),
+          _ph([sc[2], sc[1], sc[0]], [1.0, 1.0, 2.0],
+              'Vocal Pitch Phrase: Sing this 3-note descending motif!'),
+          _ph([sc[2], sc[2], sc[3], sc[4]], [1.0, 1.0, 1.0, 1.0],
+              'Ode to Joy Vocal Motif: Sing this 4-note phrase!'),
+          _ph([sc[4], sc[3], sc[2], sc[1], sc[0]], [0.5, 0.5, 1.0, 1.0, 1.0],
+              '5-Note Vocal Walk Home: Sing all 5 notes cleanly in 4/4 time!'),
+        ];
+        teachTitle = 'Sing Your First 5 Home-Key Notes (Do – Re – Mi – Fa – Sol)';
+        teachBody =
+            'Hear each target pitch and guide your glowing voice dot smoothly across every bar!';
         break;
       default:
         final mod = InstrumentRegistry.getModule(instrumentId);
         clef = mod.defaultClef;
+        final pf = mod.preferFlats;
+        preferFlats = pf;
         final pool = mod.getBasicsNotesPool(home);
         if (pool.length >= 5) {
           introMidis = _slice(pool, 0, 5);
@@ -1085,14 +1658,16 @@ class ExerciseGenerator {
         final n4 = introMidis[4];
         phrases = [
           _ph([n0, n1, n2], [1.0, 1.0, 2.0],
-              '$dname Staff Reading: Step up ${_fn(n0)} – ${_fn(n1)} – ${_fn(n2)}!'),
+              '$dname Staff Reading: Read & play this 3-note ascending phrase!'),
           _ph([n2, n1, n0], [1.0, 1.0, 2.0],
-              'Step Down on $dname: Read & play ${_fn(n2)} – ${_fn(n1)} – ${_fn(n0)}!'),
+              'Step Down on $dname: Read & play this 3-note descending phrase!'),
           _ph([n2, n2, n3, n4], [1.0, 1.0, 1.0, 1.0],
-              'Ode to Joy Motif on $dname: Read ${_fn(n2)} – ${_fn(n2)} – ${_fn(n3)} – ${_fn(n4)}!'),
-          _ph([n4, n3, n2, n1, n0], [1.0, 1.0, 1.0, 1.0, 2.0], '5-Note $dname Walk Home!'),
+              'Ode to Joy Motif on $dname: Read & play this 4-note staff phrase!'),
+          _ph([n4, n3, n2, n1, n0], [0.5, 0.5, 1.0, 1.0, 1.0],
+              '5-Note $dname Walk Home: Read & play all 5 notes in 4/4 time!'),
         ];
-        teachTitle = 'Read & Play Your First 5 $dname Staff Notes (${_fn(n0)} – ${_fn(n4)})';
+        teachTitle =
+            'Read & Play Your First 5 $dname Staff Notes (${_fn(n0, preferFlats: pf)} – ${_fn(n4, preferFlats: pf)})';
         teachBody =
             'Read each black-ink note on the ${_cap(clef)} staff from left to right and tap Listen first!';
     }
@@ -1100,7 +1675,7 @@ class ExerciseGenerator {
     final teachCard = <String, dynamic>{
       'title': teachTitle,
       'body': teachBody,
-      'clef': clef,
+      if (instrumentId != MusicTheory.instrumentVoice) 'clef': clef,
       'midis': introMidis,
       'key_signature': keySig,
       'time_signature': '4/4',
@@ -1408,49 +1983,102 @@ class ExerciseGenerator {
 
   static List<_Ex> _genBoss(String instrumentId, String timbre, int home) {
     final mod = InstrumentRegistry.getModule(instrumentId);
+    final isBass = mod.defaultClef == 'bass';
+    final isVoice = mod.notationMode == MusicTheory.notationPitchBarOnly;
+    final pf = mod.preferFlats;
+
     final exs = <_Ex>[
-      _makeMajorMinorEx(60, 'major', timbre),
-      _makeIntervalEx(60, 7, timbre),
+      _makeMajorMinorEx(isBass ? 48 : (isVoice ? home : (pf ? 58 : 60)), 'major', timbre),
+      if (isBass)
+        _makeIntervalEx(48, 7, timbre, clef: 'bass')
+      else if (isVoice)
+        _makeIntervalEx(home, 7, 'voice')
+      else if (instrumentId == MusicTheory.instrumentTrumpet)
+        _makeIntervalEx(58, 7, timbre, preferFlats: true)
+      else if (instrumentId == MusicTheory.instrumentDizi)
+        _makeIntervalEx(74, 7, timbre)
+      else
+        _makeIntervalEx(60, 7, timbre),
     ];
+
     if (instrumentId == MusicTheory.instrumentGuitar) {
       exs.add(_makeChordProgressionEx(MusicTheory.instrumentGuitar, 'pop_classic'));
     } else if (instrumentId == MusicTheory.instrumentUkulele) {
       exs.add(_makeChordProgressionEx(MusicTheory.instrumentUkulele, 'pop_classic'));
     } else if (instrumentId == MusicTheory.instrumentViolin) {
       exs.add(_makeBowedEx(MusicTheory.instrumentViolin, _scale(62, 'major', false),
-          'Violin Boss: D Major Scale in tune!', true, 78));
+          'Violin Boss: D Major Scale in tune!', true, 78,
+          keySignature: 'D'));
     } else if (instrumentId == MusicTheory.instrumentCello) {
       exs.add(_makeBowedEx(MusicTheory.instrumentCello, _scale(48, 'major', false),
-          'Cello Boss: C Major Scale in tune!', true, 72));
+          'Cello Boss: C Major Scale in tune!', true, 72,
+          keySignature: 'C'));
+    } else if (instrumentId == MusicTheory.instrumentFlute) {
+      exs.add(_makeWindBrassEx(MusicTheory.instrumentFlute, _scale(62, 'major', false),
+          'Flute Boss: D Major Scale Challenge!',
+          keySignature: 'D'));
+    } else if (instrumentId == MusicTheory.instrumentDizi) {
+      exs.add(_makeWindBrassEx(MusicTheory.instrumentDizi, _scale(74, 'major', false),
+          'Dizi Boss: D Major Scale Challenge!',
+          keySignature: 'D'));
+    } else if (instrumentId == MusicTheory.instrumentTrumpet) {
+      exs.add(_makeWindBrassEx(MusicTheory.instrumentTrumpet, _scale(58, 'major', false),
+          'Trumpet Boss: Bb Major Scale Challenge!',
+          preferFlats: true,
+          keySignature: 'Bb'));
     } else if (instrumentId == MusicTheory.instrumentVoice) {
       exs.add(_makeMicMelodyEx([home, home + 4, home + 7, home + 12],
-          'Singing Boss: Full Major Arpeggio to High Do!', 'voice'));
+          'Singing Boss: Full Major Arpeggio to High Do!', 'voice',
+          tonicMidi: home));
     } else if (instrumentId == MusicTheory.instrumentPiano) {
       exs.add(_makeChordProgressionEx(MusicTheory.instrumentPiano, 'pop_classic'));
     } else {
       final dname = mod.displayName;
       final rootM = mod.getScaleRootMidi('major', twoOctave: false);
-      if (mod.notationMode == MusicTheory.notationPitchBarOnly) {
+      if (isVoice) {
         exs.add(_makeMicMelodyEx([rootM, rootM + 4, rootM + 7, rootM + 12],
-            '$dname Boss: Full Major Arpeggio!', timbre));
+            '$dname Boss: Full Major Arpeggio!', timbre,
+            tonicMidi: rootM));
       } else {
         exs.add(_makeScalePlayEx(instrumentId, _scale(rootM, 'major', false),
-            '$dname Boss: ${_nn(rootM)} Major Scale Challenge!', 'major'));
+            '$dname Boss: ${_nn(rootM, preferFlats: pf)} Major Scale Challenge!', 'major',
+            preferFlats: pf));
       }
     }
 
-    final isBass = mod.defaultClef == 'bass';
-    exs.add(<String, dynamic>{
-      'type': 'multiple_choice',
-      'prompt': 'Read this ${isBass ? 'Bass' : 'Treble'} Clef note to win the Boss Trophy!',
-      'hint': 'Count lines and spaces carefully!',
-      'staff_clef': isBass ? 'bass' : 'treble',
-      'staff_midis': <int>[isBass ? 50 : 72],
-      'audio_note': isBass ? 50 : 72,
-      'timbre': timbre,
-      'choices': <String>['A', 'C', 'D', 'G'],
-      'correct_index': isBass ? 2 : 1,
-    });
+    if (isVoice) {
+      // Strict 3-Tier Policy: Voice Boss Finale is a vocal octave siren glide (NO staff!).
+      exs.add(<String, dynamic>{
+        'type': 'mic_vocal_glide',
+        'prompt':
+            'Vocal Boss Finale: Full Octave Siren Glide (${_fn(home)} → ${_fn(home + 12)} → ${_fn(home)})!',
+        'hint':
+            'Keep your throat relaxed and float smoothly from Do up to High Do and back home to win the Boss Trophy!',
+        'start_midi': home,
+        'peak_midi': home + 12,
+        'end_midi': home,
+        'tonic_midi': home,
+        'timbre': 'voice',
+      });
+    } else {
+      final noteMidi = isBass
+          ? 50
+          : (instrumentId == MusicTheory.instrumentGuitar ? 60 : 72);
+      final staffMidi = noteMidi + mod.writtenStaffMidiOffset;
+      exs.add(<String, dynamic>{
+        'type': 'multiple_choice',
+        'prompt': 'Read this ${isBass ? 'Bass' : 'Treble'} Clef note to win the Boss Trophy!',
+        'hint': 'Count lines and spaces carefully in classic black ink!',
+        'staff_clef': isBass ? 'bass' : 'treble',
+        'staff_midis': <int>[staffMidi],
+        'force_black_ink': true,
+        'prefer_flats': pf,
+        'audio_note': noteMidi,
+        'timbre': timbre,
+        'choices': <String>['A', 'C', 'D', 'G'],
+        'correct_index': isBass ? 2 : 1,
+      });
+    }
     return exs;
   }
 
@@ -1470,37 +2098,79 @@ class ExerciseGenerator {
     };
   }
 
-  static _Ex _makeEarNoteEx(int targetMidi, List<int> pool, String timbre, [String clef = '']) {
+  static _Ex _makeEarNoteEx(int targetMidi, List<int> pool, String timbre,
+      [String clef = '', bool? preferFlats]) {
+    final tmod = InstrumentRegistry.getModuleByTimbre(timbre);
+    final pf = preferFlats ?? (tmod?.preferFlats ?? false);
+    final isVoice = timbre == 'voice' ||
+        (tmod != null && tmod.notationMode == MusicTheory.notationPitchBarOnly);
+
+    // Deduplicate identical MIDI values while preserving order
+    final cleanPool = <int>[];
+    for (final m in pool) {
+      if (!cleanPool.contains(m)) cleanPool.add(m);
+    }
+    if (!cleanPool.contains(targetMidi)) cleanPool.insert(0, targetMidi);
+
+    // Detect duplicate pitch classes so choices include octave numbers (no duplicate buttons!)
+    final seenPcs = <int>{};
+    var hasDupPc = false;
+    for (final m in cleanPool) {
+      if (!seenPcs.add(MusicTheory.posMod(m, 12))) {
+        hasDupPc = true;
+        break;
+      }
+    }
+
     final choices = <String>[];
     var correctIdx = 0;
-    for (var i = 0; i < pool.length; i++) {
-      final m = pool[i];
-      choices.add('${_nn(m)} (${_sol(m)})');
+    for (var i = 0; i < cleanPool.length; i++) {
+      final m = cleanPool[i];
+      final noteLbl = hasDupPc ? _fn(m, preferFlats: pf) : _nn(m, preferFlats: pf);
+      final solLbl = pf ? _solM(m, 58) : _sol(m);
+      choices.add('$noteLbl ($solLbl)');
       if (m == targetMidi) correctIdx = i;
     }
+
     var resolvedClef = clef;
     if (resolvedClef.isEmpty) {
-      final tmod = InstrumentRegistry.getModuleByTimbre(timbre);
       resolvedClef =
           tmod != null ? tmod.defaultClef : (timbre == 'cello' ? 'bass' : 'treble');
     }
-    return <String, dynamic>{
+    final staffMidi = targetMidi + (tmod?.writtenStaffMidiOffset ?? 0);
+    final ex = <String, dynamic>{
       'type': 'multiple_choice',
       'prompt': 'Listen carefully! Which note did you hear?',
       'hint': 'Tap Listen Again to compare the pitch.',
       'audio_note': targetMidi,
-      'staff_clef': resolvedClef,
-      'staff_midis': <int>[targetMidi],
+      'prefer_flats': pf,
       'timbre': timbre,
       'choices': choices,
       'correct_index': correctIdx,
     };
+    if (!isVoice) {
+      ex['staff_clef'] = resolvedClef;
+      ex['staff_midis'] = <int>[staffMidi];
+    }
+    return ex;
   }
 
   static String _intervalKidHint(int semitones, String fallback) =>
       MusicTheory.intervals[semitones]?['kid_hint'] ?? fallback;
 
-  static _Ex _makeIntervalEx(int root, int semitones, String timbre) {
+  static _Ex _makeIntervalEx(
+    int root,
+    int semitones,
+    String timbre, {
+    String? clef,
+    bool? preferFlats,
+  }) {
+    final tmod = InstrumentRegistry.getModuleByTimbre(timbre);
+    final isVoice = timbre == 'voice' ||
+        (tmod != null && tmod.notationMode == MusicTheory.notationPitchBarOnly);
+    final pf = preferFlats ?? (tmod?.preferFlats ?? false);
+    final resolvedClef =
+        clef ?? (tmod?.defaultClef ?? (timbre == 'cello' ? 'bass' : 'treble'));
     final correctName = MusicTheory.intervalName(semitones);
     const allSemis = [2, 3, 4, 5, 7, 12];
     final choices = <String>[correctName];
@@ -1510,17 +2180,23 @@ class ExerciseGenerator {
     }
     final shift = (root + semitones) % choices.length;
     final rotated = _rotate(choices, shift);
-    return <String, dynamic>{
+    final staffOffset = tmod?.writtenStaffMidiOffset ?? 0;
+    final ex = <String, dynamic>{
       'type': 'multiple_choice',
       'prompt': 'Listen to this musical jump! What interval is it?',
       'hint': _intervalKidHint(semitones, 'Count how far apart the two notes sound!'),
       'audio_melody': <int>[root, root + semitones],
-      'staff_clef': 'treble',
-      'staff_midis': <int>[root, root + semitones],
+      'prefer_flats': pf,
       'timbre': timbre,
       'choices': rotated,
       'correct_index': rotated.indexOf(correctName),
     };
+    // Strict 3-Tier Policy: strip staff notation on Voice!
+    if (!isVoice) {
+      ex['staff_clef'] = resolvedClef;
+      ex['staff_midis'] = <int>[root + staffOffset, root + semitones + staffOffset];
+    }
+    return ex;
   }
 
   static _Ex _makeMajorMinorEx(int root, String quality, String timbre) {
@@ -1531,7 +2207,7 @@ class ExerciseGenerator {
       'hint':
           'Major chords feel sunny and triumphant; Minor chords feel gentle or mysterious.',
       'audio_chord': midis,
-      'timbre': timbre,
+      'timbre': _chordQuizTimbre(timbre),
       'choices': <String>['Major (Bright & Happy)', 'Minor (Cozy & Moody)'],
       'correct_index': quality == 'major' ? 0 : 1,
     };
@@ -1613,27 +2289,55 @@ class ExerciseGenerator {
     };
   }
 
-  static _Ex _makeBowedEx(String instrumentId, List<int> notes, String prompt,
-      bool metronomeDefault, int bpm) {
-    return <String, dynamic>{
+  static _Ex _makeBowedEx(
+    String instrumentId,
+    List<int> notes,
+    String prompt,
+    bool metronomeDefault,
+    int bpm, {
+    String? customHint,
+    bool? preferFlats,
+    String? keySignature,
+  }) {
+    final mod = InstrumentRegistry.getModule(instrumentId);
+    final pf = preferFlats ?? mod.preferFlats;
+    final hint = (customHint != null && customHint.isNotEmpty)
+        ? customHint
+        : 'Keep the needle in the green zone! Use the Metronome toggle for play-along rhythm, or tap the fingerboard in Quiet Mode.';
+    final ex = <String, dynamic>{
       'type': 'bowed_play_along',
       'instrument_id': instrumentId,
       'prompt': prompt,
-      'hint':
-          'Keep the needle in the green zone! Use the Metronome toggle for play-along rhythm, or tap the fingerboard in Quiet Mode.',
+      'hint': hint,
       'target_midis': List<int>.from(notes),
       'clef': instrumentId == MusicTheory.instrumentCello ? 'bass' : 'treble',
+      'prefer_flats': pf,
       'metronome_default': metronomeDefault,
       'bpm': bpm,
       'timbre': instrumentId,
     };
+    if (keySignature != null && keySignature.isNotEmpty) {
+      ex['key_signature'] = keySignature;
+    }
+    return ex;
   }
 
-  static _Ex _makeScalePlayEx(String instrumentId, List<int> notes, String prompt, String scaleId,
-      [int startFret = 1, int numFrets = 4]) {
+  static _Ex _makeScalePlayEx(
+    String instrumentId,
+    List<int> notes,
+    String prompt,
+    String scaleId, {
+    int startFret = 1,
+    int numFrets = 4,
+    String? customHint,
+    bool? preferFlats,
+    String? keySignature,
+  }) {
+    final mod = InstrumentRegistry.getModule(instrumentId);
+    final pf = preferFlats ?? mod.preferFlats;
     final scInfo = MusicTheory.scales[scaleId] ?? MusicTheory.scales['major']!;
     final formula = _str(scInfo['formula']);
-    final timbre = InstrumentRegistry.getModule(instrumentId).timbre;
+    final timbre = mod.timbre;
     var lo = 60;
     var hi = 76;
     if (notes.isNotEmpty) {
@@ -1647,19 +2351,27 @@ class ExerciseGenerator {
     final pStart = _clampi(lo - MusicTheory.posMod(lo, 12), 36, 60);
     final pEnd =
         _clampi(math.max(pStart + 16, hi + (12 - MusicTheory.posMod(hi, 12)) % 12), 60, 84);
-    return <String, dynamic>{
+    final hint = (customHint != null && customHint.isNotEmpty)
+        ? customHint
+        : 'Scale step pattern: $formula. Follow each note cleanly across the octaves!';
+    final ex = <String, dynamic>{
       'type': 'scale_play',
       'instrument_id': instrumentId,
       'scale_id': scaleId,
       'prompt': prompt,
-      'hint': 'Scale step pattern: $formula. Follow each note cleanly across the octaves!',
+      'hint': hint,
       'target_midis': List<int>.from(notes),
       'piano_start_midi': pStart,
       'piano_end_midi': pEnd,
       'start_fret': startFret,
       'num_frets': numFrets,
+      'prefer_flats': pf,
       'timbre': timbre,
     };
+    if (keySignature != null && keySignature.isNotEmpty) {
+      ex['key_signature'] = keySignature;
+    }
+    return ex;
   }
 
   // ===========================================================================
@@ -1672,48 +2384,120 @@ class ExerciseGenerator {
         return [
           _makeBowedEx(MusicTheory.instrumentViolin, [55, 59, 62, 67, 71, 74, 79],
               'All 4 Strings Crossing: G3 -> B3 -> D4 -> G4 -> B4 -> D5 -> G5 (2 full octaves!)',
-              false, 72),
+              false, 72,
+              keySignature: 'G',
+              customHint: 'Float your bow arm smoothly across G, D, A & E strings across 2 full octaves!'),
           _makeBowedEx(MusicTheory.instrumentViolin, [69, 71, 73, 74, 76, 78, 80, 81],
-              'High A & E String Climb: A4 up to high A5!', false, 74),
-          _makeBowedEx(MusicTheory.instrumentViolin, [76, 78, 80, 81, 83, 84],
-              '3rd Position Peak: Climb up the E string to C6!', false, 70),
+              'High A & E String Climb: A4 up to high A5!', false, 74,
+              keySignature: 'A'),
+          _makeBowedEx(MusicTheory.instrumentViolin, [76, 78, 79, 81, 83, 84],
+              '3rd Position Peak: Climb up the E string to C6!', false, 70,
+              keySignature: 'G',
+              customHint: 'Shift lightly into 3rd position on the E string up to sparkling High C6!'),
         ];
       case MusicTheory.instrumentCello:
         return [
           _makeBowedEx(MusicTheory.instrumentCello, [36, 40, 43, 48, 52, 55, 60],
               'All 4 Strings Crossing: C2 -> E2 -> G2 -> C3 -> E3 -> G3 -> C4 (2 full octaves!)',
-              false, 66),
+              false, 66,
+              keySignature: 'C',
+              customHint: 'Sink warm arm weight into deep C2 and lighten smoothly as you cross up to C4!'),
           _makeBowedEx(MusicTheory.instrumentCello, [50, 52, 54, 55, 57, 59, 60, 62],
-              'D & A String Climb: D3 up to D4!', false, 68),
+              'D & A String Climb: D3 up to D4!', false, 68,
+              keySignature: 'G'),
           _makeBowedEx(MusicTheory.instrumentCello, [57, 59, 60, 62, 64, 65],
-              '4th Position Intro: Shift up the A string to F4!', false, 64),
+              '4th Position Intro: Shift up the A string to F4!', false, 64,
+              keySignature: 'C',
+              customHint: 'Anchor your thumb cleanly at the neck heel as you shift into 4th position!'),
         ];
       case MusicTheory.instrumentGuitar:
         return [
           _makeScalePlayEx(MusicTheory.instrumentGuitar, [40, 45, 50, 55, 59, 64, 67, 69],
-              'Across All 6 Strings (E2 -> A4, Frets 0–5): Over 2 octaves!', 'major', 1, 7),
-          _makeScalePlayEx(MusicTheory.instrumentGuitar, [45, 48, 50, 52, 55, 57, 60, 64, 67, 69],
-              'Up-the-Neck Position 5 (Frets 5–8): 2-Octave A Minor Pentatonic!', 'pentatonic',
-              5, 5),
+              'Across All 6 Strings (E2 -> A4, Frets 0–5): Over 2 octaves!', 'major',
+              startFret: 1,
+              numFrets: 7,
+              customHint: 'Walk across all 6 strings from Low E2 up to A4 (over 2 full octaves)!'),
+          _makeScalePlayEx(
+              MusicTheory.instrumentGuitar,
+              [45, 48, 50, 52, 55, 57, 60, 62, 64, 67, 69],
+              'Up-the-Neck Position 5 (Frets 5–8): 2-Octave A Minor Pentatonic!',
+              'pentatonic',
+              startFret: 5,
+              numFrets: 5,
+              customHint: 'Position 5 Box (Frets 5–8): 2-Octave A Minor Pentatonic (A – C – D – E – G)!'),
           _makeEarNoteEx(69, [45, 57, 64, 69], 'guitar'),
         ];
       case MusicTheory.instrumentUkulele:
         return [
           _makeScalePlayEx(MusicTheory.instrumentUkulele, [60, 62, 64, 65, 67, 69, 71, 72, 74, 76],
-              'Extended Ukulele Climb (C4 -> E5, Frets 0–7)!', 'major', 1, 7),
+              'Extended Ukulele Climb (C4 -> E5, Frets 0–7)!', 'major',
+              startFret: 1, numFrets: 7, keySignature: 'C'),
           _makeScalePlayEx(MusicTheory.instrumentUkulele, [69, 71, 72, 74, 76, 77, 79, 81],
-              'High-Neck Ukulele (Frets 5–12): A4 up to high A5!', 'minor', 5, 8),
+              'High-Neck Ukulele (Frets 5–12): A4 up to high A5!', 'minor',
+              startFret: 5, numFrets: 8, keySignature: 'Am'),
           _makeEarNoteEx(76, [64, 69, 72, 76], 'ukulele'),
         ];
+      case MusicTheory.instrumentFlute:
+        return [
+          _makeWindBrassEx(MusicTheory.instrumentFlute, [60, 62, 64, 65, 67, 69, 71, 72],
+              'Lower Flute Register (C4 -> C5): Warm, relaxed downward airstream!',
+              keySignature: 'C',
+              customHint: 'Keep your air slow and warm from Low C4 up to middle C5!'),
+          _makeWindBrassEx(MusicTheory.instrumentFlute, [72, 74, 76, 77, 79, 81, 83, 84],
+              'Upper Flute Register (C5 -> C6): Focused faster air up to soaring High C6!',
+              keySignature: 'C',
+              customHint: 'Focus a crisp, faster airstream across the lip plate as you climb to C6!'),
+          _makeWindBrassEx(MusicTheory.instrumentFlute, [60, 67, 72, 79, 84, 79, 72, 67, 60],
+              'Full 2-Octave Flute Register Bridge (C4 – G4 – C5 – G5 – C6 and back)!',
+              keySignature: 'C',
+              customHint: 'Adjust air speed cleanly on every octave leap across C4–C6!'),
+        ];
+      case MusicTheory.instrumentDizi:
+        return [
+          _makeWindBrassEx(MusicTheory.instrumentDizi, [69, 71, 73, 74, 76, 78, 79, 81],
+              'Lower Bamboo Register (A4 -> A5): Gentle breath with full 6-hole seals!',
+              keySignature: 'D',
+              customHint: 'Seal all 6 holes cleanly for Low Sol (A4) and lift smoothly up to A5!'),
+          _makeWindBrassEx(MusicTheory.instrumentDizi, [81, 83, 85, 86, 88, 90, 91, 93],
+              'Upper Overblow Register (A5 -> A6): Bright focused bamboo airstream!',
+              keySignature: 'D',
+              customHint: 'Focus faster air across the blow hole to sing clearly up to High A6!'),
+          _makeWindBrassEx(MusicTheory.instrumentDizi, [69, 74, 81, 86, 93, 86, 81, 74, 69],
+              'Full 2-Octave Bamboo Dizi Span (A4 – D5 – A5 – D6 – A6 and home)!',
+              keySignature: 'D',
+              customHint: 'Transition seamlessly between gentle breath and overblow across A4–A6!'),
+        ];
+      case MusicTheory.instrumentTrumpet:
+        return [
+          _makeWindBrassEx(MusicTheory.instrumentTrumpet, [58, 60, 62, 63, 65, 67, 69, 70],
+              'Lower-Middle Bb Trumpet Register (Bb3 -> Bb4): Warm, open brass tone!',
+              preferFlats: true,
+              keySignature: 'Bb',
+              customHint: 'Start relaxed on Open Bb3 (0) and climb smoothly with warm air to Bb4 (0)!'),
+          _makeWindBrassEx(MusicTheory.instrumentTrumpet, [65, 67, 69, 70, 72, 74, 75, 77],
+              'Upper Brass Register Climb (F4 -> Concert F5): Firm corners & fast air!',
+              preferFlats: true,
+              keySignature: 'Bb',
+              customHint: 'Support every upper note with faster air — keep your lips supple, never jammed!'),
+          _makeWindBrassEx(MusicTheory.instrumentTrumpet, [58, 65, 70, 74, 77, 74, 70, 65, 58],
+              'Extended Bb Trumpet Partial Sweep (Bb3 – F4 – Bb4 – D5 – F5 and back)!',
+              preferFlats: true,
+              keySignature: 'Bb',
+              customHint: 'Feel each brass harmonic partial lock cleanly from Concert Bb3 up to F5!'),
+        ];
       case MusicTheory.instrumentVoice:
-        final lowStart = math.max(48, home - 3);
+        var lowStart = math.max(43, home - 3);
+        if (lowStart >= home) lowStart = math.max(36, home - 2);
         return [
           _makeMicMelodyEx([lowStart, home, home + 4, home + 7, home + 12],
-              'Register Bridge: Warm low ${_fn(lowStart)} up to high ${_fn(home + 12)}!', 'voice'),
+              'Register Bridge: Warm low ${_fn(lowStart)} up to high ${_fn(home + 12)}!', 'voice',
+              tonicMidi: home),
           _makeMicMelodyEx([home, home + 4, home + 7, home + 12, home + 14, home + 12],
-              'Extended Head Voice Peak: Reach up to ${_fn(home + 14)}!', 'voice'),
+              'Extended Head Voice Peak: Reach up to ${_fn(home + 14)}!', 'voice',
+              tonicMidi: home),
           _makeMicMelodyEx([home + 12, home + 7, home + 4, home, lowStart],
-              'Smooth 1.5-Octave Descending Glide!', 'voice'),
+              'Smooth 1.5-Octave Descending Glide!', 'voice',
+              tonicMidi: home),
         ];
       case MusicTheory.instrumentPiano:
         // Piano: 2-Octave C3-C5 & High C4-C6 exact-octave navigation!
@@ -1729,6 +2513,7 @@ class ExerciseGenerator {
         ];
       default:
         final mod = InstrumentRegistry.getModule(instrumentId);
+        final pf = mod.preferFlats;
         final sr = mod.sprintRange;
         final lo = _clampi(sr.min, 36, 72);
         final hi = _clampi(sr.max, lo + 7, 86);
@@ -1738,25 +2523,38 @@ class ExerciseGenerator {
         final clef = mod.defaultClef;
         if (mod.notationMode == MusicTheory.notationPitchBarOnly) {
           return [
-            _makeMicNoteEx(lo, '$dname Low Register: Hold ${_fn(lo)} steady!', timbre),
-            _makeMicNoteEx(mid, '$dname Middle Register: Hold ${_fn(mid)} steady!', timbre),
-            _makeMicNoteEx(octTop, '$dname Upper Register: Hold ${_fn(octTop)} steady!', timbre),
+            _makeMicNoteEx(
+                lo, '$dname Low Register: Hold ${_fn(lo, preferFlats: pf)} steady!', timbre,
+                tonicMidi: lo, preferFlats: pf),
+            _makeMicNoteEx(
+                mid, '$dname Middle Register: Hold ${_fn(mid, preferFlats: pf)} steady!', timbre,
+                tonicMidi: lo, preferFlats: pf),
+            _makeMicNoteEx(octTop,
+                '$dname Upper Register: Hold ${_fn(octTop, preferFlats: pf)} steady!', timbre,
+                tonicMidi: lo, preferFlats: pf),
             _makeMicMelodyEx([lo, lo + 4, lo + 7, octTop],
-                '$dname Range Explorer: Climb from ${_fn(lo)} to ${_fn(octTop)}!', timbre),
+                '$dname Range Explorer: Climb from ${_fn(lo, preferFlats: pf)} to ${_fn(octTop, preferFlats: pf)}!',
+                timbre,
+                tonicMidi: lo),
             _makeMicMelodyEx(
-                [octTop, lo + 7, lo + 4, lo], '$dname Smooth Descending Glide!', timbre),
+                [octTop, lo + 7, lo + 4, lo], '$dname Smooth Descending Glide!', timbre,
+                tonicMidi: lo),
           ];
         }
         return [
           _makeScalePlayEx(instrumentId, [lo, lo + 2, lo + 4, lo + 7, octTop],
-              '$dname Range Explorer (${_fn(lo)} – ${_fn(hi)}): Climb cleanly!', 'major'),
+              '$dname Range Explorer (${_fn(lo, preferFlats: pf)} – ${_fn(hi, preferFlats: pf)}): Climb cleanly!',
+              'major',
+              preferFlats: pf,
+              customHint: 'Connect low, middle, and upper notes smoothly across your range!'),
+          _makeMicNoteEx(lo, '$dname Low-Range Target: Match ${_fn(lo, preferFlats: pf)}!', timbre,
+              preferFlats: pf),
+          _makeMicNoteEx(mid, '$dname Mid-Range Target: Match ${_fn(mid, preferFlats: pf)}!', timbre,
+              preferFlats: pf),
           _makeMicNoteEx(
-              lo, '$dname Low-Range Target: Match ${_fn(lo)} (${_sol(lo)})!', timbre),
-          _makeMicNoteEx(
-              mid, '$dname Mid-Range Target: Match ${_fn(mid)} (${_sol(mid)})!', timbre),
-          _makeMicNoteEx(octTop,
-              '$dname Upper-Range Target: Match ${_fn(octTop)} (${_sol(octTop)})!', timbre),
-          _makeEarNoteEx(hi, [lo, lo + 4, mid, hi], timbre, clef),
+              octTop, '$dname Upper-Range Target: Match ${_fn(octTop, preferFlats: pf)}!', timbre,
+              preferFlats: pf),
+          _makeEarNoteEx(hi, [lo, lo + 4, mid, hi], timbre, clef, pf),
         ];
     }
   }
@@ -1766,40 +2564,108 @@ class ExerciseGenerator {
       case MusicTheory.instrumentViolin:
         return [
           _makeBowedEx(MusicTheory.instrumentViolin, _scale(55, 'major', false, 2),
-              'Violin 2-Octave G Major Scale (G3 -> G5 across all 4 strings!)', false, 76),
+              'Violin 2-Octave G Major Scale (G3 -> G5 across all 4 strings!)', false, 76,
+              keySignature: 'G'),
           _makeBowedEx(MusicTheory.instrumentViolin, _scale(57, 'minor', false, 2),
-              'Violin 2-Octave A Natural Minor Scale (A3 -> A5)!', true, 78),
+              'Violin 2-Octave A Natural Minor Scale (A3 -> A5)!', true, 78,
+              keySignature: 'Am'),
           _makeBowedEx(MusicTheory.instrumentViolin,
               [55, 59, 62, 67, 71, 74, 79, 74, 71, 67, 62, 59, 55],
-              '2-Octave G Major Arpeggio (Up & Down)!', true, 76),
+              '2-Octave G Major Arpeggio (Up & Down)!', true, 76,
+              keySignature: 'G',
+              customHint: 'Cross strings smoothly across G – B – D – G – B – D – G and back home!'),
         ];
       case MusicTheory.instrumentCello:
         return [
           _makeBowedEx(MusicTheory.instrumentCello, _scale(36, 'major', false, 2),
-              'Cello 2-Octave C Major Scale (C2 -> C4 across all 4 strings!)', false, 70),
+              'Cello 2-Octave C Major Scale (C2 -> C4 across all 4 strings!)', false, 70,
+              keySignature: 'C'),
           _makeBowedEx(MusicTheory.instrumentCello, _scale(43, 'major', false, 2),
-              'Cello 2-Octave G Major Scale (G2 -> G4)!', true, 72),
+              'Cello 2-Octave G Major Scale (G2 -> G4)!', true, 72,
+              keySignature: 'G'),
           _makeBowedEx(MusicTheory.instrumentCello,
               [36, 40, 43, 48, 52, 55, 60, 55, 52, 48, 43, 40, 36],
-              '2-Octave C Major Arpeggio (Up & Down)!', true, 70),
+              '2-Octave C Major Arpeggio (Up & Down)!', true, 70,
+              keySignature: 'C',
+              customHint: 'Connect the resonant 2-octave C Major arpeggio smoothly across all 4 strings!'),
         ];
       case MusicTheory.instrumentGuitar:
         return [
           _makeScalePlayEx(MusicTheory.instrumentGuitar, _scale(40, 'minor', false, 2),
-              'Guitar 2-Octave E Natural Minor Scale (E2 -> E4, all 6 strings!)', 'minor', 1, 5),
+              'Guitar 2-Octave E Natural Minor Scale (E2 -> E4, all 6 strings!)', 'minor',
+              startFret: 1, numFrets: 5, keySignature: 'Em'),
           _makeScalePlayEx(MusicTheory.instrumentGuitar, _scale(43, 'major', false, 2),
-              'Guitar 2-Octave G Major Scale (G2 -> G4, Frets 1–7)!', 'major', 1, 7),
+              'Guitar 2-Octave G Major Scale (G2 -> G4, Frets 1–7)!', 'major',
+              startFret: 1, numFrets: 7, keySignature: 'G'),
           _makeScalePlayEx(MusicTheory.instrumentGuitar, [40, 43, 47, 52, 55, 59, 64],
-              '2-Octave E Minor Arpeggio across all 6 strings!', 'minor', 1, 5),
+              '2-Octave E Minor Arpeggio across all 6 strings!', 'minor',
+              startFret: 1,
+              numFrets: 5,
+              keySignature: 'Em',
+              customHint: 'Arpeggio pattern (1 – b3 – 5): Outline E – G – B across 2 octaves!'),
         ];
       case MusicTheory.instrumentUkulele:
         return [
           _makeScalePlayEx(MusicTheory.instrumentUkulele,
               [60, 62, 64, 65, 67, 69, 71, 72, 74, 76, 77, 79],
-              'Extended Ukulele C Major (C4 -> G5, Frets 0–10)!', 'major', 1, 9),
+              'Extended Ukulele C Major (C4 -> G5, Frets 0–10)!', 'major',
+              startFret: 1, numFrets: 10, keySignature: 'C'),
           _makeScalePlayEx(MusicTheory.instrumentUkulele, [60, 64, 67, 72, 76, 79],
-              'Extended C Major Arpeggio (1.5 Octaves up the neck)!', 'major', 1, 9),
+              'Extended C Major Arpeggio (1.5 Octaves up the neck)!', 'major',
+              startFret: 1,
+              numFrets: 10,
+              keySignature: 'C',
+              customHint: 'Arpeggio pattern (1 – 3 – 5): Climb cleanly up the A string to Fret 10 (G5)!'),
           _makeMajorMinorEx(72, 'major', 'ukulele'),
+        ];
+      case MusicTheory.instrumentFlute:
+        return [
+          _makeWindBrassEx(MusicTheory.instrumentFlute, _scale(60, 'major', false, 2),
+              'Flute 2-Octave C Major Scale (C4 -> C6)!',
+              keySignature: 'C',
+              customHint: 'Scale pattern: W–W–H–W–W–W–H. Shift smoothly to faster air at D5!'),
+          _makeWindBrassEx(MusicTheory.instrumentFlute, _scale(62, 'major', false, 2),
+              'Flute 2-Octave D Major Scale (D4 -> D6 — watch F# & C#)!',
+              keySignature: 'D',
+              customHint: 'Keep F# and C# bright and accurate across both flute registers!'),
+          _makeWindBrassEx(MusicTheory.instrumentFlute, [60, 64, 67, 72, 76, 79, 84],
+              'Flute 2-Octave C Major Arpeggio (C4 – E4 – G4 – C5 – E5 – G5 – C6)!',
+              keySignature: 'C',
+              customHint: 'Keep your airstream unbroken across each soaring arpeggio leap!'),
+        ];
+      case MusicTheory.instrumentDizi:
+        return [
+          _makeWindBrassEx(MusicTheory.instrumentDizi, _scale(69, 'minor', false, 2),
+              'Dizi 2-Octave A Natural Minor Scale (A4 -> A6)!',
+              keySignature: 'Am',
+              customHint: 'Begin with all 6 bamboo holes sealed on A4 and transition smoothly into overblow at A5!'),
+          _makeWindBrassEx(MusicTheory.instrumentDizi, _scale(74, 'major', false, 1),
+              'Dizi Home-Octave D Major Scale (D5 -> D6) with Crisp F# & C#!',
+              keySignature: 'D',
+              customHint: 'Scale pattern: W–W–H–W–W–W–H in Key of D (2♯)!'),
+          _makeWindBrassEx(MusicTheory.instrumentDizi, [69, 74, 78, 81, 86, 90, 93],
+              'Dizi Extended Arpeggio Sweep (A4 – D5 – F#5 – A5 – D6 – F#6 – A6)!',
+              keySignature: 'D',
+              customHint: 'Use focused, agile breath shifts across the wide arpeggio leaps into High A6!'),
+        ];
+      case MusicTheory.instrumentTrumpet:
+        return [
+          _makeWindBrassEx(MusicTheory.instrumentTrumpet, _scale(53, 'major', false, 2),
+              'Trumpet 2-Octave Concert F Major Scale (F3 -> F5)!',
+              preferFlats: true,
+              keySignature: 'F',
+              customHint: 'Start warm on low Concert F3 (Valves 1–3) and climb smoothly with steady air to F5 (Open 0)!'),
+          _makeWindBrassEx(MusicTheory.instrumentTrumpet,
+              [58, 60, 62, 63, 65, 67, 69, 70, 72, 74, 75, 77],
+              'Extended Concert Bb Major Scale (Bb3 -> F5, 1.5 Octaves)!',
+              preferFlats: true,
+              keySignature: 'Bb',
+              customHint: 'Keep Bb and Eb centered in Key of Bb as you climb past Bb4 up to Concert F5!'),
+          _makeWindBrassEx(MusicTheory.instrumentTrumpet, [58, 62, 65, 70, 74, 77],
+              'Extended Concert Bb Major Arpeggio (Bb3 – D4 – F4 – Bb4 – D5 – F5)!',
+              preferFlats: true,
+              keySignature: 'Bb',
+              customHint: 'Support every brass arpeggio leap with firm corners and bright, steady air!'),
         ];
       case MusicTheory.instrumentVoice:
         final sc = _scale(home, 'major', false, 1);
@@ -1807,26 +2673,35 @@ class ExerciseGenerator {
         sc.add(home + 16);
         return [
           _makeMicMelodyEx([home, home + 4, home + 7, home + 12, home + 16],
-              'Extended Arpeggio Climb (1.3 Octaves: Do-Mi-Sol-Do-Mi)!', 'voice'),
-          _makeMicMelodyEx(sc, 'Extended Major Scale Past the Octave!', 'voice'),
+              'Extended Arpeggio Climb (1.3 Octaves: Do-Mi-Sol-Do-Mi)!', 'voice',
+              tonicMidi: home),
+          _makeMicMelodyEx(sc, 'Extended Major Scale Past the Octave!', 'voice',
+              tonicMidi: home),
           _makeMicMelodyEx(
               [home + 12, home + 11, home + 9, home + 7, home + 5, home + 4, home + 2, home],
-              'Full Descending Octave Control!', 'voice'),
+              'Full Descending Octave Control!', 'voice',
+              tonicMidi: home),
         ];
       case MusicTheory.instrumentPiano:
         // Piano 2-Octave Scales & Arpeggios!
         return [
           _makeScalePlayEx(MusicTheory.instrumentPiano, _scale(48, 'major', false, 2),
-              '2-Octave C Major Scale (C3 -> C5 across Bass & Treble!)', 'major'),
+              '2-Octave C Major Scale (C3 -> C5 across Bass & Treble!)', 'major',
+              keySignature: 'C'),
           _makeScalePlayEx(MusicTheory.instrumentPiano, _scale(55, 'major', false, 2),
-              '2-Octave G Major Scale (G3 -> G5 — watch F# in both octaves!)', 'major'),
+              '2-Octave G Major Scale (G3 -> G5 — watch F# in both octaves!)', 'major',
+              keySignature: 'G'),
           _makeScalePlayEx(MusicTheory.instrumentPiano, [48, 52, 55, 60, 64, 67, 72],
-              '2-Octave C Major Arpeggio (C3–E3–G3–C4–E4–G4–C5)!', 'major'),
+              '2-Octave C Major Arpeggio (C3–E3–G3–C4–E4–G4–C5)!', 'major',
+              keySignature: 'C',
+              customHint: 'Arpeggio pattern (1 – 3 – 5): Cross your thumb cleanly under on C4!'),
           _makeScalePlayEx(MusicTheory.instrumentPiano, _scale(57, 'minor', false, 2),
-              '2-Octave A Natural Minor Scale (A3 -> A5)!', 'minor'),
+              '2-Octave A Natural Minor Scale (A3 -> A5)!', 'minor',
+              keySignature: 'Am'),
         ];
       default:
         final mod = InstrumentRegistry.getModule(instrumentId);
+        final pf = mod.preferFlats;
         final sr = mod.sprintRange;
         final dname = mod.displayName;
         final majRoot = mod.getScaleRootMidi('major', twoOctave: true);
@@ -1847,57 +2722,40 @@ class ExerciseGenerator {
         }
         if (mod.notationMode == MusicTheory.notationPitchBarOnly) {
           return [
-            _makeMicMelodyEx(majSc, '$dname Extended Major Scale!', timbre),
-            _makeMicMelodyEx(arp, '$dname Extended Major Arpeggio!', timbre),
-            _makeMicMelodyEx(minSc, '$dname Extended Minor Scale!', timbre),
-            _makeMicMelodyEx(minArp, '$dname Extended Minor Arpeggio!', timbre),
+            _makeMicMelodyEx(majSc, '$dname Extended Major Scale!', timbre, tonicMidi: majRoot),
+            _makeMicMelodyEx(arp, '$dname Extended Major Arpeggio!', timbre, tonicMidi: majRoot),
+            _makeMicMelodyEx(minSc, '$dname Extended Minor Scale!', timbre, tonicMidi: minRoot),
+            _makeMicMelodyEx(minArp, '$dname Extended Minor Arpeggio!', timbre, tonicMidi: minRoot),
           ];
         }
         return [
           _makeScalePlayEx(instrumentId, majSc,
-              '$dname ${_nn(majRoot)} Major Scale (${majOcts == 2 ? '2 Octaves' : 'Full Range'})!',
-              'major'),
-          _makeScalePlayEx(instrumentId, arp, '$dname Extended Major Arpeggio!', 'major'),
-          _makeScalePlayEx(
-              instrumentId, minSc, '$dname ${_nn(minRoot)} Natural Minor Scale!', 'minor'),
-          _makeScalePlayEx(instrumentId, minArp, '$dname Extended Minor Arpeggio!', 'minor'),
+              '$dname ${_nn(majRoot, preferFlats: pf)} Major Scale (${majOcts == 2 ? '2 Octaves' : 'Full Range'})!',
+              'major',
+              preferFlats: pf),
+          _makeScalePlayEx(instrumentId, arp, '$dname Extended Major Arpeggio!', 'major',
+              preferFlats: pf,
+              customHint: 'Arpeggio pattern (1 – 3 – 5): Outline each chord tone cleanly!'),
+          _makeScalePlayEx(instrumentId, minSc,
+              '$dname ${_nn(minRoot, preferFlats: pf)} Natural Minor Scale!', 'minor',
+              preferFlats: pf),
+          _makeScalePlayEx(instrumentId, minArp, '$dname Extended Minor Arpeggio!', 'minor',
+              preferFlats: pf,
+              customHint: 'Minor arpeggio pattern (1 – b3 – 5): Keep every interval even and clear!'),
         ];
     }
   }
 
-  static List<_Ex> _genStaffLedgerAndGrand(String timbre, bool includeGrand) {
-    var items = <Map<String, dynamic>>[
-      {
-        'midi': 57,
-        'clef': 'treble',
-        'prompt':
-            'Ledger Lines Below Treble: Which low note sits 2 ledger lines under Treble?'
-      },
-      {
-        'midi': 81,
-        'clef': 'treble',
-        'prompt':
-            'Ledger Lines Above Treble: Which high note sits on the first ledger line above Treble?'
-      },
-      {
-        'midi': 84,
-        'clef': 'treble',
-        'prompt':
-            'High Treble Ledger Line: Identify this soaring note (2 octaves above Middle C)!'
-      },
-      {
-        'midi': 36,
-        'clef': 'bass',
-        'prompt':
-            'Ledger Lines Below Bass: Which deep note sits 2 ledger lines under Bass Clef?'
-      },
-      {
-        'midi': 64,
-        'clef': 'bass',
-        'prompt': 'Ledger Lines Above Bass: Which note climbs above the Bass staff?'
-      },
-    ];
-    if (includeGrand) {
+  static List<_Ex> _genStaffLedgerAndGrand(
+      String instrumentId, String timbre, bool includeGrand) {
+    final mod = InstrumentRegistry.getModule(instrumentId);
+    final useGrand = includeGrand && mod.supportsGrandStaff;
+    final pf = mod.preferFlats;
+    final staffOffset = mod.writtenStaffMidiOffset;
+    var items = <Map<String, dynamic>>[];
+
+    if (useGrand) {
+      // Piano Grand Staff + ledger lines (zero spoiler in Ex 5!)
       items = [
         {
           'midi': 48,
@@ -1924,7 +2782,244 @@ class ExerciseGenerator {
         {
           'midi': 84,
           'clef': 'grand',
-          'prompt': 'Grand Staff Boss: Spot High C6 two octaves above Middle C!'
+          'prompt':
+              'Grand Staff Boss: Identify this soaring note two ledger lines above the Treble staff!'
+        },
+      ];
+    } else if (includeGrand && mod.defaultClef == 'bass') {
+      // Cello (Bass Clef ledger lines strictly in C2..G4 = 36..67)
+      items = [
+        {
+          'midi': 36,
+          'clef': 'bass',
+          'prompt': 'Bass Ledger Lines Below: Identify this deep open-string note 2 ledger lines under Bass Clef!'
+        },
+        {
+          'midi': 40,
+          'clef': 'bass',
+          'prompt': 'Bass Ledger Line Below: Which low C-string note sits 1 ledger line below Bass Clef?'
+        },
+        {
+          'midi': 60,
+          'clef': 'bass',
+          'prompt': 'Bass Ledger Line Above: Which bright note sits on the first ledger line above Bass Clef?'
+        },
+        {
+          'midi': 64,
+          'clef': 'bass',
+          'prompt': 'High Cello Ledger Lines: Identify this 4th-position note 2 ledger lines above Bass Clef!'
+        },
+        {
+          'midi': 67,
+          'clef': 'bass',
+          'prompt': 'Bass Ledger Boss: Name this soaring note 3 ledger lines above the Bass staff!'
+        },
+      ];
+    } else if (includeGrand && instrumentId == MusicTheory.instrumentGuitar) {
+      // Guitar 8vb (sounding 40..76 -> drawn at +12 on Treble clef: 52..88)
+      items = [
+        {
+          'midi': 45,
+          'clef': 'treble',
+          'prompt': 'Guitar Treble (8vb) Ledger Lines Below: Name this low note 2 ledger lines under Treble!'
+        },
+        {
+          'midi': 48,
+          'clef': 'treble',
+          'prompt': 'Guitar Treble (8vb) Ledger Line: Identify this note on the 1st ledger line below Treble!'
+        },
+        {
+          'midi': 67,
+          'clef': 'treble',
+          'prompt': 'Guitar Upper Treble (8vb): Which note sits right above the top Treble line?'
+        },
+        {
+          'midi': 69,
+          'clef': 'treble',
+          'prompt': 'Guitar High Ledger Line (8vb): Name this note on the 1st ledger line above Treble!'
+        },
+        {
+          'midi': 72,
+          'clef': 'treble',
+          'prompt': 'Guitar Ledger Boss (8vb): Identify this high note 2 ledger lines above the Treble staff!'
+        },
+      ];
+    } else if (includeGrand && instrumentId == MusicTheory.instrumentUkulele) {
+      // Ukulele Treble range 60..81
+      items = [
+        {
+          'midi': 60,
+          'clef': 'treble',
+          'prompt': 'Ukulele Low Ledger Line: Name this open-string note 1 ledger line below Treble!'
+        },
+        {
+          'midi': 62,
+          'clef': 'treble',
+          'prompt': 'Ukulele Below the Staff: Which note hangs just under the bottom Treble line?'
+        },
+        {
+          'midi': 77,
+          'clef': 'treble',
+          'prompt': 'Ukulele High Treble: Name this note on the top line of the Treble staff!'
+        },
+        {
+          'midi': 79,
+          'clef': 'treble',
+          'prompt': 'Ukulele Above the Staff: Which high fret note sits right on top of the Treble staff?'
+        },
+        {
+          'midi': 81,
+          'clef': 'treble',
+          'prompt': 'Ukulele Ledger Boss: Identify this high note on the 1st ledger line above Treble!'
+        },
+      ];
+    } else if (includeGrand && instrumentId == MusicTheory.instrumentViolin) {
+      // Violin Treble range 55..84
+      items = [
+        {
+          'midi': 55,
+          'clef': 'treble',
+          'prompt': 'Violin Low G-String Ledger: Identify this note tucked under the 2nd ledger line below Treble!'
+        },
+        {
+          'midi': 57,
+          'clef': 'treble',
+          'prompt': 'Violin Low Ledger Lines: Which note sits on the 2nd ledger line below Treble?'
+        },
+        {
+          'midi': 60,
+          'clef': 'treble',
+          'prompt': 'Violin Ledger Line Below: Name this note on the 1st ledger line under Treble!'
+        },
+        {
+          'midi': 81,
+          'clef': 'treble',
+          'prompt': 'Violin High Ledger Line: Identify this E-string note on the 1st ledger line above Treble!'
+        },
+        {
+          'midi': 84,
+          'clef': 'treble',
+          'prompt': 'Violin 3rd-Position Boss: Name this soaring note 2 ledger lines above Treble!'
+        },
+      ];
+    } else if (includeGrand && instrumentId == MusicTheory.instrumentFlute) {
+      // Flute Treble range 60..84
+      items = [
+        {
+          'midi': 60,
+          'clef': 'treble',
+          'prompt': 'Flute Low Ledger Line: Name this footjoint note on the 1st ledger line below Treble!'
+        },
+        {
+          'midi': 62,
+          'clef': 'treble',
+          'prompt': 'Flute Low Register: Which note sits right below the bottom Treble line?'
+        },
+        {
+          'midi': 79,
+          'clef': 'treble',
+          'prompt': 'Flute Upper Register: Name this note sitting right above the top Treble line!'
+        },
+        {
+          'midi': 81,
+          'clef': 'treble',
+          'prompt': 'Flute High Ledger Line: Identify this bright note on the 1st ledger line above Treble!'
+        },
+        {
+          'midi': 84,
+          'clef': 'treble',
+          'prompt': 'Flute Ledger Boss: Identify this soaring note 2 ledger lines above the Treble staff!'
+        },
+      ];
+    } else if (includeGrand && instrumentId == MusicTheory.instrumentDizi) {
+      // Dizi Treble range 69..93 (upper register ledger lines!)
+      items = [
+        {
+          'midi': 79,
+          'clef': 'treble',
+          'prompt': 'Dizi Upper Staff: Name this note resting right on top of the Treble staff!'
+        },
+        {
+          'midi': 81,
+          'clef': 'treble',
+          'prompt': 'Dizi Overblow Ledger Line: Identify this note on the 1st ledger line above Treble!'
+        },
+        {
+          'midi': 83,
+          'clef': 'treble',
+          'prompt': 'Dizi High Register: Which note sits just above the 1st upper ledger line?'
+        },
+        {
+          'midi': 86,
+          'clef': 'treble',
+          'prompt': 'Dizi High Overblow: Name this bright note just above the 2nd upper ledger line!'
+        },
+        {
+          'midi': 88,
+          'clef': 'treble',
+          'prompt': 'Dizi Ledger Boss: Identify this soaring note 3 ledger lines above the Treble staff!'
+        },
+      ];
+    } else if (includeGrand && instrumentId == MusicTheory.instrumentTrumpet) {
+      // Trumpet Treble range 52..82
+      items = [
+        {
+          'midi': 55,
+          'clef': 'treble',
+          'prompt': 'Trumpet Low Ledger Lines: Name this deep brass note tucked under the 2nd ledger line below Treble!'
+        },
+        {
+          'midi': 57,
+          'clef': 'treble',
+          'prompt': 'Trumpet Low Register: Which note sits on the 2nd ledger line below Treble?'
+        },
+        {
+          'midi': 60,
+          'clef': 'treble',
+          'prompt': 'Trumpet Ledger Line Below: Identify this note on the 1st ledger line under Treble!'
+        },
+        {
+          'midi': 79,
+          'clef': 'treble',
+          'prompt': 'Trumpet Upper Register: Name this bright note sitting right above the top Treble line!'
+        },
+        {
+          'midi': 81,
+          'clef': 'treble',
+          'prompt': 'Trumpet High Ledger Boss: Identify this note on the 1st ledger line above Treble!'
+        },
+      ];
+    } else {
+      // Theory Lab 2 (`staff_ledger_lines`) or custom module fallback
+      items = [
+        {
+          'midi': 57,
+          'clef': 'treble',
+          'prompt':
+              'Ledger Lines Below Treble: Which low note sits 2 ledger lines under Treble?'
+        },
+        {
+          'midi': 81,
+          'clef': 'treble',
+          'prompt':
+              'Ledger Lines Above Treble: Which high note sits on the first ledger line above Treble?'
+        },
+        {
+          'midi': 84,
+          'clef': 'treble',
+          'prompt':
+              'High Treble Ledger Line: Identify this soaring note 2 ledger lines above the Treble staff!'
+        },
+        {
+          'midi': 36,
+          'clef': 'bass',
+          'prompt':
+              'Ledger Lines Below Bass: Which deep note sits 2 ledger lines under Bass Clef?'
+        },
+        {
+          'midi': 64,
+          'clef': 'bass',
+          'prompt': 'Ledger Lines Above Bass: Which note climbs 2 ledger lines above the Bass staff?'
         },
       ];
     }
@@ -1935,22 +3030,28 @@ class ExerciseGenerator {
       final it = items[i];
       final m = _toInt(it['midi']);
       final cl = _str(it['clef']);
-      final correct = includeGrand ? _fn(m) : _nn(m);
+      final staffM = cl == 'treble' && includeGrand ? m + staffOffset : m;
+      final useOctaveChoices = useGrand;
+      final correct = useOctaveChoices
+          ? _fn(m, preferFlats: pf)
+          : _nn(m, preferFlats: pf);
       final choices = <String>[correct];
       final oct = (m / 12.0).floor() - 1;
       for (final c in allChoices) {
-        final cand = includeGrand ? '$c$oct' : c;
+        final cand = useOctaveChoices ? '$c$oct' : c;
         if (cand != correct && choices.length < 4) choices.add(cand);
       }
-      final shift = (i + m) % choices.length;
+      var shift = (i + 1 + m) % choices.length;
+      if (shift == 0 && i.isOdd) shift = 1;
       final rotated = _rotate(choices, shift);
       exs.add(<String, dynamic>{
         'type': 'multiple_choice',
         'prompt': _str(it['prompt']),
         'hint': 'Count step-by-step from the top/bottom staff line onto each ledger line!',
         'staff_clef': cl,
-        'staff_midis': <int>[m],
+        'staff_midis': <int>[staffM],
         'force_black_ink': true,
+        'prefer_flats': pf,
         'audio_note': m,
         'timbre': timbre,
         'choices': rotated,
@@ -1960,40 +3061,127 @@ class ExerciseGenerator {
     return exs;
   }
 
-  static List<_Ex> _genWideIntervals(String timbre) {
-    const pairs = <List<int>>[
-      [55, 9], // Major 6th (G3 -> E4)
-      [53, 11], // Major 7th (F3 -> E4)
-      [55, 14], // Major 9th (G3 -> A4)
-      [48, 16], // Major 10th (C3 -> E4)
-      [48, 24], // Double Octave (C3 -> C5!)
-    ];
-    const poolSemis = [8, 9, 10, 11, 12, 14, 16, 19, 24];
+  static List<_Ex> _genWideIntervals(String instrumentId, String timbre) {
+    final mod = InstrumentRegistry.getModule(instrumentId);
+    final isVoice = mod.notationMode == MusicTheory.notationPitchBarOnly;
+    final useGrand = mod.supportsGrandStaff;
+    final clef = useGrand ? 'grand' : mod.defaultClef;
+    final pf = mod.preferFlats;
+    final staffOffset = mod.writtenStaffMidiOffset;
+
+    List<List<int>> pairs;
+    switch (instrumentId) {
+      case MusicTheory.instrumentPiano:
+        pairs = const [
+          [55, 9], // Major 6th (G3 -> E4)
+          [53, 11], // Major 7th (F3 -> E4)
+          [55, 14], // Major 9th (G3 -> A4)
+          [48, 16], // Major 10th (C3 -> E4)
+          [48, 24], // Double Octave (C3 -> C5)
+        ];
+      case MusicTheory.instrumentCello:
+        pairs = const [
+          [43, 9], // G2 -> E3
+          [41, 11], // F2 -> E3
+          [43, 14], // G2 -> A3
+          [36, 16], // C2 -> E3
+          [36, 24], // C2 -> C4
+        ];
+      case MusicTheory.instrumentGuitar:
+        pairs = const [
+          [43, 9], // G2 -> E3 (written G3 -> E4)
+          [48, 11], // C3 -> B3 (written C4 -> B4)
+          [45, 14], // A2 -> B3 (written A3 -> B4)
+          [43, 16], // G2 -> B3 (written G3 -> B4)
+          [40, 24], // E2 -> E4 (written E3 -> E5)
+        ];
+      case MusicTheory.instrumentUkulele:
+        pairs = const [
+          [60, 9], // C4 -> A4
+          [60, 11], // C4 -> B4
+          [60, 14], // C4 -> D5
+          [60, 16], // C4 -> E5
+          [60, 19], // C4 -> G5 (Perfect 12th — fits Ukulele 60..81!)
+        ];
+      case MusicTheory.instrumentViolin:
+        pairs = const [
+          [62, 9], // D4 -> B4
+          [60, 11], // C4 -> B4
+          [62, 14], // D4 -> E5
+          [55, 16], // G3 -> B4
+          [55, 24], // G3 -> G5
+        ];
+      case MusicTheory.instrumentFlute:
+        pairs = const [
+          [62, 9], // D4 -> B4
+          [60, 11], // C4 -> B4
+          [62, 14], // D4 -> E5
+          [60, 16], // C4 -> E5
+          [60, 24], // C4 -> C6
+        ];
+      case MusicTheory.instrumentDizi:
+        pairs = const [
+          [74, 9], // D5 -> B5
+          [74, 11], // D5 -> C#6
+          [74, 14], // D5 -> E6
+          [74, 16], // D5 -> F#6
+          [69, 24], // A4 -> A6
+        ];
+      case MusicTheory.instrumentTrumpet:
+        pairs = const [
+          [58, 9], // Bb3 -> G4
+          [58, 11], // Bb3 -> A4
+          [58, 14], // Bb3 -> C5
+          [58, 16], // Bb3 -> D5
+          [53, 24], // F3 -> F5
+        ];
+      default:
+        final sr = mod.sprintRange;
+        final lo = sr.min;
+        final span = sr.max - sr.min;
+        pairs = [
+          [lo, math.min(9, span)],
+          [lo, math.min(11, span)],
+          [lo, math.min(14, span)],
+          [lo, math.min(16, span)],
+          [lo, span >= 24 ? 24 : (span >= 19 ? 19 : math.min(12, span))],
+        ];
+    }
+
+    const simpleWidePool = [8, 9, 10, 11, 12];
+    const compoundPool = [12, 14, 16, 19, 24];
+    final staffLabel = useGrand ? 'Grand Staff' : '${_cap(clef)} Staff';
     final exs = <_Ex>[];
     for (var i = 0; i < pairs.length; i++) {
       final root = pairs[i][0];
       final semi = pairs[i][1];
       final correctName = MusicTheory.intervalName(semi);
+      final poolSemis = semi > 12 ? compoundPool : simpleWidePool;
       final choices = <String>[correctName];
       for (final s in poolSemis) {
         final nm = MusicTheory.intervalName(s);
         if (nm != correctName && choices.length < 4) choices.add(nm);
       }
-      final shift = (root + semi) % choices.length;
+      final shift = (i + 1 + (semi ~/ 2)) % choices.length;
       final rotated = _rotate(choices, shift);
-      exs.add(<String, dynamic>{
+      final ex = <String, dynamic>{
         'type': 'multiple_choice',
-        'prompt':
-            'Wide & Compound Interval! Listen & read the Grand Staff — what jump is this?',
+        'prompt': isVoice
+            ? 'Wide & Compound Interval! Listen closely — what musical leap is this?'
+            : 'Wide & Compound Interval! Listen & read the $staffLabel — what jump is this?',
         'hint': _intervalKidHint(
             semi, 'Compare to 1 Octave (12 semitones) or 2 Octaves (24 semitones)!'),
         'audio_melody': <int>[root, root + semi],
-        'staff_clef': 'grand',
-        'staff_midis': <int>[root, root + semi],
+        'prefer_flats': pf,
         'timbre': timbre,
         'choices': rotated,
         'correct_index': rotated.indexOf(correctName),
-      });
+      };
+      if (!isVoice) {
+        ex['staff_clef'] = clef;
+        ex['staff_midis'] = <int>[root + staffOffset, root + semi + staffOffset];
+      }
+      exs.add(ex);
     }
     return exs;
   }
@@ -2003,41 +3191,48 @@ class ExerciseGenerator {
   // ===========================================================================
 
   static List<_Ex> _genPopFourChordFormula(String instrumentId, String timbre, int home) {
+    final mod = InstrumentRegistry.getModule(instrumentId);
+    final isBass = mod.defaultClef == 'bass';
+    final isVoice = mod.notationMode == MusicTheory.notationPitchBarOnly;
+    final chordTimbre = _chordQuizTimbre(timbre);
+
+    final teachCard = <String, dynamic>{
+      'title': 'The 4-Chord Pop Formula: I – V – vi – IV',
+      'body':
+          'Hundreds of hit pop songs use the same 4-chord recipe! UPPERCASE numbers (I, IV, V) are bright Major chords (C, F, G), while lowercase (vi) is a warm Minor chord (Am).',
+      if (!isVoice) 'clef': mod.defaultClef,
+      'midis': isBass ? <int>[48, 52, 55] : <int>[60, 64, 67],
+      'key_signature': 'C',
+      'time_signature': '4/4',
+      'rhythm_symbol': '',
+      'timbre': chordTimbre,
+    };
+
     final exs = <_Ex>[
       <String, dynamic>{
         'type': 'multiple_choice',
         'prompt':
             "In Pop Music's Nashville Number System, why is 'vi' written in lowercase while 'I', 'IV', and 'V' are UPPERCASE?",
         'hint': 'Look at C, F, G (bright Major) vs. Am (cozy Minor)!',
-        'audio_chord': <int>[69, 72, 76],
-        'timbre': timbre,
+        'audio_chord': isBass ? <int>[57, 60, 64] : <int>[69, 72, 76],
+        'timbre': chordTimbre,
         'choices': <String>[
-          'Lowercase = Minor chord, UPPERCASE = Major chord!',
           'Lowercase means play quieter',
+          'Lowercase = Minor chord, UPPERCASE = Major chord!',
           'Lowercase means skip that bar',
         ],
-        'correct_index': 0,
-        'teach_card': <String, dynamic>{
-          'title': 'The 4-Chord Pop Formula: I – V – vi – IV',
-          'body':
-              'Hundreds of hit pop songs use the same 4-chord recipe! UPPERCASE numbers (I, IV, V) are bright Major chords (C, F, G), while lowercase (vi) is a warm Minor chord (Am).',
-          'clef': 'treble',
-          'midis': <int>[60, 64, 67],
-          'key_signature': 'C',
-          'time_signature': '4/4',
-          'rhythm_symbol': '',
-          'timbre': timbre,
-        },
+        'correct_index': 1,
+        'teach_card': teachCard,
       },
       <String, dynamic>{
         'type': 'multiple_choice',
         'prompt':
             'In the key of C Major, which 4 chords are the famous Pop Chorus progression I – V – vi – IV?',
         'hint': 'Count up C(1), D(2), E(3), F(4), G(5), A(6)!',
-        'audio_chord': <int>[60, 64, 67],
-        'timbre': timbre,
-        'choices': <String>['C – G – Am – F', 'C – D – E – F', 'Am – Bm – Cm – Dm'],
-        'correct_index': 0,
+        'audio_chord': isBass ? <int>[48, 52, 55] : <int>[60, 64, 67],
+        'timbre': chordTimbre,
+        'choices': <String>['C – D – E – F', 'Am – Bm – Cm – Dm', 'C – G – Am – F'],
+        'correct_index': 2,
       },
     ];
     if (const [
@@ -2049,57 +3244,145 @@ class ExerciseGenerator {
       exs.add(_makeChordProgressionEx(instrumentId, 'campfire'));
     } else if (instrumentId == MusicTheory.instrumentViolin) {
       exs.add(_makeBowedEx(MusicTheory.instrumentViolin, [72, 71, 69, 65, 67, 72],
-          'Pop Chorus Hook on Violin (over I – V – vi – IV)!', true, 92));
+          'Pop Chorus Hook on Violin (over I – V – vi – IV)!', true, 92,
+          keySignature: 'C',
+          customHint: 'Play this catchy pop chorus hook cleanly over C – G – Am – F!'));
     } else if (instrumentId == MusicTheory.instrumentCello) {
       exs.add(_makeBowedEx(MusicTheory.instrumentCello, [48, 43, 45, 41, 48],
-          'Pop Bassline on Cello (C – G – A – F -> C)!', true, 84));
+          'Pop Bassline on Cello (C – G – A – F -> C)!', true, 84,
+          keySignature: 'C',
+          customHint: 'Anchor the pop band with resonant bass roots C3 – G2 – A2 – F2 -> C3!'));
     } else if (instrumentId == MusicTheory.instrumentVoice) {
       exs.add(_makeMicMelodyEx([home + 7, home + 7, home + 9, home + 7, home + 4],
-          'Sing this catchy Pop Chorus hook!', 'voice'));
+          'Sing this catchy Pop Chorus hook!', 'voice',
+          tonicMidi: home));
     } else {
-      final mod = InstrumentRegistry.getModule(instrumentId);
       final dname = mod.displayName;
       final rootM = mod.getScaleRootMidi('major', twoOctave: false);
       final hook = <int>[rootM + 7, rootM + 7, rootM + 9, rootM + 7, rootM + 4];
-      if (mod.notationMode == MusicTheory.notationPitchBarOnly) {
-        exs.add(_makeMicMelodyEx(hook, '$dname: Play this catchy Pop Chorus hook!', timbre));
+      final hookKey = _echoKeyForRoot(rootM);
+      final hookFlats =
+          mod.preferFlats || hookKey == 'Bb' || hookKey == 'F' || hookKey == 'Eb';
+      if (isVoice) {
+        exs.add(_makeMicMelodyEx(hook, '$dname: Play this catchy Pop Chorus hook!', timbre,
+            tonicMidi: rootM));
       } else {
         exs.add(_makeStaffPlayPhraseEx(
           instrumentId,
           timbre,
           mod.defaultClef,
-          'C',
+          hookKey,
           '4/4',
           hook,
-          [1.0, 1.0, 1.0, 1.0, 2.0],
+          [0.5, 0.5, 1.0, 1.0, 1.0],
           'Pop Chorus Hook on $dname (over I – V – vi – IV)!',
           'Read & play this catchy pop hook over the 4-chord progression!',
+          hookFlats,
         ));
       }
     }
     return exs;
   }
 
-  static List<_Ex> _genPopGroovesStrumming() {
+  static List<_Ex> _genPopGroovesStrumming(String instrumentId) {
+    final mod = InstrumentRegistry.getModule(instrumentId);
+    if (mod.supportsCapo) {
+      return [
+        _tap('Pop Backbeat Pulse: Lock into beats 1, 2, 3, 4 & (the modern pop lift)!',
+            'Four steady hits plus a quick upbeat bounce right before the next bar!', 92,
+            [0.0, 1.0, 2.0, 3.0, 3.5]),
+        _tap('THE ISLAND STRUM (D – D U – U D U): Tap the #1 acoustic pop rhythm!',
+            'Notice the sneaky rest on Beat 3 — tap 1, 2-and, (rest 3), and-4-and!', 86,
+            [0.0, 1.0, 1.5, 2.5, 3.0, 3.5]),
+        _tap('Upbeat Synth-Pop Bounce (1, 2-and, 3, 4-and)!',
+            'Feel that bouncy pop chorus energy!', 96, [0.0, 1.0, 1.5, 2.0, 3.0, 3.5]),
+        <String, dynamic>{
+          'type': 'multiple_choice',
+          'prompt': 'Why does the Island Strum (D – D U – U D U) sound so groovy in pop songs?',
+          'hint': 'Watch what happens on Beat 3!',
+          'choices': <String>[
+            'It has no tempo',
+            'Skipping Beat 3 creates a catchy syncopated bounce!',
+            'You only play one note',
+          ],
+          'correct_index': 1,
+        },
+      ];
+    }
+
+    if (instrumentId == MusicTheory.instrumentPiano) {
+      return [
+        _tap('Piano Pop Pulse: LH Bass on 1 & 3, RH Comping lifting on 4-and!',
+            'Four steady beats plus a bright upbeat push right before the next bar!', 92,
+            [0.0, 1.0, 2.0, 3.0, 3.5]),
+        _tap('Syncopated Pop Comping Groove (1, 2-and, rest 3, and-4-and)!',
+            'Leave Beat 3 open and push your RH chord onto the off-beats for modern pop bounce!',
+            86, [0.0, 1.0, 1.5, 2.5, 3.0, 3.5]),
+        _tap('Upbeat Pop Piano Bounce (1, 2-and, 3, 4-and)!',
+            'Lock left-hand bass with bouncy right-hand pop chords!', 96,
+            [0.0, 1.0, 1.5, 2.0, 3.0, 3.5]),
+        <String, dynamic>{
+          'type': 'multiple_choice',
+          'prompt': 'What gives a syncopated Pop Piano comping groove its catchy bounce?',
+          'hint': 'Notice what happens when your right hand anticipates Beat 3 on the off-beat!',
+          'choices': <String>[
+            'Playing without any tempo',
+            'Holding one note for 16 beats',
+            'Anticipating Beat 3 on the off-beat creates a lively syncopated bounce!',
+          ],
+          'correct_index': 2,
+        },
+      ];
+    }
+
+    if (instrumentId == MusicTheory.instrumentViolin ||
+        instrumentId == MusicTheory.instrumentCello) {
+      final dname = mod.displayName;
+      return [
+        _tap('$dname Pop Backbeat: Steady bow strokes on 1, 2, 3, 4-and!',
+            'Keep a relaxed bow arm and catch the quick upbeat lift on 4-and!', 92,
+            [0.0, 1.0, 2.0, 3.0, 3.5]),
+        _tap('Syncopated Pop Bowing Groove (1, 2-and, rest 3, and-4-and)!',
+            'Float cleanly across Beat 3 and lean gently into the off-beat accents!', 86,
+            [0.0, 1.0, 1.5, 2.5, 3.0, 3.5]),
+        _tap('Upbeat String Pop Bounce (1, 2-and, 3, 4-and)!',
+            'Feel that crisp pop chorus drive on beats 2 and 4!', 96,
+            [0.0, 1.0, 1.5, 2.0, 3.0, 3.5]),
+        <String, dynamic>{
+          'type': 'multiple_choice',
+          'prompt': 'How do pop string players lock into a syncopated groove?',
+          'hint': 'Think about where the catchy rhythmic lift lands between the main beats!',
+          'choices': <String>[
+            'Ignoring the drummer completely',
+            'Putting light accents on off-beats ("and" beats) while keeping a steady pulse!',
+            'Playing only slow whole notes',
+          ],
+          'correct_index': 1,
+        },
+      ];
+    }
+
+    final dname = mod.displayName;
     return [
-      _tap('Pop Backbeat Pulse: Lock into beats 1, 2, 3, 4 & (the modern pop lift)!',
-          'Four steady hits plus a quick upbeat bounce right before the next bar!', 92,
+      _tap('$dname Pop Backbeat Phrasing: Clean articulation on 1, 2, 3, 4-and!',
+          'Keep steady air and crisp tonguing with an upbeat lift on 4-and!', 92,
           [0.0, 1.0, 2.0, 3.0, 3.5]),
-      _tap('THE ISLAND STRUM (D – D U – U D U): Tap the #1 acoustic pop rhythm!',
-          'Notice the sneaky rest on Beat 3 — tap 1, 2-and, (rest 3), and-4-and!', 86,
+      _tap('$dname Syncopated Pop Riff (1, 2-and, rest 3, and-4-and)!',
+          'Leave Beat 3 cleanly silent and punch the off-beat bounce right in the pocket!', 86,
           [0.0, 1.0, 1.5, 2.5, 3.0, 3.5]),
-      _tap('Upbeat Synth-Pop Bounce (1, 2-and, 3, 4-and)!', 'Feel that bouncy pop chorus energy!',
-          96, [0.0, 1.0, 1.5, 2.0, 3.0, 3.5]),
+      _tap('Upbeat Pop Chorus Bounce (1, 2-and, 3, 4-and)!',
+          'Feel that tight pop horn & wind section energy!', 96,
+          [0.0, 1.0, 1.5, 2.0, 3.0, 3.5]),
       <String, dynamic>{
         'type': 'multiple_choice',
-        'prompt': 'Why does the Island Strum (D – D U – U D U) sound so groovy in pop songs?',
-        'hint': 'Watch what happens on Beat 3!',
+        'prompt': 'What gives a syncopated pop horn or wind riff its catchy bounce?',
+        'hint': 'Listen to the space left open on Beat 3!',
         'choices': <String>[
-          'Skipping Beat 3 creates a catchy syncopated bounce!',
-          'It has no tempo',
-          'You only play one note',
+          'Holding one long flat note',
+          'Never taking a breath',
+          'Accenting off-beats ("and" beats) and leaving rhythmic space on Beat 3!',
         ],
-        'correct_index': 0,
+        'correct_index': 2,
       },
     ];
   }
@@ -2107,19 +3390,25 @@ class ExerciseGenerator {
   static List<_Ex> _genPopColorChords(String instrumentId, String timbre, int home) {
     final mod = InstrumentRegistry.getModule(instrumentId);
     final isBass = mod.defaultClef == 'bass';
-    final colorTeachCard = <String, dynamic>{
+    final isVoice = mod.notationMode == MusicTheory.notationPitchBarOnly;
+    final chordTimbre = _chordQuizTimbre(timbre);
+
+    var colorTeachCard = <String, dynamic>{
       'title': 'Pop Color Chords: 7ths, Add9 & Sus4',
       'body':
           'Adding one extra sparkle note transforms plain triads into dreamy modern pop chords: Fmaj7 (F–A–C–E), Am7 (A–C–E–G), Cadd9, and floating Dsus4!',
-      'clef': isBass ? 'bass' : 'treble',
+      if (!isVoice) 'clef': isBass ? 'bass' : 'treble',
       'midis': isBass ? <int>[41, 45, 48, 52] : <int>[65, 69, 72, 76],
       'key_signature': 'C',
       'time_signature': '4/4',
       'rhythm_symbol': '',
-      'timbre': timbre,
+      'timbre': chordTimbre,
     };
+
     var exs = <_Ex>[];
     if (instrumentId == MusicTheory.instrumentGuitar) {
+      colorTeachCard['body'] =
+          'Adding one extra sparkle note transforms plain triads into effortless guitar pop shapes: Fmaj7, Cadd9, Em7, and floating Dsus4!';
       exs = [
         _makeGuitarChordEx('Fmaj7', true),
         _makeGuitarChordEx('Cadd9', true),
@@ -2127,71 +3416,178 @@ class ExerciseGenerator {
         _makeGuitarChordEx('Dsus4', true),
       ];
     } else if (instrumentId == MusicTheory.instrumentUkulele) {
+      colorTeachCard['body'] =
+          'Unlock dreamy modern pop ukulele color chords: Am7 (0 fingers!), easy 2-finger Em7, sparkly Cadd9, and lush Fmaj7!';
       exs = [
         _makeUkuleleChordEx('Am7', true),
         _makeUkuleleChordEx('Em7', true),
         _makeUkuleleChordEx('Cadd9', true),
-        _makeUkuleleChordEx('G7', true),
+        _makeUkuleleChordEx('Fmaj7', true),
       ];
     } else if (instrumentId == MusicTheory.instrumentPiano) {
+      colorTeachCard['title'] = 'Pop Piano Color Chords & Smooth Inversions';
+      colorTeachCard['body'] =
+          'Add lush 7ths (Fmaj7, Am7) and use 1-finger inversions (G/B, F/C) so your hand glides smoothly without jumping across the keyboard!';
       for (final sym in const ['Fmaj7', 'Am7', 'G_inv', 'F_inv']) {
         final ch = MusicTheory.pianoChords[sym];
         if (ch == null) continue;
+        final dispSym = _str(ch['symbol']).isNotEmpty ? _str(ch['symbol']) : sym;
+        final name = _str(ch['name']);
+        final label = name.contains(dispSym) ? name : '$name ($dispSym)';
         exs.add(<String, dynamic>{
           'type': 'piano_chord_build',
-          'prompt': 'Pop Piano Voicing: Build ${_str(ch['name'])} (${_str(ch['symbol'])})!',
+          'prompt': 'Pop Piano Voicing: Build $label!',
           'hint': _str(ch['hint']),
-          'chord_symbol': sym,
+          'chord_symbol': dispSym,
           'target_midis': List<int>.from((ch['midis'] as List?) ?? const []),
           'show_guide': true,
           'timbre': 'piano',
         });
       }
     } else if (instrumentId == MusicTheory.instrumentViolin) {
+      colorTeachCard['title'] = 'Pop 7th Arpeggios: Fmaj7, Am7 & G7';
+      colorTeachCard['body'] =
+          'Outline lush 4-note pop chords note by note on Violin: Fmaj7 (F–A–C–E), Am7 (A–C–E–G), and energetic G7 (G–B–D–F)!';
       exs = [
         _makeBowedEx(MusicTheory.instrumentViolin, [65, 69, 72, 76],
-            'Pop Fmaj7 Arpeggio on Violin (F – A – C – E)!', false, 76),
+            'Pop Fmaj7 Arpeggio on Violin (F – A – C – E)!', false, 76,
+            keySignature: 'C',
+            customHint: 'Arpeggio (1–3–5–7): Float smoothly across D, A, and E strings!'),
         _makeBowedEx(MusicTheory.instrumentViolin, [69, 72, 76, 79],
-            'Pop Am7 Arpeggio on Violin (A – C – E – G)!', false, 76),
+            'Pop Am7 Arpeggio on Violin (A – C – E – G)!', false, 76,
+            keySignature: 'C',
+            customHint: 'Watch Low-2nd finger C5 on A string and G5 on E string!'),
         _makeBowedEx(MusicTheory.instrumentViolin, [67, 71, 74, 77],
-            'Pop G7 Tension Arpeggio (G – B – D – F)!', true, 78),
+            'Pop G7 Tension Arpeggio (G – B – D – F)!', true, 78,
+            keySignature: 'C',
+            customHint: 'Hear how the 7th note (F5) creates bright pop pull back to C!'),
       ];
     } else if (instrumentId == MusicTheory.instrumentCello) {
+      colorTeachCard['title'] = 'Pop 7th Arpeggios on Cello: Fmaj7, Am7 & G7';
+      colorTeachCard['body'] =
+          'Outline lush 4-note pop chords in Bass Clef: Fmaj7 (F–A–C–E), Am7 (A–C–E–G), and warm G7 (G–B–D–F)!';
       exs = [
         _makeBowedEx(MusicTheory.instrumentCello, [41, 45, 48, 52],
-            'Pop Fmaj7 Arpeggio on Cello (F – A – C – E)!', false, 72),
+            'Pop Fmaj7 Arpeggio on Cello (F – A – C – E)!', false, 72,
+            keySignature: 'C',
+            customHint: 'Arpeggio (1–3–5–7): Connect F2 – A2 – C3 – E3 with rich warm tone!'),
         _makeBowedEx(MusicTheory.instrumentCello, [45, 48, 52, 55],
-            'Pop Am7 Arpeggio on Cello (A – C – E – G)!', false, 72),
+            'Pop Am7 Arpeggio on Cello (A – C – E – G)!', false, 72,
+            keySignature: 'C',
+            customHint: 'Keep smooth, resonant bow crossings from G string to D string!'),
         _makeBowedEx(MusicTheory.instrumentCello, [43, 47, 50, 53],
-            'Pop G7 Arpeggio on Cello (G – B – D – F)!', true, 74),
+            'Pop G7 Arpeggio on Cello (G – B – D – F)!', true, 74,
+            keySignature: 'C',
+            customHint: 'Feel how the 7th (F3) wants to resolve smoothly home to C!'),
+      ];
+    } else if (instrumentId == MusicTheory.instrumentFlute) {
+      colorTeachCard = <String, dynamic>{
+        'title': 'Pop 7th Arpeggios & Melodic Hooks (Flute)',
+        'body':
+            'Play dreamy 4-note pop 7th arpeggios note by note on Flute: Fmaj7 (F4–A4–C5–E5) and warm Am7 (A4–C5–E5–G5)!',
+        'clef': 'treble',
+        'midis': <int>[65, 69, 72, 76],
+        'key_signature': 'C',
+        'time_signature': '4/4',
+        'rhythm_symbol': '',
+        'timbre': 'flute',
+      };
+      exs = [
+        _makeWindBrassEx(MusicTheory.instrumentFlute, [65, 69, 72, 76],
+            'Flute Pop Fmaj7 Arpeggio (F4 – A4 – C5 – E5)!',
+            keySignature: 'C',
+            customHint: 'Arpeggio (1–3–5–7): Connect F4 – A4 – C5 – E5 with warm, steady breath!'),
+        _makeWindBrassEx(MusicTheory.instrumentFlute, [69, 72, 76, 79],
+            'Flute Pop Am7 Arpeggio (A4 – C5 – E5 – G5)!',
+            keySignature: 'C',
+            customHint: 'Focus your airstream gently as you climb into high E5 and G5!'),
+        _makeMajorMinorEx(65, 'major', 'flute'),
+      ];
+    } else if (instrumentId == MusicTheory.instrumentDizi) {
+      colorTeachCard = <String, dynamic>{
+        'title': 'Pop 7th Arpeggios & Melodic Hooks (Dizi)',
+        'body':
+            'Play shimmering 4-note pop 7th arpeggios on Key-of-D Bamboo Dizi: Dmaj7 (D5–F#5–A5–C#6) and warm Bm7 (B4–D5–F#5–A5)!',
+        'clef': 'treble',
+        'midis': <int>[74, 78, 81, 85],
+        'key_signature': 'D',
+        'time_signature': '4/4',
+        'rhythm_symbol': '',
+        'timbre': 'dizi',
+      };
+      exs = [
+        _makeWindBrassEx(MusicTheory.instrumentDizi, [74, 78, 81, 85],
+            'Dizi Pop Dmaj7 Arpeggio (D5 – F#5 – A5 – C#6)!',
+            keySignature: 'D',
+            customHint: 'Arpeggio (1–3–5–7): Flow cleanly into overblow for bright A5 and C#6!'),
+        _makeWindBrassEx(MusicTheory.instrumentDizi, [71, 74, 78, 81],
+            'Dizi Pop Bm7 Arpeggio (B4 – D5 – F#5 – A5)!',
+            keySignature: 'D',
+            customHint: 'Seal your lower holes cleanly on B4 and climb evenly up to A5!'),
+        _makeMajorMinorEx(74, 'major', 'dizi'),
+      ];
+    } else if (instrumentId == MusicTheory.instrumentTrumpet) {
+      colorTeachCard = <String, dynamic>{
+        'title': 'Pop 7th Arpeggios & Horn Hooks (Bb Trumpet)',
+        'body':
+            'Outline lush modern pop 7th chords in Concert Bb: Bbmaj7 (Bb3–D4–F4–A4) and soulful Cm7 (C4–Eb4–G4–Bb4)!',
+        'clef': 'treble',
+        'midis': <int>[58, 62, 65, 69],
+        'key_signature': 'Bb',
+        'prefer_flats': true,
+        'time_signature': '4/4',
+        'rhythm_symbol': '',
+        'timbre': 'trumpet',
+      };
+      exs = [
+        _makeWindBrassEx(MusicTheory.instrumentTrumpet, [58, 62, 65, 69],
+            'Trumpet Pop Bbmaj7 Arpeggio (Bb3 – D4 – F4 – A4)!',
+            preferFlats: true,
+            keySignature: 'Bb',
+            customHint: 'Arpeggio (1–3–5–7): Connect Bb3 (0) – D4 (1–2) – F4 (0) – A4 (2) with golden tone!'),
+        _makeWindBrassEx(MusicTheory.instrumentTrumpet, [60, 63, 67, 70],
+            'Trumpet Pop Cm7 Arpeggio (C4 – Eb4 – G4 – Bb4)!',
+            preferFlats: true,
+            keySignature: 'Bb',
+            customHint: 'Arpeggio (1–b3–5–b7): Keep steady air across C4 – Eb4 – G4 – Bb4!'),
+        _makeMajorMinorEx(58, 'major', 'trumpet'),
       ];
     } else if (instrumentId == MusicTheory.instrumentVoice) {
       exs = [
         _makeMicMelodyEx([home, home + 4, home + 7, home + 11],
-            'Sing a dreamy Pop Major 7th Arpeggio!', 'voice'),
+            'Sing a dreamy Pop Major 7th Arpeggio!', 'voice',
+            tonicMidi: home),
         _makeMicMelodyEx([home, home + 3, home + 7, home + 10],
-            'Sing a smooth Pop Minor 7th Arpeggio!', 'voice'),
-        _makeMajorMinorEx(65, 'major', timbre),
+            'Sing a smooth Pop Minor 7th Arpeggio!', 'voice',
+            tonicMidi: home),
+        _makeMajorMinorEx(home, 'major', 'voice'),
       ];
     } else {
       final dname = mod.displayName;
+      final pf = mod.preferFlats;
       final sr = mod.sprintRange;
       final rootC = _clampi(mod.getScaleRootMidi('major', twoOctave: false), sr.min,
           math.max(sr.min, sr.max - 11));
-      if (mod.notationMode == MusicTheory.notationPitchBarOnly) {
+      if (isVoice) {
         exs = [
           _makeMicMelodyEx([rootC, rootC + 4, rootC + 7, rootC + 11],
-              '$dname: Dreamy Pop Major 7th Arpeggio!', timbre),
+              '$dname: Dreamy Pop Major 7th Arpeggio!', timbre,
+              tonicMidi: rootC),
           _makeMicMelodyEx([rootC, rootC + 3, rootC + 7, rootC + 10],
-              '$dname: Smooth Pop Minor 7th Arpeggio!', timbre),
+              '$dname: Smooth Pop Minor 7th Arpeggio!', timbre,
+              tonicMidi: rootC),
           _makeMajorMinorEx(rootC, 'major', timbre),
         ];
       } else {
         exs = [
           _makeScalePlayEx(instrumentId, [rootC, rootC + 4, rootC + 7, rootC + 11],
-              '$dname Pop Major 7th Arpeggio!', 'major'),
+              '$dname Pop Major 7th Arpeggio!', 'major',
+              preferFlats: pf,
+              customHint: 'Arpeggio (1–3–5–7): Outline each sparkling chord tone cleanly!'),
           _makeScalePlayEx(instrumentId, [rootC, rootC + 3, rootC + 7, rootC + 10],
-              '$dname Pop Minor 7th Arpeggio!', 'minor'),
+              '$dname Pop Minor 7th Arpeggio!', 'minor',
+              preferFlats: pf,
+              customHint: 'Minor 7th arpeggio (1–b3–5–b7): Keep every leap smooth and resonant!'),
           _makeMajorMinorEx(rootC, 'major', timbre),
         ];
       }
@@ -2200,56 +3596,247 @@ class ExerciseGenerator {
     return exs;
   }
 
-  static List<_Ex> _genPopKeysAndCapo(String timbre) {
+  static List<_Ex> _genPopKeysAndCapo(String instrumentId, String timbre) {
+    final mod = InstrumentRegistry.getModule(instrumentId);
+    final isBass = mod.defaultClef == 'bass';
+    final chordTimbre = _chordQuizTimbre(timbre);
+
+    // Guitar: Capo + Key-of-G shapes (rotated MCQ choices)
+    if (instrumentId == MusicTheory.instrumentGuitar) {
+      return [
+        <String, dynamic>{
+          'type': 'multiple_choice',
+          'prompt':
+              'A hit pop song is in Key of D Major (2 semitones higher than C). Where do you put a Guitar Capo to play easy Key of C shapes?',
+          'hint':
+              'Every fret on a guitar raises the pitch by 1 semitone! C -> C# (1) -> D (2)!',
+          'audio_melody': <int>[60, 62],
+          'timbre': 'guitar',
+          'choices': <String>['Capo Fret 5', 'Capo Fret 2', 'Capo Fret 7'],
+          'correct_index': 1,
+        },
+        <String, dynamic>{
+          'type': 'multiple_choice',
+          'prompt':
+              "You're playing I – V – vi – IV in Key of G Major instead of C Major. What are the 4 chords now?",
+          'hint': 'Count up the G Major scale: G(1), A(2), B(3), C(4), D(5), E(6)!',
+          'audio_chord': <int>[67, 71, 74],
+          'timbre': 'guitar',
+          'choices': <String>['G – A – B – C', 'D – A – Bm – G', 'G – D – Em – C'],
+          'correct_index': 2,
+        },
+        <String, dynamic>{
+          'type': 'multiple_choice',
+          'prompt': 'A singer says a pop song is too high for their voice! What should you do?',
+          'hint':
+              'You can move the entire chord progression to a lower key while keeping the same Roman numerals!',
+          'audio_melody': <int>[67, 60],
+          'timbre': 'guitar',
+          'choices': <String>[
+            'Play twice as fast',
+            'Transpose the song DOWN to a comfortable key',
+            'Only play drum beats',
+          ],
+          'correct_index': 1,
+        },
+        <String, dynamic>{
+          'type': 'multiple_choice',
+          'prompt':
+              'A song is in Bb Major (3 semitones above G). If you put a Guitar Capo on Fret 3, which easy chord shapes do you play?',
+          'hint': 'G + 3 frets = G# (1) -> A (2) -> Bb (3)!',
+          'audio_chord': <int>[70, 74, 77],
+          'timbre': 'guitar',
+          'choices': <String>[
+            'All barre chords',
+            'Only open strings',
+            'Easy Key of G shapes (G – D – Em – C)!',
+          ],
+          'correct_index': 2,
+        },
+      ];
+    }
+
+    // Ukulele: Ukulele Capo + Key-of-C/G shapes (ZERO "Guitar Capo" wording!)
+    if (instrumentId == MusicTheory.instrumentUkulele) {
+      return [
+        <String, dynamic>{
+          'type': 'multiple_choice',
+          'prompt':
+              'A hit pop song is in Key of D Major (2 semitones higher than C). Where do you clip a Ukulele Capo to play easy Key of C shapes?',
+          'hint':
+              'Every fret on your Ukulele raises the pitch by 1 semitone: C -> C# (1) -> D (2)!',
+          'audio_melody': <int>[60, 62],
+          'timbre': 'ukulele',
+          'choices': <String>['Capo Fret 5', 'Capo Fret 2', 'Capo Fret 7'],
+          'correct_index': 1,
+        },
+        <String, dynamic>{
+          'type': 'multiple_choice',
+          'prompt':
+              "You're playing I – V – vi – IV in Key of G Major instead of C Major on Ukulele. What are the 4 chords now?",
+          'hint': 'Count up the G Major scale: G(1), A(2), B(3), C(4), D(5), E(6)!',
+          'audio_chord': <int>[67, 71, 74],
+          'timbre': 'ukulele',
+          'choices': <String>['G – A – B – C', 'D – A – Bm – G', 'G – D – Em – C'],
+          'correct_index': 2,
+        },
+        <String, dynamic>{
+          'type': 'multiple_choice',
+          'prompt': 'A singer says a pop song is too high for their voice! What should you do?',
+          'hint':
+              'Move the song down to a lower key (or lower your Ukulele Capo) while keeping the same Roman numerals!',
+          'audio_melody': <int>[67, 60],
+          'timbre': 'ukulele',
+          'choices': <String>[
+            'Play twice as fast',
+            'Transpose the song DOWN to a comfortable key',
+            'Only strum muted strings',
+          ],
+          'correct_index': 1,
+        },
+        <String, dynamic>{
+          'type': 'multiple_choice',
+          'prompt':
+              'A pop song is in Bb Major (3 semitones above G). If you clip a Ukulele Capo on Fret 3, which breezy chord shapes do you play?',
+          'hint': 'G + 3 frets = G# (1) -> A (2) -> Bb (3)!',
+          'audio_chord': <int>[70, 74, 77],
+          'timbre': 'ukulele',
+          'choices': <String>[
+            'Only open strings',
+            'Easy Key of G shapes (G – D – Em – C)!',
+            'Retune down an entire octave',
+          ],
+          'correct_index': 1,
+        },
+      ];
+    }
+
+    // Trumpet: Concert vs. Written Bb Transposition quizzes (NO Capo/Barre chords!)
+    if (instrumentId == MusicTheory.instrumentTrumpet) {
+      return [
+        <String, dynamic>{
+          'type': 'multiple_choice',
+          'prompt':
+              'Your pop band jams in Concert Bb Major. Which Written key do you read on a Bb Trumpet?',
+          'hint':
+              'Bb Trumpet is written 1 whole step (2 semitones) HIGHER than Concert Pitch: Bb + 2 = C!',
+          'audio_melody': <int>[58, 62, 65, 70],
+          'prefer_flats': true,
+          'timbre': 'trumpet',
+          'choices': <String>[
+            'Written F Major (1♭)',
+            'Written C Major (0 sharps or flats!)',
+            'Written G Major (1♯)',
+          ],
+          'correct_index': 1,
+        },
+        <String, dynamic>{
+          'type': 'multiple_choice',
+          'prompt':
+              'Your band calls a song in Concert C Major. Reading 1 whole step higher on Bb Trumpet puts you in which Written key?',
+          'hint': 'C + 1 whole step (2 semitones) = D Major (2 sharps: F# & C#)!',
+          'audio_melody': <int>[60, 62, 64, 67],
+          'timbre': 'trumpet',
+          'choices': <String>[
+            'Written Bb Major (2♭)',
+            'Written Eb Major (3♭)',
+            'Written D Major (2♯)',
+          ],
+          'correct_index': 2,
+        },
+        <String, dynamic>{
+          'type': 'multiple_choice',
+          'prompt': 'A singer says a pop song is too high for their voice! What should the band do?',
+          'hint':
+              'Moving the entire progression down to a lower key keeps the exact same melody & Roman numerals!',
+          'audio_melody': <int>[65, 58],
+          'prefer_flats': true,
+          'timbre': 'trumpet',
+          'choices': <String>[
+            'Play twice as fast',
+            'Transpose the song DOWN to a comfortable key',
+            'Play only open-valve notes',
+          ],
+          'correct_index': 1,
+        },
+        <String, dynamic>{
+          'type': 'multiple_choice',
+          'prompt':
+              'In Concert Bb Major (a classic horn key!), which 4 chords form the I – V – vi – IV pop progression?',
+          'hint': 'Count up Concert Bb Major: Bb(1), C(2), D(3), Eb(4), F(5), G(6)!',
+          'audio_chord': <int>[58, 62, 65],
+          'prefer_flats': true,
+          'timbre': 'piano',
+          'choices': <String>[
+            'Bb – C – D – Eb',
+            'C – G – Am – F',
+            'Bb – F – Gm – Eb',
+          ],
+          'correct_index': 2,
+        },
+      ];
+    }
+
+    // Piano / Violin / Cello / Flute / Dizi (and other non-capo instruments):
+    // Key Signature & Transposition quizzes — ZERO Capo or Barre-chord questions!
+    // Bass chords shifted -12 for Cello so all pitches stay <= 67!
+    final dStep = isBass ? <int>[48, 50] : <int>[60, 62];
+    final gChord = isBass ? <int>[55, 59, 62] : <int>[67, 71, 74];
+    final downStep = isBass ? <int>[55, 48] : <int>[67, 60];
+    final fChord = isBass ? <int>[53, 57, 60] : <int>[65, 69, 72];
     return [
       <String, dynamic>{
         'type': 'multiple_choice',
         'prompt':
-            'A hit pop song is in Key of D Major (2 semitones higher than C). Where do you put a Capo to play easy Key of C shapes?',
-        'hint':
-            'Every fret on a guitar/ukulele raises the pitch by 1 semitone! C -> C# (1) -> D (2)!',
-        'audio_melody': <int>[60, 62],
+            'A hit pop song transposes from Key of C Major UP 2 semitones into Key of D Major. Which sharps belong to D Major?',
+        'hint': 'D Major has 2 sharps — F# and C# — so every melody note shifts up 1 whole step!',
+        'audio_melody': dStep,
         'timbre': timbre,
-        'choices': <String>['Capo Fret 2', 'Capo Fret 5', 'Capo Fret 7'],
-        'correct_index': 0,
+        'choices': <String>[
+          'No sharps or flats',
+          '2 sharps (F# and C#)',
+          '2 flats (Bb and Eb)',
+        ],
+        'correct_index': 1,
       },
       <String, dynamic>{
         'type': 'multiple_choice',
         'prompt':
-            "You're playing I – V – vi – IV in Key of G Major instead of C Major. What are the 4 chords now?",
+            "You're playing I – V – vi – IV in Key of G Major (1♯) instead of C Major. What are the 4 chords now?",
         'hint': 'Count up the G Major scale: G(1), A(2), B(3), C(4), D(5), E(6)!',
-        'audio_chord': <int>[67, 71, 74],
-        'timbre': timbre,
-        'choices': <String>['G – D – Em – C', 'G – A – B – C', 'D – A – Bm – G'],
-        'correct_index': 0,
+        'audio_chord': gChord,
+        'timbre': chordTimbre,
+        'choices': <String>['G – A – B – C', 'D – A – Bm – G', 'G – D – Em – C'],
+        'correct_index': 2,
       },
       <String, dynamic>{
         'type': 'multiple_choice',
         'prompt': 'A singer says a pop song is too high for their voice! What should you do?',
         'hint':
-            'You can move the entire chord progression to a lower key while keeping the same Roman numerals!',
-        'audio_melody': <int>[67, 60],
+            'You can move the entire melody and chord progression to a lower key while keeping the same Roman numerals!',
+        'audio_melody': downStep,
         'timbre': timbre,
         'choices': <String>[
-          'Transpose the song DOWN to a comfortable key',
           'Play twice as fast',
+          'Transpose the song DOWN to a comfortable key',
           'Only play drum beats',
         ],
-        'correct_index': 0,
+        'correct_index': 1,
       },
       <String, dynamic>{
         'type': 'multiple_choice',
         'prompt':
-            'A song is in Bb Major (3 semitones above G). If you put a Guitar Capo on Fret 3, which easy chord shapes do you play?',
-        'hint': 'G + 3 frets = G# (1) -> A (2) -> Bb (3)!',
-        'audio_chord': <int>[70, 74, 77],
-        'timbre': timbre,
+            'When transposing a pop melody from Key of C Major into Key of F Major (1♭), which note must be lowered to a flat?',
+        'hint': 'F Major has 1 flat in its key signature — every B becomes Bb!',
+        'audio_chord': fChord,
+        'prefer_flats': true,
+        'timbre': chordTimbre,
         'choices': <String>[
-          'Easy Key of G shapes (G – D – Em – C)!',
-          'All barre chords',
-          'Only open strings',
+          'F becomes Fb',
+          'C becomes Cb',
+          'B becomes Bb (B-Flat!)',
         ],
-        'correct_index': 0,
+        'correct_index': 2,
       },
     ];
   }
@@ -2258,10 +3845,19 @@ class ExerciseGenerator {
   // World Cultural Scales & Wind/Brass Helper
   // ===========================================================================
 
-  static _Ex _makeWindBrassEx(String instrumentId, List<int> notes, String prompt,
-      [bool interactiveValves = false]) {
+  static _Ex _makeWindBrassEx(
+    String instrumentId,
+    List<int> notes,
+    String prompt, {
+    bool interactiveValves = false,
+    String? customHint,
+    bool? preferFlats,
+    String? keySignature,
+  }) {
+    final mod = InstrumentRegistry.getModule(instrumentId);
+    final pf = preferFlats ?? mod.preferFlats;
     var hint =
-        'Match each note in the green pitch-meter zone, or tap the instrument to practice fingerings quietly!';
+        'Match each note cleanly with steady breath/air, or tap the diagram to practice fingerings quietly!';
     if (instrumentId == MusicTheory.instrumentDizi) {
       hint =
           'Follow the 6 bamboo finger holes (● closed, ○ open) and watch for Overblow in the bright upper octave!';
@@ -2269,69 +3865,154 @@ class ExerciseGenerator {
       hint =
           'Press the matching Brass Valves (1, 2, 3) and match your lip buzz partial — or blow into your mic!';
     }
-    return <String, dynamic>{
+    if (customHint != null && customHint.isNotEmpty) {
+      hint = customHint;
+    }
+    final ex = <String, dynamic>{
       'type': 'wind_brass_play',
       'instrument_id': instrumentId,
       'prompt': prompt,
       'hint': hint,
       'target_midis': List<int>.from(notes),
       'interactive_valves': interactiveValves,
-      'timbre': InstrumentRegistry.getModule(instrumentId).timbre,
+      'prefer_flats': pf,
+      'timbre': mod.timbre,
     };
+    if (keySignature != null && keySignature.isNotEmpty) {
+      ex['key_signature'] = keySignature;
+    }
+    return ex;
   }
 
   static String _worldShortName(Map<String, dynamic> ws) => _str(ws['name']).split(' (')[0];
 
+  static const Set<String> _flatWorldScales = {
+    'japanese_hirajoshi',
+    'indian_bhairav',
+    'arabic_hijaz',
+    'blues_scale',
+  };
+
   static List<_Ex> _genWorldScaleLesson(
-      List<String> scaleIds, String instrumentId, String timbre) {
+    List<String> scaleIds,
+    String instrumentId,
+    String timbre, [
+    int home = 60,
+    String vocalRangeId = 'soprano',
+  ]) {
     final mod = InstrumentRegistry.getModule(instrumentId);
     final isBass = mod.defaultClef == 'bass';
+    final isVoice = mod.notationMode == MusicTheory.notationPitchBarOnly;
+    final vocalRange =
+        isVoice ? getComfortRange(instrumentId, vocalRangeId: vocalRangeId) : null;
     final exs = <_Ex>[];
+
     for (final sid in scaleIds) {
       final ws = MusicTheory.worldScales[sid];
       if (ws == null) continue;
       var rootM = _toInt(ws['root_midi'], 60);
-      if (isBass) {
-        rootM -= 12;
-      } else if (instrumentId == MusicTheory.instrumentDizi && rootM < 69) {
-        rootM += 12;
+
+      // Fit rootM cleanly into EVERY instrument's authentic playable range!
+      switch (instrumentId) {
+        case MusicTheory.instrumentGuitar:
+          if (rootM >= 60) rootM -= 12;
+        case MusicTheory.instrumentUkulele:
+          while (rootM < 60) {
+            rootM += 12;
+          }
+        case MusicTheory.instrumentViolin:
+          while (rootM < 55) {
+            rootM += 12;
+          }
+        case MusicTheory.instrumentCello:
+          while (rootM + 12 > 62) {
+            rootM -= 12;
+          }
+          while (rootM < 36) {
+            rootM += 12;
+          }
+        case MusicTheory.instrumentFlute:
+          while (rootM < 60) {
+            rootM += 12;
+          }
+        case MusicTheory.instrumentDizi:
+          while (rootM < 69) {
+            rootM += 12;
+          }
+        case MusicTheory.instrumentTrumpet:
+          while (rootM < 58) {
+            rootM += 12;
+          }
+        case MusicTheory.instrumentPiano:
+          if (sid == 'spanish_flamenco' && rootM == 52) {
+            rootM = 64; // Lift Flamenco E3 to clean Treble E4!
+          }
+        case MusicTheory.instrumentVoice:
+          final vr = vocalRange!;
+          rootM = _clampi(home, vr.min, math.max(vr.min, vr.max - 12));
+        default:
+          if (isBass) {
+            while (rootM + 12 > 62) {
+              rootM -= 12;
+            }
+          }
       }
+
       final midis = _world(sid, rootM, false);
       final prompt = '${_str(ws['culture'])} — ${_str(ws['name'])} (${_str(ws['formula'])})!';
+      final wsHint = '${_str(ws['formula'])} — ${_str(ws['story'])}';
+      final pf = mod.preferFlats || _flatWorldScales.contains(sid);
 
       if (const [
         MusicTheory.instrumentFlute,
         MusicTheory.instrumentDizi,
         MusicTheory.instrumentTrumpet,
       ].contains(instrumentId)) {
-        exs.add(_makeWindBrassEx(instrumentId, midis, prompt, false));
+        exs.add(_makeWindBrassEx(instrumentId, midis, prompt,
+            interactiveValves: false, customHint: wsHint, preferFlats: pf));
       } else if (instrumentId == MusicTheory.instrumentViolin ||
           instrumentId == MusicTheory.instrumentCello) {
-        exs.add(_makeBowedEx(instrumentId, midis, prompt, false, 72));
-      } else if (mod.notationMode == MusicTheory.notationPitchBarOnly) {
-        exs.add(_makeMicMelodyEx(_slice(midis, 0, math.min(6, midis.length)), prompt, timbre));
+        exs.add(_makeBowedEx(instrumentId, midis, prompt, false, 72,
+            customHint: wsHint, preferFlats: pf));
+      } else if (isVoice) {
+        // Keep the full resolved octave scale (never chop 7–8 note scales at 6!)
+        exs.add(_makeMicMelodyEx(midis, prompt, timbre,
+            tonicMidi: rootM, customHint: wsHint));
       } else if (instrumentId == MusicTheory.instrumentGuitar ||
           instrumentId == MusicTheory.instrumentUkulele) {
-        exs.add(_makeScalePlayEx(instrumentId, midis, prompt, 'minor', 1, 7));
+        exs.add(_makeScalePlayEx(instrumentId, midis, prompt, 'minor',
+            startFret: 1, numFrets: 7, customHint: wsHint, preferFlats: pf));
       } else {
-        exs.add(_makeScalePlayEx(instrumentId, midis, prompt, 'minor'));
+        exs.add(_makeScalePlayEx(instrumentId, midis, prompt, 'minor',
+            customHint: wsHint, preferFlats: pf));
       }
     }
-    // Add a quick listening reflection question at the end
-    final firstWs = MusicTheory.worldScales[scaleIds.first] ??
+
+    // Add a real cultural listening reflection question with authentic scale distractors & rotated index!
+    final firstSid = scaleIds.first;
+    final firstWs = MusicTheory.worldScales[firstSid] ??
         MusicTheory.worldScales['chinese_gong']!;
+    final correctChoice = '${_str(firstWs['culture'])} (${_worldShortName(firstWs)})';
+    final rawChoices = <String>[correctChoice];
+    for (final otherSid in MusicTheory.worldScaleOrder) {
+      if (otherSid == firstSid || scaleIds.contains(otherSid)) continue;
+      final ows = MusicTheory.worldScales[otherSid];
+      if (ows == null) continue;
+      final cand = '${_str(ows['culture'])} (${_worldShortName(ows)})';
+      if (!rawChoices.contains(cand)) rawChoices.add(cand);
+      if (rawChoices.length >= 4) break;
+    }
+    var shift = (firstSid.codeUnitAt(0) + scaleIds.length) % rawChoices.length;
+    if (shift == 0) shift = 1;
+    final rotated = _rotate(rawChoices, shift);
     exs.add(<String, dynamic>{
       'type': 'multiple_choice',
       'prompt': 'Listen to this cultural phrase! Which musical tradition does it come from?',
       'hint': _str(firstWs['story']),
       'audio_melody': List<int>.from((firstWs['sample_melody'] as List?) ?? const []),
       'timbre': InstrumentRegistry.getModule(_str(firstWs['signature_inst'])).timbre,
-      'choices': <String>[
-        '${_str(firstWs['culture'])} (${_worldShortName(firstWs)})',
-        'Standard Western Chromatic',
-        'Single Repeated Drum Note',
-      ],
-      'correct_index': 0,
+      'choices': rotated,
+      'correct_index': rotated.indexOf(correctChoice),
     });
     return exs;
   }
@@ -2377,27 +4058,52 @@ class ExerciseGenerator {
     return exs;
   }
 
-  static _Ex _makeMicNoteEx(int targetMidi, String prompt, String timbre) {
-    return <String, dynamic>{
+  static _Ex _makeMicNoteEx(
+    int targetMidi,
+    String prompt,
+    String timbre, {
+    int? tonicMidi,
+    bool? preferFlats,
+  }) {
+    final tmod = InstrumentRegistry.getModuleByTimbre(timbre);
+    final hasPitchMeter = tmod == null
+        ? (timbre == 'voice' || timbre == 'violin' || timbre == 'cello')
+        : tmod.notationMode != MusicTheory.notationStaffOnly;
+    final hint = hasPitchMeter
+        ? 'Tap Listen Again, then sing or play into your mic! Watch the green zone on the Pitch Meter.'
+        : 'Tap Listen Again, then play the target note clearly into your mic (or tap Quiet Room below)!';
+    final ex = <String, dynamic>{
       'type': 'mic_pitch_match',
       'prompt': prompt,
-      'hint':
-          'Tap Listen Again, then sing or play into your mic! Watch the green zone on the Pitch Meter.',
+      'hint': hint,
       'target_midi': targetMidi,
       'hold_seconds': 0.72,
       'timbre': timbre,
     };
+    if (tonicMidi != null) ex['tonic_midi'] = tonicMidi;
+    if (preferFlats != null) ex['prefer_flats'] = preferFlats;
+    return ex;
   }
 
-  static _Ex _makeMicMelodyEx(List<int> midis, String prompt, String timbre) {
-    return <String, dynamic>{
+  static _Ex _makeMicMelodyEx(
+    List<int> midis,
+    String prompt,
+    String timbre, {
+    int? tonicMidi,
+    String? customHint,
+  }) {
+    final ex = <String, dynamic>{
       'type': 'mic_melody_sing',
       'prompt': prompt,
-      'hint': 'Listen to the melody first, then sing each glowing pitch bar in order!',
+      'hint': (customHint != null && customHint.isNotEmpty)
+          ? customHint
+          : 'Listen to the melody first, then sing each glowing pitch bar in order!',
       'target_midis': List<int>.from(midis),
       'hold_per_note': 0.55,
       'timbre': timbre,
     };
+    if (tonicMidi != null) ex['tonic_midi'] = tonicMidi;
+    return ex;
   }
 
   // ===========================================================================
@@ -2471,7 +4177,7 @@ class ExerciseGenerator {
         'hint':
             'Lowering the middle 3rd note by just 1 half-step changes the entire mood!',
         'audio_chord': <int>[60, 63, 67],
-        'timbre': timbre,
+        'timbre': _chordQuizTimbre(timbre),
         'choices': <String>['Lowering the 3rd (E -> Eb)', 'Changing C to D', 'Playing louder'],
         'correct_index': 0,
       },
@@ -2536,13 +4242,14 @@ class ExerciseGenerator {
   }
 
   static List<_Ex> _genTheoryHarmony(String timbre) {
+    final chordTimbre = _chordQuizTimbre(timbre);
     return [
       <String, dynamic>{
         'type': 'multiple_choice',
         'prompt': 'How many notes make a standard triad chord (like C – E – G)?',
         'hint': 'Tri-ad means THREE (like triangle or tricycle)!',
         'audio_chord': <int>[60, 64, 67],
-        'timbre': timbre,
+        'timbre': chordTimbre,
         'choices': <String>['2 notes', '3 notes', '5 notes'],
         'correct_index': 1,
       },
@@ -2551,7 +4258,7 @@ class ExerciseGenerator {
         'prompt': "In the key of C Major, which chord is the 'I' (Home) chord?",
         'hint': 'Chord I is always built right on the home note of the key!',
         'audio_chord': <int>[60, 64, 67],
-        'timbre': timbre,
+        'timbre': chordTimbre,
         'choices': <String>['C Major', 'G Major', 'A Minor'],
         'correct_index': 0,
       },
@@ -2562,7 +4269,7 @@ class ExerciseGenerator {
         'hint':
             'They all live inside the C Major scale and balance bright Major + warm Minor!',
         'audio_chord': <int>[60, 64, 67],
-        'timbre': timbre,
+        'timbre': chordTimbre,
         'choices': <String>[
           'They share the C Major scale & blend Major + Minor!',
           'They are random notes',
@@ -2825,8 +4532,12 @@ class ExerciseGenerator {
       ex['echo_stage'] = i;
       // Tonal home (Do) after any octave fitting — used by the Singing "Key Anchor" button.
       final fitted = ex['target_midis'] as List;
-      ex['home_midi'] = fitted.isNotEmpty ? root + (_toInt(fitted[0]) - pNotes[0]) : root;
-      if (isVoice) ex.remove('clef');
+      final homeMidi = fitted.isNotEmpty ? root + (_toInt(fitted[0]) - pNotes[0]) : root;
+      ex['home_midi'] = homeMidi;
+      if (isVoice) {
+        ex['tonic_midi'] = homeMidi;
+        ex.remove('clef');
+      }
       out.add(ex);
     }
 
@@ -2883,7 +4594,8 @@ class ExerciseGenerator {
     final notes = _fitPhraseIntoRange(src, rng);
 
     final idParts = <String>[for (final nm in notes) '$nm'];
-    final names = <String>[for (final nm in notes) _fn(nm)];
+    final pf = mod.preferFlats;
+    final names = <String>[for (final nm in notes) _fn(nm, preferFlats: pf)];
 
     var finalPrompt = prompt;
     if (finalPrompt.isEmpty) {
@@ -3205,9 +4917,9 @@ class ExerciseGenerator {
         if (m < 0) return <String, dynamic>{};
         if (isVoice || m < rng.min - 7 || m > rng.max + 7) m = _fitMidiIntoRange(m, rng);
         if (cid.isEmpty) cid = 'note_$m';
-        label = _fn(m);
+        label = _fn(m, preferFlats: mod.preferFlats);
         meta['midi'] = m;
-        ex = _makeNoteReviewEx(instrumentId, timbre, m, slot);
+        ex = _makeNoteReviewEx(instrumentId, timbre, m, slot, rng, root);
         break;
       case 'vocal':
         final vm = _fitMidiIntoRange(_conceptMidi(cid, meta, root), rng);
@@ -3223,10 +4935,11 @@ class ExerciseGenerator {
             'start_midi': gStart,
             'peak_midi': gPeak,
             'end_midi': gEnd,
+            'tonic_midi': root,
             'timbre': 'voice',
           };
         } else {
-          ex = _makeNoteReviewEx(instrumentId, timbre, vm, slot);
+          ex = _makeNoteReviewEx(instrumentId, timbre, vm, slot, rng, root);
         }
         if (cid.isEmpty) cid = 'vocal_$vm';
         break;
@@ -3251,8 +4964,10 @@ class ExerciseGenerator {
             _intervalKidHint(semis, 'Feel how far the second note leaps from the first!'),
             rng,
           );
+          if (isVoice) ex['tonic_midi'] = root;
         } else {
-          ex = _makeIntervalEx(iRoot, semis, isVoice ? 'voice' : timbre);
+          ex = _makeIntervalEx(iRoot, semis, isVoice ? 'voice' : timbre,
+              clef: mod.defaultClef, preferFlats: mod.preferFlats);
         }
         break;
       case 'rhythm':
@@ -3269,6 +4984,7 @@ class ExerciseGenerator {
             ..add(root + 4);
         }
         ex = _buildEchoPlayEx(instrumentId, eMidis, '', '', rng);
+        if (isVoice) ex['tonic_midi'] = root;
         reason = 'Call & Response ear training';
         break;
       default:
@@ -3277,7 +4993,7 @@ class ExerciseGenerator {
         kind = 'note';
         cid = 'note_$fm';
         ex = _makeNoteReviewEx(instrumentId, timbre,
-            _fitMidiIntoRange(fm, MidiRange(rng.min - 7, rng.max + 7)), slot);
+            _fitMidiIntoRange(fm, MidiRange(rng.min - 7, rng.max + 7)), slot, rng, root);
     }
 
     if (ex.isEmpty) return <String, dynamic>{};
@@ -3287,13 +5003,29 @@ class ExerciseGenerator {
     return ex;
   }
 
-  static _Ex _makeNoteReviewEx(String instrumentId, String timbre, int m, int slot) {
+  static _Ex _makeNoteReviewEx(
+    String instrumentId,
+    String timbre,
+    int m,
+    int slot, [
+    MidiRange? comfortRange,
+    int tonicMidi = 60,
+  ]) {
     final mod = InstrumentRegistry.getModule(instrumentId);
-    final fullName = _fn(m);
-    final solf = _sol(m);
-    if (mod.notationMode == MusicTheory.notationPitchBarOnly) {
-      final vEx = _makeMicNoteEx(m, 'Smart Review: Sing $fullName ($solf) and hold it steady!',
-          instrumentId == MusicTheory.instrumentVoice ? 'voice' : timbre);
+    final rng = comfortRange ?? getComfortRange(instrumentId);
+    final pf = mod.preferFlats;
+    final isVoice = mod.notationMode == MusicTheory.notationPitchBarOnly;
+    final fullName = _fn(m, preferFlats: pf);
+    final solf = isVoice
+        ? _solM(m, tonicMidi)
+        : (pf ? _solM(m, 58) : _sol(m));
+    if (isVoice) {
+      final vEx = _makeMicNoteEx(
+        m,
+        'Smart Review: Sing $fullName ($solf) and hold it steady!',
+        instrumentId == MusicTheory.instrumentVoice ? 'voice' : timbre,
+        tonicMidi: tonicMidi,
+      );
       vEx['hint'] =
           'Hear the target first, then glide your voice dot into the glowing $fullName bar.';
       return vEx;
@@ -3303,16 +5035,23 @@ class ExerciseGenerator {
     if (clef == 'grand' || (mod.supportsTwoHand && clef == 'treble' && m < 57)) {
       clef = m < 60 ? 'bass' : 'treble';
     }
+    final keySig = instrumentId == MusicTheory.instrumentDizi
+        ? 'D'
+        : (pf ? 'Bb' : 'C');
 
     if (slot % 2 == 1) {
       // Identify the exact note from black-ink staff notation
-      final correct = _nn(m);
+      final correct = _nn(m, preferFlats: pf);
+      final choicePool = pf
+          ? const ['Bb', 'C', 'D', 'Eb', 'F', 'G', 'A']
+          : const ['C', 'D', 'E', 'F', 'G', 'A', 'B'];
       final choices = <String>[correct];
-      for (final c in const ['C', 'D', 'E', 'F', 'G', 'A', 'B']) {
+      for (final c in choicePool) {
         if (c != correct && choices.length < 4) choices.add(c);
       }
       final shift = (slot + m) % choices.length;
       final rotated = _rotate(choices, shift);
+      final staffM = m + mod.writtenStaffMidiOffset;
       return <String, dynamic>{
         'type': 'multiple_choice',
         'prompt': 'Smart Review: Which note is this on the ${_cap(clef)} staff?',
@@ -3320,8 +5059,9 @@ class ExerciseGenerator {
             ? 'Treble spaces spell F-A-C-E; lines are E-G-B-D-F.'
             : 'Bass lines are G-B-D-F-A; spaces are A-C-E-G.',
         'staff_clef': clef,
-        'staff_midis': <int>[m],
-        'key_signature': 'C',
+        'staff_midis': <int>[staffM],
+        'key_signature': keySig,
+        'prefer_flats': pf,
         'force_black_ink': true,
         'audio_note': m,
         'timbre': timbre,
@@ -3330,34 +5070,53 @@ class ExerciseGenerator {
       };
     }
 
-    // Play the exact rusty note inside a tiny read-from-staff phrase
-    final below = _diatonicStepBelow(m);
+    // Play the exact rusty note inside a tiny read-from-staff phrase:
+    // if m is at or below the instrument's lowest playable note (e.g. Guitar E2=40),
+    // step UP instead of dropping below the lowest string/key!
+    final candidateBelow = _diatonicStepBelow(m);
+    final neighbor = (m <= rng.min || candidateBelow < rng.min)
+        ? _diatonicStepAbove(m)
+        : candidateBelow;
     return _makeStaffPlayPhraseEx(
       instrumentId,
       timbre,
       clef,
-      'C',
+      keySig,
       '4/4',
-      [m, below, m],
+      [m, neighbor, m],
       [1.0, 1.0, 2.0],
       'Smart Review: Read & play this short phrase from the staff!',
       'The phrase starts and ends on your review note $fullName ($solf) — find it first!',
+      pf,
     );
   }
 
   static _Ex _makeChordReviewEx(
       String instrumentId, String timbre, String sym, MidiRange rng, bool showGuide) {
-    if (instrumentId == MusicTheory.instrumentPiano && MusicTheory.pianoChords.containsKey(sym)) {
-      final pc = MusicTheory.pianoChords[sym]!;
-      return <String, dynamic>{
-        'type': 'piano_chord_build',
-        'prompt': 'Smart Review: Build ${_str(pc['name'])} ($sym) on the piano!',
-        'hint': _str(pc['hint']),
-        'chord_symbol': sym,
-        'target_midis': List<int>.from((pc['midis'] as List?) ?? const []),
-        'show_guide': showGuide,
-        'timbre': 'piano',
-      };
+    if (instrumentId == MusicTheory.instrumentPiano) {
+      Map<String, dynamic>? pc = MusicTheory.pianoChords[sym];
+      if (pc == null) {
+        for (final entry in MusicTheory.pianoChords.values) {
+          if (_str(entry['symbol']) == sym) {
+            pc = entry;
+            break;
+          }
+        }
+      }
+      if (pc != null) {
+        final dispSym = _str(pc['symbol']).isNotEmpty ? _str(pc['symbol']) : sym;
+        final name = _str(pc['name']);
+        final label = name.contains(dispSym) ? name : '$name ($dispSym)';
+        return <String, dynamic>{
+          'type': 'piano_chord_build',
+          'prompt': 'Smart Review: Build $label on the piano!',
+          'hint': _str(pc['hint']),
+          'chord_symbol': dispSym,
+          'target_midis': List<int>.from((pc['midis'] as List?) ?? const []),
+          'show_guide': showGuide,
+          'timbre': 'piano',
+        };
+      }
     }
     if (instrumentId == MusicTheory.instrumentGuitar && MusicTheory.guitarChords.containsKey(sym)) {
       final gEx = _makeGuitarChordEx(sym, showGuide);

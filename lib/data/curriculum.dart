@@ -90,79 +90,92 @@ class Curriculum {
   static List<Map<String, dynamic>> _getVoiceUnits() {
     final mod = InstrumentRegistry.getModule(MusicTheory.instrumentVoice);
     final spotlightRaw = deepCopyMap(mod.getSpotlightUnit());
-
-    // Unit 2 draws directly from VoiceModule.getSpotlightUnit() while avoiding
-    // duplicating sing_sirens (already in Unit 1).
-    final unit2Lessons = <Map<String, dynamic>>[
+    final spotlightById = <String, Map<String, dynamic>>{
       for (final ld in _lessonsOf(spotlightRaw))
-        if ((ld['id'] ?? '').toString() != 'sing_sirens') ld,
-    ];
-    unit2Lessons.insert(unit2Lessons.length < 2 ? unit2Lessons.length : 2,
-        _makeEarEchoLesson(MusicTheory.instrumentVoice));
-    final unit2 = <String, dynamic>{
-      'id': (spotlightRaw['id'] ?? 'unit_singing').toString(),
-      'title': 'Unit 2: Pitch Control, Solfège & Acoustic Tone',
-      'subtitle':
-          'Lock steady pitches in the green zone, climb Do–Re–Mi steps, nail vocal leaps & polish your tone!',
-      'color': const Color(0xFF6D5B8F),
-      'song_milestone': _milestone(
-          'songbook', 'hot_cross_groove', 'Milestone Song: Hot Cross Groove'),
-      'lessons': unit2Lessons,
+        (ld['id'] ?? '').toString(): ld,
     };
+
+    // Unit 1: Gentle vocal-first foundations — starter notes, breath/posture,
+    // sirens, solfège steps, and 4-note mini songs (leads right into Twinkle!).
+    final unit1Lessons = <Map<String, dynamic>>[
+      lesson(
+          'basics_notes',
+          mod.getBasicsLessonTitle(),
+          'Get comfortable matching your core starter notes with live pitch tracking!',
+          30,
+          12,
+          '1ST'),
+      if (spotlightById.containsKey('sing_warmup'))
+        spotlightById['sing_warmup']!,
+      lesson(
+          'sing_sirens',
+          'Vocal Sirens & Smooth Pitch Glides',
+          'Warm up your breath and trace smooth glowing siren curves from low to high and back home!',
+          35,
+          15,
+          'GLD'),
+      if (spotlightById.containsKey('sing_solfege'))
+        spotlightById['sing_solfege']!,
+      if (spotlightById.containsKey('sing_melodies'))
+        spotlightById['sing_melodies']!,
+    ];
 
     final unit1 = <String, dynamic>{
       'id': 'unit_basics',
       'title': 'Unit 1: Breath, Sirens & Find Your Voice',
       'subtitle':
-          'Relax your breath, glide through glowing vocal sirens, master your home octave & sing your first melodies!',
+          'Relax your breath, glide through glowing vocal sirens, step through Do–Re–Mi & sing your first mini melodies!',
       'color': const Color(0xFFB85D7A),
       'song_milestone': _milestone(
           'karaoke', 'twinkle', 'Karaoke Milestone: Twinkle Starlight'),
-      'lessons': <Map<String, dynamic>>[
-        lesson(
-            'basics_notes',
-            mod.getBasicsLessonTitle(),
-            'Get comfortable matching your core starter notes with live pitch tracking!',
-            30,
-            12,
-            '1ST'),
-        lesson(
-            'sing_sirens',
-            'Vocal Sirens & Smooth Pitch Glides',
-            'Warm up your breath and trace smooth glowing siren curves from low to high and back home!',
-            35,
-            15,
-            'GLD'),
-        lesson(
-            'basics_first_octave',
-            'Master Your Home Octave',
-            'Build up all 8 notes of your comfortable vocal octave smoothly — up and back home!',
-            35,
-            15,
-            '1-8'),
-        lesson(
-            'basics_simple_melodies',
-            'Sing Simple Melodies',
-            'Sing Hot Cross Buns, Mary Had a Little Lamb, Twinkle & Ode to Joy in your home octave!',
-            40,
-            18,
-            'MLD'),
-      ],
+      'lessons': unit1Lessons,
+    };
+
+    // Unit 2: Ear echo, vocal intervals/leaps, full home octave & full melodies
+    // (smooth upward progression from Unit 1 with zero regression!).
+    final unit2Lessons = <Map<String, dynamic>>[
+      _makeEarEchoLesson(MusicTheory.instrumentVoice),
+      if (spotlightById.containsKey('sing_intervals'))
+        spotlightById['sing_intervals']!,
+      lesson(
+          'basics_first_octave',
+          'Master Your Home Octave',
+          'Build up all 8 notes of your comfortable vocal octave smoothly — up and back home!',
+          35,
+          15,
+          '1-8'),
+      lesson(
+          'basics_simple_melodies',
+          'Sing Full First-Octave Melodies',
+          'Sing Hot Cross Buns, Mary Had a Little Lamb, Twinkle & Ode to Joy across your home octave!',
+          40,
+          18,
+          'MLD'),
+    ];
+    final unit2 = <String, dynamic>{
+      'id': (spotlightRaw['id'] ?? 'unit_singing').toString(),
+      'title': 'Unit 2: Ear Echo, Leaps & Your Home Octave',
+      'subtitle':
+          'Echo phrases by ear, nail 3rds/5ths/octaves, unlock all 8 notes of your home octave & sing full melodies!',
+      'color': const Color(0xFF6D5B8F),
+      'song_milestone': _milestone(
+          'karaoke', 'amazing_grace', 'Karaoke Milestone: Amazing Grace'),
+      'lessons': unit2Lessons,
     };
 
     final unit3 = <String, dynamic>{
       'id': 'unit_scales_chords',
       'title': 'Unit 3: Vocal Agility, Scales & Harmony',
       'subtitle':
-          'Sing Major & Minor scales, crisp pentatonic runs, nimble arpeggios & conquer your Vocal Mastery Boss!',
+          'Sing Major broken thirds & leaps, expressive Minor scales, crisp pentatonic runs & conquer your Vocal Mastery Boss!',
       'color': const Color(0xFFE3A845),
       'song_milestone': _milestone(
           'karaoke', 'ode_to_joy', 'Karaoke Milestone: Ode to Joy Sing-Along'),
       'lessons': <Map<String, dynamic>>[
         lesson(
             'scales_major_play',
-            'Major Scale Vocal Workout',
-            'Climb the bright Major Scale smoothly across your home octave!',
+            'Major Scale Patterns & Broken Thirds',
+            'Sing bright Major broken thirds, octave arpeggios & solfège leaps across your octave!',
             40,
             18,
             'MAJ'),
@@ -229,6 +242,8 @@ class Curriculum {
       'subtitle':
           'Sing serene East Asian pentatonics, expressive Indian Ragas & Maqam Hijaz, and soulful Blues & Celtic melodies!',
       'color': const Color(0xFF4A9894),
+      'song_milestone': _milestone(
+          'karaoke', 'sakura_vocal', 'Karaoke Milestone: Sakura, Sakura'),
       'lessons': <Map<String, dynamic>>[
         lesson(
             'world_east_asian',
@@ -260,6 +275,8 @@ class Curriculum {
       'subtitle':
           'Connect warm chest voice to floating head voice smoothly and expand beyond a single octave!',
       'color': const Color(0xFF6D5B8F),
+      'song_milestone': _milestone('karaoke', 'happy_celebration',
+          'Karaoke Milestone: Happy Celebration Song'),
       'lessons': <Map<String, dynamic>>[
         lesson(
             'sing_register_bridge',
@@ -479,28 +496,36 @@ class Curriculum {
     final noteLessonTitle = mod.getBasicsLessonTitle();
 
     var octLabel = 'C4 – C5';
+    var octSub = 'C4 – C5';
     switch (instrumentId) {
       case MusicTheory.instrumentGuitar:
-        octLabel = 'C3 – C4 (Open Position)';
+        octLabel = 'C3 – C4';
+        octSub = 'C3 – C4, Open Position';
       case MusicTheory.instrumentViolin:
-        octLabel = 'D4 – D5 (1st Position)';
+        octLabel = 'D4 – D5';
+        octSub = 'D4 – D5, 1st Position';
       case MusicTheory.instrumentCello:
-        octLabel = 'C3 – C4 (1st Position)';
+        octLabel = 'C3 – C4';
+        octSub = 'C3 – C4, 1st Position';
       case MusicTheory.instrumentFlute:
-        octLabel = 'G4 – G5 (First Octave)';
+        octLabel = 'G4 – G5';
+        octSub = 'G4 – G5';
       case MusicTheory.instrumentDizi:
-        octLabel = 'D5 – D6 (Home Octave)';
+        octLabel = 'D5 – D6';
+        octSub = 'D5 – D6, Home Octave';
       case MusicTheory.instrumentTrumpet:
-        octLabel = 'Bb3 – Bb4 (Written C–C)';
+        octLabel = 'Bb3 – Bb4';
+        octSub = 'Bb3 – Bb4, Written C–C';
       case MusicTheory.instrumentVoice:
         octLabel = 'Your Home Octave';
+        octSub = 'Your Home Octave';
     }
 
     return {
       'id': 'unit_basics',
       'title': 'Unit 1: $dname Fundamentals & First Octave',
       'subtitle':
-          'Build core $dname technique, master your first octave ($octLabel), and play your first real melodies!',
+          'Build core $dname technique, master your first octave ($octSub), and play your first real melodies!',
       'color': const Color(0xFF5A9367),
       'song_milestone': _milestone(
           'songbook', 'hot_cross_groove', 'Milestone Song: Hot Cross Groove'),
@@ -579,6 +604,8 @@ class Curriculum {
   }
 
   static Map<String, dynamic> _unitScalesAndChords(String instrumentId) {
+    final mod = InstrumentRegistry.getModule(instrumentId);
+    final playsChords = mod.isChordInstrument || mod.category == 'chord';
     var scaleSub =
         'Play Major & Natural Minor scales, read first-octave melodies, and conquer your Mastery Boss!';
     if (instrumentId == MusicTheory.instrumentViolin ||
@@ -589,6 +616,9 @@ class Curriculum {
       scaleSub =
           'Sing Major & Minor scales and melodies smoothly on the live vocal pitch lane!';
     }
+    final bossSub = playsChords
+        ? 'Final chord, scale & melody challenge for ${mod.displayName}!'
+        : 'Final scale & melody challenge for ${mod.displayName}!';
 
     return {
       'id': 'unit_scales_chords',
@@ -622,7 +652,7 @@ class Curriculum {
         lesson(
             'scales_chord_boss',
             'Instrument Mastery Boss',
-            'Final chord, scale & melody challenge for your instrument!',
+            bossSub,
             55,
             25,
             'BOS'),
@@ -724,19 +754,25 @@ class Curriculum {
   }
 
   static Map<String, dynamic> _unitMultiOctaveMastery(String instrumentId) {
-    var rangeTitle = 'Across the Octaves (C3 – C6)';
-    var rangeSub = 'Navigate Low Bass, Middle & High octaves cleanly!';
-    var scaleSub = 'Play full 2-octave Major & Minor scales + arpeggios!';
+    final mod = InstrumentRegistry.getModule(instrumentId);
+    var rangeTitle = 'Extended ${mod.displayName} Range';
+    var rangeSub =
+        'Navigate your ${mod.displayName} cleanly across low, middle & high registers!';
+    var scaleSub = 'Play extended-range Major & Minor scales + arpeggios!';
 
     switch (instrumentId) {
+      case MusicTheory.instrumentPiano:
+        rangeTitle = 'Across the Octaves (C3 – C6)';
+        rangeSub = 'Navigate Low Bass, Middle & High octaves cleanly!';
+        scaleSub = 'Play full 2-octave Major & Minor scales + arpeggios!';
       case MusicTheory.instrumentViolin:
-        rangeTitle = 'All 4 Strings & 3rd Position (G3 – B5)';
+        rangeTitle = 'All 4 Strings & 3rd Position (G3 – C6)';
         rangeSub =
             'Cross smoothly from low G string up to high E string & 3rd position!';
         scaleSub =
             'Play 2-octave G Major & A Minor scales across all 4 strings!';
       case MusicTheory.instrumentCello:
-        rangeTitle = 'All 4 Strings & 4th Position (C2 – D4)';
+        rangeTitle = 'All 4 Strings & 4th Position (C2 – F4)';
         rangeSub =
             'Cross smoothly from deep C string up to high A string & 4th position!';
         scaleSub =
@@ -748,11 +784,29 @@ class Curriculum {
         scaleSub =
             'Play 2-octave E Minor & G Major scales spanning all 6 strings!';
       case MusicTheory.instrumentUkulele:
-        rangeTitle = 'Up the Neck Island Explorer (Frets 1 – 10)';
+        rangeTitle = 'Up the Neck Island Explorer (Frets 1 – 12)';
         rangeSub =
             'Climb past fret 4 to unlock bright high-octave notes & melodies!';
         scaleSub =
             'Play extended-range scales & 2-octave-feel arpeggios up the fretboard!';
+      case MusicTheory.instrumentFlute:
+        rangeTitle = 'Full Concert Flute Range (C4 – C6)';
+        rangeSub =
+            'Connect warm low-register C4 through crisp middle and soaring high C6!';
+        scaleSub =
+            'Play full 2-octave C Major & D Major flute scales + arpeggios!';
+      case MusicTheory.instrumentDizi:
+        rangeTitle = 'Full Bamboo Dizi Range (A4 – A6)';
+        rangeSub =
+            'Master gentle low-register A4 through shimmering overblown high A6!';
+        scaleSub =
+            'Play extended-range Dizi scales & pentatonic arpeggios across registers!';
+      case MusicTheory.instrumentTrumpet:
+        rangeTitle = 'Extended Bb Trumpet Range (Bb3 – F5)';
+        rangeSub =
+            'Build lip-partial control from warm low Bb3 up to soaring Concert F5!';
+        scaleSub =
+            'Play extended Concert F & Bb Major brass scales + arpeggios!';
       case MusicTheory.instrumentVoice:
         rangeTitle = 'Extended Vocal Range & Register Bridges';
         rangeSub =
@@ -761,23 +815,30 @@ class Curriculum {
             'Sing wide arpeggios & extended 1.5-octave agility patterns!';
     }
 
+    final usesGrand = mod.supportsGrandStaff;
+    final unitSub = usesGrand
+        ? 'Grow beyond a single octave: 2-octave scales, high positions, Grand Staff & compound intervals!'
+        : 'Grow beyond a single octave: extended-range scales, ledger lines & wide compound intervals!';
+    final ledgerTitle = usesGrand
+        ? 'Grand Staff & Ledger Sight-Reading'
+        : 'Ledger Lines & Extended Sight-Reading';
+    final ledgerSub = usesGrand
+        ? 'Read low Bass, high Treble & 2-octave leaps like a real musician!'
+        : (mod.defaultClef == 'bass'
+            ? 'Read deep low & high Bass Clef ledger lines across 2+ octaves!'
+            : 'Read low & high Treble ledger lines across your ${mod.displayName} range!');
+
     return {
       'id': 'unit_multi_octave',
       'title': 'Multi-Octave Mastery & Extended Range',
-      'subtitle':
-          'Grow beyond a single octave: 2-octave scales, high positions, Grand Staff & compound intervals!',
+      'subtitle': unitSub,
       'color': const Color(0xFF6D5B8F),
       'lessons': <Map<String, dynamic>>[
         lesson('multi_oct_range_explorer', rangeTitle, rangeSub, 45, 20, '2X8'),
         lesson('multi_oct_2oct_scales', '2-Octave Scales & Arpeggios', scaleSub,
             55, 24, '2OC'),
-        lesson(
-            'multi_oct_ledger_grand',
-            'Grand Staff & Ledger Sight-Reading',
-            'Read low Bass, high Treble & 2-octave leaps like a real musician!',
-            50,
-            22,
-            'GRD'),
+        lesson('multi_oct_ledger_grand', ledgerTitle, ledgerSub, 50, 22,
+            usesGrand ? 'GRD' : 'LDG'),
         lesson(
             'multi_oct_wide_intervals',
             'Wide & Compound Intervals (6ths – 2 Octaves)',
@@ -790,27 +851,87 @@ class Curriculum {
   }
 
   static Map<String, dynamic> _unitPopMusicBootcamp(String instrumentId) {
+    final mod = InstrumentRegistry.getModule(instrumentId);
+    final hasCapo = mod.supportsCapo;
+
+    var unitSub =
+        'Learn the 4-chord pop formula, syncopated wind phrasing, 7th arpeggios & pop key transposing!';
+    var grooveTitle = 'Pop Wind Phrasing & Syncopation';
+    var grooveSub =
+        'Lock into modern pop backbeats, upbeat bounces & expressive wind phrasing!';
+    var chordTitle = 'Pop 7th Arpeggios & Melodic Hooks';
     var chordSub =
-        'Master Fmaj7, Am7, Cadd9, G7 & smooth 1-finger Piano inversions!';
-    if (instrumentId == MusicTheory.instrumentGuitar) {
-      chordSub = 'Play effortless pop shapes: Cadd9, Em7, Fmaj7, Am7 & Dsus4!';
-    } else if (instrumentId == MusicTheory.instrumentUkulele) {
+        'Play dreamy Major 7th & Minor 7th pop arpeggios over modern chord changes!';
+    var keysTitle = 'Pop Key Signatures & Transposing';
+    var keysSub =
+        'Decode pop key signatures and transpose melodies smoothly into any key!';
+
+    if (hasCapo) {
+      unitSub =
+          'Learn the 4-chord pop formula, Island Strum, 7th/Sus color chords & Capo transposition!';
+      grooveTitle = 'Pop Grooves: Island Strum & Backbeats';
+      grooveSub =
+          'Master the iconic D – D U – U D U Island Strum & pop groove rhythms!';
+      chordTitle = 'Pop Color Chords (7ths, Add9 & Sus)';
+      chordSub = instrumentId == MusicTheory.instrumentGuitar
+          ? 'Play effortless pop shapes: Fmaj7, Cadd9, Em7 & Dsus4!'
+          : 'Play dreamy pop ukulele chords: Am7 (0 fingers!), Em7, Cadd9 & Fmaj7!';
+      keysTitle = 'Play Any Song: Keys, Transposing & Capo';
+      keysSub =
+          'Transpose tricky radio keys into easy chord shapes + use a Capo!';
+    } else if (instrumentId == MusicTheory.instrumentPiano) {
+      unitSub =
+          'Learn the 4-chord pop formula, LH/RH comping grooves, 7th chords & inversions, and key transposing!';
+      grooveTitle = 'Pop Grooves: LH Bass & RH Comping';
+      grooveSub =
+          'Lock left-hand bass roots with syncopated right-hand pop comping & backbeats!';
+      chordTitle = 'Pop Color Chords (7ths & Smooth Inversions)';
       chordSub =
-          'Play dreamy pop ukulele chords: Am7 (0 fingers!), Em7, Cadd9 & G7!';
+          'Master Fmaj7, Am7 & smooth 1-finger Piano inversions (G/B, F/C)!';
+      keysTitle = 'Play Any Song: Keys & Transposing';
+      keysSub =
+          'Decode pop key signatures and transpose chords cleanly into any key!';
     } else if (instrumentId == MusicTheory.instrumentViolin ||
         instrumentId == MusicTheory.instrumentCello) {
+      unitSub =
+          'Learn the 4-chord pop formula, pop bowing grooves, 7th arpeggios & transposing melodies!';
+      grooveTitle = 'Pop Bowing Grooves & Syncopation';
+      grooveSub =
+          'Feel modern pop backbeats, off-beat lifts & syncopated bowing rhythms!';
+      chordTitle = 'Pop 7th Arpeggios & Chorus Hooks';
       chordSub =
-          'Play pop hooks, chorus melodies & arpeggios over modern chord changes!';
+          'Play pop hooks, chorus melodies & 7th arpeggios (Fmaj7, Am7, G7) over modern chord changes!';
+      keysTitle = 'Play Any Song: Keys & Transposing Melodies';
+      keysSub =
+          'Read pop key signatures and transpose melodies cleanly into any key!';
+    } else if (instrumentId == MusicTheory.instrumentTrumpet) {
+      unitSub =
+          'Learn the 4-chord pop formula, pop horn phrasing, 7th arpeggios & Concert vs. Written key transposing!';
+      grooveTitle = 'Pop Horn & Wind Phrasing Grooves';
+      grooveSub =
+          'Lock into crisp pop backbeats, brass syncopation & catchy rhythmic phrasing!';
+      chordTitle = 'Pop 7th Arpeggios & Melodic Hooks';
+      chordSub =
+          'Play lush Bbmaj7 & Cm7 pop brass arpeggios over modern chord changes!';
+      keysTitle = 'Concert vs. Written Keys & Transposing';
+      keysSub =
+          'Master Bb Trumpet transposition between Concert Pitch and Written keys!';
     } else if (instrumentId == MusicTheory.instrumentVoice) {
+      unitSub =
+          'Learn the 4-chord pop formula, vocal groove phrasing, 7th arpeggios & key transposing!';
+      grooveTitle = 'Pop Vocal Grooves & Backbeats';
+      grooveSub = 'Lock into modern pop backbeats & syncopated vocal phrasing!';
+      chordTitle = 'Pop 7th Arpeggios & Chorus Hooks';
       chordSub =
           'Sing catchy pop chorus hooks & riffs over modern progressions!';
+      keysTitle = 'Play Any Song: Keys & Transposing Melodies';
+      keysSub = 'Shift pop songs into your most comfortable vocal key!';
     }
 
     return {
       'id': 'unit_pop_bootcamp',
       'title': 'Pop Music Bootcamp: Play Real Pop Songs!',
-      'subtitle':
-          'Learn the 4-chord pop formula, Island Strum, 7th/Sus color chords & Capo transposition!',
+      'subtitle': unitSub,
       'color': const Color(0xFFC84B4B),
       'song_milestone': _milestone('pop', 'starlight_anthem',
           'Pop Stage Milestone: Jam Starlight Anthem!'),
@@ -822,22 +943,11 @@ class Curriculum {
             45,
             20,
             'I-V'),
-        lesson(
-            'pop_grooves_strumming',
-            'Pop Grooves: Island Strum & Backbeats',
-            'Master the iconic D – D U – U D U Island Strum & pop groove rhythms!',
-            45,
-            20,
-            'STR'),
-        lesson('pop_color_chords', 'Pop Color Chords (7ths, Sus & Inversions)',
-            chordSub, 50, 22, 'M7'),
-        lesson(
-            'pop_keys_and_capo',
-            'Play Any Song: Keys, Transposing & Capo',
-            'Transpose tricky radio keys into easy chord shapes + use a Capo!',
-            55,
-            25,
-            'CAP'),
+        lesson('pop_grooves_strumming', grooveTitle, grooveSub, 45, 20,
+            hasCapo ? 'STR' : 'GRV'),
+        lesson('pop_color_chords', chordTitle, chordSub, 50, 22, 'M7'),
+        lesson('pop_keys_and_capo', keysTitle, keysSub, 55, 25,
+            hasCapo ? 'CAP' : 'KEY'),
       ],
     };
   }
