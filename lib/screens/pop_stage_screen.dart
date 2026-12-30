@@ -30,6 +30,7 @@ import 'package:flutter/services.dart';
 import '../core/music_theory.dart';
 import '../core/ui_theme.dart';
 import '../data/pop_song_catalog.dart';
+import '../dsp/acoustic_coach.dart';
 import '../instruments/instrument_module.dart';
 import '../instruments/instrument_registry.dart';
 import '../services/audio_engine.dart';
@@ -44,6 +45,7 @@ import '../widgets/pitch_meter_widget.dart';
 import '../widgets/pop_band_stage_widget.dart';
 import '../widgets/song_picker_dialog.dart';
 import '../widgets/staff_widget.dart';
+import '../widgets/tone_coach_pill.dart';
 import '../widgets/trumpet_valve_widget.dart';
 import '../widgets/vocal_pitch_lane_widget.dart';
 import '../widgets/wind_fingering_widget.dart';
@@ -90,9 +92,11 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
   int _cueStage = AppState.cueStageGuided;
   bool _hideCues = false;
   String _builtInst = '';
+  String _lastVocalRangeSig = '';
 
   List<Map<String, dynamic>> _bars = <Map<String, dynamic>>[];
   bool _isPlaying = false;
+  bool _isPreviewing = false;
   double _countInBeats = 0.0;
   int _lastCountTick = -1;
   int _countInNum = 0;
@@ -113,6 +117,7 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
   final GlobalKey<FrettedBoardState> _fretKey = GlobalKey<FrettedBoardState>();
   final PitchMeterController _meter = PitchMeterController();
   final VocalPitchLaneController _vocal = VocalPitchLaneController(allowOctaveEquiv: true);
+  final ToneCoachController _tone = ToneCoachController();
   List<int> _pianoWrong = const <int>[];
   double _liveMidiFloat = -1.0;
   bool _liveDetected = false;
@@ -136,6 +141,7 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
   double get bpm => _bpm;
   bool get bandOn => _bandOn;
   bool get isPlaying => _isPlaying;
+  bool get isPreviewing => _isPreviewing;
   int get hits => _hits;
   int get barIndex => _barIdx;
   int get slotIndex => _slotIdx;
@@ -158,6 +164,7 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
     _cueStage = app.cueStage;
     _hideCues = _cueStage >= AppState.cueStageSightRead;
     _builtInst = app.activeInstrument;
+    _lastVocalRangeSig = _vocalRangeSig();
     _selectSong(widget.initialSongId, notify: false);
     app.addListener(_onAppStateChanged);
     _micSub = MicPitchEngine.instance.pitchStream.listen(_onMicPitch);
@@ -173,14 +180,22 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
     _midiSub?.cancel();
     if (_ticker.isActive) _ticker.stop();
     _ticker.dispose();
-    final wasPlaying = _isPlaying;
+    final wasPlaying = _isPlaying || _isPreviewing;
     final stopMic = _micStarted;
     _isPlaying = false;
+    _isPreviewing = false;
     _micStarted = false;
     teardownLiveAudio(stopMic: stopMic, stopAudio: wasPlaying, notifyAudio: false);
     _meter.dispose();
     _vocal.dispose();
+    _tone.dispose();
     super.dispose();
+  }
+
+  String _vocalRangeSig() {
+    final app = AppState.instance;
+    final pr = app.getPersonalVocalRange();
+    return '${app.vocalRangeId}:${pr['calibrated']}:${pr['low']}:${pr['high']}';
   }
 
   void _onAppStateChanged() {
@@ -188,10 +203,16 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
     final app = AppState.instance;
     final inst = app.activeInstrument;
     final stage = app.cueStage;
-    if (inst != _builtInst || stage != _cueStage) {
+    final vrSig = _vocalRangeSig();
+    if (inst != _builtInst || stage != _cueStage || vrSig != _lastVocalRangeSig) {
+      if (inst != _builtInst) {
+        stopPopJam(notify: false);
+        _tone.reset();
+      }
       _builtInst = inst;
       _cueStage = stage;
       _hideCues = _cueStage >= AppState.cueStageSightRead;
+      _lastVocalRangeSig = vrSig;
       _pianoWrong = const <int>[];
     }
     setState(() {});
@@ -303,10 +324,119 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
   Map<String, dynamic>? get _currentBar =>
       _bars.isEmpty ? null : _bars[_barIdx.clamp(0, _bars.length - 1)];
 
+  /// Computes a clean song-wide octave shift for melody folding so each
+  /// instrument stays inside its playable range with smooth contour.
+  int _chartMelodyShift(String instId) {
+    final mod = InstrumentRegistry.getModule(instId);
+    final baseShift = mod.popMelodyShift;
+    final rawMidis = <int>[];
+    for (final bar in _bars) {
+      final evs = (bar['melody_events'] as List?) ?? const <dynamic>[];
+      if (evs.isNotEmpty) {
+        for (final raw in evs) {
+          final ev = raw as Map;
+          final m = (ev['midi'] as num?)?.toInt() ?? -1;
+          if (ev['is_rest'] != true && m >= 0) rawMidis.add(m + baseShift);
+        }
+      } else {
+        for (final m in (bar['melody'] as List?) ?? const <dynamic>[]) {
+          if (m is num && m.toInt() >= 0) rawMidis.add(m.toInt() + baseShift);
+        }
+      }
+    }
+    if (rawMidis.isEmpty) return baseShift;
+    final minM = rawMidis.reduce(math.min);
+    final maxM = rawMidis.reduce(math.max);
+
+    if (instId == MusicTheory.instrumentVoice) {
+      final pr = AppState.instance.getPersonalVocalRange();
+      final vr = MusicTheory.getVocalRange(AppState.instance.vocalRangeId);
+      final lo = pr['calibrated'] == true ? (pr['low'] as num).toInt() : (vr['min_midi'] as num).toInt();
+      final hi = pr['calibrated'] == true ? (pr['high'] as num).toInt() : (vr['max_midi'] as num).toInt();
+      final center = 0.5 * (lo + hi);
+      var bestOct = 0;
+      var bestScore = double.infinity;
+      for (final oct in const [-24, -12, 0, 12]) {
+        var score = 0.0;
+        for (final m in rawMidis) {
+          final v = m + oct;
+          if (v < lo) score += (lo - v) * 4.0;
+          if (v > hi) score += (v - hi) * 4.0;
+          score += (v - center).abs() * 0.1;
+        }
+        if (score < bestScore) {
+          bestScore = score;
+          bestOct = oct;
+        }
+      }
+      return baseShift + bestOct;
+    }
+    if (instId == MusicTheory.instrumentGuitar) {
+      return maxM > 76 ? baseShift - 12 : baseShift;
+    }
+    if (instId == MusicTheory.instrumentFlute) {
+      return (minM < 60 && maxM + 12 <= 88) ? baseShift + 12 : baseShift;
+    }
+    if (instId == MusicTheory.instrumentTrumpet) {
+      if (_transposeSemis >= 7 || maxM > 82) return baseShift - 12;
+      return baseShift;
+    }
+    if (instId == MusicTheory.instrumentCello) {
+      return maxM > 69 ? baseShift - 12 : baseShift;
+    }
+    if (instId == MusicTheory.instrumentDizi) {
+      return maxM > 93 ? baseShift - 12 : baseShift;
+    }
+    return baseShift;
+  }
+
+  /// Applies instrument-safe melody folding to a transposed melody MIDI.
+  int _adaptMelodyMidi(int rawMidi, String instId, [int? cachedShift]) {
+    var m = rawMidi + (cachedShift ?? _chartMelodyShift(instId));
+    switch (instId) {
+      case MusicTheory.instrumentGuitar:
+        while (m > 76) {
+          m -= 12;
+        }
+        while (m < 40) {
+          m += 12;
+        }
+      case MusicTheory.instrumentFlute:
+        while (m < 60) {
+          m += 12;
+        }
+        while (m > 88) {
+          m -= 12;
+        }
+      case MusicTheory.instrumentTrumpet:
+        while (m > 82) {
+          m -= 12;
+        }
+        while (m < 54) {
+          m += 12;
+        }
+      case MusicTheory.instrumentCello:
+        while (m > 69) {
+          m -= 12;
+        }
+        while (m < 36) {
+          m += 12;
+        }
+      case MusicTheory.instrumentDizi:
+        while (m > 93) {
+          m -= 12;
+        }
+        while (m < 69) {
+          m += 12;
+        }
+    }
+    return m;
+  }
+
   int _activeSyncopatedMidi(Map<String, dynamic> b, String instId) {
     final melEvents = (b['melody_events'] as List?) ?? const <dynamic>[];
     final slotBeat = math.max(0, _slotIdx) * 0.5;
-    final shift = InstrumentRegistry.getModule(instId).popMelodyShift;
+    final shift = _chartMelodyShift(instId);
     if (melEvents.isNotEmpty) {
       var best = -1;
       for (final raw in melEvents) {
@@ -314,15 +444,15 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
         final midi = (ev['midi'] as num?)?.toInt() ?? -1;
         if (ev['is_rest'] == true || midi < 0) continue;
         final eb = (ev['beat'] as num?)?.toDouble() ?? 0.0;
-        if (best < 0) best = midi + shift;
-        if (eb <= slotBeat + 0.05) best = midi + shift;
+        if (best < 0) best = _adaptMelodyMidi(midi, instId, shift);
+        if (eb <= slotBeat + 0.05) best = _adaptMelodyMidi(midi, instId, shift);
       }
       if (best >= 0) return best;
     }
     final mel = (b['melody'] as List?) ?? const <dynamic>[];
-    if (mel.isEmpty) return 60 + shift;
+    if (mel.isEmpty) return _adaptMelodyMidi(60, instId, shift);
     final beatInBar = (math.max(0.0, _slotIdx.toDouble()) / 2.0).floor().clamp(0, mel.length - 1);
-    return (mel[beatInBar] as num).toInt() + shift;
+    return _adaptMelodyMidi((mel[beatInBar] as num).toInt(), instId, shift);
   }
 
   /// Pushes the active bar's melody target into the persistent pitch controllers.
@@ -330,9 +460,11 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
     final b = _currentBar;
     if (b == null) return;
     final inst = AppState.instance.activeInstrument;
+    final mod = InstrumentRegistry.getModule(inst);
     final m = _activeSyncopatedMidi(b, inst);
-    final nmode = InstrumentRegistry.getModule(inst).notationMode;
+    final nmode = mod.notationMode;
     if (nmode != MusicTheory.notationStaffOnly) {
+      _meter.preferFlats = mod.preferFlats;
       if (_meter.targetMidi != m || _meter.instrumentId != inst) {
         _meter.setTargetMidi(m, instrumentId: inst);
       }
@@ -352,7 +484,31 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
     }
   }
 
+  void togglePreview() {
+    if (_isPreviewing) {
+      stopPopJam();
+    } else {
+      startPreview();
+    }
+  }
+
+  void startPreview() {
+    stopPopJam(notify: false);
+    _showResult = false;
+    _rebuildChart();
+    _isPreviewing = true;
+    _countInBeats = 0.0;
+    _countInNum = 0;
+    _barIdx = 0;
+    _slotIdx = -1;
+    _slotAccum = 99.0; // Fire Bar 0, Slot 0 immediately!
+    _lastElapsed = Duration.zero;
+    if (!_ticker.isActive) _ticker.start();
+    if (mounted) setState(() {});
+  }
+
   void startPopJam() {
+    stopPopJam(notify: false);
     _showResult = false;
     _rebuildChart();
     _isPlaying = true;
@@ -364,6 +520,7 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
     _slotAccum = 0.0;
     _hits = 0;
     _lastElapsed = Duration.zero;
+    _tone.reset();
     if (!_ticker.isActive) _ticker.start();
 
     final inst = AppState.instance.activeInstrument;
@@ -375,12 +532,14 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
   }
 
   void stopPopJam({bool notify = true}) {
-    final wasPlaying = _isPlaying;
+    final wasPlaying = _isPlaying || _isPreviewing;
     final stopMic = _micStarted;
     _isPlaying = false;
+    _isPreviewing = false;
     _countInNum = 0;
     _countInBeats = 0.0;
     _slotIdx = -1;
+    _tone.reset();
     if (_ticker.isActive) _ticker.stop();
     _micStarted = false;
     teardownLiveAudio(stopMic: stopMic, stopAudio: wasPlaying, notifyAudio: false);
@@ -388,14 +547,14 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
   }
 
   void _onTick(Duration elapsed) {
-    if (!_isPlaying || !mounted) return;
+    if ((!_isPlaying && !_isPreviewing) || !mounted) return;
     var dt = (elapsed - _lastElapsed).inMicroseconds / 1e6;
     _lastElapsed = elapsed;
     if (dt <= 0.0) return;
     dt = math.min(dt, 0.1);
 
-    // 4-beat band count-in
-    if (_countInBeats > 0.0) {
+    // 4-beat band count-in (real jam only; preview starts straight away)
+    if (_isPlaying && _countInBeats > 0.0) {
       _countInBeats -= dt * (_bpm / 60.0);
       final cNum = math.max(0, _countInBeats.ceil());
       if (cNum != _lastCountTick && cNum > 0) {
@@ -421,6 +580,13 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
       _slotIdx = 0;
       _barIdx += 1;
       if (_barIdx >= _bars.length) {
+        if (_isPreviewing) {
+          stopPopJam(notify: false);
+          _barIdx = 0;
+          _slotIdx = -1;
+          setState(() {});
+          return;
+        }
         if (_sectionMode != 'all') {
           _barIdx = 0; // Loop the selected section seamlessly!
         } else {
@@ -433,10 +599,76 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
       if (_pianoWrong.isNotEmpty) _pianoWrong = const <int>[];
     });
     _syncTargets();
-    if (_bandOn) _triggerBackingBandSlot(_barIdx, _slotIdx, eighthSec);
+    if (_isPreviewing) {
+      _triggerPreviewSlot(_barIdx, _slotIdx, eighthSec);
+    } else if (_bandOn) {
+      _triggerBackingBandSlot(_barIdx, _slotIdx, eighthSec);
+    }
   }
 
-  void _triggerBackingBandSlot(int bIdx, int slot, double eighthSec) {
+  void _triggerPreviewSlot(int bIdx, int slot, double eighthSec) {
+    if (_bars.isEmpty) return;
+    if (_bandOn) _triggerBackingBandSlot(bIdx, slot, eighthSec, playMelodyGuide: false);
+    final audio = AudioEngine.instance;
+    final song = PopSongCatalog.getSong(_songId);
+    final grooveId = '${song['groove_id']}';
+    final groove = MusicTheory.popGrooves[grooveId] ?? MusicTheory.popGrooves['island_strum']!;
+    final inst = AppState.instance.activeInstrument;
+    final mod = InstrumentRegistry.getModule(inst);
+    final b = _bars[bIdx.clamp(0, _bars.length - 1)];
+    final chordSym = '${b['chord'] ?? 'C'}';
+
+    // Chord accompaniment on groove beats
+    final slots = (mod.supportsTwoHand ? groove['piano_slots'] : groove['slots']) as List?;
+    final mark = (slots != null && slot < slots.length) ? '${slots[slot]}' : '';
+    if (mark.isNotEmpty) {
+      if (inst == MusicTheory.instrumentGuitar) {
+        final gm = MusicTheory.guitarChordMidis(chordSym);
+        final midis = gm.isNotEmpty ? gm : MusicTheory.chordSymbolToMidis(chordSym, 4);
+        audio.playChord(mark == 'U' ? midis.reversed.toList() : midis,
+            duration: eighthSec * 2.2, timbre: 'guitar', strumStep: 0.018);
+      } else if (inst == MusicTheory.instrumentUkulele) {
+        final um = MusicTheory.ukuleleChordMidis(chordSym);
+        final midis = um.isNotEmpty ? um : MusicTheory.chordSymbolToMidis(chordSym, 4);
+        audio.playChord(mark == 'U' ? midis.reversed.toList() : midis,
+            duration: eighthSec * 2.0, timbre: 'ukulele', strumStep: 0.016);
+      } else {
+        final midis = MusicTheory.chordSymbolToMidis(chordSym, 4);
+        if (mark == 'B' && midis.isNotEmpty) {
+          audio.playNote(midis[0] - 12, duration: eighthSec * 2.4, timbre: 'piano', volume: 0.55);
+        }
+        audio.playChord(midis, duration: eighthSec * 2.1, timbre: 'piano', strumStep: 0.012);
+      }
+    }
+
+    // Melody sweep
+    final shift = _chartMelodyShift(inst);
+    final melTimbre = mod.isChordInstrument ? 'piano' : mod.timbre;
+    final melEvents = (b['melody_events'] as List?) ?? const <dynamic>[];
+    final slotBeat = slot * 0.5;
+    if (melEvents.isNotEmpty) {
+      for (final raw in melEvents) {
+        final ev = raw as Map;
+        final midi = (ev['midi'] as num?)?.toInt() ?? -1;
+        if (ev['is_rest'] == true || midi < 0) continue;
+        if ((((ev['beat'] as num?)?.toDouble() ?? -1.0) - slotBeat).abs() < 0.05) {
+          final durSlots = math.max(1.0, ((ev['beats'] as num?)?.toDouble() ?? 1.0) * 2.0);
+          audio.playNote(_adaptMelodyMidi(midi, inst, shift),
+              duration: eighthSec * durSlots * 0.9, timbre: melTimbre, volume: 0.72);
+          break;
+        }
+      }
+    } else if (slot.isEven) {
+      final mel = (b['melody'] as List?) ?? const <dynamic>[];
+      final mIdx = slot ~/ 2;
+      if (mIdx < mel.length) {
+        audio.playNote(_adaptMelodyMidi((mel[mIdx] as num).toInt(), inst, shift),
+            duration: eighthSec * 1.7, timbre: melTimbre, volume: 0.72);
+      }
+    }
+  }
+
+  void _triggerBackingBandSlot(int bIdx, int slot, double eighthSec, {bool playMelodyGuide = true}) {
     if (_bars.isEmpty) return;
     final audio = AudioEngine.instance;
     final song = PopSongCatalog.getSong(_songId);
@@ -476,9 +708,10 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
     }
 
     // Soft syncopated melody guide note for mic-driven melody instruments
-    final mod = InstrumentRegistry.getModule(AppState.instance.activeInstrument);
-    if (!mod.usesMicByDefault) return;
-    final shift = mod.popMelodyShift;
+    final inst = AppState.instance.activeInstrument;
+    final mod = InstrumentRegistry.getModule(inst);
+    if (!playMelodyGuide || !mod.usesMicByDefault) return;
+    final shift = _chartMelodyShift(inst);
     final melEvents = (b['melody_events'] as List?) ?? const <dynamic>[];
     final slotBeat = slot * 0.5;
     if (melEvents.isNotEmpty) {
@@ -488,7 +721,8 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
         if (ev['is_rest'] == true || midi < 0) continue;
         if ((((ev['beat'] as num?)?.toDouble() ?? -1.0) - slotBeat).abs() < 0.05) {
           final durSlots = math.max(1.0, ((ev['beats'] as num?)?.toDouble() ?? 1.0) * 2.0);
-          audio.playNote(midi + shift, duration: eighthSec * durSlots * 0.9, timbre: 'piano', volume: 0.32);
+          audio.playNote(_adaptMelodyMidi(midi, inst, shift),
+              duration: eighthSec * durSlots * 0.9, timbre: 'piano', volume: 0.32);
           break;
         }
       }
@@ -496,7 +730,7 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
       final mel = (b['melody'] as List?) ?? const <dynamic>[];
       final mIdx = slot ~/ 2;
       if (mIdx < mel.length) {
-        audio.playNote((mel[mIdx] as num).toInt() + shift,
+        audio.playNote(_adaptMelodyMidi((mel[mIdx] as num).toInt(), inst, shift),
             duration: eighthSec * 1.7, timbre: 'piano', volume: 0.32);
       }
     }
@@ -559,15 +793,15 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
     }
   }
 
-  /// Chord instruments must hit a chord tone (or the bass root); melody instruments may hit
-  /// the current melody note or a supporting chord tone.
+  /// Chord instruments must hit a chord tone (or the bass root); Piano and melody
+  /// instruments may also hit the current displayed staff melody note.
   bool _isValidGrooveMidi(int midi, Map<String, dynamic> b, String instId) {
     final pc = MusicTheory.posMod(midi, 12);
     for (final cm in MusicTheory.chordSymbolToMidis('${b['chord'] ?? 'C'}', 4)) {
       if (MusicTheory.posMod(cm, 12) == pc) return true;
     }
     final mod = InstrumentRegistry.getModule(instId);
-    if (!mod.isChordInstrument && !mod.supportsTwoHand) {
+    if (mod.supportsTwoHand || !mod.isChordInstrument) {
       return MusicTheory.posMod(_activeSyncopatedMidi(b, instId), 12) == pc;
     }
     return false;
@@ -661,10 +895,16 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
         });
       }
     }
-    if (!_isPlaying || _countInBeats > 0.0 || !detected) return;
+    if (!_isPlaying || _countInBeats > 0.0) return;
     final b = _currentBar;
     if (b == null) return;
     final target = _activeSyncopatedMidi(b, inst);
+    if (_supportsToneCoach(inst)) {
+      final hist = info['acoustic_history'];
+      _tone.feedAdvice(ToneCoachAdvice.fromMap(
+          AcousticCoach.evaluate(inst, target, info, hist is List ? hist : const [])));
+    }
+    if (!detected) return;
     final mf = (info['midi_float'] as num?)?.toDouble() ?? -1.0;
     if (MusicTheory.pitchMatchesTarget(mf, target, toleranceCents: 42.0, allowOctaveEquiv: true)) {
       if (b['hit'] != true) {
@@ -677,6 +917,13 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
       }
     }
   }
+
+  static bool _supportsToneCoach(String inst) =>
+      inst == MusicTheory.instrumentFlute ||
+      inst == MusicTheory.instrumentDizi ||
+      inst == MusicTheory.instrumentTrumpet ||
+      inst == MusicTheory.instrumentViolin ||
+      inst == MusicTheory.instrumentCello;
 
   // ===========================================================================
   // 1-Tap Smart Chord Pads (Piano / Guitar / Ukulele)
@@ -715,9 +962,11 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
     }
     final audio = AudioEngine.instance;
     if (inst == MusicTheory.instrumentGuitar) {
-      audio.playChord(midis, duration: 0.85, timbre: mod.timbre, strumStep: 0.022);
+      final gm = MusicTheory.guitarChordMidis(sym);
+      audio.playChord(gm.isNotEmpty ? gm : midis, duration: 0.85, timbre: mod.timbre, strumStep: 0.022);
     } else if (inst == MusicTheory.instrumentUkulele) {
-      audio.playChord(midis, duration: 0.75, timbre: mod.timbre, strumStep: 0.018);
+      final um = MusicTheory.ukuleleChordMidis(sym);
+      audio.playChord(um.isNotEmpty ? um : midis, duration: 0.75, timbre: mod.timbre, strumStep: 0.018);
     } else {
       audio.playNote(midis[0] - 12, duration: 0.9, timbre: mod.timbre, volume: 0.7);
       audio.playChord(midis, duration: 0.85, timbre: mod.timbre, strumStep: 0.015);
@@ -754,15 +1003,19 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
                   key: const Key('pop_band_stage'),
                   bars: _bars,
                   activeBarIndex: _barIdx,
-                  activeSlotIndex: _isPlaying ? _slotIdx : -1,
+                  activeSlotIndex: (_isPlaying || _isPreviewing) ? _slotIdx : -1,
                   grooveId: '${PopSongCatalog.getSong(_songId)['groove_id']}',
                   instrumentId: AppState.instance.activeInstrument,
                   hideCues: _hideCues,
-                  isRunning: _isPlaying,
+                  isRunning: _isPlaying || _isPreviewing,
                   countInNum: _countInNum,
                   grooveHits: _hits,
                   hitFlashSerial: _hitFlashSerial,
                 ),
+                if (_supportsToneCoach(AppState.instance.activeInstrument)) ...[
+                  const SizedBox(height: 6),
+                  ToneCoachPill(controller: _tone, autoHideWhenGood: true, compact: w < 560.0),
+                ],
                 if (_showResult) ...[
                   const SizedBox(height: 10),
                   _buildResultCard(w),
@@ -780,11 +1033,25 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
     });
   }
 
-  // --- Row 1: title + groove tip | Choose Pop Song + PLAY WITH BAND ---------
+  // --- Row 1: title + groove tip | Choose Pop Song + Hear Piece + PLAY WITH BAND ---
   Widget _buildHeader(double w) {
     final song = PopSongCatalog.getSong(_songId);
     final groove = MusicTheory.popGrooves['${song['groove_id']}'] ?? MusicTheory.popGrooves['island_strum']!;
     final mobile = w < PopStageScreen.chordPadMobileWidth;
+    final inst = AppState.instance.activeInstrument;
+    final mod = InstrumentRegistry.getModule(inst);
+    var grooveName = '${groove['name']}';
+    var songTip = '${song['tip']}';
+    if (!mod.supportsCapo) {
+      if (grooveName.toLowerCase().contains('strum')) {
+        grooveName = mod.supportsTwoHand ? 'Syncopated Pop Comping' : 'Syncopated Pop Groove';
+      }
+      if (songTip.toLowerCase().contains('strum') || songTip.toLowerCase().contains('ukulele')) {
+        songTip = mod.supportsTwoHand
+            ? 'Comp with LH Bass + RH Chords (or play the melody on the staff) along with the backing band!'
+            : 'Follow the syncopated pop melody and chord pulse with the live backing band!';
+      }
+    }
 
     final titleCol = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -797,7 +1064,7 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
         ),
         const SizedBox(height: 2),
         Text(
-          '${song['vibe']} — ${groove['name']}  |  ${song['tip']}',
+          '${song['vibe']} — $grooveName  |  $songTip',
           style: UITheme.bodyStyle(size: 13, color: UITheme.textMuted),
         ),
       ],
@@ -814,6 +1081,29 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
       height: mobile ? 48 : 42,
       expand: mobile,
     );
+    final previewBtn = _isPreviewing
+        ? StorybookButton(
+            key: const Key('pop_preview'),
+            label: 'Stop Preview',
+            onPressed: togglePreview,
+            fillColor: UITheme.orange,
+            shadowColor: UITheme.orangeShadow,
+            fontSize: mobile ? 13.5 : 14,
+            height: mobile ? 50 : 42,
+            expand: mobile,
+            padding: EdgeInsets.symmetric(horizontal: mobile ? 8 : 14, vertical: 8),
+          )
+        : StorybookSoftButton(
+            key: const Key('pop_preview'),
+            label: 'Hear Piece',
+            onPressed: togglePreview,
+            tintBg: UITheme.goldTint,
+            textColor: UITheme.orangeShadow,
+            fontSize: mobile ? 13.5 : 14,
+            height: mobile ? 50 : 42,
+            expand: mobile,
+            padding: EdgeInsets.symmetric(horizontal: mobile ? 8 : 14, vertical: 8),
+          );
     final playBtn = ConstrainedBox(
       constraints: BoxConstraints(minWidth: mobile ? 0 : 166),
       child: StorybookButton(
@@ -823,23 +1113,34 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
         onPressed: togglePlay,
         fillColor: _isPlaying ? UITheme.red : UITheme.green,
         shadowColor: _isPlaying ? UITheme.redShadow : UITheme.greenShadow,
-        fontSize: 14,
+        fontSize: mobile ? 13.5 : 14,
         height: mobile ? 50 : 42,
         expand: mobile,
+        padding: EdgeInsets.symmetric(horizontal: mobile ? 8 : 14, vertical: 8),
       ),
     );
 
     if (mobile) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [titleCol, const SizedBox(height: 10), playBtn, const SizedBox(height: 8), chooseBtn],
+        children: [
+          titleCol,
+          const SizedBox(height: 10),
+          Row(children: [
+            Expanded(flex: 3, child: playBtn),
+            const SizedBox(width: 8),
+            Expanded(flex: 2, child: previewBtn),
+          ]),
+          const SizedBox(height: 8),
+          chooseBtn,
+        ],
       );
     }
     final actions = Wrap(
       spacing: 8,
       runSpacing: 6,
       crossAxisAlignment: WrapCrossAlignment.center,
-      children: [chooseBtn, playBtn],
+      children: [chooseBtn, previewBtn, playBtn],
     );
     if (w < PopStageScreen.compactHeaderWidth) {
       return Column(
@@ -948,14 +1249,19 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
       text: _bandOn ? UITheme.orangeShadow : UITheme.textMuted,
     );
 
-    final cueBtn = buildCueStageButton(
-      key: const Key('pop_cues'),
-      cueStage: _cueStage,
-      onPressed: cycleCueStage,
-      height: 40,
-      fontSize: 13,
-      radius: 12,
-    );
+    final isVoice =
+        MusicTheory.getNotationMode(AppState.instance.activeInstrument) == MusicTheory.notationPitchBarOnly;
+
+    final cueBtn = isVoice
+        ? null
+        : buildCueStageButton(
+            key: const Key('pop_cues'),
+            cueStage: _cueStage,
+            onPressed: cycleCueStage,
+            height: 40,
+            fontSize: 13,
+            radius: 12,
+          );
 
     if (narrowCapo) {
       return Column(
@@ -965,7 +1271,7 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
           const SizedBox(height: 6),
           capoPill,
           const SizedBox(height: 6),
-          Wrap(spacing: 8, runSpacing: 6, children: [bpmGroup, bandBtn, cueBtn]),
+          Wrap(spacing: 8, runSpacing: 6, children: [bpmGroup, bandBtn, if (cueBtn != null) cueBtn]),
         ],
       );
     }
@@ -973,7 +1279,7 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
       spacing: 8,
       runSpacing: 6,
       crossAxisAlignment: WrapCrossAlignment.center,
-      children: [sectionDd, keyGroup, capoPill, bpmGroup, bandBtn, cueBtn],
+      children: [sectionDd, keyGroup, capoPill, bpmGroup, bandBtn, if (cueBtn != null) cueBtn],
     );
   }
 
@@ -1065,6 +1371,47 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
     );
   }
 
+  (int, int) _pianoRangeForSong() {
+    var lo = 48;
+    var hi = 79;
+    for (final bar in _bars) {
+      final ch = MusicTheory.chordSymbolToMidis('${bar['chord'] ?? 'C'}', 4);
+      if (ch.isNotEmpty) {
+        lo = math.min(lo, ch.first - 12);
+        for (final m in ch) {
+          hi = math.max(hi, m);
+        }
+      }
+      for (final m in (bar['melody'] as List?) ?? const <dynamic>[]) {
+        if (m is num && m.toInt() >= 0) hi = math.max(hi, m.toInt());
+      }
+    }
+    lo = lo.clamp(36, 48);
+    hi = hi.clamp(79, 88);
+    if (MusicTheory.isBlackKey(lo)) lo = math.max(36, lo - 1);
+    if (MusicTheory.isBlackKey(hi)) hi = math.min(88, hi + 1);
+    return (lo, hi);
+  }
+
+  void _quietRoomSingCurrent() {
+    final b = _currentBar;
+    if (b == null) return;
+    final target = _activeSyncopatedMidi(b, MusicTheory.instrumentVoice);
+    MicPitchEngine.instance.suppressForMs(650);
+    AudioEngine.instance.playNote(target, duration: 0.72, timbre: 'voice', volume: 0.85);
+    final sim = {
+      'active': true,
+      'detected': true,
+      'midi_float': target.toDouble(),
+      'full_name': MusicTheory.midiToFullName(target),
+      'cents': 0.0,
+      'rms': 0.12,
+    };
+    _vocal.feedPitch(sim, 0.05);
+    _meter.feedPitch(sim);
+    _registerGrooveHit(b);
+  }
+
   // --- Instrument-tailored play-along stage ------------------------------------
   Widget _buildInstrumentStage(double w) {
     final inst = AppState.instance.activeInstrument;
@@ -1087,17 +1434,24 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
             _buildStaff(mod, inst, b, colors: false, height: grand ? 162 : 136, forceGrand: grand),
             if (nmode == MusicTheory.notationStaffAndThinPitch) ...[
               const SizedBox(height: 6),
-              PitchMeterWidget(key: const Key('pop_thin_meter'), controller: _meter, thinMode: true),
+              PitchMeterWidget(
+                key: const Key('pop_thin_meter'),
+                controller: _meter,
+                thinMode: true,
+                hideTargetName: true,
+              ),
             ],
           ],
         );
       } else {
-        main = _buildVocalStage(114);
+        main = _buildVocalStage(114, includeQuietButton: false);
       }
       final tapBtn = StorybookButton(
         key: const Key('pop_tap_groove'),
-        label: 'TAP GROOVE (SPACE)',
-        onPressed: () => triggerPlayerGrooveHit('D'),
+        label: nmode == MusicTheory.notationPitchBarOnly ? 'Quiet Room: Sing Current Note' : 'TAP GROOVE (SPACE)',
+        onPressed: nmode == MusicTheory.notationPitchBarOnly
+            ? _quietRoomSingCurrent
+            : () => triggerPlayerGrooveHit('D'),
         fillColor: UITheme.purple,
         shadowColor: UITheme.purpleShadow,
         fontSize: 14,
@@ -1112,11 +1466,13 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
 
     if (inst == MusicTheory.instrumentPiano) {
       final ch = MusicTheory.chordSymbolToMidis('${b['chord']}', 4);
-      final guides = guided ? <int>[ch[0] - 12, ...ch] : const <int>[];
+      final mobileOneOct = w < PianoWidget.mobileOneOctaveWidth;
+      final guides = guided ? (mobileOneOct ? ch : <int>[ch[0] - 12, ...ch]) : const <int>[];
+      final range = _pianoRangeForSong();
       final piano = PianoWidget(
         key: _pianoKey,
-        startMidi: 48,
-        endMidi: 72, // Full 2-octave C3 -> C5 for Bass + Right-Hand Pop Chords!
+        startMidi: range.$1,
+        endMidi: range.$2,
         colorKeys: staffColors,
         showLabels: guided,
         keyboardInputEnabled: true,
@@ -1145,31 +1501,22 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
       final isGuitar = inst == MusicTheory.instrumentGuitar;
       final chordSym = '${b['chord']}';
       final baseChord = '${b['base_chord'] ?? chordSym}';
-      String shape;
-      int capo;
-      String title;
-      if (isGuitar) {
-        final cap = MusicTheory.capoSuggestion(_transposeSemis, MusicTheory.instrumentGuitar);
-        var shapeShift = (cap['shape_offset'] as num).toInt();
-        shape = MusicTheory.transposeChordSymbol(baseChord, shapeShift);
-        if (!MusicTheory.guitarChords.containsKey(shape)) {
-          shape = baseChord;
-          shapeShift = 0;
-        }
-        // Swiped strings sound at the real (Capo-transposed) pitch: shape -> chord offset.
-        capo = MusicTheory.posMod(_transposeSemis - shapeShift, 12);
-        final info = MusicTheory.guitarChords[shape];
-        title = shape != chordSym
-            ? '$chordSym (Shape: $shape)'
-            : (info != null ? '${info['name']} ($shape)' : chordSym);
-      } else {
-        shape = MusicTheory.ukuleleChords.containsKey(baseChord) ? baseChord : 'C';
-        capo = shape == baseChord ? MusicTheory.posMod(_transposeSemis, 12) : 0;
-        final info = MusicTheory.ukuleleChords[shape];
-        title = _transposeSemis > 0
-            ? '$chordSym (Capo $_transposeSemis → $shape)'
-            : (info != null ? '${info['name']} ($shape)' : chordSym);
+      final chordTable = isGuitar ? MusicTheory.guitarChords : MusicTheory.ukuleleChords;
+      final cap = MusicTheory.capoSuggestion(_transposeSemis, inst);
+      var shapeShift = (cap['shape_offset'] as num).toInt();
+      var shape = MusicTheory.transposeChordSymbol(baseChord, shapeShift);
+      if (!chordTable.containsKey(shape)) {
+        shape = chordTable.containsKey(baseChord) ? baseChord : 'C';
+        shapeShift = 0;
       }
+      // Swiped strings sound at the real (Capo-transposed) pitch: shape -> chord offset.
+      final capo = MusicTheory.posMod(_transposeSemis - shapeShift, 12);
+      final info = chordTable[shape];
+      final title = capo > 0
+          ? '$chordSym (Capo $capo → $shape)'
+          : (shape != chordSym
+              ? '$chordSym (Shape: $shape)'
+              : (info != null ? '${info['name']} ($shape)' : chordSym));
       final board = buildFrettedBoard(
         key: _fretKey,
         instrumentId: inst,
@@ -1205,7 +1552,12 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
         children: [
           _buildStaff(mod, inst, b, colors: staffColors, height: 134),
           const SizedBox(height: 8),
-          PitchMeterWidget(key: const Key('pop_thin_meter'), controller: _meter, thinMode: true),
+          PitchMeterWidget(
+            key: const Key('pop_thin_meter'),
+            controller: _meter,
+            thinMode: true,
+            hideTargetName: !guided,
+          ),
         ],
       );
       final bowed = BowedStringWidget(
@@ -1213,8 +1565,16 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
         targetMidi: curMel,
         liveMidiFloat: _liveMidiFloat,
         liveDetected: _liveDetected,
+        sightReadMode: !guided,
         showFingerTapes: guided,
-        onNoteTapped: (_) => triggerPlayerGrooveHit('D'),
+        autoPlayAudio: false,
+        onNoteTapped: (m) {
+          AudioEngine.instance.playNote(m, duration: 0.72, timbre: mod.timbre, volume: 0.80);
+          final bar = _currentBar;
+          if (bar != null && _isValidGrooveMidi(m, bar, inst)) {
+            _registerGrooveHit(bar);
+          }
+        },
         height: 200,
       );
       children.add(_split(stack, main, bowed, sideWidth: 240, gap: 12, sideExpands: false));
@@ -1227,6 +1587,8 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
               targetMidi: curMel,
               mode: TrumpetValveWidget.modeDiagram,
               showGuide: guided,
+              hideTargetName: !guided,
+              autoPlayAudio: false,
               onNoteBlown: (_, __) => triggerPlayerGrooveHit('D'),
               height: 156,
             )
@@ -1234,14 +1596,15 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
               instrumentId: inst,
               targetMidi: curMel,
               showFingering: guided,
+              autoPlayAudio: false,
               onNotePlayed: (_) => triggerPlayerGrooveHit('D'),
               height: 152,
             );
       children.add(_split(stack, diagram, _buildStaff(mod, inst, b, colors: staffColors, height: 140),
           sideWidth: 0, gap: 12, sideExpands: true));
     } else if (mod.notationMode == MusicTheory.notationPitchBarOnly) {
-      // Singing ONLY: live rising/falling vocal pitch lane + thin meter (NO staff!).
-      children.add(_buildVocalStage(120));
+      // Singing ONLY: live rising/falling vocal pitch lane + thin meter + Quiet Room button (NO staff!).
+      children.add(_buildVocalStage(120, includeQuietButton: true));
     } else {
       // Universal stage for any custom module, obeying the 3-tier notation policy.
       final main = Column(
@@ -1250,7 +1613,12 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
           _buildStaff(mod, inst, b, colors: staffColors, height: 138),
           if (mod.notationMode == MusicTheory.notationStaffAndThinPitch) ...[
             const SizedBox(height: 6),
-            PitchMeterWidget(key: const Key('pop_thin_meter'), controller: _meter, thinMode: true),
+            PitchMeterWidget(
+              key: const Key('pop_thin_meter'),
+              controller: _meter,
+              thinMode: true,
+              hideTargetName: !guided,
+            ),
           ],
         ],
       );
@@ -1321,7 +1689,7 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
     );
   }
 
-  Widget _buildVocalStage(double laneHeight) {
+  Widget _buildVocalStage(double laneHeight, {bool includeQuietButton = true}) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -1333,6 +1701,19 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
         ),
         const SizedBox(height: 6),
         PitchMeterWidget(key: const Key('pop_thin_meter'), controller: _meter, thinMode: true),
+        if (includeQuietButton) ...[
+          const SizedBox(height: 8),
+          StorybookSoftButton(
+            key: const Key('pop_tap_groove'),
+            label: 'Quiet Room: Sing Current Note',
+            onPressed: _quietRoomSingCurrent,
+            tintBg: UITheme.roseTint,
+            textColor: UITheme.roseShadow,
+            fontSize: 14,
+            height: 48,
+            expand: true,
+          ),
+        ],
       ],
     );
   }
@@ -1342,9 +1723,9 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
       {required bool colors, required double height, bool forceGrand = false}) {
     final keySig = '${b['transposed_key_signature'] ?? 'C'}';
     final ksInfo = MusicTheory.getKeySignatureInfo(keySig);
-    final useFlats = const ['F', 'Bb', 'Eb'].contains(keySig) || ksInfo['prefer_flats'] == true;
+    final useFlats = const ['F', 'Bb', 'Eb'].contains(keySig) || ksInfo['prefer_flats'] == true || mod.preferFlats;
     final melEvents = (b['melody_events'] as List?) ?? const <dynamic>[];
-    final shift = mod.popMelodyShift;
+    final shift = _chartMelodyShift(inst);
     final midis = <int>[];
     final durs = <double>[];
     final ties = <bool>[];
@@ -1361,20 +1742,20 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
         if (isRest) {
           midis.add(-1);
         } else {
-          final mv = midi + shift;
+          final mv = _adaptMelodyMidi(midi, inst, shift);
           if (mv < 60) hasLow = true;
           midis.add(mv);
         }
         durs.add(dur);
         ties.add(!isRest && ev['tied_to_next'] == true);
-        if (_isPlaying && _slotIdx >= 0) {
+        if ((_isPlaying || _isPreviewing) && _slotIdx >= 0) {
           final eb = (ev['beat'] as num?)?.toDouble() ?? 0.0;
           if (slotBeat >= eb - 0.02 && slotBeat < eb + dur - 0.02) activeIdx = i;
         }
       }
     } else {
       for (final m in (b['melody'] as List?) ?? const <dynamic>[]) {
-        final mv = (m as num).toInt() + shift;
+        final mv = _adaptMelodyMidi((m as num).toInt(), inst, shift);
         if (mv < 60) hasLow = true;
         midis.add(mv);
         durs.add(1.0);
@@ -1391,6 +1772,7 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
       keySignature: keySig,
       timeSignature: '4/4',
       preferFlats: useFlats,
+      displayOctaveShift: mod.writtenStaffMidiOffset,
       colorNotes: colors,
       highlightIndex: activeIdx,
       completedCount: math.max(0, activeIdx),

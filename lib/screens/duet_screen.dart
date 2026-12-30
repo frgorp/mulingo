@@ -151,6 +151,9 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
   bool _guideAudioOn = true;
 
   bool _isPlaying = false;
+  bool _isPreviewing = false;
+  final Set<int> _p1PreviewTriggered = {};
+  final Set<int> _p2PreviewTriggered = {};
   double _currentBeat = -4.0;
   int _lastTickBeat = -99;
   double _p1LastHitBeat = -99.0;
@@ -178,6 +181,7 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
   // ---------------------------------------------------------------------------
 
   bool get isPlaying => _isPlaying;
+  bool get isPreviewing => _isPreviewing;
   String get songId => _songId;
   double get bpm => _bpm;
   double get currentBeat => _currentBeat;
@@ -203,9 +207,9 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
 
   /// Idempotent stop (safe to call anytime, e.g. when the Songs hub switches tab).
   void stopDuet() {
-    final wasPlaying = _isPlaying;
+    final wasActive = _isPlaying || _isPreviewing;
     _stopDuetInternal();
-    if (wasPlaying && mounted) setState(() {});
+    if (wasActive && mounted) setState(() {});
   }
 
   void startDuet() {
@@ -214,6 +218,13 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
   }
 
   void toggleDuet() => _isPlaying ? stopDuet() : startDuet();
+
+  void startPreview() {
+    if (!mounted || _isFreeJam) return;
+    setState(_startPreviewInternal);
+  }
+
+  void togglePreview() => _isPreviewing ? stopDuet() : startPreview();
 
   void selectSong(String songId) {
     if (!mounted) return;
@@ -304,9 +315,13 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
     _ticker.dispose();
     _micSub?.cancel();
     _midiSub?.cancel();
-    if (_micStarted) {
+    if (_micStarted || _isPlaying || _isPreviewing) {
+      final wasActive = _isPlaying || _isPreviewing;
+      final stopMic = _micStarted;
       _micStarted = false;
-      teardownLiveAudio(stopMic: true);
+      _isPlaying = false;
+      _isPreviewing = false;
+      teardownLiveAudio(stopMic: stopMic, stopAudio: wasActive, notifyAudio: false);
     }
     _p1.dispose();
     _p2.dispose();
@@ -335,6 +350,7 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
   }
 
   void _onPlayerConfigChanged(_DuetPlayer p, {bool rebuildCharts = true}) {
+    if (rebuildCharts && _isPreviewing) _stopDuetInternal();
     _configurePlayerControllers(p);
     if (rebuildCharts) {
       _rebuildCharts();
@@ -367,6 +383,7 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
   }
 
   void _startDuetInternal() {
+    _stopDuetInternal();
     _showResult = false;
     _rebuildCharts();
     _currentBeat = _isFreeJam ? 0.0 : -_beatsPerBar.toDouble();
@@ -386,23 +403,92 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
     }
   }
 
+  void _startPreviewInternal() {
+    _stopDuetInternal();
+    _showResult = false;
+    _rebuildCharts();
+    _p1PreviewTriggered.clear();
+    _p2PreviewTriggered.clear();
+    _currentBeat = 0.0;
+    _beat.value = 0.0;
+    _lastTickBeat = -1;
+    _isPreviewing = true;
+    _lastElapsed = Duration.zero;
+    if (!_ticker.isActive) _ticker.start();
+    _firePreviewEvents(_p1, _p1PreviewTriggered);
+    _firePreviewEvents(_p2, _p2PreviewTriggered);
+  }
+
   void _stopDuetInternal() {
-    final wasPlaying = _isPlaying;
+    final wasActive = _isPlaying || _isPreviewing;
     final stopMic = _micStarted;
     _isPlaying = false;
+    _isPreviewing = false;
     _micStarted = false;
+    _p1PreviewTriggered.clear();
+    _p2PreviewTriggered.clear();
     if (_ticker.isActive) _ticker.stop();
-    teardownLiveAudio(stopMic: stopMic, stopAudio: wasPlaying);
-    if (wasPlaying) {
+    teardownLiveAudio(stopMic: stopMic, stopAudio: wasActive);
+    if (wasActive) {
       if (_p1.mood == 'singing') _p1.mood = 'idle';
       if (_p2.mood == 'singing') _p2.mood = 'idle';
+    }
+  }
+
+  void _firePreviewEvents(_DuetPlayer p, Set<int> triggered) {
+    final mod = p.module;
+    final timbre = mod.timbre;
+    final secPerBeat = 60.0 / math.max(45.0, _bpm);
+    for (var i = 0; i < p.events.length; i++) {
+      if (triggered.contains(i)) continue;
+      final ev = p.events[i];
+      final eb = (ev['beat'] as num).toDouble();
+      if (_currentBeat >= eb - 0.02) {
+        triggered.add(i);
+        final dur = (((ev['dur'] as num?)?.toDouble() ?? 1.0) * secPerBeat * 0.92).clamp(0.18, 2.2);
+        if (mod.isChordInstrument) {
+          final sym = '${ev['chord']}';
+          final mids = p.inst == MusicTheory.instrumentUkulele
+              ? MusicTheory.ukuleleChordMidis(sym)
+              : (p.inst == MusicTheory.instrumentGuitar
+                  ? MusicTheory.guitarChordMidis(sym)
+                  : MusicTheory.chordSymbolToMidis(sym, 4));
+          final playMids = mids.isNotEmpty ? mids : MusicTheory.chordSymbolToMidis(sym, 4);
+          AudioEngine.instance.playChord(playMids, duration: dur, timbre: timbre, strumStep: 0.018);
+        } else {
+          AudioEngine.instance.playNote((ev['midi'] as num).toInt(),
+              duration: dur, timbre: timbre, volume: p.num == 1 ? 0.78 : 0.62);
+        }
+      }
     }
   }
 
   void _onTick(Duration elapsed) {
     final dt = ((elapsed - _lastElapsed).inMicroseconds / 1e6).clamp(0.0, 0.1).toDouble();
     _lastElapsed = elapsed;
-    if (!_isPlaying || !mounted) return;
+    if ((!_isPlaying && !_isPreviewing) || !mounted) return;
+
+    if (_isPreviewing) {
+      _currentBeat += dt * (_bpm / 60.0);
+      _beat.value = _currentBeat;
+      final tick = _currentBeat.floor();
+      if (tick > _lastTickBeat) {
+        _lastTickBeat = tick;
+        if (_metronomeOn) {
+          AudioEngine.instance.playClick(accent: MusicTheory.posMod(tick, math.max(1, _beatsPerBar)) == 0);
+        }
+      }
+      _firePreviewEvents(_p1, _p1PreviewTriggered);
+      _firePreviewEvents(_p2, _p2PreviewTriggered);
+      if (_currentBeat >= _totalBeats + 0.6) {
+        setState(() {
+          _stopDuetInternal();
+          _currentBeat = 0.0;
+          _beat.value = 0.0;
+        });
+      }
+      return;
+    }
 
     _p1.micCooldown = math.max(0.0, _p1.micCooldown - dt);
     _p2.micCooldown = math.max(0.0, _p2.micCooldown - dt);
@@ -690,7 +776,7 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
                   beatsPerBar: _beatsPerBar,
                   totalBeats: _totalBeats,
                   beatListenable: _beat,
-                  isRunning: _isPlaying,
+                  isRunning: _isPlaying || _isPreviewing,
                   p1HitSerial: _p1.hitSerial,
                   p2HitSerial: _p2.hitSerial,
                   harmonySerial: _harmonySerial,
@@ -808,6 +894,28 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
           fontSize: 12,
           height: ctlH,
         ),
+        if (!_isFreeJam)
+          _isPreviewing
+              ? StorybookButton(
+                  key: const Key('duet_preview_btn'),
+                  label: 'Stop Preview',
+                  onPressed: togglePreview,
+                  fillColor: UITheme.orange,
+                  shadowColor: UITheme.orangeShadow,
+                  fontSize: 13,
+                  height: ctlH,
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                )
+              : StorybookSoftButton(
+                  key: const Key('duet_preview_btn'),
+                  label: 'Hear Piece',
+                  onPressed: togglePreview,
+                  tintBg: UITheme.goldTint,
+                  textColor: UITheme.orangeShadow,
+                  fontSize: 13,
+                  height: ctlH,
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                ),
         ConstrainedBox(
           constraints: const BoxConstraints(minWidth: 142),
           child: StorybookButton(
