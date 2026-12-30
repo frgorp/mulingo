@@ -38,6 +38,7 @@ import '../widgets/rhythm_pad_widget.dart';
 import '../widgets/staff_widget.dart';
 import '../widgets/tone_coach_pill.dart';
 import '../widgets/trumpet_valve_widget.dart';
+import '../widgets/ukulele_fretboard_widget.dart';
 import '../widgets/vocal_pitch_lane_widget.dart';
 import '../widgets/wind_fingering_widget.dart';
 import 'screen_helpers.dart';
@@ -158,7 +159,8 @@ class LessonSessionScreen extends StatefulWidget {
     return true;
   }
 
-  /// String indices whose fretted finger stays planted between [prevSym] and [nextSym].
+  /// String indices whose fretted finger stays planted between [prevSym] and [nextSym]
+  /// (requires both the fret AND the assigned finger number to match!).
   static List<int> anchorStringsBetween(String instrumentId, String prevSym, String nextSym) {
     final table =
         instrumentId == MusicTheory.instrumentGuitar ? MusicTheory.guitarChords : MusicTheory.ukuleleChords;
@@ -167,9 +169,14 @@ class LessonSessionScreen extends StatefulWidget {
     }
     final pf = (table[prevSym]!['frets'] as List).cast<int>();
     final nf = (table[nextSym]!['frets'] as List).cast<int>();
+    final pFingers = (table[prevSym]!['fingers'] as List?)?.cast<int>() ?? const <int>[];
+    final nFingers = (table[nextSym]!['fingers'] as List?)?.cast<int>() ?? const <int>[];
+    final len = math.min(math.min(pf.length, nf.length), math.min(pFingers.length, nFingers.length));
     final out = <int>[];
-    for (var s = 0; s < math.min(pf.length, nf.length); s++) {
-      if (pf[s] > 0 && pf[s] == nf[s]) out.add(s);
+    for (var s = 0; s < len; s++) {
+      if (pf[s] > 0 && pf[s] == nf[s] && pFingers[s] > 0 && pFingers[s] == nFingers[s]) {
+        out.add(s);
+      }
     }
     return out;
   }
@@ -246,6 +253,7 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
 
   List<String> _comboChords = [];
   int _comboStep = 0;
+  List<int>? _comboFrets;
   double _comboBpm = 72;
   bool _comboMetroOn = false;
   double _comboMetroAccum = 0.0;
@@ -671,6 +679,7 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
     _chordMicHold = 0.0;
     _comboChords = [];
     _comboStep = 0;
+    _comboFrets = null;
     _comboMetroOn = false;
     _scaleNotes = [];
     _scaleStep = 0;
@@ -1425,6 +1434,7 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
     final chords = ex['chords'] is List ? [for (final c in ex['chords'] as List) '$c'] : <String>[];
     _comboChords = chords.isEmpty ? ['C', 'G', 'Am', 'F'] : chords;
     _comboStep = 0;
+    _comboFrets = null;
     _comboBpm = _d(ex['bpm'], 72);
     _comboMetroOn = false;
     _comboMetroAccum = 0.0;
@@ -1732,17 +1742,17 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
     }
   }
 
-  void _checkFrettedChord(Map<String, dynamic> ex, String kind) {
+  void _checkFrettedChord(Map<String, dynamic> ex, String kind, {bool alreadyStrummed = false}) {
     if (_answered) return;
     final sym = _s(ex['chord_symbol']);
     final st = _fretKey.currentState;
     if (st != null && st.matchesChord(sym)) {
-      st.strumCurrent();
       handleAnswer(
           true,
           kind == 'guitar'
               ? 'Awesome strumming! You built the $sym guitar chord!'
               : 'Island vibes! You nailed the $sym ukulele chord!');
+      if (!alreadyStrummed) st.strumCurrent();
     } else {
       AudioEngine.instance
           .playChord(kind == 'guitar' ? MusicTheory.guitarChordMidis(sym) : MusicTheory.ukuleleChordMidis(sym),
@@ -1751,10 +1761,33 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
     }
   }
 
-  void _onFrettedShapeChanged(String inst) {
+  void _onFrettedShapeChanged(String inst, [List<int>? frets]) {
     if (_answered || _chordAutoPending || _comboStep >= _comboChords.length) return;
+    final sym = _comboChords[_comboStep];
+    if (frets != null && _comboFrets != null) {
+      final table = inst == MusicTheory.instrumentGuitar ? MusicTheory.guitarChords : MusicTheory.ukuleleChords;
+      final target = (table[sym]?['frets'] as List?)?.cast<int>();
+      if (target != null) {
+        var tappedMuted = false;
+        final sanitized = List<int>.of(frets);
+        for (var s = 0; s < math.min(sanitized.length, target.length); s++) {
+          if (target[s] < 0 && sanitized[s] != -1) {
+            sanitized[s] = -1;
+            tappedMuted = true;
+          }
+        }
+        if (tappedMuted) {
+          setState(() {
+            _comboFrets = sanitized;
+            _fretKey = GlobalKey<FrettedBoardState>();
+          });
+          return;
+        }
+        _comboFrets = sanitized;
+      }
+    }
     final st = _fretKey.currentState;
-    if (st != null && st.matchesChord(_comboChords[_comboStep])) _triggerChordAutoComplete();
+    if (st != null && st.matchesChord(sym)) _triggerChordAutoComplete();
   }
 
   void _comboCheckAndSwitch(String inst) {
@@ -1796,18 +1829,40 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
   }
 
   void _advanceChordCombo(String inst) {
+    final prev = (_comboStep >= 0 && _comboStep < _comboChords.length) ? _comboChords[_comboStep] : '';
     _chordAutoPending = false;
     _comboStep++;
     AudioEngine.instance.playSfx('tap');
     _mood = 'happy';
     if (_comboStep >= _comboChords.length) {
       _comboMetroOn = false;
+      _comboFrets = null;
       final seq = _comboChords.map(LessonSessionScreen.formatChordSymbol).join(' -> ');
       handleAnswer(true, 'Smooth chord combination! You nailed $seq!');
       return;
     }
     final next = _comboChords[_comboStep];
     if (inst == MusicTheory.instrumentGuitar || inst == MusicTheory.instrumentUkulele) {
+      final table = inst == MusicTheory.instrumentGuitar ? MusicTheory.guitarChords : MusicTheory.ukuleleChords;
+      final nextFrets = (table[next]?['frets'] as List?)?.cast<int>();
+      final anchors = LessonSessionScreen.anchorStringsBetween(inst, prev, next);
+      if (nextFrets != null && anchors.isNotEmpty) {
+        final preserved = <int>[
+          for (var s = 0; s < nextFrets.length; s++)
+            if (nextFrets[s] < 0)
+              -1
+            else if (anchors.contains(s))
+              nextFrets[s]
+            else
+              0,
+        ];
+        final alreadyComplete = [
+          for (var s = 0; s < nextFrets.length; s++) preserved[s] == nextFrets[s]
+        ].every((b) => b);
+        _comboFrets = alreadyComplete ? null : preserved;
+      } else {
+        _comboFrets = null;
+      }
       _fretKey = GlobalKey<FrettedBoardState>();
       if (_hasChordSlots) {
         _setChordSlotTargets(inst == MusicTheory.instrumentGuitar
@@ -2120,7 +2175,7 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
       handleAnswer(false,
           'The melody was ${_echoNotes.map((m) => _fn(m, preferFlats: pf)).join(' → ')} — tap Listen and echo it back next time!');
     } else {
-      _showHint('Not quite! Listen again (Replay Melody) — ${3 - _echoMistakes} tries left before we reveal it.');
+      _showHint('Not quite! Tap Listen Again — ${3 - _echoMistakes} tries left before we reveal it.');
       setState(() {});
     }
   }
@@ -2613,15 +2668,17 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
                   child: SingleChildScrollView(
                     key: const Key('lesson_body_scroll'),
                     padding: EdgeInsets.fromLTRB(
-                        hPad, small ? 8 : (isMob ? 10 : 18), hPad, small ? 12 : (isMob ? 14 : 22)),
+                        hPad, small ? 6 : (isMob ? 10 : 18), hPad, small ? 10 : (isMob ? 14 : 22)),
                     child: Center(
                       child: ConstrainedBox(
                         constraints: const BoxConstraints(maxWidth: 1020),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            _buildPromptCard(small, isMob),
-                            SizedBox(height: small ? 8 : (isMob ? 10 : 16)),
+                            if (!_showingTeachCard) ...[
+                              _buildPromptCard(small, isMob),
+                              SizedBox(height: small ? 6 : (isMob ? 10 : 16)),
+                            ],
                             _buildStageCard(small, isMob, w),
                           ],
                         ),
@@ -2721,8 +2778,11 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
     final type = _currentType;
     final teach = _showingTeachCard;
     final prompt = teach ? 'Quick Guide — Look & listen before we practice!' : _s(ex['prompt']);
-    final btnH = isMob ? 46.0 : 44.0;
-    final fs = isMob ? 15.0 : 14.0;
+    final btnH = small ? 38.0 : (isMob ? 46.0 : 44.0);
+    final fs = small ? 13.5 : (isMob ? 15.0 : 14.0);
+    final btnPad = small
+        ? const EdgeInsets.symmetric(horizontal: 10, vertical: 6)
+        : const EdgeInsets.symmetric(horizontal: 16, vertical: 10);
     final stage = _cueStage;
     final buttons = <Widget>[];
     if (!teach) {
@@ -2731,37 +2791,43 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
           key: const Key('listen_again_btn'),
           label: _preparingPromptAudio
               ? 'Loading…'
-              : (_hearPieceTypes.contains(type) ? 'Hear Piece' : 'Listen Again'),
+              : (_hearPieceTypes.contains(type)
+                  ? (small ? 'Hear' : 'Hear Piece')
+                  : (small ? 'Listen' : 'Listen Again')),
           onPressed: _preparingPromptAudio ? null : _playPromptAudio,
           fillColor: _preparingPromptAudio ? UITheme.orange : UITheme.blue,
           shadowColor: _preparingPromptAudio ? UITheme.orangeShadow : UITheme.blueShadow,
           fontSize: fs,
-          radius: 14,
+          radius: 12,
           height: btnH,
+          padding: btnPad,
         ));
       }
       buttons.add(StorybookSoftButton(
         key: const Key('teacher_tip_btn'),
-        label: 'Teacher Tip',
+        label: small ? 'Tip' : 'Teacher Tip',
         onPressed: () => setState(() => _hintVisible = !_hintVisible),
         tintBg: UITheme.goldTint,
         textColor: UITheme.orangeShadow,
         fontSize: fs,
+        radius: 12,
         height: btnH,
+        padding: btnPad,
       ));
       if (_isKeyAnchorExercise(type)) {
         buttons.add(Tooltip(
           message: "Hear Do – Mi – Sol – Do in this exercise's home key before you sing",
           child: StorybookButton(
             key: const Key('key_anchor_btn'),
-            label: 'Key Anchor',
+            label: small ? 'Key Anchor' : 'Key Anchor',
             onPressed: playKeyAnchor,
             fillColor: UITheme.yellow,
             shadowColor: UITheme.yellowShadow,
             textColor: UITheme.textDark,
             fontSize: fs,
-            radius: 14,
+            radius: 12,
             height: btnH,
+            padding: btnPad,
           ),
         ));
       }
@@ -2771,22 +2837,58 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
           key: const Key('cue_stage_btn'),
           cueStage: stage,
           onPressed: _toggleSightReadingCues,
-          bridgeLabel: 'Cues: Bridge (Black Ink)',
-          sightReadLabel: 'Sight-Read (Staff Only)',
+          guidedLabel: small ? 'Guided' : 'Cues: Guided',
+          bridgeLabel: small ? 'Bridge' : 'Cues: Bridge (Black Ink)',
+          sightReadLabel: small ? 'Sight-Read' : 'Sight-Read (Staff Only)',
           bridgeTint: UITheme.skyTint,
           bridgeFg: UITheme.blueShadow,
           guidedTint: UITheme.tintSurface(UITheme.purple),
           guidedFg: UITheme.purpleShadow,
           fontSize: fs,
-          radius: 14,
+          radius: 12,
           height: btnH,
+          padding: btnPad,
         ));
       }
     }
+    if (small) {
+      return StorybookCard(
+        key: const Key('lesson_prompt_card'),
+        radius: 16,
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                MascotWidget(key: const Key('lesson_mascot'), mood: _mood, size: 42),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(prompt,
+                      key: const Key('lesson_prompt_text'),
+                      style: UITheme.displayStyle(size: 16.5, height: 1.2)),
+                ),
+              ],
+            ),
+            if (buttons.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Wrap(spacing: 6, runSpacing: 6, children: buttons),
+            ],
+            if (_hintVisible && !teach) ...[
+              const SizedBox(height: 6),
+              Text(_hintText,
+                  key: const Key('lesson_hint_text'),
+                  style: UITheme.bodyStyle(size: 14, color: UITheme.textMuted)),
+            ],
+          ],
+        ),
+      );
+    }
     return StorybookCard(
       key: const Key('lesson_prompt_card'),
-      radius: small ? 18 : 20,
-      padding: EdgeInsets.symmetric(horizontal: small ? 10 : 18, vertical: small ? 8 : 16),
+      radius: 20,
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
@@ -2819,15 +2921,15 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
 
   Widget _buildStageCard(bool small, bool isMob, double w) {
     final children = _buildStage(small, isMob, w);
-    final gap = small ? 8.0 : 14.0;
+    final gap = small ? 6.0 : 14.0;
     return StorybookCard(
       key: const Key('lesson_stage_card'),
-      radius: small ? 18 : 20,
+      radius: small ? 16 : 20,
       padding: EdgeInsets.fromLTRB(
         small ? 8 : (isMob ? 10 : 22),
-        small ? 10 : (isMob ? 12 : 20),
+        small ? 8 : (isMob ? 12 : 20),
         small ? 8 : (isMob ? 10 : 22),
-        small ? 10 : (isMob ? 14 : 22),
+        small ? 8 : (isMob ? 14 : 22),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2931,7 +3033,8 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
         height: small ? 220 : 215,
       );
 
-  Widget _quietRoomButton(String label, VoidCallback onPressed, {bool expand = false}) {
+  Widget _quietRoomButton(String label, VoidCallback onPressed, {bool expand = false, double? height}) {
+    final h = height ?? (expand ? 50.0 : 44.0);
     final btn = StorybookSoftButton(
       key: const Key('quiet_room_btn'),
       label: label,
@@ -2941,8 +3044,8 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
       },
       tintBg: UITheme.bgSubtle,
       textColor: UITheme.textDark,
-      fontSize: expand ? 15 : 14,
-      height: expand ? 50 : 44,
+      fontSize: expand ? 15 : 13.5,
+      height: h,
       expand: expand,
     );
     return expand ? btn : Center(child: btn);
@@ -2984,26 +3087,28 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
         ),
       );
 
-  Widget _bowedStaffColumn(Widget staff, {bool hideTargetName = false}) => Column(
+  Widget _bowedStaffColumn(Widget staff, {bool hideTargetName = false, bool compact = false}) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           staff,
-          const SizedBox(height: 10),
+          SizedBox(height: compact ? 6 : 10),
           _thinMeter(hideTargetName: hideTargetName),
-          const SizedBox(height: 10),
+          SizedBox(height: compact ? 4 : 10),
           _toneCoach(),
         ],
       );
 
-  Widget _windInteractiveControls(String inst, {Key? blowKey}) => Wrap(
+  Widget _windInteractiveControls(String inst, {Key? blowKey, bool small = false}) => Wrap(
         alignment: WrapAlignment.center,
-        spacing: 8,
-        runSpacing: 8,
+        spacing: small ? 6 : 8,
+        runSpacing: small ? 6 : 8,
         children: [
           if (inst == MusicTheory.instrumentDizi) ...[
             StorybookSoftButton(
               key: const Key('dizi_overblow_btn'),
-              label: _diziOverblow ? 'Breath: Overblow (High)' : 'Breath: Gentle (Mid)',
+              label: small
+                  ? (_diziOverblow ? 'Overblow' : 'Gentle')
+                  : (_diziOverblow ? 'Breath: Overblow (High)' : 'Breath: Gentle (Mid)'),
               onPressed: () {
                 setState(() => _diziOverblow = !_diziOverblow);
                 _windKey.currentState?.setUserOverblow(_diziOverblow);
@@ -3012,10 +3117,11 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
               tintBg: UITheme.skyTint,
               textColor: UITheme.blueShadow,
               fontSize: 13,
+              height: small ? 42 : 40,
             ),
             StorybookSoftButton(
               key: const Key('dizi_clear_holes_btn'),
-              label: 'Clear Holes',
+              label: small ? 'Clear' : 'Clear Holes',
               onPressed: () {
                 setState(() => _diziOverblow = false);
                 _windKey.currentState?.clearUserFingering();
@@ -3024,6 +3130,7 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
               tintBg: UITheme.bgSubtle,
               textColor: UITheme.textDark,
               fontSize: 13,
+              height: small ? 42 : 40,
             ),
           ],
           StorybookButton(
@@ -3031,7 +3138,7 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
             label: 'BLOW & CHECK',
             onPressed: () => _windKey.currentState?.blowAndCheck(),
             fontSize: 14,
-            height: 44,
+            height: small ? 42 : 44,
           ),
         ],
       );
@@ -3102,11 +3209,11 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
       case 'chord_progression':
         return _stageChordProgression(ex, small, isMob);
       case 'scale_play':
-        return _stageScale(ex, isMob);
+        return _stageScale(ex, small, isMob);
       case 'bowed_play_along':
-        return _stageBowed(ex, w);
+        return _stageBowed(ex, w, small);
       case 'wind_brass_play':
-        return _stageWindBrass(ex);
+        return _stageWindBrass(ex, small);
       case 'rhythm_tap':
         return _stageRhythm(ex, small);
       case 'mic_pitch_match':
@@ -3379,35 +3486,29 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
         height: nf > 7 ? 300 : (nf > 4 ? 265 : 236),
       ));
     } else if (inst == MusicTheory.instrumentFlute || inst == MusicTheory.instrumentDizi) {
-      final interactive = _cueStage == AppState.cueStageBridge;
       out.add(WindFingeringWidget(
         key: _windKey,
         instrumentId: inst,
         targetMidi: cur,
-        interactiveMode: interactive,
+        interactiveMode: true,
         showFingering: _guided,
-        onNotePlayed: interactive ? null : (m) => _onPhraseNoteInput(m, 'tap'),
-        onFingeringSubmitted: interactive
-            ? (matched, detail) {
-                if (_answered || !_phraseActive || _phraseStep >= _phraseNotes.length) return;
-                final c = _phraseNotes[_phraseStep];
-                if (matched) {
-                  _onPhraseNoteInput(c, 'tap');
-                } else {
-                  AppState.instance.recordNoteAttempt(c, false, instrumentId: _instrumentId);
-                  AudioEngine.instance.playSfx('wrong');
-                  setState(() {
-                    _mood = 'thinking';
-                    _phraseStatus = 'Check the fingering (${detail['hint_label'] ?? ''}) and tap Blow again!';
-                  });
-                }
-              }
-            : null,
-        height: 158,
+        onFingeringSubmitted: (matched, detail) {
+          if (_answered || !_phraseActive || _phraseStep >= _phraseNotes.length) return;
+          final c = _phraseNotes[_phraseStep];
+          if (matched) {
+            _onPhraseNoteInput(c, 'tap');
+          } else {
+            AppState.instance.recordNoteAttempt(c, false, instrumentId: _instrumentId);
+            AudioEngine.instance.playSfx('wrong');
+            setState(() {
+              _mood = 'thinking';
+              _phraseStatus = 'Check the fingering (${detail['hint_label'] ?? ''}) and tap Blow again!';
+            });
+          }
+        },
+        height: small ? 184 : 168,
       ));
-      if (interactive) {
-        out.add(_windInteractiveControls(inst, blowKey: const Key('blow_check_btn')));
-      }
+      out.add(_windInteractiveControls(inst, blowKey: const Key('blow_check_btn'), small: small));
     } else if (inst == MusicTheory.instrumentTrumpet) {
       out.add(TrumpetValveWidget(
         key: _trumpetKey,
@@ -3644,18 +3745,36 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
     String chord, {
     required bool hideGuide,
     List<int> anchorStrings = const <int>[],
+    List<int>? frets,
     ValueChanged<List<int>>? onChanged,
+    ValueChanged<List<int>>? onStrummed,
     double height = 260,
   }) {
     final n = kind == 'guitar' ? 6 : 4;
-    return buildFrettedBoard(
+    final anchors = hideGuide ? const <int>{} : anchorStrings.toSet();
+    final guides = hideGuide ? List<int>.filled(n, -1) : null;
+    if (kind == 'ukulele') {
+      return UkuleleFretboardWidget(
+        key: _fretKey,
+        mode: FretboardMode.chordBuild,
+        targetChord: chord,
+        frets: frets,
+        guideFrets: guides,
+        anchorStrings: anchors,
+        onFretsChanged: onChanged,
+        onStrummed: onStrummed,
+        height: height,
+      );
+    }
+    return GuitarFretboardWidget(
       key: _fretKey,
-      instrumentId: kind == 'guitar' ? MusicTheory.instrumentGuitar : MusicTheory.instrumentUkulele,
       mode: FretboardMode.chordBuild,
       targetChord: chord,
-      guideFrets: hideGuide ? List<int>.filled(n, -1) : null,
-      anchorStrings: hideGuide ? const <int>[] : anchorStrings,
+      frets: frets,
+      guideFrets: guides,
+      anchorStrings: anchors,
       onFretsChanged: onChanged,
+      onStrummed: onStrummed,
       height: height,
     );
   }
@@ -3667,7 +3786,19 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
     return [
       if (_hasChordSlots) _chordSlotStrip(small),
       if (_chordMicActive) _chordMicBanner(),
-      _fretted(kind, sym, hideGuide: !showGuide, height: kind == 'guitar' ? 265 : 260),
+      _fretted(
+        kind,
+        sym,
+        hideGuide: !showGuide,
+        onStrummed: (_) {
+          if (_answered) return;
+          final st = _fretKey.currentState;
+          if (st != null && st.matchesChord(sym)) {
+            _checkFrettedChord(ex, kind, alreadyStrummed: true);
+          }
+        },
+        height: kind == 'guitar' ? 265 : 260,
+      ),
       _frettedChordActions(kind,
           confirmKey: const Key('check_chord_btn'),
           confirmLabel: 'Strum & Check',
@@ -3735,7 +3866,8 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
         cur,
         hideGuide: !_guided,
         anchorStrings: anchors,
-        onChanged: (_) => _onFrettedShapeChanged(inst),
+        frets: _comboFrets,
+        onChanged: (frets) => _onFrettedShapeChanged(inst, frets),
         height: kind == 'guitar' ? 250 : 245,
       ));
       out.add(_frettedChordActions(kind,
@@ -3774,7 +3906,7 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
   }
 
   // --- Scale ---
-  List<Widget> _stageScale(Map<String, dynamic> ex, bool isMob) {
+  List<Widget> _stageScale(Map<String, dynamic> ex, bool small, bool isMob) {
     final inst = _s(ex['instrument_id'], _instrumentId);
     final mod = InstrumentRegistry.getModule(inst);
     final lo = _scaleNotes.reduce(math.min);
@@ -3796,10 +3928,11 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
           : (inst == MusicTheory.instrumentTrumpet ? 'Bb' : 'C'),
     );
     final pf = _preferFlatsFor(ex, inst, keySig, _scaleNotes);
-    const staffCap = 16;
+    final staffCap = small ? 8 : 16;
     final winStart = _scaleNotes.length > staffCap ? (_scaleStep ~/ staffCap) * staffCap : 0;
     final staffNotes = _scaleNotes.sublist(winStart, math.min(_scaleNotes.length, winStart + staffCap));
     final localStep = _scaleStep - winStart;
+    final next = _scaleStep < _scaleNotes.length ? _scaleNotes[_scaleStep] : _scaleNotes.last;
     final out = <Widget>[
       StaffWidget(
         key: const Key('scale_staff'),
@@ -3811,21 +3944,39 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
         colorNotes: _shouldColorStaff(ex),
         highlightIndex: localStep >= 0 && localStep < staffNotes.length ? localStep : -1,
         completedCount: localStep.clamp(0, staffNotes.length),
-        height: clef == 'grand' ? 174 : (_hideCues ? 136 : 124),
+        height: clef == 'grand' ? (small ? 156 : 174) : (small ? 112 : (_hideCues ? 136 : 124)),
       ),
     ];
-    out.add(_stepPillWrap(
-      count: _scaleNotes.length,
-      step: _scaleStep,
-      labelFor: (i) => !_guided
-          ? '${i + 1}'
+    if (small) {
+      final stepNo = math.min(_scaleStep + 1, _scaleNotes.length);
+      final nextLbl = !_guided
+          ? 'Read Staff'
           : (_scaleMultiOct
-              ? _fn(_scaleNotes[i], preferFlats: pf)
-              : MusicTheory.midiToNoteName(_scaleNotes[i], preferFlats: pf)),
-      activeColor: UITheme.blue,
-      keyFor: (i) => Key('scale_pill_$i'),
-      fontSize: _scaleMultiOct ? 13 : 14,
-    ));
+              ? _fn(next, preferFlats: pf)
+              : MusicTheory.midiToNoteName(next, preferFlats: pf));
+      out.add(Center(
+        child: StorybookPill(
+          key: const Key('scale_step_summary_pill'),
+          text: 'Step $stepNo/${_scaleNotes.length} · Next: $nextLbl',
+          backgroundColor: UITheme.skyTint,
+          textColor: UITheme.blueShadow,
+          fontSize: 13.5,
+        ),
+      ));
+    } else {
+      out.add(_stepPillWrap(
+        count: _scaleNotes.length,
+        step: _scaleStep,
+        labelFor: (i) => !_guided
+            ? '${i + 1}'
+            : (_scaleMultiOct
+                ? _fn(_scaleNotes[i], preferFlats: pf)
+                : MusicTheory.midiToNoteName(_scaleNotes[i], preferFlats: pf)),
+        activeColor: UITheme.blue,
+        keyFor: (i) => Key('scale_pill_$i'),
+        fontSize: _scaleMultiOct ? 13 : 14,
+      ));
+    }
     if (_hideCues) {
       if (_hasMeter) out.add(_thinMeter(hideTargetName: true));
       out.add(_label(
@@ -3834,10 +3985,22 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
       out.add(_toneCoach());
       return out;
     }
-    final sf = _i(ex['start_fret'], 1);
-    final next = _scaleStep < _scaleNotes.length ? _scaleNotes[_scaleStep] : _scaleNotes.last;
+    final baseSf = _i(ex['start_fret'], 1);
     if (inst == MusicTheory.instrumentGuitar || inst == MusicTheory.instrumentUkulele) {
-      final nf = _neededNumFrets(inst, _scaleNotes, startFret: sf, minFrets: _i(ex['num_frets'], 4));
+      final fullNf = _neededNumFrets(inst, _scaleNotes, startFret: baseSf, minFrets: _i(ex['num_frets'], 4));
+      var sf = baseSf;
+      var nf = fullNf;
+      if (small && fullNf > 5) {
+        final cfg = inst == MusicTheory.instrumentUkulele ? FretboardConfig.ukulele : FretboardConfig.guitar;
+        final pos = FrettedBoardWidget.findBestGuidePosition(cfg, next, startFret: baseSf, numFrets: fullNf);
+        if (pos != null && pos.fret > 0) {
+          final maxStart = math.max(baseSf, baseSf + fullNf - 5);
+          sf = (pos.fret - 2).clamp(baseSf, maxStart);
+        } else {
+          sf = baseSf;
+        }
+        nf = 5;
+      }
       out.add(buildFrettedBoard(
         key: ValueKey('scale_fret_$_exToken'),
         instrumentId: inst,
@@ -3853,37 +4016,31 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
                 ? 'Tap Ukulele fret for: ${_fn(next, preferFlats: pf)}'
                 : 'Read the staff above & tap the Ukulele fret!'),
         onStringFretTapped: (s, f, m) => _onScaleInput(m, inst),
-        height: nf > 7 ? 310 : (nf > 4 ? 275 : 240),
+        height: small ? (nf > 4 ? 248 : 232) : (nf > 7 ? 310 : (nf > 4 ? 275 : 240)),
       ));
     } else if (inst == MusicTheory.instrumentFlute || inst == MusicTheory.instrumentDizi) {
-      final interactive = _cueStage == AppState.cueStageBridge;
       out.add(_toneCoach());
       out.add(WindFingeringWidget(
         key: _windKey,
         instrumentId: inst,
         targetMidi: next,
-        interactiveMode: interactive,
+        interactiveMode: true,
         showFingering: _guided,
-        onNotePlayed: interactive ? null : (m) => _onScaleInput(m, inst),
-        onFingeringSubmitted: interactive
-            ? (matched, detail) {
-                if (_answered || _scaleStep >= _scaleNotes.length) return;
-                if (matched) {
-                  _advanceScaleStep(inst);
-                } else {
-                  AudioEngine.instance.playSfx('wrong');
-                  setState(() {
-                    _mood = 'thinking';
-                    _showHint('Check the fingering (${detail['hint_label'] ?? ''}) and tap Blow again!');
-                  });
-                }
-              }
-            : null,
-        height: 160,
+        onFingeringSubmitted: (matched, detail) {
+          if (_answered || _scaleStep >= _scaleNotes.length) return;
+          if (matched) {
+            _advanceScaleStep(inst);
+          } else {
+            AudioEngine.instance.playSfx('wrong');
+            setState(() {
+              _mood = 'thinking';
+              _showHint('Check the fingering (${detail['hint_label'] ?? ''}) and tap Blow again!');
+            });
+          }
+        },
+        height: small ? 184 : 168,
       ));
-      if (interactive) {
-        out.add(_windInteractiveControls(inst, blowKey: const Key('blow_check_btn')));
-      }
+      out.add(_windInteractiveControls(inst, blowKey: const Key('blow_check_btn'), small: small));
       out.add(_quietRoomButton('Quiet Room: Play Note', () {
         if (_answered || _scaleStep >= _scaleNotes.length) return;
         AudioEngine.instance.playNote(next, duration: 0.7, timbre: inst);
@@ -3917,11 +4074,11 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
             }
           }
         },
-        height: 174,
+        height: small ? 168 : 174,
       ));
       if (!_guided) {
         out.add(_blowButton('BLOW TRUMPET & CHECK', () => _trumpetKey.currentState?.blowCurrent(),
-            key: const Key('blow_check_btn'), height: 48));
+            key: const Key('blow_check_btn'), height: small ? 44 : 48));
       }
       out.add(_quietRoomButton('Quiet Room: Play Note', () {
         if (_answered || _scaleStep >= _scaleNotes.length) return;
@@ -3941,10 +4098,11 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
   }
 
   // --- Bowed play-along (Violin / Cello) ---
-  List<Widget> _stageBowed(Map<String, dynamic> ex, double w) {
+  List<Widget> _stageBowed(Map<String, dynamic> ex, double w, bool small) {
     final hide = _hideCues;
     final keySig = _s(ex['key_signature'], 'C');
     final pf = _preferFlatsFor(ex, _bowedInst, keySig);
+    final cur = _bowedStep < _bowedNotes.length ? _bowedNotes[_bowedStep] : _bowedNotes.last;
     final out = <Widget>[];
     out.add(Wrap(alignment: WrapAlignment.center, spacing: 8, runSpacing: 8, children: [
       StorybookButton(
@@ -3960,39 +4118,59 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
         fillColor: _bowedMetroOn ? UITheme.orange : UITheme.blue,
         shadowColor: _bowedMetroOn ? UITheme.orangeShadow : UITheme.blueShadow,
         fontSize: 14,
-        height: 44,
+        height: small ? 42 : 44,
       ),
-      if (_bowedMetroOn)
+      if (_bowedMetroOn) ...[
         StorybookButton(
           key: const Key('bowed_start_metro_btn'),
           label: 'START METRONOME',
           onPressed: _startBowedMetronome,
           fontSize: 14,
-          height: 44,
+          height: small ? 42 : 44,
         ),
-      StorybookOutlineButton(
-        label: '-10 BPM',
-        onPressed: () => setState(() => _bowedBpm = math.max(48.0, _bowedBpm - 10)),
-        fontSize: 13,
-        height: 44,
-      ),
-      StorybookOutlineButton(
-        label: '+10 BPM',
-        onPressed: () => setState(() => _bowedBpm = math.min(120.0, _bowedBpm + 10)),
-        fontSize: 13,
-        height: 44,
-      ),
+        StorybookOutlineButton(
+          key: const Key('bowed_bpm_minus_btn'),
+          label: '-10 BPM',
+          onPressed: () => setState(() => _bowedBpm = math.max(48.0, _bowedBpm - 10)),
+          fontSize: 13,
+          height: small ? 42 : 44,
+        ),
+        StorybookOutlineButton(
+          key: const Key('bowed_bpm_plus_btn'),
+          label: '+10 BPM',
+          onPressed: () => setState(() => _bowedBpm = math.min(120.0, _bowedBpm + 10)),
+          fontSize: 13,
+          height: small ? 42 : 44,
+        ),
+      ],
     ]));
-    out.add(_label(_bowedMetroLbl, size: 14, key: const Key('bowed_metro_lbl')));
-    out.add(_stepPillWrap(
-      count: _bowedNotes.length,
-      step: _bowedStep,
-      labelFor: (i) => !_guided ? '#${i + 1}' : _fn(_bowedNotes[i], preferFlats: pf),
-      activeColor: _bowedInst == MusicTheory.instrumentViolin ? UITheme.red : UITheme.purple,
-    ));
-    final cur = _bowedStep < _bowedNotes.length ? _bowedNotes[_bowedStep] : _bowedNotes.last;
+    if (!small || _bowedMetroOn) {
+      out.add(_label(_bowedMetroLbl, size: small ? 12.5 : 14, key: const Key('bowed_metro_lbl')));
+    }
+    if (small && _bowedNotes.length > 5) {
+      final stepNo = math.min(_bowedStep + 1, _bowedNotes.length);
+      final nextLbl = !_guided ? '#$stepNo' : _fn(cur, preferFlats: pf);
+      out.add(Center(
+        child: StorybookPill(
+          key: const Key('bowed_step_summary_pill'),
+          text: 'Step $stepNo/${_bowedNotes.length} · Next: $nextLbl',
+          backgroundColor: _bowedInst == MusicTheory.instrumentViolin
+              ? UITheme.tintSurface(UITheme.red)
+              : UITheme.tintSurface(UITheme.purple),
+          textColor: _bowedInst == MusicTheory.instrumentViolin ? UITheme.redShadow : UITheme.purpleShadow,
+          fontSize: 13,
+        ),
+      ));
+    } else {
+      out.add(_stepPillWrap(
+        count: _bowedNotes.length,
+        step: _bowedStep,
+        labelFor: (i) => !_guided ? '#${i + 1}' : _fn(_bowedNotes[i], preferFlats: pf),
+        activeColor: _bowedInst == MusicTheory.instrumentViolin ? UITheme.red : UITheme.purple,
+      ));
+    }
     final clef = _s(ex['clef'], _bowedInst == MusicTheory.instrumentCello ? 'bass' : 'treble');
-    const staffCap = 12;
+    final staffCap = small ? 8 : 12;
     final winStart = _bowedNotes.length > staffCap ? (_bowedStep ~/ staffCap) * staffCap : 0;
     final staffNotes = _bowedNotes.sublist(winStart, math.min(_bowedNotes.length, winStart + staffCap));
     final localStep = _bowedStep - winStart;
@@ -4006,9 +4184,10 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
         colorNotes: _shouldColorStaff(ex),
         highlightIndex: localStep >= 0 && localStep < staffNotes.length ? localStep : -1,
         completedCount: localStep.clamp(0, staffNotes.length),
-        height: hide ? 172 : 160,
+        height: small ? 116 : (hide ? 172 : 160),
       ),
       hideTargetName: !_guided,
+      compact: small,
     );
     final board = hide
         ? const SizedBox.shrink()
@@ -4038,13 +4217,14 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
                 }
               }
             },
-            height: 268,
+            height: small ? 188 : 268,
           );
     out.add(responsiveSplit(
       stacked: w < 720,
       primary: left,
       secondary: board,
       gap: 14,
+      stackedGap: small ? 6 : 14,
       primaryFlex: 115,
       secondaryFlex: 90,
       rowAlignment: CrossAxisAlignment.start,
@@ -4060,7 +4240,7 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
   }
 
   // --- Winds & brass (set-pitch: staff only, NO pitch bar) ---
-  List<Widget> _stageWindBrass(Map<String, dynamic> ex) {
+  List<Widget> _stageWindBrass(Map<String, dynamic> ex, bool small) {
     final hide = _hideCues;
     final keySig = _s(
       ex['key_signature'],
@@ -4072,19 +4252,30 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
     final interactiveValves = ex['interactive_valves'] == true || !_guided;
     final cur = _wbStep < _wbNotes.length ? _wbNotes[_wbStep] : _wbNotes.last;
     final out = <Widget>[
-      _stepPillWrap(
-        count: _wbNotes.length,
-        step: _wbStep,
-        labelFor: (i) => !_guided ? '#${i + 1}' : _fn(_wbNotes[i], preferFlats: pf),
-        activeColor: UITheme.blue,
-      ),
+      if (small && _wbNotes.length > 5)
+        Center(
+          child: StorybookPill(
+            key: const Key('wb_step_summary_pill'),
+            text: 'Step ${math.min(_wbStep + 1, _wbNotes.length)}/${_wbNotes.length} · Next: ${!_guided ? '#${math.min(_wbStep + 1, _wbNotes.length)}' : _fn(cur, preferFlats: pf)}',
+            backgroundColor: UITheme.skyTint,
+            textColor: UITheme.blueShadow,
+            fontSize: 13,
+          ),
+        )
+      else
+        _stepPillWrap(
+          count: _wbNotes.length,
+          step: _wbStep,
+          labelFor: (i) => !_guided ? '#${i + 1}' : _fn(_wbNotes[i], preferFlats: pf),
+          activeColor: UITheme.blue,
+        ),
       StaffWidget(
         key: const Key('wb_staff'),
         midis: [cur],
         keySignature: keySig,
         preferFlats: pf,
         colorNotes: _shouldColorStaff(ex),
-        height: hide ? 140 : 124,
+        height: small ? 104 : (hide ? 140 : 124),
       ),
       _toneCoach(),
     ];
@@ -4121,51 +4312,94 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
             _advanceWbNote();
           }
         },
-        height: 174,
+        height: small ? 168 : 174,
       ));
       if (interactive) {
+        if (small) {
+          out.add(Row(
+            children: [
+              Expanded(
+                flex: 12,
+                child: StorybookButton(
+                  key: const Key('blow_check_btn'),
+                  label: 'BLOW TRUMPET & CHECK',
+                  onPressed: () => _trumpetKey.currentState?.blowCurrent(),
+                  fontSize: 13,
+                  height: 42,
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                  expand: true,
+                ),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                flex: 7,
+                child: _quietRoomButton('Quiet Room', () {
+                  if (_answered || !_wbActive) return;
+                  AudioEngine.instance.playNote(cur, duration: 0.7, timbre: _wbInst);
+                  _advanceWbNote();
+                }, expand: true, height: 42),
+              ),
+            ],
+          ));
+          return out;
+        }
         out.add(_blowButton('BLOW TRUMPET & CHECK', () => _trumpetKey.currentState?.blowCurrent(),
             key: const Key('blow_check_btn'), height: 48));
       }
     } else {
-      final interactive = _cueStage == AppState.cueStageBridge;
       out.add(WindFingeringWidget(
         key: _windKey,
         instrumentId: _wbInst,
         targetMidi: cur,
-        interactiveMode: interactive,
+        interactiveMode: true,
         showFingering: _guided,
-        onNotePlayed: interactive
-            ? null
-            : (m) {
-                if (_answered || !_wbActive) return;
-                _advanceWbNote();
-              },
-        onFingeringSubmitted: interactive
-            ? (matched, detail) {
-                if (_answered || !_wbActive) return;
-                if (matched) {
-                  _advanceWbNote();
-                } else {
-                  AudioEngine.instance.playSfx('wrong');
-                  setState(() {
-                    _mood = 'thinking';
-                    _showHint('Check the fingering (${detail['hint_label'] ?? ''}) and tap Blow again!');
-                  });
-                }
-              }
-            : null,
-        height: 160,
+        onFingeringSubmitted: (matched, detail) {
+          if (_answered || !_wbActive) return;
+          if (matched) {
+            _advanceWbNote();
+          } else {
+            AudioEngine.instance.playSfx('wrong');
+            setState(() {
+              _mood = 'thinking';
+              _showHint('Check the fingering (${detail['hint_label'] ?? ''}) and tap Blow again!');
+            });
+          }
+        },
+        height: small ? 184 : 168,
       ));
-      if (interactive) {
-        out.add(_windInteractiveControls(_wbInst, blowKey: const Key('blow_check_btn')));
+      if (small && _wbInst == MusicTheory.instrumentFlute) {
+        out.add(Row(
+          children: [
+            Expanded(
+              child: StorybookButton(
+                key: const Key('blow_check_btn'),
+                label: 'BLOW & CHECK',
+                onPressed: () => _windKey.currentState?.blowAndCheck(),
+                fontSize: 13.5,
+                height: 42,
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                expand: true,
+              ),
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: _quietRoomButton('Quiet Room', () {
+                if (_answered || !_wbActive) return;
+                AudioEngine.instance.playNote(cur, duration: 0.7, timbre: _wbInst);
+                _advanceWbNote();
+              }, expand: true, height: 42),
+            ),
+          ],
+        ));
+        return out;
       }
+      out.add(_windInteractiveControls(_wbInst, blowKey: const Key('blow_check_btn'), small: small));
     }
     out.add(_quietRoomButton('Quiet Room: Play Note', () {
       if (_answered || !_wbActive) return;
       AudioEngine.instance.playNote(cur, duration: 0.7, timbre: _wbInst);
       _advanceWbNote();
-    }));
+    }, height: small ? 40 : 44));
     return out;
   }
 
@@ -4235,28 +4469,62 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
     }
     out.add(_toneCoach());
     if (nmode == MusicTheory.notationPitchBarOnly) {
-      out.add(_quietRoomButton('Quiet Room: Simulate Pitch', simulatePitch, expand: true));
+      if (!_usingFallback) {
+        // Single concise Quiet Room CTA for Singing (zero redundant stacked buttons!).
+        out.add(StorybookSoftButton(
+          key: const Key('fallback_toggle_btn'),
+          label: 'Quiet Room Mode (No Mic)',
+          onPressed: _toggleFallback,
+          tintBg: UITheme.bgSubtle,
+          textColor: UITheme.textDark,
+          fontSize: 15,
+          height: 48,
+          expand: true,
+        ));
+      } else {
+        out.add(Row(
+          children: [
+            Expanded(
+              child: _quietRoomButton('Simulate Pitch', simulatePitch, expand: true),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: StorybookSoftButton(
+                key: const Key('fallback_toggle_btn'),
+                label: 'Live Mic',
+                onPressed: _toggleFallback,
+                tintBg: UITheme.skyTint,
+                textColor: UITheme.blueShadow,
+                fontSize: 15,
+                height: 50,
+                expand: true,
+              ),
+            ),
+          ],
+        ));
+      }
+    } else {
+      final fallbackToggleLabel = switch (_instrumentId) {
+        MusicTheory.instrumentGuitar => small ? 'Quiet Room: Tap Fretboard' : 'No Mic / Quiet Room? Tap Guitar Fretboard',
+        MusicTheory.instrumentUkulele => small ? 'Quiet Room: Tap Ukulele' : 'No Mic / Quiet Room? Tap Ukulele Fretboard',
+        MusicTheory.instrumentViolin => small ? 'Quiet Room: Tap Fingerboard' : 'No Mic / Quiet Room? Tap Violin Fingerboard',
+        MusicTheory.instrumentCello => small ? 'Quiet Room: Tap Fingerboard' : 'No Mic / Quiet Room? Tap Cello Fingerboard',
+        MusicTheory.instrumentFlute => small ? 'Quiet Room: Tap Fingering' : 'No Mic / Quiet Room? Tap Flute Fingering',
+        MusicTheory.instrumentDizi => small ? 'Quiet Room: Tap Fingering' : 'No Mic / Quiet Room? Tap Dizi Fingering',
+        MusicTheory.instrumentTrumpet => small ? 'Quiet Room: Tap Valves' : 'No Mic / Quiet Room? Tap Trumpet Valves',
+        _ => small ? 'Quiet Room: Tap Piano Keys' : 'No Mic / Quiet Room? Tap Piano Keys',
+      };
+      out.add(StorybookSoftButton(
+        key: const Key('fallback_toggle_btn'),
+        label: _usingFallback ? 'Back to Live Microphone' : fallbackToggleLabel,
+        onPressed: _toggleFallback,
+        tintBg: UITheme.bgSubtle,
+        textColor: UITheme.textDark,
+        fontSize: 15,
+        height: 48,
+        expand: true,
+      ));
     }
-    final fallbackToggleLabel = switch (_instrumentId) {
-      MusicTheory.instrumentGuitar => 'No Mic / Quiet Room? Tap Guitar Fretboard Instead',
-      MusicTheory.instrumentUkulele => 'No Mic / Quiet Room? Tap Ukulele Fretboard Instead',
-      MusicTheory.instrumentViolin => 'No Mic / Quiet Room? Tap Violin Fingerboard Instead',
-      MusicTheory.instrumentCello => 'No Mic / Quiet Room? Tap Cello Fingerboard Instead',
-      MusicTheory.instrumentFlute => 'No Mic / Quiet Room? Tap Flute Fingering Instead',
-      MusicTheory.instrumentDizi => 'No Mic / Quiet Room? Tap Dizi Fingering Instead',
-      MusicTheory.instrumentTrumpet => 'No Mic / Quiet Room? Tap Trumpet Valves Instead',
-      _ => 'No Mic / Quiet Room? Tap Piano Keys Instead',
-    };
-    out.add(StorybookSoftButton(
-      key: const Key('fallback_toggle_btn'),
-      label: _usingFallback ? 'Switch Back to Live Microphone' : fallbackToggleLabel,
-      onPressed: _toggleFallback,
-      tintBg: UITheme.bgSubtle,
-      textColor: UITheme.textDark,
-      fontSize: 15,
-      height: 50,
-      expand: true,
-    ));
     if (_usingFallback) {
       if (_instrumentId == MusicTheory.instrumentGuitar || _instrumentId == MusicTheory.instrumentUkulele) {
         final nf = _neededNumFrets(_instrumentId, _micTargets, startFret: 1, minFrets: 4);
@@ -4395,21 +4663,23 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
       }
     }
     out.add(Wrap(alignment: WrapAlignment.center, spacing: 8, runSpacing: 6, children: slots));
+    final promptHasListen = !_showingTeachCard && _hasAudio(ex, _currentType);
     out.add(Wrap(alignment: WrapAlignment.center, spacing: 10, runSpacing: 8, children: [
-      StorybookOutlineButton(
-        key: const Key('echo_replay_btn'),
-        label: 'Replay Melody',
-        onPressed: () {
-          if (_answered) return;
-          final ms = ((melody.length * 0.55 + 0.6) * 1000).round();
-          _micIgnoreUntilMs = math.max(_micIgnoreUntilMs, _nowMs + ms);
-          MicPitchEngine.instance.suppressForMs(ms);
-          AudioEngine.instance.playMelody(melody, stepSec: 0.55, timbre: timbre, noteDuration: 0.5);
-        },
-        borderColor: UITheme.blue,
-        textColor: UITheme.blueShadow,
-        height: 46,
-      ),
+      if (!promptHasListen)
+        StorybookOutlineButton(
+          key: const Key('echo_replay_btn'),
+          label: 'Replay Melody',
+          onPressed: () {
+            if (_answered) return;
+            final ms = ((melody.length * 0.55 + 0.6) * 1000).round();
+            _micIgnoreUntilMs = math.max(_micIgnoreUntilMs, _nowMs + ms);
+            MicPitchEngine.instance.suppressForMs(ms);
+            AudioEngine.instance.playMelody(melody, stepSec: 0.55, timbre: timbre, noteDuration: 0.5);
+          },
+          borderColor: UITheme.blue,
+          textColor: UITheme.blueShadow,
+          height: 46,
+        ),
       StorybookSoftButton(
         key: const Key('echo_first_btn'),
         label: 'Show 1st Note',

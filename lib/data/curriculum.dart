@@ -63,13 +63,19 @@ class Curriculum {
     // 2. Instrument Technique & Lab (+ Milestone Song)
     final mod = InstrumentRegistry.getModule(instrumentId);
     final spotlight = deepCopyMap(mod.getSpotlightUnit());
+    // Ensure Unit 2 subtitle reflects progression beyond Unit 1 Day-1 basics.
+    if (instrumentId == MusicTheory.instrumentGuitar) {
+      spotlight['subtitle'] =
+          'Press frets 1–3, strum open chords, and practice real chord switches!';
+    } else if (instrumentId == MusicTheory.instrumentUkulele) {
+      spotlight['subtitle'] =
+          'Play fretted notes, easy 1-finger chords, and breezy island progressions!';
+    }
     // Ear-to-Instrument Echo opens Unit 2 so it is the 4th guided lesson (right after
     // basics_simple_melodies) while Unit 1 stays purely hands-on (notes -> octave -> melodies).
     _insertEarEchoLesson(spotlight, 0, _makeEarEchoLesson(instrumentId));
     spotlight.putIfAbsent(
-        'song_milestone',
-        () => _milestone('songbook', 'hot_cross_groove',
-            'Milestone Song: Hot Cross Groove'));
+        'song_milestone', () => _unit2DefaultMilestone(instrumentId));
     units.add(spotlight);
 
     // 3. First-Octave Scales, Simple Songs & Mastery
@@ -101,7 +107,7 @@ class Curriculum {
       lesson(
           'basics_notes',
           mod.getBasicsLessonTitle(),
-          'Get comfortable matching your core starter notes with live pitch tracking!',
+          'Sing your core starter notes (Do – Re – Mi) with relaxed breath and live pitch tracking!',
           30,
           12,
           '1ST'),
@@ -490,6 +496,87 @@ class Curriculum {
     unit['lessons'] = lessons;
   }
 
+  static Map<String, dynamic> _unit2DefaultMilestone(String instrumentId) {
+    switch (instrumentId) {
+      case MusicTheory.instrumentUkulele:
+        return _milestone(
+            'songbook', 'frere_jacques', 'Milestone Song: Frère Jacques');
+      case MusicTheory.instrumentTrumpet:
+        return _milestone('songbook', 'saints_marching',
+            'Milestone Song: When the Saints Go Marching In');
+      default:
+        return _milestone('songbook', 'twinkle_starlight',
+            'Milestone Song: Twinkle, Twinkle, Little Star');
+    }
+  }
+
+  static Map<String, dynamic> _unit5WorldMilestone(String instrumentId) {
+    switch (instrumentId) {
+      case MusicTheory.instrumentDizi:
+        return _milestone('songbook', 'sakura_blossoms',
+            'World Milestone: Sakura, Sakura (さくら)');
+      case MusicTheory.instrumentFlute:
+        return _milestone('songbook', 'midnight_hijaz_dance',
+            'World Milestone: Midnight Oasis (Maqam Hijaz)');
+      case MusicTheory.instrumentGuitar:
+        return _milestone('songbook', 'andalusian_flamenco',
+            'World Milestone: Andalusian Sunset (Flamenco)');
+      case MusicTheory.instrumentTrumpet:
+        return _milestone('songbook', 'blues_trumpet_shuffle',
+            'World Milestone: French Quarter Blues Shuffle');
+      case MusicTheory.instrumentViolin:
+        return _milestone('songbook', 'raga_bhairav_sunrise',
+            'World Milestone: Sunrise Over Jaipur (Raga Bhairav)');
+      default:
+        return _milestone('songbook', 'mo_li_hua',
+            'World Milestone: Mo Li Hua — Jasmine Flower');
+    }
+  }
+
+  static Map<String, dynamic> _unit6CapstoneMilestone(String instrumentId) {
+    switch (instrumentId) {
+      case MusicTheory.instrumentPiano:
+        return _milestone('songbook', 'fur_elise_theme',
+            'Capstone Song: Für Elise Theme (Beethoven)');
+      case MusicTheory.instrumentViolin:
+      case MusicTheory.instrumentCello:
+        return _milestone('songbook', 'canon_in_d_piano',
+            'Capstone Song: Canon in D (Pachelbel)');
+      case MusicTheory.instrumentFlute:
+        return _milestone('songbook', 'celtic_meadow_jig',
+            'Capstone Song: Swallowtail Meadow (Celtic Jig)');
+      case MusicTheory.instrumentDizi:
+        return _milestone('songbook', 'arirang_korea',
+            'Capstone Song: Arirang (Korean Folk Anthem)');
+      default:
+        return _milestone('songbook', 'pachelbel_pop_canon',
+            'Capstone Song: Pop Canon Crossover (2 Octaves)');
+    }
+  }
+
+  static String _basicsNotesSubtitle(String instrumentId, String dname) {
+    switch (instrumentId) {
+      case MusicTheory.instrumentPiano:
+        return 'Find Middle C, D, E, F & G using the 2- and 3-black-key landmarks!';
+      case MusicTheory.instrumentGuitar:
+        return 'Meet all 6 open strings from thick Low E up to bright High e!';
+      case MusicTheory.instrumentUkulele:
+        return 'Meet all 4 open island strings from left to right: G – C – E – A!';
+      case MusicTheory.instrumentViolin:
+        return 'Bow and tune your 4 open violin strings (G3 – D4 – A4 – E5) with zero fingers!';
+      case MusicTheory.instrumentCello:
+        return 'Bow and tune your 4 deep open cello strings (C2 – G2 – D3 – A3) in Bass Clef!';
+      case MusicTheory.instrumentFlute:
+        return 'Play your first 3 left-hand silver flute notes: B4, A4 & G4!';
+      case MusicTheory.instrumentDizi:
+        return 'Play your first 3 top-hole bamboo dizi notes: D5, E5 & F#5!';
+      case MusicTheory.instrumentTrumpet:
+        return 'Buzz your first easy open & simple-valve brass notes: Bb3, C4, D4 & F4!';
+      default:
+        return "Get comfortable with your $dname's essential starter notes!";
+    }
+  }
+
   static Map<String, dynamic> _unitInstrumentFundamentals(String instrumentId) {
     final mod = InstrumentRegistry.getModule(instrumentId);
     final dname = mod.displayName;
@@ -533,7 +620,7 @@ class Curriculum {
         lesson(
             'basics_notes',
             noteLessonTitle,
-            "Get comfortable with your $dname's essential starter notes!",
+            _basicsNotesSubtitle(instrumentId, dname),
             30,
             12,
             '1ST'),
@@ -577,6 +664,7 @@ class Curriculum {
       'title': 'World Scales & Cultural Music Explorer',
       'subtitle': sub,
       'color': const Color(0xFFB85D7A),
+      'song_milestone': _unit5WorldMilestone(instrumentId),
       'lessons': <Map<String, dynamic>>[
         lesson(
             'world_east_asian',
@@ -833,6 +921,7 @@ class Curriculum {
       'title': 'Multi-Octave Mastery & Extended Range',
       'subtitle': unitSub,
       'color': const Color(0xFF6D5B8F),
+      'song_milestone': _unit6CapstoneMilestone(instrumentId),
       'lessons': <Map<String, dynamic>>[
         lesson('multi_oct_range_explorer', rangeTitle, rangeSub, 45, 20, '2X8'),
         lesson('multi_oct_2oct_scales', '2-Octave Scales & Arpeggios', scaleSub,

@@ -5,6 +5,7 @@ import 'package:mulingo/core/music_theory.dart';
 import 'package:mulingo/core/ui_theme.dart';
 import 'package:mulingo/data/curriculum.dart';
 import 'package:mulingo/data/exercise_generator.dart';
+import 'package:mulingo/data/songbook_catalog.dart';
 import 'package:mulingo/screens/learn_path_screen.dart';
 import 'package:mulingo/screens/lesson_session_screen.dart';
 import 'package:mulingo/screens/navigation_callbacks.dart';
@@ -12,12 +13,16 @@ import 'package:mulingo/screens/profile_screen.dart';
 import 'package:mulingo/services/audio_engine.dart';
 import 'package:mulingo/services/mic_pitch_engine.dart';
 import 'package:mulingo/state/app_state.dart';
+import 'package:mulingo/widgets/bowed_string_widget.dart';
+import 'package:mulingo/widgets/guitar_fretboard_widget.dart';
 import 'package:mulingo/widgets/lesson_summary_view.dart';
 import 'package:mulingo/widgets/lesson_teach_card.dart';
 import 'package:mulingo/widgets/piano_widget.dart';
 import 'package:mulingo/widgets/pitch_meter_widget.dart';
 import 'package:mulingo/widgets/staff_widget.dart';
+import 'package:mulingo/widgets/ukulele_fretboard_widget.dart';
 import 'package:mulingo/widgets/vocal_pitch_lane_widget.dart';
+import 'package:mulingo/widgets/wind_fingering_widget.dart';
 
 const Size kMobile = Size(360, 740);
 const Size kTablet = Size(1280, 800);
@@ -215,6 +220,8 @@ void main() {
       final st = sessionState(tester);
       expect(st.isShowingTeachCard, isTrue);
       expect(find.byType(LessonTeachCard), findsOneWidget);
+      expect(find.byKey(const Key('lesson_prompt_card')), findsNothing,
+          reason: 'redundant Quick Guide prompt card stays hidden while Teach Card is shown');
       expect(find.byType(PianoWidget), findsNothing);
       expect(find.text('♥ 5'), findsOneWidget);
 
@@ -492,6 +499,506 @@ void main() {
           await unmount(tester);
         }
       }
+    });
+  });
+
+  group('Curriculum & ExerciseGenerator audit regressions', () {
+    test('Unit 1 L1 basics_notes is genuinely distinct from Unit 2 spotlight across Violin/Cello/Ukulele/Flute/Dizi/Trumpet',
+        () {
+      const checked = [
+        MusicTheory.instrumentViolin,
+        MusicTheory.instrumentCello,
+        MusicTheory.instrumentUkulele,
+        MusicTheory.instrumentFlute,
+        MusicTheory.instrumentDizi,
+        MusicTheory.instrumentTrumpet,
+      ];
+      for (final inst in checked) {
+        final units = Curriculum.getUnitsForInstrument(inst);
+        final u1L1 = Map<String, dynamic>.from((units[0]['lessons'] as List).first as Map);
+        final u2Lessons = (units[1]['lessons'] as List).cast<Map>();
+        final u2Spot = Map<String, dynamic>.from(
+          u2Lessons.firstWhere((l) => l['id'] != 'ear_echo_play'),
+        );
+        final ex1 = ExerciseGenerator.generateForLesson(u1L1, inst);
+        final ex2 = ExerciseGenerator.generateForLesson(u2Spot, inst);
+
+        expect(ex1, isNotEmpty, reason: inst);
+        expect(ex2, isNotEmpty, reason: inst);
+        expect(ex1.first['teach_card'], isA<Map>(), reason: '$inst Unit 1 L1 needs Teach Card');
+        expect(ex1.first['prompt'], isNot(ex2.first['prompt']),
+            reason: '$inst Unit 1 L1 must not duplicate Unit 2 spotlight');
+      }
+
+      // Violin: open strings G3-D4-A4-E5 only.
+      final vExs = ExerciseGenerator.generateLesson('basics_notes', instrumentId: MusicTheory.instrumentViolin);
+      for (final ex in vExs) {
+        expect(ex['type'], 'bowed_play_along');
+        for (final m in (ex['target_midis'] as List).cast<int>()) {
+          expect(const {55, 62, 69, 76}, contains(m), reason: 'Violin Day-1 must be open strings only');
+        }
+      }
+
+      // Cello: open strings C2-G2-D3-A3 only in Bass clef.
+      final cExs = ExerciseGenerator.generateLesson('basics_notes', instrumentId: MusicTheory.instrumentCello);
+      for (final ex in cExs) {
+        expect(ex['type'], 'bowed_play_along');
+        expect(ex['clef'], 'bass');
+        for (final m in (ex['target_midis'] as List).cast<int>()) {
+          expect(const {36, 43, 50, 57}, contains(m), reason: 'Cello Day-1 must be open strings only');
+        }
+      }
+
+      // Ukulele: dedicated 4 open strings ukulele_string_find (G-C-E-A).
+      final uExs = ExerciseGenerator.generateLesson('basics_notes', instrumentId: MusicTheory.instrumentUkulele);
+      expect(uExs.length, 4);
+      expect(uExs.every((e) => e['type'] == 'ukulele_string_find'), isTrue);
+      expect(uExs.map((e) => e['target_string']).toList(), [0, 1, 2, 3]);
+
+      // Flute: left-hand trio B4-A4-G4 only (NO Low C4 = 60).
+      final fExs = ExerciseGenerator.generateLesson('basics_notes', instrumentId: MusicTheory.instrumentFlute);
+      for (final ex in fExs) {
+        for (final m in (ex['target_midis'] as List).cast<int>()) {
+          expect(const {67, 69, 71}, contains(m), reason: 'Flute Day-1 must stay on B4-A4-G4');
+        }
+      }
+
+      // Dizi: top 3 holes D5-E5-F#5 only (NO Low A4=69 or half-hole C5=72).
+      final dExs = ExerciseGenerator.generateLesson('basics_notes', instrumentId: MusicTheory.instrumentDizi);
+      for (final ex in dExs) {
+        for (final m in (ex['target_midis'] as List).cast<int>()) {
+          expect(const {74, 76, 78}, contains(m), reason: 'Dizi Day-1 must stay on top 3 holes D5-E5-F#5');
+        }
+      }
+
+      // Trumpet: easy open/simple valves Bb3-C4-D4-F4 only (NO chromatic 1-2-3 B3=59).
+      final tExs = ExerciseGenerator.generateLesson('basics_notes', instrumentId: MusicTheory.instrumentTrumpet);
+      for (final ex in tExs) {
+        for (final m in (ex['target_midis'] as List).cast<int>()) {
+          expect(const {58, 60, 62, 65}, contains(m), reason: 'Trumpet Day-1 must avoid chromatic B3');
+        }
+      }
+    });
+
+    test('Unit 2 fallback, Unit 5 & Unit 6 Songbook milestones are valid and non-duplicate', () {
+      final validSongIds = SongbookCatalog.songs.map((s) => '${s['id']}').toSet();
+      for (final inst in MusicTheory.instrumentOrder) {
+        final units = Curriculum.getUnitsForInstrument(inst);
+        expect(units.length, 6);
+        final seenSongIds = <String>{};
+        for (var uIdx = 0; uIdx < units.length; uIdx++) {
+          final ms = units[uIdx]['song_milestone'] as Map?;
+          expect(ms, isNotNull, reason: '$inst Unit ${uIdx + 1} must have a song_milestone');
+          final mode = '${ms!['mode']}';
+          final sid = '${ms['song_id']}';
+          expect(seenSongIds.add('$mode:$sid'), isTrue,
+              reason: '$inst Unit ${uIdx + 1} duplicated milestone $mode:$sid');
+          if (mode == 'songbook') {
+            expect(validSongIds, contains(sid), reason: '$inst Unit ${uIdx + 1} invalid songbook id $sid');
+          }
+        }
+        if (inst != MusicTheory.instrumentVoice) {
+          expect(units[1]['song_milestone']['song_id'], isNot('hot_cross_groove'),
+              reason: '$inst Unit 2 must not duplicate Unit 1 hot_cross_groove');
+        }
+      }
+    });
+
+    test('Guitar staff_play_first_notes uses Unit-1 sounding range [48, 50, 52, 53, 55]', () {
+      final exs = ExerciseGenerator.generateLesson(
+        'staff_play_first_notes',
+        instrumentId: MusicTheory.instrumentGuitar,
+      );
+      expect(exs.first['teach_card'], isA<Map>());
+      expect((exs.first['teach_card'] as Map)['midis'], [48, 50, 52, 53, 55]);
+      final allNotes = <int>{};
+      for (final ex in exs) {
+        expect(ex['type'], 'staff_play_phrase');
+        for (final m in (ex['notes'] as List).cast<int>()) {
+          allNotes.add(m);
+        }
+      }
+      expect(allNotes, {48, 50, 52, 53, 55});
+    });
+
+    test('Teach Cards exist on Piano/Voice basics_notes, scales_major_play, and Bass-clef Piano phrases', () {
+      final pBasics = ExerciseGenerator.generateLesson('basics_notes', instrumentId: MusicTheory.instrumentPiano);
+      expect(pBasics.first['teach_card'], isA<Map>());
+
+      final vBasics = ExerciseGenerator.generateLesson('basics_notes', instrumentId: MusicTheory.instrumentVoice);
+      expect(vBasics.first['teach_card'], isA<Map>());
+      expect((vBasics.first['teach_card'] as Map).containsKey('clef'), isFalse);
+      for (final ex in vBasics) {
+        expect('${ex['prompt']} ${ex['hint']}'.toLowerCase(), isNot(contains('sing or play')));
+      }
+
+      for (final inst in MusicTheory.instrumentOrder) {
+        final maj = ExerciseGenerator.generateLesson('scales_major_play', instrumentId: inst);
+        expect(maj.first['teach_card'], isA<Map>(), reason: '$inst scales_major_play needs Teach Card');
+      }
+
+      // Piano Units 4 & 6 include hands-on Bass-clef staff_play_phrase exercises.
+      final pPop = ExerciseGenerator.generateLesson('pop_four_chord_formula', instrumentId: MusicTheory.instrumentPiano);
+      expect(pPop.any((e) => e['type'] == 'staff_play_phrase' && e['clef'] == 'bass'), isTrue);
+      final pGrand = ExerciseGenerator.generateLesson('multi_oct_ledger_grand', instrumentId: MusicTheory.instrumentPiano);
+      expect(pGrand.any((e) => e['type'] == 'staff_play_phrase' && e['clef'] == 'bass'), isTrue);
+    });
+
+    test('Voice calibrated range snaps to white keys and clamps Unit 6 peak notes', () {
+      AppState.instance.setPersonalVocalRange(52, 68); // E3..G#4 -> lo+2 would be F#3 (54)!
+      final basics = ExerciseGenerator.generateLesson('basics_notes', instrumentId: MusicTheory.instrumentVoice);
+      final root = (basics.first['tonic_midi'] as num).toInt();
+      expect(MusicTheory.isBlackKey(root), isFalse, reason: 'calibrated vocal home $root must snap to a white key');
+
+      final u6Scales = ExerciseGenerator.generateLesson(
+        'multi_oct_2oct_scales',
+        instrumentId: MusicTheory.instrumentVoice,
+      );
+      for (final ex in u6Scales) {
+        for (final m in (ex['target_midis'] as List).cast<int>()) {
+          expect(m, lessThanOrEqualTo(68), reason: 'Unit 6 vocal note $m exceeds calibrated high 68');
+        }
+      }
+      final u6Range = ExerciseGenerator.generateLesson(
+        'multi_oct_range_explorer',
+        instrumentId: MusicTheory.instrumentVoice,
+      );
+      for (final ex in u6Range) {
+        for (final m in (ex['target_midis'] as List).cast<int>()) {
+          expect(m, lessThanOrEqualTo(68), reason: 'Unit 6 range explorer note $m exceeds calibrated high 68');
+        }
+      }
+    });
+
+    test('World scales differentiate Flamenco from Hijaz, strip Guitar/Piano on Voice & remove quiz spoilers', () {
+      final exs = ExerciseGenerator.generateLesson(
+        'world_hijaz_raga',
+        instrumentId: MusicTheory.instrumentVoice,
+      );
+      final hijazMidis = (exs[1]['target_midis'] as List).cast<int>();
+      final flamencoMidis = (exs[2]['target_midis'] as List).cast<int>();
+      expect(flamencoMidis, isNot(equals(hijazMidis)),
+          reason: 'Spanish Flamenco #2 must be melodically distinct from Maqam Hijaz #1');
+
+      for (final lessonId in const ['world_east_asian', 'world_hijaz_raga', 'world_blues_celtic']) {
+        final wExs = ExerciseGenerator.generateLesson(lessonId, instrumentId: MusicTheory.instrumentVoice);
+        for (final ex in wExs) {
+          final text = '${ex['prompt']} ${ex['hint']}'.toLowerCase();
+          expect(text, isNot(contains('guitar')), reason: '$lessonId leaked Guitar on Voice');
+          expect(text, isNot(contains('piano')), reason: '$lessonId leaked Piano on Voice');
+          expect(text, isNot(contains('e – f – g#')), reason: '$lessonId leaked letter formula on Voice');
+        }
+        // Final MCQ quiz hint must not spoil the answer culture!
+        final quiz = wExs.last;
+        expect(quiz['type'], 'multiple_choice');
+        final hint = '${quiz['hint']}'.toLowerCase();
+        for (final spoiler in const ['china', 'chinese', 'india', 'indian', 'hindustani', 'blues', 'african-american']) {
+          expect(hint, isNot(contains(spoiler)), reason: 'Spoiler "$spoiler" in $lessonId quiz hint: $hint');
+        }
+      }
+    });
+
+    test('anchorStringsBetween requires matching finger numbers (no impossible anchor tips)', () {
+      // Guitar impossible pairs must NOT report false anchors.
+      expect(LessonSessionScreen.anchorStringsBetween(MusicTheory.instrumentGuitar, 'Am', 'F'), [4]);
+      expect(LessonSessionScreen.anchorStringsBetween(MusicTheory.instrumentGuitar, 'Em', 'C'), isEmpty);
+      expect(LessonSessionScreen.anchorStringsBetween(MusicTheory.instrumentGuitar, 'Am', 'Dm'), isEmpty);
+      expect(LessonSessionScreen.anchorStringsBetween(MusicTheory.instrumentGuitar, 'Em', 'Am'), isEmpty);
+      // Guitar genuine anchor pair C -> Am shares D fret 2 (finger 2) & B fret 1 (finger 1).
+      expect(LessonSessionScreen.anchorStringsBetween(MusicTheory.instrumentGuitar, 'C', 'Am'), [2, 4]);
+      // Ukulele G -> D changes finger 1 -> 2 on C fret 2, so NO anchor!
+      expect(LessonSessionScreen.anchorStringsBetween(MusicTheory.instrumentUkulele, 'G', 'D'), isEmpty);
+      // Ukulele Am -> F shares G fret 2 (finger 2).
+      expect(LessonSessionScreen.anchorStringsBetween(MusicTheory.instrumentUkulele, 'Am', 'F'), [0]);
+    });
+  });
+
+  group('LessonSessionScreen UX & mobile 360x740 regressions', () {
+    testWidgets('Teach Card hides redundant Quick Guide prompt and fits GOT IT above the fold on 360x740',
+        (tester) async {
+      for (final pair in const [
+        (MusicTheory.instrumentPiano, 'basics_notes'),
+        (MusicTheory.instrumentVoice, 'basics_notes'),
+        (MusicTheory.instrumentPiano, 'staff_play_first_notes'),
+      ]) {
+        AppState.instance.setActiveInstrument(pair.$1);
+        final exs = ExerciseGenerator.generateLesson(pair.$2, instrumentId: pair.$1);
+        await pumpAt(tester, kMobile, session(instrumentId: pair.$1, exercises: exs), scaffold: false);
+        expect(find.byType(LessonTeachCard), findsOneWidget);
+        expect(find.byKey(const Key('lesson_prompt_card')), findsNothing);
+        final btnRect = tester.getRect(find.byKey(const Key('teach_continue_btn')));
+        expect(btnRect.bottom, lessThanOrEqualTo(kMobile.height),
+            reason: '${pair.$1}/${pair.$2} GOT IT button clipped below y=740 (${btnRect.bottom})');
+        expect(tester.takeException(), isNull);
+        await unmount(tester);
+      }
+    });
+
+    testWidgets('Bowed Wait mode hides BPM buttons and fits Staff + Fingerboard above the fold on 360x740',
+        (tester) async {
+      AppState.instance.setActiveInstrument(MusicTheory.instrumentViolin);
+      final exs = ExerciseGenerator.generateLesson('basics_notes', instrumentId: MusicTheory.instrumentViolin);
+      final exNoTeach = Map<String, dynamic>.from(exs.first)..remove('teach_card');
+      await pumpAt(
+        tester,
+        kMobile,
+        session(instrumentId: MusicTheory.instrumentViolin, exercises: [exNoTeach]),
+        scaffold: false,
+      );
+      expect(find.text('-10 BPM'), findsNothing);
+      expect(find.text('+10 BPM'), findsNothing);
+      expect(find.byKey(const Key('bowed_start_metro_btn')), findsNothing);
+
+      final staff = tester.widget<StaffWidget>(find.byKey(const Key('bowed_staff')));
+      expect(staff.height, 116);
+      final board = tester.widget<BowedStringWidget>(find.byType(BowedStringWidget));
+      expect(board.height, 188);
+      final boardRect = tester.getRect(find.byType(BowedStringWidget));
+      expect(boardRect.bottom, lessThanOrEqualTo(kMobile.height),
+          reason: 'Bowed fingerboard clipped below y=740 (${boardRect.bottom})');
+
+      // Enabling Metronome reveals BPM controls.
+      await tapKey(tester, 'bowed_mode_btn');
+      expect(find.text('-10 BPM'), findsOneWidget);
+      expect(find.text('+10 BPM'), findsOneWidget);
+      expect(find.byKey(const Key('bowed_start_metro_btn')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await unmount(tester);
+    });
+
+    testWidgets('Fretted Swipe-to-Strum auto-submits when chord matches (and ignores mismatch)', (tester) async {
+      AppState.instance.setActiveInstrument(MusicTheory.instrumentGuitar);
+      await pumpAt(
+        tester,
+        kMobile,
+        session(
+          instrumentId: MusicTheory.instrumentGuitar,
+          exercises: const [
+            {
+              'type': 'guitar_chord_build',
+              'prompt': 'Build & Strum E Minor (Em)!',
+              'hint': 'Fret 2 on A and D strings.',
+              'chord_symbol': 'Em',
+              'show_guide': true,
+              'timbre': 'guitar',
+            }
+          ],
+        ),
+        scaffold: false,
+      );
+      final st = sessionState(tester);
+      final boardState = tester.state<GuitarFretboardState>(find.byType(GuitarFretboardWidget));
+      final origin = tester.getTopLeft(find.byType(GuitarFretboardWidget));
+
+      // Swiping before building the chord lets the user audition without failing.
+      boardState.simulateSwipeStrum('D');
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(st.isAnswered, isFalse);
+
+      // Place Em (A fret 2, D fret 2) and swipe-to-strum -> auto-submits!
+      await tester.tapAt(origin + boardState.fretPoint(1, 2));
+      await tester.tapAt(origin + boardState.fretPoint(2, 2));
+      await tester.pump(const Duration(milliseconds: 30));
+      expect(boardState.matchesChord('Em'), isTrue);
+
+      boardState.simulateSwipeStrum('D');
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(st.isAnswered, isTrue);
+      expect(st.correctCount, 1);
+      expect(find.textContaining('Awesome strumming'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await unmount(tester);
+    });
+
+    testWidgets('Chord progression preserves true anchor strings on advance (Guitar C -> Am)', (tester) async {
+      AppState.instance.setActiveInstrument(MusicTheory.instrumentGuitar);
+      await pumpAt(
+        tester,
+        kTablet,
+        session(
+          instrumentId: MusicTheory.instrumentGuitar,
+          exercises: const [
+            {
+              'type': 'chord_progression',
+              'instrument_id': MusicTheory.instrumentGuitar,
+              'prompt': 'Switch C -> Am!',
+              'hint': 'Keep anchor fingers planted.',
+              'chords': ['C', 'Am'],
+              'bpm': 72,
+              'timbre': 'guitar',
+            }
+          ],
+        ),
+        scaffold: false,
+      );
+      final board0 = tester.state<GuitarFretboardState>(find.byType(GuitarFretboardWidget));
+      final origin = tester.getTopLeft(find.byType(GuitarFretboardWidget));
+      // Build C: [-1, 3, 2, 0, 1, 0]
+      await tester.tapAt(origin + board0.fretPoint(1, 3));
+      await tester.tapAt(origin + board0.fretPoint(2, 2));
+      await tester.tapAt(origin + board0.fretPoint(4, 1));
+      await tester.pump(const Duration(milliseconds: 300));
+
+      // Now on Am: anchor strings 2 (D fret 2) & 4 (B fret 1) stay planted!
+      final board1 = tester.state<GuitarFretboardState>(find.byType(GuitarFretboardWidget));
+      expect(board1.placedFrets, [-1, 0, 2, 0, 1, 0]);
+      expect(tester.takeException(), isNull);
+      await unmount(tester);
+    });
+
+    testWidgets('Guided Flute/Dizi lessons use interactive fingering and Wind/Trumpet fit 360x740', (tester) async {
+      // Flute Guided mode: interactiveMode == true, showFingering == true, height == 184.
+      AppState.instance.setActiveInstrument(MusicTheory.instrumentFlute);
+      final fExs = ExerciseGenerator.generateLesson('basics_notes', instrumentId: MusicTheory.instrumentFlute);
+      final fNoTeach = Map<String, dynamic>.from(fExs.first)..remove('teach_card');
+      await pumpAt(
+        tester,
+        kMobile,
+        session(instrumentId: MusicTheory.instrumentFlute, exercises: [fNoTeach]),
+        scaffold: false,
+      );
+      final wind = tester.widget<WindFingeringWidget>(find.byType(WindFingeringWidget));
+      expect(wind.interactiveMode, isTrue);
+      expect(wind.showFingering, isTrue);
+      expect(wind.height, 184);
+      expect(find.byKey(const Key('blow_check_btn')), findsOneWidget);
+      expect(tester.getRect(find.byKey(const Key('quiet_room_btn'))).bottom, lessThanOrEqualTo(kMobile.height));
+      await unmount(tester);
+
+      // Dizi Guided mode: interactiveMode == true, showFingering == true, height == 184, fits 360x740.
+      AppState.instance.setActiveInstrument(MusicTheory.instrumentDizi);
+      final dExs = ExerciseGenerator.generateLesson('basics_notes', instrumentId: MusicTheory.instrumentDizi);
+      final dNoTeach = Map<String, dynamic>.from(dExs.first)..remove('teach_card');
+      await pumpAt(
+        tester,
+        kMobile,
+        session(instrumentId: MusicTheory.instrumentDizi, exercises: [dNoTeach]),
+        scaffold: false,
+      );
+      final diziWind = tester.widget<WindFingeringWidget>(find.byType(WindFingeringWidget));
+      expect(diziWind.interactiveMode, isTrue);
+      expect(diziWind.showFingering, isTrue);
+      expect(diziWind.height, 184);
+      expect(find.byKey(const Key('blow_check_btn')), findsOneWidget);
+      expect(tester.getRect(find.byKey(const Key('quiet_room_btn'))).bottom, lessThanOrEqualTo(kMobile.height));
+      await unmount(tester);
+
+      // Trumpet interactive valves on 360x740: staff 104px, BLOW + Quiet Room above y=740.
+      AppState.instance.setActiveInstrument(MusicTheory.instrumentTrumpet);
+      final tExs = ExerciseGenerator.generateLesson('basics_notes', instrumentId: MusicTheory.instrumentTrumpet);
+      await pumpAt(
+        tester,
+        kMobile,
+        session(instrumentId: MusicTheory.instrumentTrumpet, exercises: [tExs[1]]),
+        scaffold: false,
+      );
+      final tStaff = tester.widget<StaffWidget>(find.byKey(const Key('wb_staff')));
+      expect(tStaff.height, 104);
+      expect(tester.getRect(find.byKey(const Key('blow_check_btn'))).bottom, lessThanOrEqualTo(kMobile.height));
+      expect(tester.getRect(find.byKey(const Key('quiet_room_btn'))).bottom, lessThanOrEqualTo(kMobile.height));
+      expect(tester.takeException(), isNull);
+      await unmount(tester);
+    });
+
+    testWidgets('Mobile scale stage caps staff to 8 notes, uses summary pill & sliding 5-fret window',
+        (tester) async {
+      // Multi-octave Ukulele scale: 12 notes spanning frets 0..10.
+      AppState.instance.setActiveInstrument(MusicTheory.instrumentUkulele);
+      await pumpAt(
+        tester,
+        kMobile,
+        session(
+          instrumentId: MusicTheory.instrumentUkulele,
+          exercises: const [
+            {
+              'type': 'scale_play',
+              'instrument_id': MusicTheory.instrumentUkulele,
+              'scale_id': 'major',
+              'prompt': 'Extended Ukulele Scale',
+              'target_midis': [60, 62, 64, 65, 67, 69, 71, 72, 74, 76, 77, 79],
+              'start_fret': 1,
+              'num_frets': 10,
+              'timbre': 'ukulele',
+            }
+          ],
+        ),
+        scaffold: false,
+      );
+      final staff = tester.widget<StaffWidget>(find.byKey(const Key('scale_staff')));
+      expect(staff.midis.length, 8);
+      expect(find.byKey(const Key('scale_step_summary_pill')), findsOneWidget);
+      expect(find.byKey(const Key('scale_pill_0')), findsNothing);
+      final uke = tester.widget<UkuleleFretboardWidget>(find.byType(UkuleleFretboardWidget));
+      expect(uke.numFrets, 5);
+      expect(uke.startFret, 1);
+      await unmount(tester);
+
+      // High-fret target note (G5 = A string fret 10) slides the 5-fret window up the neck!
+      await pumpAt(
+        tester,
+        kMobile,
+        session(
+          instrumentId: MusicTheory.instrumentUkulele,
+          exercises: const [
+            {
+              'type': 'scale_play',
+              'instrument_id': MusicTheory.instrumentUkulele,
+              'scale_id': 'major',
+              'prompt': 'High Ukulele Scale',
+              'target_midis': [79, 77, 76, 74, 72, 69, 67, 65, 64, 60],
+              'start_fret': 1,
+              'num_frets': 10,
+              'timbre': 'ukulele',
+            }
+          ],
+        ),
+        scaffold: false,
+      );
+      final highUke = tester.widget<UkuleleFretboardWidget>(find.byType(UkuleleFretboardWidget));
+      expect(highUke.numFrets, 5);
+      expect(highUke.startFret, 6, reason: '5-fret window slides to frets 6–10 for G5 (fret 10)');
+      expect(tester.takeException(), isNull);
+      await unmount(tester);
+    });
+
+    testWidgets('Singing mic pitch has single Quiet Room CTA and Echo suppresses duplicate Replay button',
+        (tester) async {
+      AppState.instance.setActiveInstrument(MusicTheory.instrumentVoice);
+      await pumpAt(
+        tester,
+        kMobile,
+        session(
+          instrumentId: MusicTheory.instrumentVoice,
+          exercises: const [
+            {
+              'type': 'mic_pitch_match',
+              'prompt': 'Sing C4!',
+              'target_midi': 60,
+              'timbre': 'voice',
+            }
+          ],
+        ),
+        scaffold: false,
+      );
+      expect(find.byKey(const Key('fallback_toggle_btn')), findsOneWidget);
+      expect(find.byKey(const Key('quiet_room_btn')), findsNothing,
+          reason: 'Singing Live Mic mode shows 1 concise Quiet Room CTA, not two redundant buttons');
+      await unmount(tester);
+
+      // Echo play suppresses duplicate echo_replay_btn when prompt card shows listen_again_btn.
+      AppState.instance.setActiveInstrument(MusicTheory.instrumentPiano);
+      final echoExs = ExerciseGenerator.generateLesson('ear_echo_play', instrumentId: MusicTheory.instrumentPiano);
+      final echoNoTeach = Map<String, dynamic>.from(echoExs.first)..remove('teach_card');
+      await pumpAt(
+        tester,
+        kMobile,
+        session(instrumentId: MusicTheory.instrumentPiano, exercises: [echoNoTeach]),
+        scaffold: false,
+      );
+      expect(find.byKey(const Key('listen_again_btn')), findsOneWidget);
+      expect(find.byKey(const Key('echo_replay_btn')), findsNothing);
+      expect(tester.takeException(), isNull);
+      await unmount(tester);
     });
   });
 
