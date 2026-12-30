@@ -1067,6 +1067,15 @@ void _theoryTests() {
       final key = GlobalKey<TheoryScreenState>();
       await theoryPumpAt(tester, kTablet, TheoryScreen(key: key));
       final st = key.currentState!;
+      // Default starts in spacious diatonic mode with Snap to Key ON.
+      expect(st.snapToKey, isTrue);
+      expect(st.chromaticMode, isFalse);
+
+      // Toggle Snap to Key OFF (switches to 13 chromatic rows) so out-of-key notes can be placed.
+      await tapKey(tester, 'composer_snap_btn');
+      expect(st.snapToKey, isFalse);
+      expect(st.chromaticMode, isTrue);
+
       // Happy = C Major: C#4 (61) and F#4 (66) are out of key.
       st.setSteps([61, 66, -1, -1, -1, -1, -1, -1]);
       await tester.pump();
@@ -1081,7 +1090,11 @@ void _theoryTests() {
         expect(pcs.contains(m % 12), isTrue, reason: 'note $m should be in C Major');
       }
 
-      // Tap an out-of-key grid row (C#4 = row 11) in column 3.
+      // Enable Chromatic rows while Snap to Key stays ON, then tap out-of-key row (C#4 = row 11) in col 3.
+      if (!st.chromaticMode) {
+        await tapKey(tester, 'composer_chromatic_btn');
+      }
+      expect(st.chromaticMode, isTrue);
       final grid = find.byKey(const Key('composer_grid'));
       await tester.ensureVisible(grid);
       await tester.pump();
@@ -1181,7 +1194,9 @@ void _theoryTests() {
         await theoryPumpAt(tester, entry.value, TheoryScreen(key: key, initialSubtab: TheoryScreen.subtabWorld));
         expect(find.textContaining('Chinese Gong Pentatonic'), findsOneWidget);
         await tapKey(tester, 'world_note_1');
-        expect(key.currentState!.worldTargetMidi, MusicTheory.getWorldScaleMidis('chinese_gong')[1]);
+        // Dizi auto-shifts notes below A4 (69) up +12 so default Chinese Gong plays cleanly in-range.
+        final rawMidi = MusicTheory.getWorldScaleMidis('chinese_gong')[1];
+        expect(key.currentState!.worldTargetMidi, rawMidi < 69 ? rawMidi + 12 : rawMidi);
         final ev = AudioEngine.instance.eventLog.where((e) => e['type'] == 'note').last;
         expect(ev['timbre'], 'dizi');
 
