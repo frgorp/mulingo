@@ -32,7 +32,7 @@ class PracticeHubScreen extends StatefulWidget {
 
   static const List<Map<String, dynamic>> modeDefs = [
     {'id': 'daily', 'label': 'Daily Pitch', 'short': 'Daily', 'color': UITheme.blue},
-    {'id': 'sprint', 'label': 'Sight-Read', 'short': 'Sight-Read', 'color': UITheme.teal},
+    {'id': 'sprint', 'label': 'Sight-Read', 'short': 'Sprint', 'color': UITheme.teal},
     {'id': 'studio', 'label': 'Free Studio', 'short': 'Studio', 'color': UITheme.purple},
   ];
 

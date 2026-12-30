@@ -96,6 +96,8 @@ class MainShellState extends State<MainShell> {
       GlobalKey<SongsHubScreenState>();
   final GlobalKey<PracticeHubScreenState> practiceHubKey =
       GlobalKey<PracticeHubScreenState>();
+  final GlobalKey<TheoryScreenState> theoryScreenKey =
+      GlobalKey<TheoryScreenState>();
   final ValueNotifier<int> _songsSubtab = ValueNotifier<int>(0);
   final ValueNotifier<int> _practiceSubtab = ValueNotifier<int>(0);
   final ValueNotifier<String?> _pendingSongId = ValueNotifier<String?>(null);
@@ -151,6 +153,7 @@ class MainShellState extends State<MainShell> {
   void _stopBackgroundHubs() {
     songsHubKey.currentState?.stopAll();
     practiceHubKey.currentState?.stopAll();
+    theoryScreenKey.currentState?.stopPlayback();
     teardownLiveAudio(stopMic: true, stopDrone: true);
   }
 
@@ -663,6 +666,7 @@ class MainShellState extends State<MainShell> {
         TickerMode(
           enabled: _tabIndex == 3,
           child: TheoryScreen(
+            key: theoryScreenKey,
             router: _router,
             onCelebrationRequested: () => _celebration.burst(),
           ),

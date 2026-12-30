@@ -303,7 +303,10 @@ class DailyPitchScreenState extends State<DailyPitchScreen> {
     _warmupNextDelay = 0.0;
     _timer?.cancel();
     _timer = null;
-    if (wasActive) teardownLiveAudio(stopMic: true);
+    if (wasActive) {
+      teardownLiveAudio(stopMic: true);
+      _statusText = '';
+    }
     _laneVisible = false;
     if (mounted) setState(() {});
   }
@@ -946,7 +949,11 @@ class DailyPitchScreenState extends State<DailyPitchScreen> {
           : "Today's Daily Pitch Challenge is ready! Sing, play, or train your ear to earn +50 XP!",
       style: UITheme.bodyStyle(size: 15, color: UITheme.textMuted),
     );
-    final mascot = MascotWidget(mood: doneToday ? 'excited' : 'singing', size: narrow ? 58 : 72);
+    // Rest at idle/happy when no live mic mode is active (0 idle ticker frames).
+    final mascot = MascotWidget(
+      mood: _testingMic ? 'singing' : (doneToday ? 'happy' : 'idle'),
+      size: narrow ? 58 : 72,
+    );
     final textCol = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
@@ -1046,7 +1053,9 @@ class DailyPitchScreenState extends State<DailyPitchScreen> {
     final id = m['id'] as String;
     var title = m['title'] as String;
     var desc = m['desc'] as String;
-    if (!_isVoice && id == 'mic') {
+    if (_isVoice && id == 'mixed') {
+      desc = 'Ear training + vocal pitch echoes + live microphone pitch matching! (6 fun drills, +50 XP)';
+    } else if (!_isVoice && id == 'mic') {
       final mod = InstrumentRegistry.getModule(_activeInst);
       title = 'Live Mic & ${mod.displayName} Pitch';
       desc = 'Play ${mod.displayName} notes into your mic for live pitch & tone coaching! (+55 XP)';
@@ -1093,47 +1102,97 @@ class DailyPitchScreenState extends State<DailyPitchScreen> {
   Widget _buildMicCard(double w, bool narrow) {
     if (!_isVoice) return _buildInstrumentMicCard(w, narrow);
     final app = AppState.instance;
-    final btnH = narrow ? 48.0 : 44.0;
-    final fs = narrow ? 15.0 : 14.0;
+    final btnH = narrow ? 46.0 : 44.0;
+    final fs = narrow ? 14.5 : 14.0;
     final activeRange = app.vocalRangeId;
     final warmupActive = isGuidedWarmupActive;
+    final detecting = _micMode == 'detect_range';
+    final showActivePanel = _laneVisible || _statusText.isNotEmpty || detecting || warmupActive;
 
-    final warmupBtns = <Widget>[
-      if (warmupActive)
-        StorybookSoftButton(
-          key: const Key('daily_warmup_simulate'),
-          label: 'Simulate Step',
-          tintBg: UITheme.bgSubtle,
-          textColor: UITheme.textMuted,
-          fontSize: fs,
-          height: btnH,
-          expand: narrow,
-          onPressed: advanceWarmupStageForTest,
-        ),
-      StorybookButton(
-        key: const Key('daily_guided_warmup'),
-        label: warmupActive ? 'Stop Warm-Up ($_warmupStage/3)' : '3-Step Vocal Warm-Up',
-        fillColor: warmupActive ? UITheme.red : UITheme.green,
-        shadowColor: warmupActive ? UITheme.redShadow : UITheme.greenShadow,
-        fontSize: fs,
-        height: btnH,
-        expand: narrow,
-        onPressed: toggleGuidedWarmup,
-      ),
-    ];
+    final startWarmupBtn = StorybookButton(
+      key: const Key('daily_guided_warmup'),
+      label: warmupActive ? 'Stop Warm-Up ($_warmupStage/3)' : '3-Step Vocal Warm-Up',
+      fillColor: warmupActive ? UITheme.red : UITheme.green,
+      shadowColor: warmupActive ? UITheme.redShadow : UITheme.greenShadow,
+      fontSize: fs,
+      height: btnH,
+      expand: narrow,
+      onPressed: toggleGuidedWarmup,
+    );
 
-    final heading = Text('Voice Range & Microphone Check', style: UITheme.displayStyle(size: narrow ? 21 : 19));
-    final head = narrow
-        ? Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            heading,
-            const SizedBox(height: 8),
-            ...spacedWidgets(warmupBtns, gap: 8),
-          ])
+    final heading = Text('Voice Range & Microphone Check', style: UITheme.displayStyle(size: narrow ? 20 : 19));
+    final head = (narrow || warmupActive)
+        ? heading
         : Row(children: [
             Expanded(child: heading),
             const SizedBox(width: 10),
-            ...spacedWidgets(warmupBtns, gap: 8, axis: Axis.horizontal),
+            startWarmupBtn,
           ]);
+
+    final detectBtn = detecting
+        ? StorybookButton(
+            key: const Key('daily_detect_range'),
+            label: _calibStep == 2 ? 'Step 2/2: HIGH (Finish)' : 'Step 1/2: LOW (Cancel)',
+            fillColor: _calibStep == 2 ? UITheme.purple : UITheme.blue,
+            shadowColor: _calibStep == 2 ? UITheme.purpleShadow : UITheme.blueShadow,
+            fontSize: fs,
+            height: btnH,
+            expand: true,
+            onPressed: toggleDetectRange,
+          )
+        : StorybookSoftButton(
+            key: const Key('daily_detect_range'),
+            label: 'Auto-Detect My Range',
+            tintBg: UITheme.skyTint,
+            textColor: UITheme.blueShadow,
+            fontSize: fs,
+            height: btnH,
+            expand: true,
+            onPressed: toggleDetectRange,
+          );
+
+    // Immediately below card title whenever active: status + quiet-room buttons + live pitch lane.
+    final activeWidgets = <Widget>[];
+    if (showActivePanel) {
+      if (_statusText.isNotEmpty) {
+        activeWidgets.add(Text(
+          _statusText,
+          key: const Key('daily_mic_status'),
+          style: UITheme.bodyBoldStyle(size: narrow ? 14.5 : 14, color: _statusColor),
+        ));
+      }
+      if (warmupActive) {
+        activeWidgets.add(Row(
+          children: [
+            Expanded(
+              child: StorybookSoftButton(
+                key: const Key('daily_warmup_simulate'),
+                label: 'Simulate Step',
+                tintBg: UITheme.bgSubtle,
+                textColor: UITheme.textMuted,
+                fontSize: narrow ? 14 : 14,
+                height: btnH,
+                expand: true,
+                onPressed: advanceWarmupStageForTest,
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(child: startWarmupBtn),
+          ],
+        ));
+      }
+      if (detecting) {
+        activeWidgets.add(_buildQuietCalibrationRow(narrow));
+        activeWidgets.add(detectBtn);
+      }
+      if (_laneVisible) {
+        activeWidgets.add(VocalPitchLaneWidget(
+          key: const Key('daily_tuner_lane'),
+          controller: _lane,
+          height: narrow ? 196 : 195,
+        ));
+      }
+    }
 
     final pr = app.getPersonalVocalRange();
     final calibrated = pr['calibrated'] == true;
@@ -1145,48 +1204,33 @@ class DailyPitchScreenState extends State<DailyPitchScreen> {
           : 'My Range: not calibrated yet — tap Auto-Detect My Range!',
       key: const Key('daily_range_label'),
       style: UITheme.displayStyle(
-        size: narrow ? 16 : 15,
+        size: narrow ? 15.5 : 15,
         color: calibrated ? UITheme.greenShadow : UITheme.textMuted,
       ),
     );
 
-    final detecting = _micMode == 'detect_range';
-    final rangeBtns = <Widget>[
-      for (final rid in const ['soprano', 'alto', 'low'])
-        StorybookSegmentedButton(
-          key: Key('daily_range_$rid'),
-          label: '${MusicTheory.vocalRanges[rid]!['name']} (${MusicTheory.vocalRanges[rid]!['label']})',
-          active: rid == activeRange,
-          accent: UITheme.purple,
-          fontSize: fs,
-          height: btnH,
-          expand: true,
-          onPressed: () => _pickRange(rid),
-        ),
-      if (detecting)
-        StorybookButton(
-          key: const Key('daily_detect_range'),
-          label: _calibStep == 2 ? 'Step 2/2: HIGH (Finish)' : 'Step 1/2: LOW (Cancel)',
-          fillColor: _calibStep == 2 ? UITheme.purple : UITheme.blue,
-          shadowColor: _calibStep == 2 ? UITheme.purpleShadow : UITheme.blueShadow,
-          fontSize: fs,
-          height: btnH,
-          expand: true,
-          onPressed: toggleDetectRange,
-        )
-      else
-        StorybookSoftButton(
-          key: const Key('daily_detect_range'),
-          label: 'Auto-Detect My Range',
-          tintBg: UITheme.skyTint,
-          textColor: UITheme.blueShadow,
-          fontSize: fs,
-          height: btnH,
-          expand: true,
-          onPressed: toggleDetectRange,
-        ),
-    ];
-    final rangeCols = narrow ? 1 : (w < 960.0 ? 2 : 4);
+    final compactRangeLabels = w < 760.0;
+    final rangeSegFs = w < 400.0 ? 13.5 : (narrow ? 14.0 : 13.5);
+    final rangeTray = storybookSegmentedTray(
+      key: const Key('daily_range_segmented'),
+      padding: const EdgeInsets.all(4),
+      gap: 4,
+      children: [
+        for (final rid in const ['soprano', 'alto', 'low'])
+          StorybookSegmentedButton(
+            key: Key('daily_range_$rid'),
+            label: compactRangeLabels
+                ? (rid == 'soprano' ? 'Soprano' : (rid == 'alto' ? 'Alto' : 'Low'))
+                : '${MusicTheory.vocalRanges[rid]!['name']} (${MusicTheory.vocalRanges[rid]!['label']})',
+            active: rid == activeRange,
+            accent: UITheme.purple,
+            fontSize: rangeSegFs,
+            height: narrow ? 44 : 42,
+            expand: true,
+            onPressed: () => _pickRange(rid),
+          ),
+      ],
+    );
 
     final sirenOn = _micMode == 'siren_warmup';
     final tunerOn = _micMode == 'tuner';
@@ -1242,32 +1286,34 @@ class DailyPitchScreenState extends State<DailyPitchScreen> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           head,
+          if (activeWidgets.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            ...spacedWidgets(activeWidgets, gap: 8),
+          ],
           const SizedBox(height: 10),
           rangeLbl,
-          const SizedBox(height: 10),
-          storybookGrid(rangeBtns, rangeCols),
-          if (detecting) ...[
+          const SizedBox(height: 8),
+          if (!detecting && w >= 960.0)
+            Row(
+              children: [
+                Expanded(flex: 3, child: rangeTray),
+                const SizedBox(width: 8),
+                Expanded(child: detectBtn),
+              ],
+            )
+          else ...[
+            rangeTray,
+            if (!detecting) ...[
+              const SizedBox(height: 8),
+              detectBtn,
+            ],
+          ],
+          if (narrow && !warmupActive) ...[
             const SizedBox(height: 8),
-            _buildQuietCalibrationRow(narrow),
+            startWarmupBtn,
           ],
           const SizedBox(height: 10),
           storybookGrid(testBtns, testCols),
-          if (_statusText.isNotEmpty) ...[
-            const SizedBox(height: 10),
-            Text(
-              _statusText,
-              key: const Key('daily_mic_status'),
-              style: UITheme.bodyStyle(size: narrow ? 15 : 14, color: _statusColor),
-            ),
-          ],
-          if (_laneVisible) ...[
-            const SizedBox(height: 10),
-            VocalPitchLaneWidget(
-              key: const Key('daily_tuner_lane'),
-              controller: _lane,
-              height: narrow ? 215 : 195,
-            ),
-          ],
         ],
       ),
     );
@@ -1481,7 +1527,7 @@ class DailyPitchScreenState extends State<DailyPitchScreen> {
           const SizedBox(height: 12),
           Text('Interval Mnemonics', style: UITheme.displayStyle(size: 16, color: UITheme.blueShadow)),
           const SizedBox(height: 8),
-          storybookGrid([
+          _evenHeightGrid([
             for (final iv in MusicTheory.intervalMnemonics)
               _labCard(
                 key: Key('daily_interval_${iv['semis']}'),
@@ -1498,7 +1544,7 @@ class DailyPitchScreenState extends State<DailyPitchScreen> {
           const SizedBox(height: 14),
           Text('Chord Quality Lab', style: UITheme.displayStyle(size: 16, color: UITheme.purpleShadow)),
           const SizedBox(height: 8),
-          storybookGrid([
+          _evenHeightGrid([
             for (final ch in MusicTheory.chordQualityLab)
               _labCard(
                 key: Key('daily_chord_${ch['id']}'),
@@ -1515,6 +1561,34 @@ class DailyPitchScreenState extends State<DailyPitchScreen> {
         ],
       ),
     );
+  }
+
+  /// Equal-height multi-column grid using [IntrinsicHeight] so cards in a row
+  /// share crisp, aligned bottom edges on wide displays (e.g. 1440x900).
+  Widget _evenHeightGrid(List<Widget> items, int columns) {
+    final cols = math.max(1, columns);
+    if (cols == 1) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: spacedWidgets(items, gap: 8),
+      );
+    }
+    final rows = <Widget>[];
+    for (var i = 0; i < items.length; i += cols) {
+      final cells = <Widget>[];
+      for (var c = 0; c < cols; c++) {
+        if (c > 0) cells.add(const SizedBox(width: 8));
+        final idx = i + c;
+        cells.add(Expanded(
+          child: idx < items.length ? items[idx] : const SizedBox.shrink(),
+        ));
+      }
+      if (rows.isNotEmpty) rows.add(const SizedBox(height: 8));
+      rows.add(IntrinsicHeight(
+        child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: cells),
+      ));
+    }
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: rows);
   }
 
   Widget _labCard({

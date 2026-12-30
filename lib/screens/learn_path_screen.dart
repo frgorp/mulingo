@@ -128,7 +128,7 @@ class LearnPathScreen extends StatelessWidget {
     final mastery = app.getInstrumentMastery(inst);
     final next = app.getNextRecommendedLesson(inst);
     final smallMob = w < smallMobileBreakpoint;
-    final gap = smallMob ? 10.0 : 16.0;
+    final gap = smallMob ? 8.0 : 16.0;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -166,20 +166,26 @@ class LearnPathScreen extends StatelessWidget {
     final app = AppState.instance;
     final smallMob = w < smallMobileBreakpoint;
     final isVoice = inst == MusicTheory.instrumentVoice;
-    final pillH = smallMob ? 44.0 : 38.0;
-    final fs = smallMob ? 14.0 : 13.0;
+    final pillH = smallMob ? 40.0 : 38.0;
+    final fs = smallMob ? 13.5 : 13.0;
+    final pillPad = smallMob
+        ? const EdgeInsets.symmetric(horizontal: 11, vertical: 6)
+        : const EdgeInsets.symmetric(horizontal: 14, vertical: 8);
 
     final title = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text('Guided Path', key: const Key('guided_path_title'), style: UITheme.displayStyle(size: smallMob ? 21 : 20)),
-        const SizedBox(width: 10),
+        Text('Guided Path', key: const Key('guided_path_title'), style: UITheme.displayStyle(size: smallMob ? 19 : 20)),
+        const SizedBox(width: 8),
         StorybookPill(
           key: const Key('path_stars_pill'),
           text: '★ ${mastery['stars'] ?? 0} / ${mastery['max_stars'] ?? 0}',
           backgroundColor: UITheme.goldTint,
           textColor: UITheme.yellowShadow,
-          fontSize: 14,
+          fontSize: smallMob ? 13 : 14,
+          padding: smallMob
+              ? const EdgeInsets.symmetric(horizontal: 10, vertical: 5)
+              : const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
         ),
       ],
     );
@@ -198,49 +204,54 @@ class LearnPathScreen extends StatelessWidget {
         onPressed: cycleVocalRange,
         tintBg: UITheme.roseTint,
         textColor: UITheme.roseShadow,
-        fontSize: smallMob ? 15 : 14,
+        fontSize: smallMob ? 13.5 : 14,
         radius: 999,
-        height: smallMob ? 46 : 40,
+        height: pillH,
+        padding: pillPad,
       ));
     }
 
-    final stage = app.cueStage;
-    final (Color rTint, Color rFg) = switch (stage) {
-      AppState.cueStageSightRead => (UITheme.tintSurface(UITheme.purple, 0.84), UITheme.purpleShadow),
-      AppState.cueStageBridge => (UITheme.goldTint, UITheme.orangeShadow),
-      _ => (UITheme.skyTint, UITheme.blueShadow),
-    };
-    actions.add(StorybookSoftButton(
-      key: const Key('reading_mode_btn'),
-      label: 'Reading: ${app.getCueStageLabel(stage)}',
-      onPressed: cycleReadingCues,
-      tintBg: rTint,
-      textColor: rFg,
-      fontSize: fs,
-      radius: 999,
-      height: pillH,
-    ));
-
-    final mode = app.practiceInputMode;
-    final (String mLabel, Color mTint, Color mFg) = switch (mode) {
-      AppState.practiceModeMic => ('Mode: Mic ▾', UITheme.roseTint, UITheme.roseShadow),
-      AppState.practiceModeMidi => ('Mode: MIDI ▾', UITheme.sageTint, UITheme.greenShadow),
-      _ => ('Mode: Touch ▾', UITheme.tintSurface(UITheme.teal), UITheme.tealShadow),
-    };
-    actions.add(Tooltip(
-      message: 'Practice Setup: ${app.getPracticeInputModeLabel(mode)} '
-          '(tap to cycle On-Screen Touch → Real Instrument Mic → MIDI Keyboard)',
-      child: StorybookSoftButton(
-        key: const Key('practice_mode_btn'),
-        label: mLabel,
-        onPressed: cyclePracticeMode,
-        tintBg: mTint,
-        textColor: mFg,
+    if (!isVoice) {
+      final stage = app.cueStage;
+      final (Color rTint, Color rFg) = switch (stage) {
+        AppState.cueStageSightRead => (UITheme.tintSurface(UITheme.purple, 0.84), UITheme.purpleShadow),
+        AppState.cueStageBridge => (UITheme.goldTint, UITheme.orangeShadow),
+        _ => (UITheme.skyTint, UITheme.blueShadow),
+      };
+      actions.add(StorybookSoftButton(
+        key: const Key('reading_mode_btn'),
+        label: 'Reading: ${app.getCueStageLabel(stage)}',
+        onPressed: cycleReadingCues,
+        tintBg: rTint,
+        textColor: rFg,
         fontSize: fs,
         radius: 999,
         height: pillH,
-      ),
-    ));
+        padding: pillPad,
+      ));
+
+      final mode = app.practiceInputMode;
+      final (String mLabel, Color mTint, Color mFg) = switch (mode) {
+        AppState.practiceModeMic => ('Mode: Mic ▾', UITheme.roseTint, UITheme.roseShadow),
+        AppState.practiceModeMidi => ('Mode: MIDI ▾', UITheme.sageTint, UITheme.greenShadow),
+        _ => ('Mode: Touch ▾', UITheme.tintSurface(UITheme.teal), UITheme.tealShadow),
+      };
+      actions.add(Tooltip(
+        message: 'Practice Setup: ${app.getPracticeInputModeLabel(mode)} '
+            '(tap to cycle On-Screen Touch → Real Instrument Mic → MIDI Keyboard)',
+        child: StorybookSoftButton(
+          key: const Key('practice_mode_btn'),
+          label: mLabel,
+          onPressed: cyclePracticeMode,
+          tintBg: mTint,
+          textColor: mFg,
+          fontSize: fs,
+          radius: 999,
+          height: pillH,
+          padding: pillPad,
+        ),
+      ));
+    }
 
     final fe = app.freeExploreMode;
     actions.add(StorybookSoftButton(
@@ -252,6 +263,7 @@ class LearnPathScreen extends StatelessWidget {
       fontSize: fs,
       radius: 999,
       height: pillH,
+      padding: pillPad,
     ));
 
     final stack = isVoice ? w < 840 : w < 720;
@@ -497,29 +509,33 @@ class _HeroCard extends StatelessWidget {
       unitLine = tagline;
     }
 
-    final mascotSize = smallMob ? 56.0 : (narrow ? 60.0 : 76.0);
+    final mascotSize = smallMob ? 50.0 : (narrow ? 60.0 : 76.0);
     final idRow = Row(
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
         MascotWidget(
           key: const Key('hero_mascot'),
-          mood: goalDone ? 'excited' : 'idle',
+          mood: goalDone ? 'happy' : 'idle',
           size: mascotSize,
         ),
-        SizedBox(width: smallMob ? 12 : 14),
+        SizedBox(width: smallMob ? 10 : 14),
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Wrap(
                 spacing: 8,
-                runSpacing: 6,
+                runSpacing: 4,
                 children: [
                   fitPill(StorybookPill(
                     key: const Key('hero_rank_pill'),
                     text: '$instrumentName · ${mastery['rank_title'] ?? 'Starter'} · $rankPct%',
                     backgroundColor: UITheme.tintSurface(instrumentColor, 0.85),
                     textColor: UITheme.darken(instrumentColor, 0.24),
+                    fontSize: smallMob ? 12 : 13,
+                    padding: smallMob
+                        ? const EdgeInsets.symmetric(horizontal: 9, vertical: 4)
+                        : const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                   )),
                   if (goalDone)
                     fitPill(const StorybookPill(
@@ -530,12 +546,22 @@ class _HeroCard extends StatelessWidget {
                     )),
                 ],
               ),
-              const SizedBox(height: 4),
-              Text(title, key: const Key('hero_title'), style: UITheme.displayStyle(size: 22, height: 1.25)),
-              const SizedBox(height: 4),
-              Text(unitLine,
-                  key: const Key('hero_unit'),
-                  style: UITheme.bodyStyle(size: smallMob ? 15 : 14, color: UITheme.textMuted)),
+              const SizedBox(height: 3),
+              Text(
+                title,
+                key: const Key('hero_title'),
+                maxLines: smallMob ? 2 : null,
+                overflow: smallMob ? TextOverflow.ellipsis : TextOverflow.visible,
+                style: UITheme.displayStyle(size: smallMob ? 19 : 22, height: 1.2),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                unitLine,
+                key: const Key('hero_unit'),
+                maxLines: smallMob ? 1 : null,
+                overflow: smallMob ? TextOverflow.ellipsis : TextOverflow.visible,
+                style: UITheme.bodyStyle(size: smallMob ? 13.5 : 14, color: UITheme.textMuted),
+              ),
             ],
           ),
         ),
@@ -543,41 +569,44 @@ class _HeroCard extends StatelessWidget {
     );
 
     final goalLabel = Row(
+      mainAxisSize: MainAxisSize.min,
       children: [
         NavIconWidget(goalDone ? 'check' : 'star',
-            size: 18, color: goalDone ? UITheme.green : UITheme.yellowShadow, filled: true),
-        const SizedBox(width: 6),
+            size: 16, color: goalDone ? UITheme.green : UITheme.yellowShadow, filled: true),
+        const SizedBox(width: 5),
         Flexible(
           child: Text(
             goalDone ? 'Today: $todayXp / $goal XP · Goal Met!' : 'Today: $todayXp / $goal XP',
             key: const Key('hero_goal_label'),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
             style: UITheme.bodyBoldStyle(
-                size: smallMob ? 15 : 14, color: goalDone ? UITheme.greenShadow : UITheme.textDark),
+                size: smallMob ? 13.5 : 14, color: goalDone ? UITheme.greenShadow : UITheme.textDark),
           ),
         ),
       ],
     );
     final dots = _SevenDayDots(hideLetters: hideDayLetters);
-    final goalBox = w < 540
-        ? Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            goalLabel,
-            SizedBox(height: smallMob ? 8 : 10),
-            dots,
-          ])
-        : Row(children: [Expanded(child: goalLabel), const SizedBox(width: 10), dots]);
+    final goalBox = Row(
+      children: [
+        Expanded(child: goalLabel),
+        const SizedBox(width: 8),
+        dots,
+      ],
+    );
 
     final left = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         idRow,
-        SizedBox(height: smallMob ? 10 : 12),
+        SizedBox(height: smallMob ? 8 : 12),
         goalBox,
-        const SizedBox(height: 6),
+        const SizedBox(height: 5),
         StorybookProgressBar(
           key: const Key('hero_goal_bar'),
           value: goal <= 0 ? 0 : (todayXp / goal).clamp(0.0, 1.0),
           fillColor: goalDone ? UITheme.green : UITheme.yellow,
-          height: 14,
+          height: smallMob ? 11 : 14,
         ),
       ],
     );
@@ -588,32 +617,41 @@ class _HeroCard extends StatelessWidget {
       onPressed: onStart,
       fillColor: UITheme.green,
       shadowColor: UITheme.greenShadow,
-      fontSize: 17,
-      height: smallMob ? 56 : 52,
+      fontSize: smallMob ? 16 : 17,
+      height: smallMob ? 48 : 52,
       expand: true,
     );
+    final secondaryPad = smallMob
+        ? const EdgeInsets.symmetric(horizontal: 8, vertical: 6)
+        : const EdgeInsets.symmetric(horizontal: 14, vertical: 8);
     final dailyBtn = StorybookSoftButton(
       key: const Key('hero_daily_pitch_btn'),
-      label: pitchDone ? 'Daily Pitch · Done' : 'Daily Pitch · 2m',
+      label: smallMob
+          ? (pitchDone ? 'Daily Pitch ✓' : 'Daily Pitch')
+          : (pitchDone ? 'Daily Pitch · Done' : 'Daily Pitch · 2m'),
       onPressed: onDailyPitch,
       tintBg: pitchDone ? UITheme.sageTint : UITheme.skyTint,
       textColor: pitchDone ? UITheme.greenShadow : UITheme.blueShadow,
-      fontSize: 15,
-      height: smallMob ? 48 : 46,
+      fontSize: smallMob ? 13.5 : 15,
+      height: smallMob ? 44 : 46,
+      padding: secondaryPad,
       leading: NavIconWidget(pitchDone ? 'check' : 'practice',
-          size: 18, color: pitchDone ? UITheme.green : UITheme.blueShadow),
+          size: smallMob ? 16 : 18, color: pitchDone ? UITheme.green : UITheme.blueShadow),
       expand: true,
     );
     final reviewBtn = Tooltip(
       message: 'Spaced-repetition review of your rusty notes, chords, intervals & rhythms',
       child: StorybookSoftButton(
         key: const Key('hero_smart_review_btn'),
-        label: dueCount > 0 ? 'Smart Review · $dueCount due' : 'Smart Review · 2m',
+        label: smallMob
+            ? (dueCount > 0 ? 'Review · $dueCount due' : 'Smart Review')
+            : (dueCount > 0 ? 'Smart Review · $dueCount due' : 'Smart Review · 2m'),
         onPressed: onSmartReview,
         tintBg: dueCount > 0 ? UITheme.goldTint : UITheme.tintSurface(UITheme.purple),
         textColor: dueCount > 0 ? UITheme.darken(UITheme.yellowShadow, 0.12) : UITheme.purpleShadow,
-        fontSize: 15,
-        height: smallMob ? 48 : 46,
+        fontSize: smallMob ? 13.5 : 15,
+        height: smallMob ? 44 : 46,
+        padding: secondaryPad,
         expand: true,
       ),
     );
@@ -628,34 +666,29 @@ class _HeroCard extends StatelessWidget {
           children: [startBtn, const SizedBox(height: 10), dailyBtn, const SizedBox(height: 10), reviewBtn],
         ),
       );
-    } else if (!smallMob) {
+    } else {
       actions = Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           startBtn,
-          const SizedBox(height: 10),
+          SizedBox(height: smallMob ? 8 : 10),
           Row(children: [
             Expanded(child: dailyBtn),
-            const SizedBox(width: 10),
+            SizedBox(width: smallMob ? 8 : 10),
             Expanded(child: reviewBtn),
           ]),
         ],
-      );
-    } else {
-      actions = Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [startBtn, const SizedBox(height: 10), dailyBtn, const SizedBox(height: 10), reviewBtn],
       );
     }
 
     return StorybookCard(
       key: const Key('hero_card'),
       radius: smallMob ? 18 : 22,
-      padding: smallMob ? const EdgeInsets.all(14) : const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+      padding: smallMob ? const EdgeInsets.all(12) : const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
       child: narrow
           ? Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [left, SizedBox(height: smallMob ? 12 : 18), actions],
+              children: [left, SizedBox(height: smallMob ? 10 : 18), actions],
             )
           : Row(
               crossAxisAlignment: CrossAxisAlignment.center,

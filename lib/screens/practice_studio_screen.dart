@@ -99,8 +99,11 @@ class PracticeStudioScreenState extends State<PracticeStudioScreen> {
   static const int tapResetUsec = 2000000;
   static const double droneVolume = 0.24;
 
-  /// Tonic drone choices (-1 = off): C2, G2, C3, D3, F3, G3, A3, Bb3, C4.
-  static const List<int> droneChoices = [-1, 36, 43, 48, 50, 53, 55, 57, 58, 60];
+  /// Tonic drone choices (-1 = off): C2..A4 (including D4, E4, G4, A4 for Violinists).
+  static const List<int> droneChoices = [-1, 36, 43, 48, 50, 53, 55, 57, 58, 60, 62, 64, 67, 69];
+
+  /// Metronome time-signature cycle (`4/4 · 3/4 · 6/8`).
+  static const List<String> timeSignatures = ['4/4', '3/4', '6/8'];
 
   String _activeTab = MusicTheory.instrumentPiano;
   String _micActiveInst = '';
@@ -111,7 +114,9 @@ class PracticeStudioScreenState extends State<PracticeStudioScreen> {
   // Practice Tools Bar state
   bool _metroOn = false;
   int _metroBpm = metroDefaultBpm;
+  String _timeSignature = '4/4';
   int _metroBeat = 0;
+  bool _mobileToolsExpanded = false;
   Timer? _metroTimer;
   Timer? _dotTimer;
   Color _dotColor = UITheme.borderSoft;
@@ -126,6 +131,13 @@ class PracticeStudioScreenState extends State<PracticeStudioScreen> {
   String get activeTab => _activeTab;
   bool get isStudioMetronomeOn => _metroOn;
   int get studioBpm => _metroBpm;
+  String get studioTimeSignature => _timeSignature;
+  int get beatsPerBar => switch (_timeSignature) {
+        '3/4' => 3,
+        '6/8' => 6,
+        _ => 4,
+      };
+  bool get isMobileToolsExpanded => _mobileToolsExpanded;
   int get studioDroneMidi => _droneMidi;
   int get metronomeBeat => _metroBeat;
   String get micActiveInstrument => _micActiveInst;
@@ -217,10 +229,26 @@ class PracticeStudioScreenState extends State<PracticeStudioScreen> {
   }
 
   void _metroTickNow() {
-    final accent = _metroBeat % 4 == 0;
+    final bpb = beatsPerBar;
+    final accent = _metroBeat % bpb == 0;
     AudioEngine.instance.playClick(accent: accent);
     _flashBeatDot(accent);
-    _metroBeat = (_metroBeat + 1) % 4;
+    _metroBeat = (_metroBeat + 1) % bpb;
+  }
+
+  void setStudioTimeSignature(String sig) {
+    if (!timeSignatures.contains(sig)) return;
+    setState(() {
+      _timeSignature = sig;
+      _metroBeat = 0;
+    });
+    if (_metroOn) _scheduleNextBeat();
+  }
+
+  void cycleStudioTimeSignature() {
+    final idx = timeSignatures.indexOf(_timeSignature);
+    setStudioTimeSignature(timeSignatures[(idx + 1) % timeSignatures.length]);
+    AudioEngine.instance.playSfx('tap');
   }
 
   void _flashBeatDot(bool accent) {
@@ -283,6 +311,10 @@ class PracticeStudioScreenState extends State<PracticeStudioScreen> {
     // Only pane mics stop here: switching instruments keeps metronome / drone running.
     _stopPaneMics();
     final resolved = InstrumentRegistry.getModule(instrumentId).id;
+    _lastSeenInstrument = resolved;
+    if (AppState.instance.activeInstrument != resolved) {
+      AppState.instance.setActiveInstrument(resolved);
+    }
     if (resolved == _activeTab) {
       _paneKeys[resolved]?.currentState?.paneActivate();
       if (mounted) setState(() {});
@@ -352,17 +384,22 @@ class PracticeStudioScreenState extends State<PracticeStudioScreen> {
     return LayoutBuilder(
       builder: (context, constraints) {
         final w = constraints.maxWidth.isFinite ? constraints.maxWidth : MediaQuery.sizeOf(context).width;
+        final smallMob = w < UITheme.breakpointSmallPhone;
         final mods = InstrumentRegistry.getAllModules();
         final mod = InstrumentRegistry.getModule(_activeTab);
         return SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(0, 4, 0, 16),
+          padding: EdgeInsets.fromLTRB(0, smallMob ? 0 : 2, 0, 12),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              _buildHeader(w, mods, mod),
-              const SizedBox(height: 12),
-              _buildToolsBar(w),
-              const SizedBox(height: 12),
+              if (smallMob)
+                _buildMobileCompactHeaderAndTools(w)
+              else ...[
+                _buildHeader(w, mods, mod),
+                const SizedBox(height: 8),
+                _buildToolsBar(w),
+              ],
+              SizedBox(height: smallMob ? 8 : 8),
               _buildPane(mod, w),
             ],
           ),
@@ -377,11 +414,11 @@ class PracticeStudioScreenState extends State<PracticeStudioScreen> {
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text('Free-Play Studio', style: UITheme.displayStyle(size: 22)),
+        Text('Free-Play Studio', style: UITheme.displayStyle(size: 20)),
         const SizedBox(height: 2),
         Text(
           'Explore chords, scales, fingerings, and live intonation across all ${mods.length} instruments.',
-          style: UITheme.bodyStyle(size: 13, color: UITheme.textMuted),
+          style: UITheme.bodyStyle(size: 12.5, color: UITheme.textMuted),
         ),
       ],
     );
@@ -390,6 +427,7 @@ class PracticeStudioScreenState extends State<PracticeStudioScreen> {
           width: width,
           value: mod.id,
           borderColor: mod.color,
+          height: 40,
           entries: [for (final m in mods) (m.id, 'Instrument: ${m.displayName}')],
           onChanged: (v) {
             if (v != null) selectStudioTab(v);
@@ -398,7 +436,7 @@ class PracticeStudioScreenState extends State<PracticeStudioScreen> {
     if (compact) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [titleCol, const SizedBox(height: 10), dropdown(w)],
+        children: [titleCol, const SizedBox(height: 8), dropdown(w)],
       );
     }
     return Row(
@@ -419,11 +457,113 @@ class PracticeStudioScreenState extends State<PracticeStudioScreen> {
     return 'Drone: $name · ${MusicTheory.midiToSolfege(dm)}';
   }
 
-  Widget _buildToolsBar(double w) {
-    final compact = w < 720.0;
+  Widget _buildMobileCompactHeaderAndTools(double w) {
+    final hasActiveTool = _metroOn || _droneMidi >= 0;
+    final summaryParts = <String>[];
+    if (_metroOn) summaryParts.add('$_metroBpm·$_timeSignature');
+    if (_droneMidi >= 0) {
+      summaryParts.add(MusicTheory.midiToFullName(_droneMidi, preferFlats: _droneMidi == 58));
+    }
 
     final dot = AnimatedContainer(
       key: const ValueKey('studio_metro_dot'),
+      duration: const Duration(milliseconds: 90),
+      width: 12,
+      height: 12,
+      decoration: BoxDecoration(color: _dotColor, shape: BoxShape.circle),
+    );
+
+    final toggleBtn = _mobileToolsExpanded || hasActiveTool
+        ? StorybookButton(
+            key: const ValueKey('studio_tools_toggle'),
+            label: _mobileToolsExpanded ? '⚙ Tools ▴' : '⚙ Tools ▾',
+            fontSize: 13.5,
+            radius: 10,
+            height: 36,
+            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+            fillColor: hasActiveTool ? UITheme.green : UITheme.purple,
+            shadowColor: hasActiveTool ? UITheme.greenShadow : UITheme.purpleShadow,
+            onPressed: () => setState(() => _mobileToolsExpanded = !_mobileToolsExpanded),
+          )
+        : StorybookSoftButton(
+            key: const ValueKey('studio_tools_toggle'),
+            label: '⚙ Tools ▾',
+            fontSize: 13.5,
+            radius: 10,
+            height: 36,
+            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+            tintBg: UITheme.bgSubtle,
+            textColor: UITheme.textDark,
+            onPressed: () => setState(() => _mobileToolsExpanded = !_mobileToolsExpanded),
+          );
+
+    return StorybookCard(
+      key: const ValueKey('practice_tools_bar'),
+      color: UITheme.bgCard,
+      borderColor: UITheme.borderHairline,
+      radius: 14,
+      elevated: false,
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              if (_metroOn) ...[dot, const SizedBox(width: 6)],
+              Expanded(
+                child: Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        'Free-Play Studio',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: UITheme.displayStyle(size: 17.5),
+                      ),
+                    ),
+                    if (summaryParts.isNotEmpty) ...[
+                      const SizedBox(width: 6),
+                      fitPill(StorybookPill(
+                        text: summaryParts.join(' · '),
+                        backgroundColor: UITheme.sageTint,
+                        textColor: UITheme.greenShadow,
+                        fontSize: 11.5,
+                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                      )),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              toggleBtn,
+            ],
+          ),
+          if (_mobileToolsExpanded) ...[
+            const SizedBox(height: 8),
+            _buildToolsControls(w, compact: true, includeDot: !_metroOn),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildToolsBar(double w) {
+    final compact = w < 720.0;
+    return StorybookCard(
+      key: const ValueKey('practice_tools_bar'),
+      color: UITheme.bgCard,
+      borderColor: UITheme.borderHairline,
+      radius: 14,
+      elevated: false,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      child: _buildToolsControls(w, compact: compact, includeDot: true),
+    );
+  }
+
+  Widget _buildToolsControls(double w, {required bool compact, required bool includeDot}) {
+    final ctrlH = compact ? 42.0 : 40.0;
+    final dot = AnimatedContainer(
+      key: includeDot ? const ValueKey('studio_metro_dot') : null,
       duration: const Duration(milliseconds: 90),
       width: 14,
       height: 14,
@@ -434,10 +574,10 @@ class PracticeStudioScreenState extends State<PracticeStudioScreen> {
         ? StorybookButton(
             key: const ValueKey('studio_metro_btn'),
             label: 'Metronome: ON',
-            fontSize: 15,
+            fontSize: compact ? 14 : 14.5,
             radius: 12,
-            height: 44,
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            height: ctrlH,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
             fillColor: UITheme.green,
             shadowColor: UITheme.greenShadow,
             expand: compact,
@@ -446,23 +586,40 @@ class PracticeStudioScreenState extends State<PracticeStudioScreen> {
         : StorybookSoftButton(
             key: const ValueKey('studio_metro_btn'),
             label: 'Metronome: OFF',
-            fontSize: 15,
+            fontSize: compact ? 14 : 14.5,
             radius: 12,
-            height: 44,
+            height: ctrlH,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
             tintBg: UITheme.sageTint,
             textColor: UITheme.greenShadow,
             expand: compact,
             onPressed: () => setStudioMetronome(true),
           );
 
+    final timeSigBtn = ConstrainedBox(
+      constraints: const BoxConstraints(minWidth: 54),
+      child: StorybookSoftButton(
+        key: const ValueKey('studio_timesig_btn'),
+        label: _timeSignature,
+        fontSize: compact ? 14 : 14.5,
+        radius: 12,
+        height: ctrlH,
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        tintBg: UITheme.skyTint,
+        textColor: UITheme.blueShadow,
+        onPressed: cycleStudioTimeSignature,
+      ),
+    );
+
     final tapBtn = ConstrainedBox(
-      constraints: const BoxConstraints(minWidth: 64),
+      constraints: const BoxConstraints(minWidth: 56),
       child: StorybookSoftButton(
         key: const ValueKey('studio_tap_btn'),
         label: 'Tap',
-        fontSize: 15,
+        fontSize: compact ? 14 : 14.5,
         radius: 12,
-        height: 44,
+        height: ctrlH,
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
         tintBg: UITheme.goldTint,
         textColor: UITheme.orangeShadow,
         onPressed: () => tapTempo(),
@@ -470,13 +627,13 @@ class PracticeStudioScreenState extends State<PracticeStudioScreen> {
     );
 
     Widget stepBtn(String label, String keyName, VoidCallback? onTap) => SizedBox(
-          width: 44,
+          width: 40,
           child: StorybookSoftButton(
             key: ValueKey(keyName),
             label: label,
             fontSize: 18,
             radius: 12,
-            height: 44,
+            height: ctrlH,
             padding: EdgeInsets.zero,
             tintBg: UITheme.bgSubtle,
             textColor: UITheme.textDark,
@@ -489,22 +646,22 @@ class PracticeStudioScreenState extends State<PracticeStudioScreen> {
       children: [
         stepBtn('−', 'studio_bpm_minus',
             _metroBpm <= metroMinBpm ? null : () => setStudioBpm(_metroBpm - metroBpmStep)),
-        const SizedBox(width: 6),
+        const SizedBox(width: 4),
         SizedBox(
-          width: 62,
-          height: 44,
+          width: 60,
+          height: ctrlH,
           child: Center(
             child: FittedBox(
               fit: BoxFit.scaleDown,
               child: Text(
                 '$_metroBpm BPM',
                 key: const ValueKey('studio_bpm_label'),
-                style: UITheme.bodyBoldStyle(size: 15),
+                style: UITheme.bodyBoldStyle(size: 14.5),
               ),
             ),
           ),
         ),
-        const SizedBox(width: 6),
+        const SizedBox(width: 4),
         stepBtn('+', 'studio_bpm_plus',
             _metroBpm >= metroMaxBpm ? null : () => setStudioBpm(_metroBpm + metroBpmStep)),
       ],
@@ -513,6 +670,7 @@ class PracticeStudioScreenState extends State<PracticeStudioScreen> {
     Widget droneDropdown(double width) => _studioDropdown<int>(
           key: const ValueKey('studio_drone_dropdown'),
           width: width,
+          height: ctrlH,
           value: _droneMidi,
           borderColor: _droneMidi >= 0 ? UITheme.purple : UITheme.borderSoft,
           entries: [for (final d in droneChoices) (d, _droneLabel(d, compact))],
@@ -521,60 +679,51 @@ class PracticeStudioScreenState extends State<PracticeStudioScreen> {
           },
         );
 
-    final Widget body;
     if (compact) {
-      body = Column(
+      return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(children: [
-            dot,
-            const SizedBox(width: 8),
+            if (includeDot) ...[dot, const SizedBox(width: 8)],
             Expanded(child: metroBtn),
-            const SizedBox(width: 10),
+            const SizedBox(width: 6),
+            timeSigBtn,
+            const SizedBox(width: 6),
             tapBtn,
           ]),
           const SizedBox(height: 8),
           Row(children: [
             bpmBox,
-            const SizedBox(width: 10),
+            const SizedBox(width: 8),
             Expanded(
               child: LayoutBuilder(
-                builder: (context, c) => droneDropdown(c.maxWidth.isFinite ? c.maxWidth : 140),
+                builder: (context, c) => droneDropdown(c.maxWidth.isFinite ? c.maxWidth : 120),
               ),
             ),
           ]),
         ],
       );
-    } else {
-      body = Wrap(
-        spacing: 14,
-        runSpacing: 8,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
-          Row(mainAxisSize: MainAxisSize.min, children: [
-            dot,
-            const SizedBox(width: 8),
-            metroBtn,
-            const SizedBox(width: 10),
-            tapBtn,
-          ]),
-          Row(mainAxisSize: MainAxisSize.min, children: [
-            bpmBox,
-            const SizedBox(width: 10),
-            droneDropdown(170),
-          ]),
-        ],
-      );
     }
 
-    return StorybookCard(
-      key: const ValueKey('practice_tools_bar'),
-      color: UITheme.bgCard,
-      borderColor: UITheme.borderHairline,
-      radius: 14,
-      elevated: false,
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      child: body,
+    return Wrap(
+      spacing: 12,
+      runSpacing: 8,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        Row(mainAxisSize: MainAxisSize.min, children: [
+          if (includeDot) ...[dot, const SizedBox(width: 8)],
+          metroBtn,
+          const SizedBox(width: 8),
+          timeSigBtn,
+          const SizedBox(width: 8),
+          tapBtn,
+        ]),
+        Row(mainAxisSize: MainAxisSize.min, children: [
+          bpmBox,
+          const SizedBox(width: 8),
+          droneDropdown(170),
+        ]),
+      ],
     );
   }
 
@@ -627,14 +776,14 @@ abstract class _StudioPaneState<T extends _StudioPane> extends State<T> {
   void onMicPitch(Map<String, dynamic> info) {}
 
   Widget paneCard(List<Widget> children) {
-    final pad = compact ? 12.0 : 18.0;
+    final pad = compact ? 10.0 : 16.0;
     return StorybookCard(
       key: ValueKey('studio_pane_$instId'),
-      radius: compact ? 18 : 20,
-      padding: EdgeInsets.symmetric(horizontal: pad, vertical: compact ? 12 : 16),
+      radius: compact ? 16 : 20,
+      padding: EdgeInsets.symmetric(horizontal: pad, vertical: compact ? 10 : 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: spacedWidgets(children, gap: 10),
+        children: spacedWidgets(children, gap: compact ? 7 : 8),
       ),
     );
   }
@@ -642,7 +791,9 @@ abstract class _StudioPaneState<T extends _StudioPane> extends State<T> {
   Widget infoLabel(String text) => Text(
         text,
         key: ValueKey('studio_info_$instId'),
-        style: UITheme.bodyStyle(size: 14, color: UITheme.textMuted),
+        maxLines: compact ? 2 : null,
+        overflow: compact ? TextOverflow.ellipsis : TextOverflow.visible,
+        style: UITheme.bodyStyle(size: compact ? 13 : 13.5, color: UITheme.textMuted),
       );
 
   Widget heading(String text, [double size = 15]) => Text(text, style: UITheme.displayStyle(size: size));
@@ -759,44 +910,85 @@ class _PianoPaneState extends _StudioPaneState<_PianoPane> {
   @override
   Widget build(BuildContext context) {
     final useColor = AppState.instance.colorKeysEnabled;
+    final octRow = compact
+        ? Row(
+            children: [
+              StorybookSoftButton(
+                key: const ValueKey('studio_piano_oct_down'),
+                label: '◀ Oct',
+                fontSize: 13,
+                height: 36,
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                tintBg: UITheme.bgSubtle,
+                textColor: UITheme.textDark,
+                onPressed: () => _shift(-1),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: fitPill(
+                  StorybookPill(
+                    key: const ValueKey('studio_piano_range'),
+                    text: _rangeText,
+                    backgroundColor: UITheme.bgSubtle,
+                    textColor: UITheme.textDark,
+                    fontSize: 12.5,
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                  ),
+                  alignment: Alignment.center,
+                ),
+              ),
+              const SizedBox(width: 6),
+              StorybookSoftButton(
+                key: const ValueKey('studio_piano_oct_up'),
+                label: 'Oct ▶',
+                fontSize: 13,
+                height: 36,
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                tintBg: UITheme.bgSubtle,
+                textColor: UITheme.textDark,
+                onPressed: () => _shift(1),
+              ),
+            ],
+          )
+        : flow([
+            StorybookSoftButton(
+              key: const ValueKey('studio_piano_oct_down'),
+              label: '◀ Lower Octave',
+              fontSize: 13,
+              height: 38,
+              tintBg: UITheme.bgSubtle,
+              textColor: UITheme.textDark,
+              onPressed: () => _shift(-1),
+            ),
+            fitPill(
+              StorybookPill(
+                key: const ValueKey('studio_piano_range'),
+                text: _rangeText,
+                backgroundColor: UITheme.bgSubtle,
+                textColor: UITheme.textDark,
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              ),
+              alignment: Alignment.center,
+            ),
+            StorybookSoftButton(
+              key: const ValueKey('studio_piano_oct_up'),
+              label: 'Higher Octave ▶',
+              fontSize: 13,
+              height: 38,
+              tintBg: UITheme.bgSubtle,
+              textColor: UITheme.textDark,
+              onPressed: () => _shift(1),
+            ),
+          ]);
     return paneCard([
       infoLabel(_info),
-      flow([
-        StorybookSoftButton(
-          key: const ValueKey('studio_piano_oct_down'),
-          label: '◀ Lower Octave',
-          fontSize: 13,
-          height: 40,
-          tintBg: UITheme.bgSubtle,
-          textColor: UITheme.textDark,
-          onPressed: () => _shift(-1),
-        ),
-        fitPill(
-          StorybookPill(
-            key: const ValueKey('studio_piano_range'),
-            text: _rangeText,
-            backgroundColor: UITheme.bgSubtle,
-            textColor: UITheme.textDark,
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-          ),
-          alignment: Alignment.center,
-        ),
-        StorybookSoftButton(
-          key: const ValueKey('studio_piano_oct_up'),
-          label: 'Higher Octave ▶',
-          fontSize: 13,
-          height: 40,
-          tintBg: UITheme.bgSubtle,
-          textColor: UITheme.textDark,
-          onPressed: () => _shift(1),
-        ),
-      ]),
+      octRow,
       StaffWidget(
         midis: _staffMidis,
         clef: _staffClef,
         stackedChord: _isChordDisplay,
         colorNotes: useColor,
-        height: 148,
+        height: compact ? 114 : 126,
       ),
       PianoWidget(
         startMidi: _start,
@@ -806,7 +998,7 @@ class _PianoPaneState extends _StudioPaneState<_PianoPane> {
         selectedMidis: _selected,
         fingerHints: _hints,
         onNotePressed: _onNote,
-        height: 174,
+        height: compact ? 148 : 156,
       ),
       heading('Piano Chord Library (tap to hear & see keys)'),
       flow([
@@ -818,7 +1010,7 @@ class _PianoPaneState extends _StudioPaneState<_PianoPane> {
               return StorybookSoftButton(
                 key: ValueKey('studio_piano_chord_$sym'),
                 label: '$sym (${capitalizeFirst(quality)})',
-                height: 42,
+                height: 40,
                 tintBg: isMaj ? UITheme.skyTint : UITheme.purpleTint,
                 textColor: isMaj ? UITheme.blueShadow : UITheme.purpleShadow,
                 onPressed: () => _playChord(sym),
@@ -972,7 +1164,7 @@ class _FrettedPaneState extends _StudioPaneState<_FrettedPane> {
       title: _title,
       startFret: _startFret,
       numFrets: _numFrets,
-      height: 260,
+      height: compact ? 210 : 240,
       onStringFretTapped: onTapped,
     );
     final strumColor = _isUke ? UITheme.teal : UITheme.orange;
@@ -1067,7 +1259,7 @@ class _FrettedPaneState extends _StudioPaneState<_FrettedPane> {
         displayOctaveShift: widget.module.writtenStaffMidiOffset,
         stackedChord: _staffMidis.length >= 2,
         colorNotes: AppState.instance.colorKeysEnabled,
-        height: 112,
+        height: compact ? 92 : 100,
       ),
       split(left, right),
     ]);
@@ -1181,7 +1373,7 @@ class _BowedPaneState extends _StudioPaneState<_BowedPane> {
       targetMidi: _midi,
       liveMidiFloat: _liveMidi,
       liveDetected: _liveDetected,
-      height: 200,
+      height: compact ? 168 : 194,
       onNoteTapped: (m) {
         final fp = MusicTheory.bowedFingerPosition(instId, m);
         _setTarget(m, 'Target: ${MusicTheory.midiToFullName(m)} — ${fp['label']}');
@@ -1226,32 +1418,71 @@ class _BowedPaneState extends _StudioPaneState<_BowedPane> {
         ]),
       ],
     );
+    final Widget tunerControls = compact
+        ? Row(
+            children: [
+              Expanded(
+                child: StorybookButton(
+                  key: ValueKey('studio_${instId}_mic'),
+                  label: _micOn ? 'Stop Mic' : 'Live Mic',
+                  fontSize: 13.5,
+                  height: 38,
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  fillColor: _col,
+                  shadowColor: _shadow,
+                  expand: true,
+                  onPressed: _toggleMic,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: StorybookSoftButton(
+                  key: ValueKey('studio_${instId}_free_tuner'),
+                  label: 'Free Tuner',
+                  fontSize: 13.5,
+                  height: 38,
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  tintBg: UITheme.skyTint,
+                  textColor: UITheme.blueShadow,
+                  expand: true,
+                  onPressed: () {
+                    setState(() {
+                      _midi = -1;
+                      _info = 'Chromatic Tuner — play any string or note to see exact cents sharp/flat!';
+                    });
+                    _meter.setTargetMidi(-1, instrumentId: instId);
+                  },
+                ),
+              ),
+            ],
+          )
+        : flow([
+            micButton(active: _micOn, idleLabel: _micIdleText, fill: _col, shadow: _shadow, onPressed: _toggleMic),
+            StorybookSoftButton(
+              key: ValueKey('studio_${instId}_free_tuner'),
+              label: 'Chromatic Free Tuner',
+              height: 40,
+              tintBg: UITheme.skyTint,
+              textColor: UITheme.blueShadow,
+              onPressed: () {
+                setState(() {
+                  _midi = -1;
+                  _info = 'Chromatic Tuner — play any string or note to see exact cents sharp/flat!';
+                });
+                _meter.setTargetMidi(-1, instrumentId: instId);
+              },
+            ),
+          ]);
     return paneCard([
       infoLabel(_info),
-      flow([
-        micButton(active: _micOn, idleLabel: _micIdleText, fill: _col, shadow: _shadow, onPressed: _toggleMic),
-        StorybookSoftButton(
-          key: ValueKey('studio_${instId}_free_tuner'),
-          label: 'Chromatic Free Tuner',
-          height: 44,
-          tintBg: UITheme.skyTint,
-          textColor: UITheme.blueShadow,
-          onPressed: () {
-            setState(() {
-              _midi = -1;
-              _info = 'Chromatic Tuner — play any string or note to see exact cents sharp/flat!';
-            });
-            _meter.setTargetMidi(-1, instrumentId: instId);
-          },
-        ),
-      ]),
+      tunerControls,
       if (_micOn) ToneCoachPill(controller: _tone, autoHideWhenGood: false, compact: compact),
       // Variable bowed string: classic staff + sleek THIN pitch bar.
       StaffWidget(
         midis: _staffMidis,
         clef: _clef,
         colorNotes: AppState.instance.colorKeysEnabled,
-        height: 114,
+        height: compact ? 92 : 104,
       ),
       PitchMeterWidget(controller: _meter, thinMode: true),
       split(board, right, gap: 12),
@@ -1402,12 +1633,12 @@ class _WindPaneState extends _StudioPaneState<_WindPane> {
         keySignature: _isDizi ? 'D' : 'C',
         preferFlats: _isTrumpet || mod.preferFlats,
         colorNotes: AppState.instance.colorKeysEnabled,
-        height: 120,
+        height: compact ? 96 : 108,
       ),
       if (_isTrumpet)
-        TrumpetValveWidget(targetMidi: _target, mode: TrumpetValveWidget.modeDiagram, height: 162)
+        TrumpetValveWidget(targetMidi: _target, mode: TrumpetValveWidget.modeDiagram, height: compact ? 148 : 154)
       else
-        WindFingeringWidget(instrumentId: instId, targetMidi: _target, height: 158),
+        WindFingeringWidget(instrumentId: instId, targetMidi: _target, height: compact ? 144 : 152),
       flow([
         for (final m in _demoNotes)
           ConstrainedBox(
@@ -1670,7 +1901,7 @@ class _VoicePaneState extends _StudioPaneState<_VoicePane> {
         ),
       ]),
       // Singing ONLY: live rising/falling pitch lane + pitch meter (NO staff!).
-      VocalPitchLaneWidget(controller: _lane, height: 172),
+      VocalPitchLaneWidget(controller: _lane, height: compact ? 154 : 164),
       PitchMeterWidget(controller: _meter, thinMode: compact),
       flow([
         for (var i = 0; i < scaleSteps.length; i++)

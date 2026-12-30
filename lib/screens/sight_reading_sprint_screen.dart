@@ -773,11 +773,19 @@ class SightReadingSprintScreenState extends State<SightReadingSprintScreen> {
 
   void _gradeMidiAnswer(int playedMidi, bool fromMidi) {
     if (!_isRunning) return;
-    final targetMidi = (_currentCard()['target_midi'] as num?)?.toInt() ?? 60;
-    final hit = playedMidi == targetMidi ||
-        MusicTheory.posMod(playedMidi, 12) == MusicTheory.posMod(targetMidi, 12);
+    final card = _currentCard();
+    final mod = _module(_inst);
+    final clef = (card['clef'] ?? mod.sprintClef).toString();
+    final targetMidi = (card['target_midi'] as num?)?.toInt() ?? 60;
+    final isGrandStaff = clef == 'grand' || mod.supportsGrandStaff;
+    final requireExactOctave = isGrandStaff && (isUsingInstrumentInput || fromMidi);
+    final samePc = MusicTheory.posMod(playedMidi, 12) == MusicTheory.posMod(targetMidi, 12);
+    final hit = requireExactOctave ? playedMidi == targetMidi : (playedMidi == targetMidi || samePc);
     final octaveNote = (hit && playedMidi != targetMidi && fromMidi) ? ' (octave match)' : '';
-    _applyGradeResult(hit, MusicTheory.midiToFullName(playedMidi), octaveNote);
+    final givenLabel = (!hit && requireExactOctave && samePc)
+        ? '${MusicTheory.midiToFullName(playedMidi)} (wrong octave)'
+        : MusicTheory.midiToFullName(playedMidi);
+    _applyGradeResult(hit, givenLabel, octaveNote);
   }
 
   void _applyGradeResult(bool hit, String givenLabel, String extraTag) {
@@ -1000,6 +1008,8 @@ class SightReadingSprintScreenState extends State<SightReadingSprintScreen> {
   // Build
   // ---------------------------------------------------------------------------
 
+  bool get _isCompactActive => _isRunning && _isSmallMobile;
+
   @override
   Widget build(BuildContext context) {
     _tickerEnabled = TickerMode.of(context);
@@ -1009,18 +1019,116 @@ class SightReadingSprintScreenState extends State<SightReadingSprintScreen> {
         final maxW = constraints.maxWidth.isFinite ? constraints.maxWidth : screenW;
         _lastWidth = math.min(maxW, screenW);
         final small = _isSmallMobile;
+        final compactActive = _isCompactActive;
         return SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(0, 4, 0, 16),
+          padding: EdgeInsets.fromLTRB(0, compactActive ? 0 : 4, 0, compactActive ? 8 : 16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              _buildHeaderCard(),
-              SizedBox(height: small ? 8 : 12),
+              if (compactActive) _buildCompactActiveHeader() else _buildHeaderCard(),
+              SizedBox(height: compactActive ? 6 : (small ? 8 : 12)),
               _buildStageCard(),
             ],
           ),
         );
       },
+    );
+  }
+
+  ({String timerText, String speedText, Color timerBg, Color timerFg}) _timerMetrics() {
+    Color tBg = UITheme.bgSubtle;
+    Color tFg = UITheme.textDark;
+    String timerText;
+    String speedText;
+    if (_mode == 'sprint') {
+      final secs = _timeRemaining.ceil();
+      timerText = '${secs}s';
+      if (_isRunning && secs <= 6) {
+        tBg = UITheme.red;
+        tFg = Colors.white;
+      } else if (_isRunning && secs <= 15) {
+        tBg = UITheme.orange;
+        tFg = Colors.white;
+      } else if (_isRunning) {
+        tBg = UITheme.goldTint;
+        tFg = UITheme.orangeShadow;
+      }
+      final npm = _elapsedSec > 1.0 ? _score / math.max(0.15, _elapsedSec / 60.0) : 0.0;
+      speedText = '${npm.round()} /min';
+    } else {
+      const total = SightReadingSprintScreen.weakDrillCount;
+      final shown = _summaryVisible ? total : math.min(total, _cardIdx + (_isRunning ? 1 : 0));
+      timerText = 'Card ${math.max(1, shown)} / $total';
+      tBg = UITheme.skyTint;
+      tFg = UITheme.blueShadow;
+      final accPct = _attempts > 0 ? (_score / math.max(1, _attempts) * 100).round() : 100;
+      speedText = 'Acc: $accPct%';
+    }
+    return (timerText: timerText, speedText: speedText, timerBg: tBg, timerFg: tFg);
+  }
+
+  Widget _buildCompactActiveHeader() {
+    final m = _timerMetrics();
+    const pillPad = EdgeInsets.symmetric(horizontal: 10, vertical: 6);
+    return StorybookCard(
+      key: const Key('sprint_compact_header'),
+      radius: 14,
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      child: Row(
+        children: [
+          Expanded(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  StorybookPill(
+                    key: const Key('sprint_timer_pill'),
+                    text: m.timerText,
+                    backgroundColor: m.timerBg,
+                    textColor: m.timerFg,
+                    fontSize: 14,
+                    padding: pillPad,
+                  ),
+                  const SizedBox(width: 6),
+                  StorybookPill(
+                    key: const Key('sprint_score_pill'),
+                    text: 'Score: $_score',
+                    backgroundColor: UITheme.sageTint,
+                    textColor: UITheme.greenShadow,
+                    fontSize: 14,
+                    padding: pillPad,
+                  ),
+                  if (_streak >= 2) ...[
+                    const SizedBox(width: 6),
+                    StorybookPill(
+                      key: const Key('sprint_streak_pill'),
+                      text: 'x$_streak!',
+                      backgroundColor: UITheme.orange,
+                      textColor: Colors.white,
+                      fontSize: 13,
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          StorybookButton(
+            key: const Key('sprint_start_btn'),
+            label: 'STOP',
+            onPressed: _onStartStopPressed,
+            fillColor: UITheme.red,
+            shadowColor: UITheme.redShadow,
+            fontSize: 14,
+            radius: 12,
+            height: 38,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+          ),
+        ],
+      ),
     );
   }
 
@@ -1156,6 +1264,7 @@ class SightReadingSprintScreenState extends State<SightReadingSprintScreen> {
 
   Widget _buildStageCard() {
     final small = _isSmallMobile;
+    final compactActive = _isCompactActive;
     final narrow = _lastWidth < SightReadingSprintScreen.narrowBreakpoint;
     Color bg = UITheme.bgSurface;
     Color border = UITheme.borderHairline;
@@ -1165,6 +1274,35 @@ class SightReadingSprintScreenState extends State<SightReadingSprintScreen> {
     } else if (_flashKind == 'miss') {
       bg = _missFlash;
       border = UITheme.orange;
+    }
+
+    if (compactActive) {
+      return StorybookCard(
+        key: const Key('sprint_stage_card'),
+        color: bg,
+        borderColor: border,
+        radius: 16,
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _buildProgressBar(height: 6),
+            const SizedBox(height: 6),
+            _buildCompactActiveToolsRow(),
+            const SizedBox(height: 6),
+            _buildNotationSlot(),
+            const SizedBox(height: 6),
+            _buildFeedbackPanel(compact: true),
+            if (_summaryVisible) ...[
+              const SizedBox(height: 6),
+              _buildSummaryCard(),
+            ] else ...[
+              const SizedBox(height: 6),
+              _buildInputBox(),
+            ],
+          ],
+        ),
+      );
     }
 
     final metrics = _buildMetricsWrap();
@@ -1213,34 +1351,7 @@ class SightReadingSprintScreenState extends State<SightReadingSprintScreen> {
   Widget _buildMetricsWrap() {
     final small = _isSmallMobile;
     final statFs = small ? 15.0 : 13.0;
-    Color tBg = UITheme.bgSubtle;
-    Color tFg = UITheme.textDark;
-    String timerText;
-    String speedText;
-    if (_mode == 'sprint') {
-      final secs = _timeRemaining.ceil();
-      timerText = '${secs}s';
-      if (_isRunning && secs <= 6) {
-        tBg = UITheme.red;
-        tFg = Colors.white;
-      } else if (_isRunning && secs <= 15) {
-        tBg = UITheme.orange;
-        tFg = Colors.white;
-      } else if (_isRunning) {
-        tBg = UITheme.goldTint;
-        tFg = UITheme.orangeShadow;
-      }
-      final npm = _elapsedSec > 1.0 ? _score / math.max(0.15, _elapsedSec / 60.0) : 0.0;
-      speedText = '${npm.round()} /min';
-    } else {
-      const total = SightReadingSprintScreen.weakDrillCount;
-      final shown = _summaryVisible ? total : math.min(total, _cardIdx + (_isRunning ? 1 : 0));
-      timerText = 'Card ${math.max(1, shown)} / $total';
-      tBg = UITheme.skyTint;
-      tFg = UITheme.blueShadow;
-      final accPct = _attempts > 0 ? (_score / math.max(1, _attempts) * 100).round() : 100;
-      speedText = 'Acc: $accPct%';
-    }
+    final m = _timerMetrics();
 
     return Wrap(
       spacing: 8,
@@ -1249,9 +1360,9 @@ class SightReadingSprintScreenState extends State<SightReadingSprintScreen> {
       children: [
         fitPill(StorybookPill(
           key: const Key('sprint_timer_pill'),
-          text: timerText,
-          backgroundColor: tBg,
-          textColor: tFg,
+          text: m.timerText,
+          backgroundColor: m.timerBg,
+          textColor: m.timerFg,
           fontSize: small ? 15 : 14,
           padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
         )),
@@ -1273,7 +1384,7 @@ class SightReadingSprintScreenState extends State<SightReadingSprintScreen> {
         )),
         fitPill(StorybookPill(
           key: const Key('sprint_speed_pill'),
-          text: speedText,
+          text: m.speedText,
           backgroundColor: UITheme.skyTint,
           textColor: UITheme.blueShadow,
           fontSize: statFs,
@@ -1292,18 +1403,167 @@ class SightReadingSprintScreenState extends State<SightReadingSprintScreen> {
     );
   }
 
+  Widget _buildInputModeToggle({
+    required String inst,
+    required double height,
+    required double fontSize,
+    required bool compact,
+  }) {
+    final showInst = _useInstrumentInput;
+    final instLabel = SightReadingSprintScreen.instrumentToggleLabel(inst);
+
+    Widget seg({
+      required Key subtreeKey,
+      required Key? toggleKey,
+      required String label,
+      required bool active,
+      required VoidCallback onTap,
+    }) {
+      final fg = active ? Colors.white : UITheme.textMuted;
+      return KeyedSubtree(
+        key: subtreeKey,
+        child: Material(
+          color: Colors.transparent,
+          child: Ink(
+            decoration: BoxDecoration(
+              color: active ? UITheme.purple : Colors.transparent,
+              borderRadius: BorderRadius.circular(10),
+              border: active
+                  ? const Border(bottom: BorderSide(color: UITheme.purpleShadow, width: 2))
+                  : null,
+            ),
+            child: InkWell(
+              key: toggleKey,
+              onTap: onTap,
+              borderRadius: BorderRadius.circular(10),
+              child: Container(
+                constraints: BoxConstraints(minHeight: math.max(28.0, height - 6)),
+                padding: EdgeInsets.symmetric(horizontal: compact ? 8 : 11, vertical: 4),
+                alignment: Alignment.center,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    style: UITheme.displayStyle(
+                      size: fontSize,
+                      color: fg,
+                      weight: active ? FontWeight.w700 : FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    final noteTab = seg(
+      subtreeKey: const Key('sprint_input_notepad'),
+      toggleKey: showInst ? const Key('sprint_instrument_toggle') : null,
+      label: 'Note Pad',
+      active: !showInst,
+      onTap: () {
+        if (_useInstrumentInput) _toggleInstrumentInput();
+      },
+    );
+    final instTab = seg(
+      subtreeKey: const Key('sprint_input_instrument'),
+      toggleKey: !showInst ? const Key('sprint_instrument_toggle') : null,
+      label: instLabel,
+      active: showInst,
+      onTap: () {
+        if (!_useInstrumentInput) _toggleInstrumentInput();
+      },
+    );
+
+    return Container(
+      key: const Key('sprint_input_segmented'),
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: const Color(0xFFEDE4D5),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: UITheme.borderHairline, width: 1),
+      ),
+      child: Row(
+        mainAxisSize: compact ? MainAxisSize.max : MainAxisSize.min,
+        children: [
+          if (compact) Expanded(child: noteTab) else Flexible(child: noteTab),
+          const SizedBox(width: 3),
+          if (compact) Expanded(child: instTab) else Flexible(child: instTab),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCompactActiveToolsRow() {
+    final inst = _inst;
+    final canUseInst = _supportsInstrumentUnderneath(inst);
+    const h = 36.0;
+    const fs = 13.0;
+    const pad = EdgeInsets.symmetric(horizontal: 9, vertical: 4);
+    final hearBtn = StorybookSoftButton(
+      key: const Key('sprint_hear_btn'),
+      label: 'Hear',
+      onPressed: _playCurrentTargetNote,
+      tintBg: UITheme.skyTint,
+      textColor: UITheme.blueShadow,
+      fontSize: fs,
+      radius: 10,
+      height: h,
+      padding: pad,
+    );
+    final micBtn = _micEnabled
+        ? StorybookButton(
+            key: const Key('sprint_mic_btn'),
+            label: 'Mic ON',
+            onPressed: _toggleMicListen,
+            fillColor: UITheme.green,
+            shadowColor: UITheme.greenShadow,
+            fontSize: fs,
+            radius: 10,
+            height: h,
+            padding: pad,
+          )
+        : StorybookSoftButton(
+            key: const Key('sprint_mic_btn'),
+            label: 'Mic',
+            onPressed: _toggleMicListen,
+            tintBg: UITheme.bgSubtle,
+            textColor: UITheme.textMuted,
+            fontSize: fs,
+            radius: 10,
+            height: h,
+            padding: pad,
+          );
+    return Row(
+      children: [
+        hearBtn,
+        const SizedBox(width: 6),
+        micBtn,
+        if (canUseInst) ...[
+          const SizedBox(width: 6),
+          Expanded(
+            child: _buildInputModeToggle(inst: inst, height: h, fontSize: 12.5, compact: true),
+          ),
+        ],
+      ],
+    );
+  }
+
   Widget _buildToolsWrap() {
     final small = _isSmallMobile;
-    final fs = small ? 15.0 : 13.0;
-    final h = small ? 46.0 : 36.0;
+    final fs = small ? 14.0 : 13.0;
+    final h = small ? 44.0 : 36.0;
     final pad = EdgeInsets.symmetric(horizontal: small ? 10 : 14, vertical: 6);
     final inst = _inst;
     final canUseInst = _supportsInstrumentUnderneath(inst);
-    final showInst = canUseInst && _useInstrumentInput;
 
     return Wrap(
       spacing: 6,
       runSpacing: 6,
+      crossAxisAlignment: WrapCrossAlignment.center,
       children: [
         StorybookSoftButton(
           key: const Key('sprint_hear_btn'),
@@ -1341,32 +1601,12 @@ class SightReadingSprintScreenState extends State<SightReadingSprintScreen> {
             padding: pad,
           ),
         if (canUseInst)
-          showInst
-              ? StorybookSegmentedButton(
-                  key: const Key('sprint_instrument_toggle'),
-                  label: 'Note Pad',
-                  active: true,
-                  onPressed: _toggleInstrumentInput,
-                  accent: UITheme.purple,
-                  fontSize: fs,
-                  height: h,
-                )
-              : StorybookSoftButton(
-                  key: const Key('sprint_instrument_toggle'),
-                  label: SightReadingSprintScreen.instrumentToggleLabel(inst),
-                  onPressed: _toggleInstrumentInput,
-                  tintBg: UITheme.purpleTint,
-                  textColor: UITheme.purpleShadow,
-                  fontSize: fs,
-                  radius: 12,
-                  height: h,
-                  padding: pad,
-                ),
+          _buildInputModeToggle(inst: inst, height: h, fontSize: fs, compact: small),
       ],
     );
   }
 
-  Widget _buildProgressBar() {
+  Widget _buildProgressBar({double height = 8}) {
     double value;
     Color color;
     if (_mode == 'sprint') {
@@ -1381,7 +1621,7 @@ class SightReadingSprintScreenState extends State<SightReadingSprintScreen> {
       key: const Key('sprint_progress_bar'),
       value: value.clamp(0.0, 1.0).toDouble(),
       fillColor: color,
-      height: 8,
+      height: height,
     );
   }
 
@@ -1426,7 +1666,7 @@ class SightReadingSprintScreenState extends State<SightReadingSprintScreen> {
             ),
           ),
           const SizedBox(height: 8),
-          VocalPitchLaneWidget(controller: _laneCtrl, height: small ? 200 : 168),
+          VocalPitchLaneWidget(controller: _laneCtrl, height: _isCompactActive ? 148 : (small ? 200 : 168)),
           const SizedBox(height: 8),
           PitchMeterWidget(controller: _pitchCtrl, thinMode: true),
         ],
@@ -1438,14 +1678,17 @@ class SightReadingSprintScreenState extends State<SightReadingSprintScreen> {
     final keySig = (card['key_signature'] ?? (inst == MusicTheory.instrumentDizi ? 'D' : 'C')).toString();
     final preferFlats = card['prefer_flats'] == true || mod.preferFlats;
     final isThin = notationMode == MusicTheory.notationStaffAndThinPitch;
-    final staffH = isThin ? 126.0 : (clef == 'grand' || mod.supportsGrandStaff ? 174.0 : 138.0);
+    final compactActive = _isCompactActive;
+    final staffH = compactActive
+        ? (isThin ? 124.0 : (clef == 'grand' || mod.supportsGrandStaff ? 132.0 : 124.0))
+        : (isThin ? 126.0 : (clef == 'grand' || mod.supportsGrandStaff ? 174.0 : 138.0));
 
     return Column(
       key: const Key('sprint_staff_notation'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         staffPaperFrame(
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+          padding: EdgeInsets.symmetric(horizontal: compactActive ? 4 : 6, vertical: compactActive ? 2 : 4),
           child: StaffWidget(
             key: const Key('sprint_staff'),
             midis: [_currentTargetMidi],
@@ -1463,31 +1706,33 @@ class SightReadingSprintScreenState extends State<SightReadingSprintScreen> {
         ),
         if (isThin) ...[
           // Violin & Cello: sleek thin pitch bar (spoiler-free!) alongside black-ink staff!
-          const SizedBox(height: 8),
+          SizedBox(height: compactActive ? 4 : 8),
           PitchMeterWidget(controller: _pitchCtrl, thinMode: true, hideTargetName: true),
         ],
         if (_micEnabled) ...[
           // Tone Coach tip while the mic listens (for both set-pitch and bowed strings).
-          const SizedBox(height: 8),
+          SizedBox(height: compactActive ? 4 : 8),
           ToneCoachPill(controller: _toneCtrl, autoHideWhenGood: true, compact: small),
         ],
       ],
     );
   }
 
-  Widget _buildFeedbackPanel() {
+  Widget _buildFeedbackPanel({bool compact = false}) {
     return Container(
       key: const Key('sprint_feedback'),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      padding: EdgeInsets.symmetric(horizontal: compact ? 8 : 12, vertical: compact ? 4 : 8),
       decoration: BoxDecoration(
         color: _feedbackBg,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(compact ? 10 : 12),
         border: Border.all(color: _feedbackBorder, width: 1),
       ),
       child: Text(
         _feedbackText,
         textAlign: TextAlign.center,
-        style: UITheme.bodyStyle(size: _isSmallMobile ? 15 : 14, color: _feedbackFg),
+        maxLines: compact ? 1 : null,
+        overflow: compact ? TextOverflow.ellipsis : TextOverflow.visible,
+        style: UITheme.bodyStyle(size: compact ? 13 : (_isSmallMobile ? 15 : 14), color: _feedbackFg),
       ),
     );
   }
@@ -1610,24 +1855,26 @@ class SightReadingSprintScreenState extends State<SightReadingSprintScreen> {
 
   Widget _buildNotePad() {
     final small = _isSmallMobile;
-    final accFs = small ? 15.0 : 13.0;
-    final accH = small ? 46.0 : 36.0;
+    final compactActive = _isCompactActive;
+    final accFs = compactActive ? 13.0 : (small ? 15.0 : 13.0);
+    final accH = compactActive ? 36.0 : (small ? 46.0 : 36.0);
     final suffix = _accidentalMod > 0 ? '♯' : (_accidentalMod < 0 ? '♭' : '');
     final columns = _lastWidth >= 500.0 ? 7 : 4;
     final gap = small ? 6.0 : 8.0;
 
-    Widget accBtn(int val, String label, Color accent) => ConstrainedBox(
-          constraints: const BoxConstraints(minWidth: 86),
-          child: StorybookSegmentedButton(
-            key: Key('sprint_acc_$val'),
-            label: label,
-            active: _accidentalMod == val,
-            onPressed: () => _setAccidentalMod(val),
-            accent: accent,
-            fontSize: accFs,
-            height: accH,
-          ),
-        );
+    Widget accBtn(int val, String label, Color accent, {bool expand = false}) {
+      final btn = StorybookSegmentedButton(
+        key: Key('sprint_acc_$val'),
+        label: label,
+        active: _accidentalMod == val,
+        onPressed: () => _setAccidentalMod(val),
+        accent: accent,
+        fontSize: accFs,
+        height: accH,
+        expand: expand,
+      );
+      return expand ? btn : ConstrainedBox(constraints: const BoxConstraints(minWidth: 86), child: btn);
+    }
 
     Widget noteBtn(String letter) => StorybookOutlineButton(
           key: Key('sprint_note_$letter'),
@@ -1641,21 +1888,33 @@ class SightReadingSprintScreenState extends State<SightReadingSprintScreen> {
           expand: true,
         );
 
+    final Widget accRow = compactActive
+        ? Row(
+            children: [
+              Expanded(child: accBtn(-1, '♭ Flat', UITheme.blue, expand: true)),
+              const SizedBox(width: 6),
+              Expanded(child: accBtn(0, 'Natural', UITheme.green, expand: true)),
+              const SizedBox(width: 6),
+              Expanded(child: accBtn(1, '♯ Sharp', UITheme.red, expand: true)),
+            ],
+          )
+        : Wrap(
+            alignment: WrapAlignment.center,
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              accBtn(-1, '♭ Flat', UITheme.blue),
+              accBtn(0, 'Natural', UITheme.green),
+              accBtn(1, '♯ Sharp', UITheme.red),
+            ],
+          );
+
     return Column(
       key: const Key('sprint_note_pad'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Wrap(
-          alignment: WrapAlignment.center,
-          spacing: 8,
-          runSpacing: 6,
-          children: [
-            accBtn(-1, '♭ Flat', UITheme.blue),
-            accBtn(0, 'Natural', UITheme.green),
-            accBtn(1, '♯ Sharp', UITheme.red),
-          ],
-        ),
-        const SizedBox(height: 8),
+        accRow,
+        SizedBox(height: compactActive ? 6 : 8),
         storybookGrid(
           [for (final letter in SightReadingSprintScreen.noteLetters) noteBtn(letter)],
           columns,
@@ -1854,9 +2113,12 @@ class SightReadingSprintScreenState extends State<SightReadingSprintScreen> {
           ],
         );
       default:
-        int lo = 48;
+        final mod = _module(inst);
+        final cardClef = (_currentCard()['clef'] ?? mod.sprintClef).toString();
+        final isGrand = cardClef == 'grand' || mod.supportsGrandStaff;
+        int lo = math.min(48, midi);
         int hi = math.max(79, midi);
-        if (_lastWidth < SightReadingSprintScreen.narrowBreakpoint && midi >= 60) {
+        if (!isGrand && _lastWidth < SightReadingSprintScreen.narrowBreakpoint && midi >= 60) {
           lo = 60;
           hi = math.max(79, midi);
         }
@@ -1867,9 +2129,9 @@ class SightReadingSprintScreenState extends State<SightReadingSprintScreen> {
           colorKeys: AppState.instance.shouldUseColorNotes,
           showLabels: AppState.instance.cueStage == AppState.cueStageGuided,
           keyboardInputEnabled: false,
-          timbre: _module(inst).timbre,
+          timbre: mod.timbre,
           onNotePressed: _onPianoKeyPressed,
-          height: 136,
+          height: _isCompactActive ? 132 : 136,
         );
     }
   }

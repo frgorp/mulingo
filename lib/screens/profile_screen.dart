@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -113,6 +114,21 @@ class ProfileScreenState extends State<ProfileScreen> {
   String _backupStatus = '';
   bool _backupStatusOk = true;
 
+  // Inline Audio-Visual Sync Test calibrator (4 beats, 0 idle tickers).
+  static const int syncTestTotalBeats = 4;
+  static const Duration syncTestBeatInterval = Duration(milliseconds: 600);
+  static const Duration syncTestFlashDuration = Duration(milliseconds: 140);
+  bool _syncTestRunning = false;
+  int _syncTestBeat = 0;
+  bool _syncDotLit = false;
+  Timer? _syncBeatTimer;
+  Timer? _syncDotOnTimer;
+  Timer? _syncDotOffTimer;
+
+  bool get isSyncTestRunning => _syncTestRunning;
+  bool get isSyncDotLit => _syncDotLit;
+  int get syncTestBeat => _syncTestBeat;
+
   // Responsive metrics recomputed each build.
   double _vpW = 1280;
   bool get _isMobile => UITheme.isMobile(_vpW);
@@ -125,11 +141,99 @@ class ProfileScreenState extends State<ProfileScreen> {
 
   @override
   void dispose() {
+    _cancelSyncTestTimers();
     _nameCtrl.dispose();
     _renameCtrl.dispose();
     _callbackCtrl.dispose();
     _backupCtrl.dispose();
     super.dispose();
+  }
+
+  void _cancelSyncTestTimers() {
+    _syncBeatTimer?.cancel();
+    _syncBeatTimer = null;
+    _syncDotOnTimer?.cancel();
+    _syncDotOnTimer = null;
+    _syncDotOffTimer?.cancel();
+    _syncDotOffTimer = null;
+  }
+
+  /// Toggles the 4-beat inline A/V sync calibrator (click + latency-delayed flash).
+  void toggleAudioSyncTest() {
+    if (_syncTestRunning) {
+      stopAudioSyncTest();
+    } else {
+      startAudioSyncTest();
+    }
+  }
+
+  void startAudioSyncTest() {
+    _cancelSyncTestTimers();
+    setState(() {
+      _syncTestRunning = true;
+      _syncTestBeat = 0;
+      _syncDotLit = false;
+    });
+    _fireSyncTestBeat();
+  }
+
+  void stopAudioSyncTest() {
+    _cancelSyncTestTimers();
+    if (!_syncTestRunning && !_syncDotLit && _syncTestBeat == 0) return;
+    if (mounted) {
+      setState(() {
+        _syncTestRunning = false;
+        _syncTestBeat = 0;
+        _syncDotLit = false;
+      });
+    } else {
+      _syncTestRunning = false;
+      _syncTestBeat = 0;
+      _syncDotLit = false;
+    }
+  }
+
+  void _fireSyncTestBeat() {
+    if (!mounted || !_syncTestRunning) return;
+    final beat = _syncTestBeat + 1;
+    if (beat > syncTestTotalBeats) {
+      stopAudioSyncTest();
+      return;
+    }
+    _syncTestBeat = beat;
+    final isAccent = beat == 1;
+    final isLast = beat >= syncTestTotalBeats;
+    AudioEngine.instance.playClick(accent: isAccent);
+
+    final delayMs = (AudioEngine.instance.outputLatencySec * 1000.0)
+        .round()
+        .clamp(0, AppState.audioSyncMaxMs);
+    _syncDotOnTimer?.cancel();
+    _syncDotOffTimer?.cancel();
+
+    void triggerFlash() {
+      if (!mounted || !_syncTestRunning) return;
+      setState(() => _syncDotLit = true);
+      _syncDotOffTimer = Timer(syncTestFlashDuration, () {
+        if (!mounted) return;
+        if (isLast) {
+          stopAudioSyncTest();
+        } else {
+          setState(() => _syncDotLit = false);
+        }
+      });
+    }
+
+    if (delayMs <= 0) {
+      triggerFlash();
+    } else {
+      setState(() => _syncDotLit = false);
+      _syncDotOnTimer = Timer(Duration(milliseconds: delayMs), triggerFlash);
+    }
+
+    if (!isLast) {
+      _syncBeatTimer = Timer(syncTestBeatInterval, _fireSyncTestBeat);
+    }
   }
 
   // ===========================================================================
@@ -1103,8 +1207,87 @@ class ProfileScreenState extends State<ProfileScreen> {
             Text('${AppState.audioSyncMaxMs} ms', style: UITheme.bodyStyle(size: 12, color: UITheme.textMuted)),
           ],
         ),
+        _vgap(8),
+        _buildAudioSyncTester(effectiveMs),
       ],
     ));
+  }
+
+  Widget _buildAudioSyncTester(int effectiveMs) {
+    final activeDotColor = _syncTestBeat == 1 ? UITheme.yellow : UITheme.green;
+    final dotColor = _syncDotLit ? activeDotColor : UITheme.borderSoft;
+    final dot = Container(
+      key: const Key('audio_sync_test_dot'),
+      width: 18,
+      height: 18,
+      decoration: BoxDecoration(
+        color: dotColor,
+        shape: BoxShape.circle,
+        border: Border.all(
+          color: _syncDotLit ? UITheme.darken(activeDotColor, 0.22) : UITheme.borderHairline,
+          width: 1.5,
+        ),
+        boxShadow: _syncDotLit
+            ? [BoxShadow(color: activeDotColor.withValues(alpha: 0.55), blurRadius: 8, spreadRadius: 1)]
+            : null,
+      ),
+    );
+
+    final statusText = _syncTestRunning
+        ? 'Beat ${_syncTestBeat.clamp(1, syncTestTotalBeats)} / $syncTestTotalBeats · flash +$effectiveMs ms'
+        : 'Hear 4 clicks & watch the dot flash at +$effectiveMs ms';
+
+    final btn = _syncTestRunning
+        ? StorybookButton(
+            key: const Key('audio_sync_test_btn'),
+            label: 'Stop Test',
+            fillColor: UITheme.red,
+            shadowColor: UITheme.redShadow,
+            fontSize: _isMobile ? 14 : 13,
+            radius: 12,
+            height: _isMobile ? 44 : 38,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+            onPressed: toggleAudioSyncTest,
+          )
+        : StorybookSoftButton(
+            key: const Key('audio_sync_test_btn'),
+            label: 'Test Sync',
+            tintBg: UITheme.goldTint,
+            textColor: UITheme.orangeShadow,
+            fontSize: _isMobile ? 14 : 13,
+            radius: 12,
+            height: _isMobile ? 44 : 38,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+            onPressed: toggleAudioSyncTest,
+          );
+
+    return Container(
+      key: const Key('audio_sync_tester_row'),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: UITheme.bgSurface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: UITheme.borderHairline, width: 1),
+      ),
+      child: Row(
+        children: [
+          dot,
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              statusText,
+              key: const Key('audio_sync_test_status'),
+              style: UITheme.bodyStyle(
+                size: _isMobile ? 13.5 : 12.5,
+                color: _syncTestRunning ? UITheme.textDark : UITheme.textMuted,
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          btn,
+        ],
+      ),
+    );
   }
 
   // --- MIDI ------------------------------------------------------------------------

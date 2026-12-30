@@ -9,9 +9,12 @@ import 'package:mulingo/data/composition_evaluator.dart';
 import 'package:mulingo/data/curriculum.dart';
 import 'package:mulingo/screens/badges_screen.dart';
 import 'package:mulingo/screens/daily_pitch_screen.dart';
+import 'package:mulingo/screens/learn_path_screen.dart';
+import 'package:mulingo/screens/main_shell.dart';
 import 'package:mulingo/screens/navigation_callbacks.dart';
 import 'package:mulingo/screens/practice_hub_screen.dart';
 import 'package:mulingo/screens/practice_studio_screen.dart';
+import 'package:mulingo/screens/profile_screen.dart';
 import 'package:mulingo/screens/sight_reading_sprint_screen.dart';
 import 'package:mulingo/screens/theory_screen.dart';
 import 'package:mulingo/services/audio_engine.dart';
@@ -99,7 +102,7 @@ void main() {
         final mobile = entry.value.width < 560;
         expect(find.text(mobile ? 'Daily' : 'Daily Pitch'), findsOneWidget);
         expect(find.text(mobile ? 'Studio' : 'Free Studio'), findsOneWidget);
-        expect(find.text('Sight-Read'), findsOneWidget);
+        expect(find.text(mobile ? 'Sprint' : 'Sight-Read'), findsOneWidget);
         final tabH = tester.getSize(find.byKey(const Key('practice_tab_daily'))).height;
         expect(tabH, greaterThanOrEqualTo(mobile ? 48 : 42));
         // All three sub-screens are mounted in the IndexedStack.
@@ -325,12 +328,61 @@ void main() {
         expect(tester.takeException(), isNull);
       }
     });
+
+    testWidgets('mobile 360x740 active warm-up lane renders above button grids + horizontal range row', (tester) async {
+      AppState.instance.setActiveInstrument(MusicTheory.instrumentVoice);
+      await pumpScreen(tester, kMobile, const DailyPitchScreen());
+      // Vocal-appropriate description (no "instrument matching" copy when singing).
+      expect(find.textContaining('instrument matching'), findsNothing);
+      expect(find.textContaining('vocal pitch echoes'), findsOneWidget);
+
+      // 3 vocal range presets are packed horizontally in one row (same top y).
+      final sopRect = tester.getRect(find.byKey(const Key('daily_range_soprano')));
+      final altoRect = tester.getRect(find.byKey(const Key('daily_range_alto')));
+      final lowRect = tester.getRect(find.byKey(const Key('daily_range_low')));
+      expect((sopRect.top - altoRect.top).abs(), lessThan(2.0));
+      expect((altoRect.top - lowRect.top).abs(), lessThan(2.0));
+
+      // Start 3-Step Vocal Warm-Up: status, Simulate Step, and live pitch lane appear ABOVE the button grids.
+      await tapKey(tester, 'daily_guided_warmup');
+      final statusRect = tester.getRect(find.byKey(const Key('daily_mic_status')));
+      final simRect = tester.getRect(find.byKey(const Key('daily_warmup_simulate')));
+      final laneRect = tester.getRect(find.byKey(const Key('daily_tuner_lane')));
+      final rangeTrayRect = tester.getRect(find.byKey(const Key('daily_range_segmented')));
+      final sirenRect = tester.getRect(find.byKey(const Key('daily_siren_warmup')));
+      expect(statusRect.bottom, lessThanOrEqualTo(simRect.top + 1));
+      expect(simRect.bottom, lessThanOrEqualTo(laneRect.top + 1));
+      expect(laneRect.bottom, lessThanOrEqualTo(rangeTrayRect.top + 1));
+      expect(rangeTrayRect.bottom, lessThanOrEqualTo(sirenRect.top + 1));
+
+      // Stopping manually clears stale _statusText and settles cleanly.
+      final state = tester.state<DailyPitchScreenState>(find.byType(DailyPitchScreen));
+      state.stopMicTest();
+      await tester.pumpAndSettle();
+      expect(state.statusText, isEmpty);
+      expect(find.byKey(const Key('daily_mic_status')), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('Chord Quality Lab rows have even bottom edges at 1440x900', (tester) async {
+      AppState.instance.setActiveInstrument(MusicTheory.instrumentPiano);
+      await pumpScreen(tester, const Size(1440, 900), const DailyPitchScreen());
+      expect(tester.takeException(), isNull);
+      final ids = [for (final ch in MusicTheory.chordQualityLab.take(5)) ch['id'] as String];
+      final rects = [for (final id in ids) tester.getRect(find.byKey(Key('daily_chord_$id')))];
+      final firstBottom = rects.first.bottom;
+      for (final r in rects.skip(1)) {
+        expect((r.bottom - firstBottom).abs(), lessThan(1.5),
+            reason: 'IntrinsicHeight must align all Chord Quality Lab card bottoms on 1440x900');
+      }
+    });
   });
 
   group('Sprint', _sprintTests);
   group('Studio', _studioTests);
   group('Theory', _theoryTests);
   group('Badges', _badgesTests);
+  group('Cross-Screen Audit Regressions', _crossScreenRegressionTests);
 }
 
 // =============================================================================
@@ -573,6 +625,79 @@ void _sprintTests() {
       expect(find.byType(VocalPitchLaneWidget), findsOneWidget);
       await sprintUnmount(tester);
     });
+
+    testWidgets('mobile 360x740 active sprint fits Staff + Note Pad and Staff + Piano Keys 100% above the fold',
+        (tester) async {
+      AppState.instance.setActiveInstrument(MusicTheory.instrumentPiano);
+      await sprintPumpScreen(tester, kMobile, const SightReadingSprintScreen());
+      final state = tester.state<SightReadingSprintScreenState>(find.byType(SightReadingSprintScreen));
+
+      state.startSprint('sprint');
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(find.byKey(const Key('sprint_compact_header')), findsOneWidget);
+      expect(find.byKey(const Key('sprint_start_btn')), findsOneWidget);
+      expect(find.text('STOP'), findsOneWidget);
+
+      // Staff height trimmed to 124–136px, and BOTH Staff & bottom row of Note Pad fit inside 740px (even < 532px MainShell viewport!).
+      final staffRect = tester.getRect(find.byKey(const Key('sprint_staff')));
+      expect(staffRect.height, inInclusiveRange(124.0, 136.0));
+      final padRect = tester.getRect(find.byKey(const Key('sprint_note_pad')));
+      expect(staffRect.top, greaterThanOrEqualTo(0));
+      expect(padRect.bottom, lessThanOrEqualTo(532.0));
+
+      // Switch to Piano Keys: BOTH Staff AND PianoWidget fit 100% above the fold too!
+      await sprintTapKey(tester, const Key('sprint_instrument_toggle'));
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(state.isUsingInstrumentInput, isTrue);
+      final pianoRect = tester.getRect(find.byType(PianoWidget));
+      expect(pianoRect.bottom, lessThanOrEqualTo(532.0));
+      expect(tester.takeException(), isNull);
+
+      state.stopSprint();
+      await tester.pumpAndSettle();
+      await sprintUnmount(tester);
+    });
+
+    testWidgets('Grand Staff Piano Keys & MIDI require exact octave (G4 does not pass G3)', (tester) async {
+      AppState.instance.setActiveInstrument(MusicTheory.instrumentPiano);
+      await sprintPumpScreen(tester, kTablet, const SightReadingSprintScreen());
+      final state = tester.state<SightReadingSprintScreenState>(find.byType(SightReadingSprintScreen));
+      // 2-tab segmented toggle shows both Note Pad and Piano Keys clearly without inverted active label.
+      expect(find.byKey(const Key('sprint_input_notepad')), findsOneWidget);
+      expect(find.byKey(const Key('sprint_input_instrument')), findsOneWidget);
+
+      state.setUseInstrumentInput(true);
+      await tester.pump(const Duration(milliseconds: 50));
+      state.startSprint('sprint');
+      await tester.pump(const Duration(milliseconds: 50));
+
+      // Wrong octave of the same pitch class must fail on Grand Staff Piano Keys!
+      final target = state.currentTargetMidi;
+      final wrongOctave = target >= 60 ? target - 12 : target + 12;
+      state.submitMidiAnswer(wrongOctave);
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(state.score, 0, reason: 'Wrong octave $wrongOctave must not pass Grand Staff target $target');
+      expect(state.feedbackText, contains('wrong octave'));
+
+      // Wrong octave from external MIDI keyboard must also fail on Grand Staff!
+      state.setUseInstrumentInput(false);
+      await tester.pump(const Duration(milliseconds: 50));
+      final target2 = state.currentTargetMidi;
+      final wrongOctave2 = target2 >= 60 ? target2 - 12 : target2 + 12;
+      state.submitMidiAnswer(wrongOctave2, fromMidi: true);
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(state.score, 0, reason: 'MIDI wrong octave $wrongOctave2 must not pass Grand Staff target $target2');
+
+      // Exact octave passes!
+      final target3 = state.currentTargetMidi;
+      state.submitMidiAnswer(target3, fromMidi: true);
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(state.score, 1);
+
+      state.stopSprint();
+      await tester.pumpAndSettle();
+      await sprintUnmount(tester);
+    });
   });
 }
 
@@ -696,26 +821,56 @@ void _studioTests() {
       await unmountStudio(tester);
     });
 
-    testWidgets('Studio Metronome toggle, BPM stepper & Tap Tempo', (tester) async {
+    testWidgets('Studio Metronome toggle, Time Signature cycle, BPM stepper & Tap Tempo', (tester) async {
       final key = await pumpStudio(tester, kStudioMobile, MusicTheory.instrumentPiano);
       final s = key.currentState!;
       expect(s.isStudioMetronomeOn, isFalse);
       expect(s.studioBpm, PracticeStudioScreenState.metroDefaultBpm);
+      expect(s.studioTimeSignature, '4/4');
+      // Mobile collapses the tools bar behind the compact "⚙ Tools ▾" pill by default.
+      expect(find.byKey(const ValueKey('studio_tools_toggle')), findsOneWidget);
+      expect(find.byKey(const ValueKey('studio_metro_btn')), findsNothing);
+      expect(find.byKey(const ValueKey('studio_instrument_dropdown')), findsNothing);
+
+      // Expand Tools drawer on mobile.
+      await tester.tap(find.byKey(const ValueKey('studio_tools_toggle')));
+      await tester.pump();
       expect(find.text('Metronome: OFF'), findsOneWidget);
       expect(find.text('84 BPM'), findsOneWidget);
+      expect(find.text('4/4'), findsOneWidget);
 
+      // Cycle time signature: 4/4 -> 3/4 -> 6/8 -> 4/4.
+      await tester.tap(find.byKey(const ValueKey('studio_timesig_btn')));
+      await tester.pump();
+      expect(s.studioTimeSignature, '3/4');
+      expect(s.beatsPerBar, 3);
+      expect(find.text('3/4'), findsOneWidget);
+
+      // Verify 3/4 accent pattern (beat 1 accented, beats 2 & 3 unaccented, beat 4 accented).
+      s.setStudioBpm(120); // 500ms per beat
       await tester.tap(find.byKey(const ValueKey('studio_metro_btn')));
       await tester.pump();
       expect(s.isStudioMetronomeOn, isTrue);
       expect(find.text('Metronome: ON'), findsOneWidget);
-      // First accented click fires immediately, then one per beat (84 BPM ≈ 714 ms).
       List<Map<String, dynamic>> clicks() => AudioEngine.instance.eventLog.where((e) => e['type'] == 'click').toList();
-      expect(clicks().length, 1);
-      expect(clicks().first['accent'], isTrue);
-      await tester.pump(const Duration(milliseconds: 750));
-      expect(clicks().length, 2);
-      expect(clicks().last['accent'], isFalse);
+      expect(clicks().map((c) => c['accent']).toList(), [true]);
+      await tester.pump(const Duration(milliseconds: 520));
+      await tester.pump(const Duration(milliseconds: 520));
+      await tester.pump(const Duration(milliseconds: 520));
+      expect(clicks().map((c) => c['accent']).toList(), [true, false, false, true]);
 
+      // Cycle to 6/8 and back to 4/4.
+      await tester.tap(find.byKey(const ValueKey('studio_timesig_btn')));
+      await tester.pump();
+      expect(s.studioTimeSignature, '6/8');
+      expect(s.beatsPerBar, 6);
+      await tester.tap(find.byKey(const ValueKey('studio_timesig_btn')));
+      await tester.pump();
+      expect(s.studioTimeSignature, '4/4');
+      expect(s.beatsPerBar, 4);
+
+      s.setStudioBpm(84);
+      await tester.pump();
       await tester.tap(find.byKey(const ValueKey('studio_bpm_plus')));
       await tester.pump();
       expect(s.studioBpm, 88);
@@ -742,6 +897,47 @@ void _studioTests() {
       expect(s.isStudioMetronomeOn, isFalse);
       expect(tester.takeException(), isNull);
       await unmountStudio(tester);
+    });
+
+    testWidgets('mobile 360x740 Violin fits Thin Pitch Meter + Bowed Fingerboard above fold & A4 drone available',
+        (tester) async {
+      expect(PracticeStudioScreenState.droneChoices, containsAll([62, 64, 69]));
+      final key = await pumpStudio(tester, kStudioMobile, MusicTheory.instrumentViolin);
+      final s = key.currentState!;
+      // Mobile hides duplicate dropdown and verbose 2-line subtitle.
+      expect(find.byKey(const ValueKey('studio_instrument_dropdown')), findsNothing);
+      expect(find.textContaining('Explore chords, scales'), findsNothing);
+
+      // Thin Pitch Meter + Bowed Fingerboard fit cleanly inside the ~532px MainShell Practice viewport on 360x740!
+      final meterRect = tester.getRect(find.byType(PitchMeterWidget));
+      final boardRect = tester.getRect(find.byType(BowedStringWidget));
+      expect(meterRect.top, greaterThanOrEqualTo(0));
+      expect(boardRect.bottom, lessThanOrEqualTo(532.0));
+
+      // A4 (69) drone works for Violinists.
+      s.setStudioDrone(69);
+      await tester.pump();
+      expect(s.studioDroneMidi, 69);
+      expect(AudioEngine.instance.droneMidi, 69);
+      expect(find.textContaining('A4'), findsWidgets);
+
+      // Switching instrument keeps AppState.activeInstrument in sync.
+      s.selectStudioTab(MusicTheory.instrumentCello);
+      await tester.pump();
+      expect(AppState.instance.activeInstrument, MusicTheory.instrumentCello);
+      expect(tester.takeException(), isNull);
+      await unmountStudio(tester);
+    });
+
+    testWidgets('tablet 1280x800 Piano & Violin studio panes fit cleanly above the fold without scroll', (tester) async {
+      for (final inst in [MusicTheory.instrumentPiano, MusicTheory.instrumentViolin]) {
+        await pumpStudio(tester, kStudioTablet, inst);
+        final paneRect = tester.getRect(find.byKey(ValueKey('studio_pane_$inst')));
+        expect(paneRect.bottom, lessThanOrEqualTo(678.0),
+            reason: '$inst studio pane must fit above the fold on 1280x800 inside MainShell+PracticeHub');
+        expect(tester.takeException(), isNull);
+        await unmountStudio(tester);
+      }
     });
 
     testWidgets('Tonic Drone start/stop + stopAllMics stops tools', (tester) async {
@@ -1256,5 +1452,103 @@ void _badgesTests() {
       expect(BadgesScreen.badgeIconId('karaoke_star'), 'songs');
       expect(BadgesScreen.badgeIconId('piano_pro'), 'progress');
     });
+  });
+}
+
+// =============================================================================
+// Cross-screen audit regression tests (MainShell, LearnPath, Profile Sync Test)
+// =============================================================================
+
+void _crossScreenRegressionTests() {
+  setUpAll(() async {
+    await MulingoBootstrap.initialize(testMode: true);
+  });
+
+  setUp(resetAppState);
+
+  testWidgets('MainShell preserves TheoryScreen unsaved melody across 880px breakpoint resize', (tester) async {
+    AppState.instance.setOnboardingCompleted(true);
+    tester.view.physicalSize = kTablet;
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final shellKey = GlobalKey<MainShellState>();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: UITheme.buildThemeData(),
+        debugShowCheckedModeBanner: false,
+        home: MainShell(key: shellKey, initialTab: MulingoRouter.tabCreate, suppressAutoOnboarding: true),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final theoryState = shellKey.currentState!.theoryScreenKey.currentState!;
+    theoryState.setSteps([60, 64, 67, 72, -1, 69, 67, 60]);
+    await tester.pump();
+    expect(theoryState.steps, [60, 64, 67, 72, -1, 69, 67, 60]);
+
+    // Resize below 880px (Left Rail -> Bottom Nav Bar) and back above 880px.
+    tester.view.physicalSize = kMobile;
+    await tester.pumpAndSettle();
+    expect(shellKey.currentState!.theoryScreenKey.currentState!.steps, [60, 64, 67, 72, -1, 69, 67, 60]);
+
+    tester.view.physicalSize = kTablet;
+    await tester.pumpAndSettle();
+    expect(shellKey.currentState!.theoryScreenKey.currentState!.steps, [60, 64, 67, 72, -1, 69, 67, 60]);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('LearnPathScreen Voice hides Reading/Mode pills & mobile 360x740 pairs Daily+Review so Unit 1 peeks',
+      (tester) async {
+    AppState.instance.setActiveInstrument(MusicTheory.instrumentVoice);
+    await pumpScreen(tester, kMobile, const LearnPathScreen());
+
+    expect(find.byKey(const Key('voice_range_btn')), findsOneWidget);
+    expect(find.byKey(const Key('free_explore_btn')), findsOneWidget);
+    expect(find.byKey(const Key('reading_mode_btn')), findsNothing);
+    expect(find.byKey(const Key('practice_mode_btn')), findsNothing);
+
+    // Daily Pitch and Smart Review sit side-by-side on one row.
+    final dailyRect = tester.getRect(find.byKey(const Key('hero_daily_pitch_btn')));
+    final reviewRect = tester.getRect(find.byKey(const Key('hero_smart_review_btn')));
+    expect((dailyRect.top - reviewRect.top).abs(), lessThan(2.0));
+    expect(dailyRect.right, lessThanOrEqualTo(reviewRect.left));
+
+    // Unit 1 peeks comfortably above the fold (even inside MainShell's ~602px viewport!).
+    final unit1Rect = tester.getRect(find.byKey(const Key('unit_card_0')));
+    expect(unit1Rect.top, lessThan(560.0));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('ProfileScreen Test Sync plays 4 clicks, flashes dot delayed by latency, and settles with 0 idle tickers',
+      (tester) async {
+    AudioEngine.testSyncOffsetMsOverride = 120;
+    addTearDown(() => AudioEngine.testSyncOffsetMsOverride = null);
+    await pumpScreen(tester, kMobile, const ProfileScreen());
+    final state = tester.state<ProfileScreenState>(find.byType(ProfileScreen));
+    expect(state.isSyncTestRunning, isFalse);
+    expect(state.isSyncDotLit, isFalse);
+
+    AudioEngine.instance.clearEventLog();
+    await tapKey(tester, 'audio_sync_test_btn');
+    expect(state.isSyncTestRunning, isTrue);
+    expect(find.text('Stop Test'), findsOneWidget);
+    // Beat 1 click fired immediately, while dot waits for the 120ms offset.
+    expect(AudioEngine.instance.eventLog.where((e) => e['type'] == 'click').length, 1);
+    expect(state.isSyncDotLit, isFalse);
+
+    // After 120ms latency, the dot lights up!
+    await tester.pump(const Duration(milliseconds: 130));
+    expect(state.isSyncDotLit, isTrue);
+
+    // Let all 4 beats finish and auto-stop cleanly (0 idle tickers!).
+    await tester.pump(const Duration(milliseconds: 2600));
+    await tester.pumpAndSettle();
+    expect(state.isSyncTestRunning, isFalse);
+    expect(state.isSyncDotLit, isFalse);
+    expect(AudioEngine.instance.eventLog.where((e) => e['type'] == 'click').length, 4);
+    expect(find.text('Test Sync'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 }
