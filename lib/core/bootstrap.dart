@@ -1,7 +1,11 @@
+import 'package:flutter/foundation.dart';
+import 'package:path_provider/path_provider.dart';
+
 import '../data/composition_evaluator.dart';
 import '../instruments/instrument_registry.dart';
 import '../services/audio_engine.dart';
 import '../services/cloud_sync.dart';
+import '../services/local_secrets.dart';
 import '../services/sheet_music_scanner.dart';
 import '../services/youtube_importer.dart';
 import '../state/app_state.dart';
@@ -35,8 +39,16 @@ class MulingoBootstrap {
       return;
     }
 
+    if (!kIsWeb) {
+      try {
+        final dir = await getApplicationDocumentsDirectory();
+        LocalSecrets.setUserDirectory(dir.path);
+      } catch (_) {}
+    }
+
     await AppState.instance.initialize();
     _attachSyncListener();
+    AppState.onStateSavedHook = CloudSync.instance.scheduleDebouncedAutoSync;
     await AudioEngine.instance.init();
     AudioEngine.instance.preloadTimbre(AppState.instance.activeInstrument);
     await CloudSync.instance.initialize();

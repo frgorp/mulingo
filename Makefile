@@ -88,11 +88,27 @@ win64: ## Build native Windows x64 bundle (run on Windows)
 
 windows: win64
 
-web: ## Build Flutter web bundle
+BASE_HREF    ?= /mulingo/
+
+web: ## Build Flutter web bundle (for GitHub Pages; overrides: BASE_HREF=/)
 	@set -euo pipefail; \
 	chmod +x $(BUILD_SCRIPT); \
 	FLUTTER_BIN="$$($(BUILD_SCRIPT) --print-flutter)"; \
-	"$$FLUTTER_BIN" build web --release
+	DEFINES=(); \
+	for envfile in .env .env.web; do \
+		if [ -f "$$envfile" ]; then \
+			while IFS= read -r line || [ -n "$$line" ]; do \
+				line="$${line#export }"; \
+				case "$$line" in \
+					FIREBASE_API_KEY=*|FIREBASE_PROJECT_ID=*|FIREBASE_APP_ID=*|FIREBASE_AUTH_DOMAIN=*|FIREBASE_WEB_API_KEY=*|FIREBASE_WEB_PROJECT_ID=*|FIREBASE_WEB_APP_ID=*|FIREBASE_WEB_AUTH_DOMAIN=*) \
+						k="$${line%%=*}"; v="$${line#*=}"; v="$${v#\"}"; v="$${v%\"}"; v="$${v#\'}"; v="$${v%\'}"; \
+						[ -n "$$v" ] && DEFINES+=("--dart-define=$$k=$$v") ;; \
+				esac; \
+			done < "$$envfile"; \
+		fi; \
+	done; \
+	"$$FLUTTER_BIN" build web --release --base-href "$(BASE_HREF)" $${DEFINES[@]+"$${DEFINES[@]}"}; \
+	touch build/web/.nojekyll
 
 run: ## Run Mulingo interactively
 	@set -euo pipefail; \

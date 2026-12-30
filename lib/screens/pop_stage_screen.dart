@@ -1649,6 +1649,7 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
     final inst = AppState.instance.activeInstrument;
     final mod = InstrumentRegistry.getModule(inst);
     final guided = _cueStage == AppState.cueStageGuided;
+    final showFingering = guided || _isPreviewing;
     final staffColors = guided && AppState.instance.colorKeysEnabled;
     final stack = w < PopStageScreen.stackStageWidth;
     final b = _currentBar ?? const <String, dynamic>{'chord': 'C', 'base_chord': 'C'};
@@ -1701,14 +1702,19 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
     if (inst == MusicTheory.instrumentPiano) {
       final ch = MusicTheory.chordSymbolToMidis('${b['chord']}', 4);
       final mobileOneOct = w < PianoWidget.mobileOneOctaveWidth;
-      final guides = guided ? (mobileOneOct ? ch : <int>[ch[0] - 12, ...ch]) : const <int>[];
       final range = _pianoRangeForSong();
+      final guides = <int>[
+        if (showFingering) ...(mobileOneOct ? ch : <int>[ch[0] - 12, ...ch]),
+      ];
+      if (_isPreviewing && !mobileOneOct && curMel >= range.$1 && curMel <= range.$2 && !guides.contains(curMel)) {
+        guides.add(curMel);
+      }
       final piano = PianoWidget(
         key: _pianoKey,
         startMidi: range.$1,
         endMidi: range.$2,
         colorKeys: staffColors,
-        showLabels: guided,
+        showLabels: showFingering,
         keyboardInputEnabled: true,
         guideMidis: guides,
         highlightWrong: _pianoWrong,
@@ -1819,8 +1825,8 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
         targetMidi: curMel,
         liveMidiFloat: _liveMidiFloat,
         liveDetected: _liveDetected,
-        sightReadMode: !guided,
-        showFingerTapes: guided,
+        sightReadMode: !showFingering,
+        showFingerTapes: showFingering,
         autoPlayAudio: false,
         onNoteTapped: (m) {
           AudioEngine.instance.playNote(m, duration: 0.72, timbre: mod.timbre, volume: 0.80);
@@ -1843,7 +1849,7 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
             key: const Key('pop_thin_meter'),
             controller: _meter,
             thinMode: true,
-            hideTargetName: !guided,
+            hideTargetName: !showFingering,
           ),
           const SizedBox(height: 6),
           OtamatoneWidget(
@@ -1851,8 +1857,8 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
             targetMidi: curMel,
             liveMidiFloat: _liveMidiFloat,
             liveDetected: _liveDetected,
-            showNoteGuides: guided,
-            sightReadMode: !guided,
+            showNoteGuides: showFingering,
+            sightReadMode: !showFingering,
             autoPlayAudio: true,
             onNoteTapped: (m) {
               final bar = _currentBar;
@@ -1873,8 +1879,8 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
           ? TrumpetValveWidget(
               targetMidi: curMel,
               mode: TrumpetValveWidget.modeDiagram,
-              showGuide: guided,
-              hideTargetName: !guided,
+              showGuide: showFingering,
+              hideTargetName: !showFingering,
               autoPlayAudio: false,
               onNoteBlown: (_, __) => triggerPlayerGrooveHit('D'),
               height: 156,
@@ -1882,7 +1888,7 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
           : WindFingeringWidget(
               instrumentId: inst,
               targetMidi: curMel,
-              showFingering: guided,
+              showFingering: showFingering,
               autoPlayAudio: false,
               onNotePlayed: (_) => triggerPlayerGrooveHit('D'),
               height: 152,

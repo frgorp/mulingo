@@ -971,7 +971,7 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
   }
 
   List<int> _pianoGuides() {
-    if (_cueStage != AppState.cueStageGuided) return const [];
+    if (_cueStage != AppState.cueStageGuided && !_demoPlaying) return const [];
     if (_isLhOnlyFocus) {
       final l = _skipRestsFrom(_lhEvents, _lhActiveIdx);
       return l < _lhEvents.length ? _remainingMidis(_lhEvents[l]) : const [];
@@ -982,7 +982,7 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
     final tb = NotationKit.eventBeat(cur);
     if (_handMode == 'both' && _lhEvents.isNotEmpty) {
       for (final lh in _lhEvents) {
-        if (NotationKit.isRestEvent(lh) || lh['hit'] == true) continue;
+        if (NotationKit.isRestEvent(lh) || (!_demoPlaying && lh['hit'] == true)) continue;
         if ((NotationKit.eventBeat(lh) - tb).abs() < 0.12) {
           for (final m in _remainingMidis(lh)) {
             if (!guides.contains(m)) guides.add(m);
@@ -1230,8 +1230,10 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
       _demoLhTriggered.clear();
       _currentBeat = startB - lagBeats;
       _activeIdx = _firstPlayableIndexAtBeat(_events, startB);
+      _lhActiveIdx = _firstPlayableIndexAtBeat(_lhEvents, startB);
       _syncNotation();
     });
+    _syncActiveNoteGuides();
     _fireDemoEventsAt(_audioBeat);
     _syncTicker();
   }
@@ -1353,7 +1355,9 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
       _demoBeat = _audioBeat;
       _currentBeat = _audioBeat - lagBeats;
       _fireDemoEventsAt(_audioBeat);
-      // Track the visual active notehead using the latency-compensated visual beat.
+      // Track the visual active notehead & instrument fingering using the latency-compensated visual beat.
+      final prevActiveIdx = _activeIdx;
+      final prevLhIdx = _lhActiveIdx;
       for (var i = 0; i < _events.length; i++) {
         final eb = NotationKit.eventBeat(_events[i]);
         if (eb <= _currentBeat + 0.02) {
@@ -1362,7 +1366,18 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
           break;
         }
       }
+      for (var i = 0; i < _lhEvents.length; i++) {
+        final eb = NotationKit.eventBeat(_lhEvents[i]);
+        if (eb <= _currentBeat + 0.02) {
+          _lhActiveIdx = i;
+        } else {
+          break;
+        }
+      }
       _lane.setPlayhead(_currentBeat, activeIdx: _activeIdx);
+      if (_activeIdx != prevActiveIdx || _lhActiveIdx != prevLhIdx) {
+        _syncActiveNoteGuides();
+      }
       double maxSong = 0.0;
       for (final ev in [..._events, ..._lhEvents]) {
         maxSong = math.max(maxSong, NotationKit.eventBeat(ev) + NotationKit.eventDur(ev));
@@ -1373,8 +1388,10 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
           _currentBeat = _hasValidLoop ? (_loopStartBar * _beatsPerBar).toDouble() : 0.0;
           _audioBeat = _currentBeat;
           _activeIdx = _firstPlayableIndexAtBeat(_events, _currentBeat);
+          _lhActiveIdx = _firstPlayableIndexAtBeat(_lhEvents, _currentBeat);
           _syncNotation();
         });
+        _syncActiveNoteGuides();
       }
       return;
     }
@@ -2395,6 +2412,7 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
     final inst = _inst;
     final nmode = MusicTheory.getNotationMode(inst);
     final guided = _cueStage == AppState.cueStageGuided;
+    final showFingering = guided || _demoPlaying;
     final tm = _currentTargetMidi();
     final cur = _currentEvent();
     final sep = narrow ? 5.0 : 8.0;
@@ -2478,8 +2496,8 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
             targetMidi: tm,
             liveMidiFloat: _liveMidiFloat,
             liveDetected: _liveDetected,
-            sightReadMode: !guided,
-            showFingerTapes: guided,
+            sightReadMode: !showFingering,
+            showFingerTapes: showFingering,
             onNoteTapped: _handlePlayedMidi,
             height: narrow ? 176 : 196,
           ),
@@ -2490,7 +2508,7 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
             key: const Key('songbook_meter'),
             controller: _meter,
             thinMode: true,
-            hideTargetName: !guided,
+            hideTargetName: !showFingering,
           ),
           SizedBox(height: sep),
           OtamatoneWidget(
@@ -2498,8 +2516,8 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
             targetMidi: tm,
             liveMidiFloat: _liveMidiFloat,
             liveDetected: _liveDetected,
-            showNoteGuides: guided,
-            sightReadMode: !guided,
+            showNoteGuides: showFingering,
+            sightReadMode: !showFingering,
             onNoteTapped: _handlePlayedMidi,
             height: narrow ? 156 : 172,
           ),
@@ -2518,14 +2536,14 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
         }
         final dynamicFrets = hi >= 70 ? 8 : 5;
         final label = '${cur?['label'] ?? (tm >= 0 ? MusicTheory.midiToFullName(tm) : '')}';
-        final title = guided ? 'Next: $label (Chord: $chord)' : 'Chord: $chord';
+        final title = showFingering ? 'Next: $label (Chord: $chord)' : 'Chord: $chord';
         final Widget board = isUke
             ? UkuleleFretboardWidget(
                 key: const Key('songbook_ukulele'),
                 targetChord: validChord,
-                guideMidi: guided && tm >= 0 ? tm : null,
+                guideMidi: showFingering && tm >= 0 ? tm : null,
                 title: title,
-                showStringNames: guided,
+                showStringNames: showFingering,
                 startFret: 1,
                 numFrets: dynamicFrets,
                 onStringFretTapped: (s, f, midi) => _handlePlayedMidi(midi),
@@ -2536,9 +2554,9 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
             : GuitarFretboardWidget(
                 key: const Key('songbook_guitar'),
                 targetChord: validChord,
-                guideMidi: guided && tm >= 0 ? tm : null,
+                guideMidi: showFingering && tm >= 0 ? tm : null,
                 title: title,
-                showStringNames: guided,
+                showStringNames: showFingering,
                 startFret: 1,
                 numFrets: dynamicFrets,
                 onStringFretTapped: (s, f, midi) => _handlePlayedMidi(midi),
@@ -2582,7 +2600,7 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
               key: const Key('songbook_wind'),
               instrumentId: inst,
               targetMidi: tm >= 0 ? tm : 74,
-              showFingering: guided,
+              showFingering: showFingering,
               onNotePlayed: _handlePlayedMidi,
               height: 158,
             ),
@@ -2595,8 +2613,8 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
             child: TrumpetValveWidget(
               key: const Key('songbook_trumpet'),
               targetMidi: tm >= 0 ? tm : 65,
-              showGuide: guided,
-              hideTargetName: !guided,
+              showGuide: showFingering,
+              hideTargetName: !showFingering,
               autoPlayAudio: false,
               onNoteBlown: (midi, _) {
                 final ok = !_isPlaying ||

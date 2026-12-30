@@ -1,12 +1,13 @@
 import 'dart:convert';
-import 'dart:io';
 import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 import '../core/map_utils.dart';
 import '../core/music_theory.dart';
+import '../core/platform_io.dart';
 import '../core/ui_theme.dart';
+import '../core/web_bridge.dart';
 
 /// Offline-first multi-profile local persistence & gamification state manager.
 /// Uses the SAVE_VERSION = 2 schema with strict per-instrument progress, SM-2 SRS
@@ -16,6 +17,8 @@ class AppState extends ChangeNotifier {
   static final AppState instance = AppState();
 
   static const int saveVersion = 2;
+  static const String webSaveStorageKey = 'mulingo_save_v2';
+  static VoidCallback? onStateSavedHook;
   static const int cueStageGuided = 0;
   static const int cueStageBridge = 1;
   static const int cueStageSightRead = 2;
@@ -129,8 +132,11 @@ class AppState extends ChangeNotifier {
   List<String> get recentUnlockedBadges =>
       List.unmodifiable(_recentUnlockedBadges);
 
+  bool get _useWebKvStorage =>
+      saveFilePathOverride == null && (kIsWeb || WebBridge.memoryStoreForTesting != null);
+
   Future<void> initialize() async {
-    if (!kIsWeb && persistenceEnabled) {
+    if (!_useWebKvStorage && persistenceEnabled) {
       if (saveFilePathOverride != null) {
         _resolvedSavePath = saveFilePathOverride;
       } else {
@@ -147,17 +153,22 @@ class AppState extends ChangeNotifier {
   }
 
   void loadStateSync() {
-    if (!kIsWeb && persistenceEnabled && _resolvedSavePath != null) {
-      try {
-        final f = File(_resolvedSavePath!);
-        if (f.existsSync()) {
-          final decoded = jsonDecode(f.readAsStringSync());
+    if (persistenceEnabled) {
+      String? raw;
+      if (_useWebKvStorage) {
+        raw = WebBridge.kvGet(webSaveStorageKey);
+      } else if (_resolvedSavePath != null) {
+        raw = readFileStringSync(_resolvedSavePath!);
+      }
+      if (raw != null && raw.trim().isNotEmpty) {
+        try {
+          final decoded = jsonDecode(raw);
           if (decoded is Map<String, dynamic> && decoded.containsKey('profiles')) {
             data = decoded;
             migrateProfiles();
           }
-        }
-      } catch (_) {}
+        } catch (_) {}
+      }
     }
 
     final profiles = getProfiles();
@@ -179,12 +190,23 @@ class AppState extends ChangeNotifier {
   }
 
   void saveState() {
-    if (kIsWeb || !persistenceEnabled || _resolvedSavePath == null) return;
-    try {
-      final f = File(_resolvedSavePath!);
-      f.parent.createSync(recursive: true);
-      f.writeAsStringSync(const JsonEncoder.withIndent('\t').convert(data));
-    } catch (_) {}
+    if (!persistenceEnabled) return;
+    if (_useWebKvStorage) {
+      try {
+        WebBridge.kvSet(webSaveStorageKey, jsonEncode(data));
+      } catch (_) {}
+    } else if (_resolvedSavePath != null) {
+      try {
+        writeFileStringSync(
+          _resolvedSavePath!,
+          const JsonEncoder.withIndent('\t').convert(data),
+          createParent: true,
+        );
+      } catch (_) {}
+    } else {
+      return;
+    }
+    onStateSavedHook?.call();
   }
 
   String getTodayStr() {

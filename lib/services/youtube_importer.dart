@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
@@ -7,6 +6,8 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:path_provider/path_provider.dart';
 
 import '../core/music_theory.dart';
+import '../core/platform_io.dart';
+import '../core/web_bridge.dart';
 import '../dsp/yin_detector.dart';
 
 /// Signature of an injectable pitch detector (defaults to [YinDetector.detectPitch]):
@@ -197,14 +198,8 @@ class YouTubeImporter {
   /// `[{start, duration, midi}]` using YIN.
   static List<Map<String, dynamic>> extractPitchContourFromWav(String wavPath,
       {double stepSec = 0.22, double maxSec = 90.0}) {
-    Uint8List fileBytes;
-    try {
-      final f = File(wavPath);
-      if (!f.existsSync()) return [];
-      fileBytes = f.readAsBytesSync();
-    } catch (_) {
-      return [];
-    }
+    final fileBytes = readFileBytesSync(wavPath);
+    if (fileBytes == null) return [];
     return extractPitchContourFromWavBytes(fileBytes,
         stepSec: stepSec, maxSec: maxSec);
   }
@@ -402,25 +397,19 @@ class YouTubeImporter {
       };
     }
 
-    if (kIsWeb || Platform.isAndroid || Platform.isIOS) {
+    if (kIsWeb || platformIsAndroid || platformIsIOS) {
       return {
         'ok': false,
         'needs_helper': true,
         'message':
-            'Direct YouTube download needs desktop yt-dlp. On Android, paste LRC/VTT lyrics below or import a JSON chart created with tools/import_youtube_song.py!',
+            'Direct YouTube download needs desktop yt-dlp. On Web/Mobile, paste LRC/VTT lyrics below or import a JSON chart created with tools/import_youtube_song.py!',
       };
     }
 
     // Verify yt-dlp availability
     const ytdlpBin = 'yt-dlp';
-    var code = -1;
-    try {
-      final check = await Process.run(ytdlpBin, ['--version']);
-      code = check.exitCode;
-    } catch (_) {
-      code = -1;
-    }
-    if (code != 0) {
+    final check = await runExternalProcess(ytdlpBin, ['--version']);
+    if (check.exitCode != 0) {
       return {
         'ok': false,
         'needs_helper': true,
@@ -429,62 +418,48 @@ class YouTubeImporter {
       };
     }
 
-    final base = await ensureStorageDir() ?? Directory.systemTemp.path;
+    final base = await ensureStorageDir() ?? systemTempPath;
     final tmpDir = _join(base, 'yt_tmp_$vid');
-    try {
-      Directory(tmpDir).createSync(recursive: true);
-    } catch (_) {}
+    createDirectorySync(tmpDir);
     final outTpl = _join(tmpDir, 'track.%(ext)s');
 
     // Fetch title + subtitles (auto or manual English)
     var songTitle = 'YouTube Song ($vid)';
-    try {
-      final titleRes = await Process.run(
-          ytdlpBin, ['--no-playlist', '--print', '%(title)s', url]);
-      final tClean = '${titleRes.stdout}'.trim().split('\n')[0].trim();
-      if (tClean.isNotEmpty) songTitle = tClean;
-    } catch (_) {}
+    final titleRes = await runExternalProcess(
+        ytdlpBin, ['--no-playlist', '--print', '%(title)s', url]);
+    final tClean = titleRes.stdout.trim().split('\n')[0].trim();
+    if (tClean.isNotEmpty) songTitle = tClean;
 
-    try {
-      await Process.run(ytdlpBin, [
-        '--no-playlist', '--skip-download', //
-        '--write-auto-subs', '--write-subs',
-        '--sub-langs', 'en.*,en',
-        '--sub-format', 'vtt',
-        '-o', outTpl,
-        url,
-      ]);
-    } catch (_) {}
+    await runExternalProcess(ytdlpBin, [
+      '--no-playlist', '--skip-download', //
+      '--write-auto-subs', '--write-subs',
+      '--sub-langs', 'en.*,en',
+      '--sub-format', 'vtt',
+      '-o', outTpl,
+      url,
+    ]);
 
     var lyrics = <Map<String, dynamic>>[];
-    try {
-      final d = Directory(tmpDir);
-      if (d.existsSync()) {
-        for (final ent in d.listSync()) {
-          if (ent is File && ent.path.endsWith('.vtt')) {
-            lyrics = parseVttLyrics(ent.readAsStringSync());
-            break;
-          }
-        }
+    for (final vttPath in listDirectoryFilesSync(tmpDir, suffix: '.vtt')) {
+      final rawVtt = readFileStringSync(vttPath);
+      if (rawVtt != null) {
+        lyrics = parseVttLyrics(rawVtt);
+        break;
       }
-    } catch (_) {}
+    }
 
     // Optional audio download -> WAV -> YIN pitch contour
     var pitches = <Map<String, dynamic>>[];
     if (extractAudioPitch) {
       final wavPath = _join(tmpDir, 'track.wav');
-      var aCode = -1;
-      try {
-        final aRes = await Process.run(ytdlpBin, [
-          '--no-playlist', '-x', //
-          '--audio-format', 'wav',
-          '--postprocessor-args', 'ffmpeg:-ac 1 -ar 22050 -t 90',
-          '-o', outTpl,
-          url,
-        ]);
-        aCode = aRes.exitCode;
-      } catch (_) {}
-      if (aCode == 0 && File(wavPath).existsSync()) {
+      final aRes = await runExternalProcess(ytdlpBin, [
+        '--no-playlist', '-x', //
+        '--audio-format', 'wav',
+        '--postprocessor-args', 'ffmpeg:-ac 1 -ar 22050 -t 90',
+        '-o', outTpl,
+        url,
+      ]);
+      if (aRes.exitCode == 0 && fileExistsSync(wavPath)) {
         pitches =
             extractPitchContourFromWav(wavPath, stepSec: 0.22, maxSec: 90.0);
       }
@@ -578,50 +553,70 @@ class YouTubeImporter {
   // Persistence (<storage>/karaoke_songs/<id>.json)
   // ---------------------------------------------------------------------------
 
-  /// Writes `<songsDir>/<id>.json` (tab-indented). Returns false if storage is
-  /// unresolved or the write failed.
+  static const String webKaraokeSongsKey = 'mulingo_karaoke_songs_v1';
+  static bool get _useWebKv =>
+      storageDirOverride == null && (kIsWeb || WebBridge.memoryStoreForTesting != null);
+
+  /// Writes `<songsDir>/<id>.json` (tab-indented) on native, or `localStorage` on Web.
   static bool saveCustomSong(Map<String, dynamic> chart) {
+    if (_useWebKv) {
+      final all = listSavedSongs();
+      final id = '${chart['id'] ?? ''}';
+      all.removeWhere((s) => '${s['id'] ?? ''}' == id);
+      all.add(Map<String, dynamic>.from(chart));
+      return WebBridge.kvSet(webKaraokeSongsKey, jsonEncode(all));
+    }
     final dir = songsDir;
     if (dir == null) return false;
-    try {
-      Directory(dir).createSync(recursive: true);
-      final path = _join(dir, '${chart['id'] ?? 'song'}.json');
-      File(path)
-          .writeAsStringSync(const JsonEncoder.withIndent('\t').convert(chart));
-      return true;
-    } catch (_) {
-      return false;
-    }
+    createDirectorySync(dir);
+    final path = _join(dir, '${chart['id'] ?? 'song'}.json');
+    return writeFileStringSync(
+      path,
+      const JsonEncoder.withIndent('\t').convert(chart),
+      createParent: true,
+    );
   }
 
   static List<Map<String, dynamic>> listSavedSongs() {
     final out = <Map<String, dynamic>>[];
+    if (_useWebKv) {
+      final raw = WebBridge.kvGet(webKaraokeSongsKey);
+      if (raw == null || raw.isEmpty) return out;
+      try {
+        final parsed = jsonDecode(raw);
+        if (parsed is List) {
+          for (final item in parsed) {
+            if (item is Map && item.containsKey('events')) {
+              out.add(Map<String, dynamic>.from(item));
+            }
+          }
+        }
+      } catch (_) {}
+      return out;
+    }
     final dir = songsDir;
     if (dir == null) return out;
-    final d = Directory(dir);
-    try {
-      if (!d.existsSync()) return out;
-      for (final ent in d.listSync()) {
-        if (ent is! File || !ent.path.endsWith('.json')) continue;
-        try {
-          final parsed = jsonDecode(ent.readAsStringSync());
-          if (parsed is Map && parsed.containsKey('events')) {
-            out.add(Map<String, dynamic>.from(parsed));
-          }
-        } catch (_) {}
-      }
-    } catch (_) {}
+    for (final path in listDirectoryFilesSync(dir, suffix: '.json')) {
+      final raw = readFileStringSync(path);
+      if (raw == null || raw.isEmpty) continue;
+      try {
+        final parsed = jsonDecode(raw);
+        if (parsed is Map && parsed.containsKey('events')) {
+          out.add(Map<String, dynamic>.from(parsed));
+        }
+      } catch (_) {}
+    }
     return out;
   }
 
   /// Async convenience: resolves storage first, then lists.
   static Future<List<Map<String, dynamic>>> listSavedSongsAsync() async {
-    await ensureStorageDir();
+    if (!_useWebKv) await ensureStorageDir();
     return listSavedSongs();
   }
 
   static String _join(String a, String b) {
-    if (a.endsWith('/') || a.endsWith(Platform.pathSeparator)) return '$a$b';
-    return '$a${Platform.pathSeparator}$b';
+    if (a.endsWith('/') || a.endsWith(platformPathSeparator)) return '$a$b';
+    return '$a$platformPathSeparator$b';
   }
 }

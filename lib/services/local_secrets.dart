@@ -1,7 +1,8 @@
 import 'dart:convert';
-import 'dart:io';
 import 'package:flutter/foundation.dart';
 import '../core/map_utils.dart';
+import '../core/platform_io.dart';
+import '../core/web_bridge.dart';
 
 /// Centralized, gitignored `.env`-based secret & configuration loader for Mulingo.
 /// Supports Gemini API (`gemini-3.8-flash` default with automatic deprecation upgrades)
@@ -36,10 +37,17 @@ class LocalSecrets {
     'api_key', 'project_id', 'app_id', 'auth_domain', 'google_web_client_id'
   ];
 
+  static const String webGeminiKeyStorageKey = 'mulingo_user_gemini_api_key';
+  static const String userSecretsFileName = 'mulingo_user_secrets.json';
+
+  /// Emits an incremented counter whenever the user saves or clears their own Gemini API key.
+  static final ValueNotifier<int> changes = ValueNotifier<int>(0);
+
   static bool _cachedLoaded = false;
   static String _cachedPlatform = '';
   static Map<String, dynamic> _cachedData = {};
   static String? _userDirOverride;
+  static String? _memoryUserGeminiKey;
 
   static void setUserDirectory(String? dirPath) {
     _userDirOverride = dirPath;
@@ -50,6 +58,76 @@ class LocalSecrets {
     _cachedLoaded = false;
     _cachedPlatform = '';
     _cachedData = {};
+  }
+
+  /// Reads an optionally user-entered Gemini API key stored locally (browser `localStorage`
+  /// on Web, or `<appDocs>/mulingo_user_secrets.json` on native). Never sent to Mulingo servers.
+  static String getUserGeminiApiKey() {
+    if (kIsWeb || WebBridge.memoryStoreForTesting != null) {
+      return (WebBridge.kvGet(webGeminiKeyStorageKey) ?? '').trim();
+    }
+    if (_userDirOverride != null && _userDirOverride!.isNotEmpty) {
+      final m = _readJsonFile('$_userDirOverride/$userSecretsFileName');
+      final k = (m['gemini_api_key'] ?? '').toString().trim();
+      if (k.isNotEmpty) return k;
+    }
+    return (_memoryUserGeminiKey ?? '').trim();
+  }
+
+  static bool hasUserGeminiApiKey() => getUserGeminiApiKey().isNotEmpty;
+
+  /// Persists the user's own Gemini API key locally (browser `localStorage` on Web or
+  /// `<appDocs>/mulingo_user_secrets.json` on native). Passing an empty string clears it.
+  static bool setUserGeminiApiKey(String rawKey) {
+    final clean = rawKey.trim();
+    if (clean.isEmpty) return clearUserGeminiApiKey();
+    var ok = false;
+    if (kIsWeb || WebBridge.memoryStoreForTesting != null) {
+      ok = WebBridge.kvSet(webGeminiKeyStorageKey, clean);
+    } else {
+      _memoryUserGeminiKey = clean;
+      ok = true;
+      if (_userDirOverride != null && _userDirOverride!.isNotEmpty) {
+        final path = '$_userDirOverride/$userSecretsFileName';
+        final existing = _readJsonFile(path);
+        existing['gemini_api_key'] = clean;
+        ok = writeFileStringSync(path, jsonEncode(existing), createParent: true);
+      }
+    }
+    clearCache();
+    changes.value++;
+    return ok;
+  }
+
+  static bool clearUserGeminiApiKey() {
+    var ok = true;
+    if (kIsWeb || WebBridge.memoryStoreForTesting != null) {
+      ok = WebBridge.kvRemove(webGeminiKeyStorageKey);
+    } else {
+      _memoryUserGeminiKey = null;
+      if (_userDirOverride != null && _userDirOverride!.isNotEmpty) {
+        final path = '$_userDirOverride/$userSecretsFileName';
+        if (fileExistsSync(path)) {
+          final existing = _readJsonFile(path)..remove('gemini_api_key');
+          if (existing.isEmpty) {
+            ok = deleteFileSync(path);
+          } else {
+            ok = writeFileStringSync(path, jsonEncode(existing), createParent: true);
+          }
+        }
+      }
+    }
+    clearCache();
+    changes.value++;
+    return ok;
+  }
+
+  /// Returns a safe redacted preview of the active Gemini key (e.g. `AIza...x9Q2`), or `''`.
+  static String getMaskedGeminiApiKey({bool forceReload = false}) {
+    final k = getGeminiApiKey(forceReload: forceReload);
+    if (k.isEmpty) return '';
+    if (k.length <= 8) return '${k.substring(0, 2)}••••';
+    return '${k.substring(0, 4)}••••${k.substring(k.length - 4)}';
   }
 
   static String normalizePlatformKey(String raw) {
@@ -83,13 +161,11 @@ class LocalSecrets {
 
   static String detectPlatformKey() {
     if (kIsWeb) return 'web';
-    try {
-      if (Platform.isAndroid) return 'android';
-      if (Platform.isIOS) return 'ios';
-      if (Platform.isWindows) return 'windows';
-      if (Platform.isMacOS) return 'macos';
-      if (Platform.isLinux) return 'linux';
-    } catch (_) {}
+    if (platformIsAndroid) return 'android';
+    if (platformIsIOS) return 'ios';
+    if (platformIsWindows) return 'windows';
+    if (platformIsMacOS) return 'macos';
+    if (platformIsLinux) return 'linux';
     return 'linux';
   }
 
@@ -164,7 +240,7 @@ class LocalSecrets {
 
     final merged = _emptySchema();
 
-    // 1. Compile-time --dart-define values (used when building APK/Desktop with .env)
+    // 1. Compile-time --dart-define values (used when building APK/Desktop/Web with .env or CI)
     const defineEnv = <String, String>{
       'GEMINI_API_KEY': String.fromEnvironment('GEMINI_API_KEY'),
       'GEMINI_MODEL': String.fromEnvironment('GEMINI_MODEL'),
@@ -180,12 +256,22 @@ class LocalSecrets {
           String.fromEnvironment('FIREBASE_ANDROID_PROJECT_ID'),
       'FIREBASE_ANDROID_APP_ID':
           String.fromEnvironment('FIREBASE_ANDROID_APP_ID'),
+      'FIREBASE_WEB_API_KEY': String.fromEnvironment('FIREBASE_WEB_API_KEY'),
+      'FIREBASE_WEB_PROJECT_ID':
+          String.fromEnvironment('FIREBASE_WEB_PROJECT_ID'),
+      'FIREBASE_WEB_APP_ID': String.fromEnvironment('FIREBASE_WEB_APP_ID'),
+      'FIREBASE_WEB_AUTH_DOMAIN':
+          String.fromEnvironment('FIREBASE_WEB_AUTH_DOMAIN'),
+      'FIREBASE_WEB_GOOGLE_WEB_CLIENT_ID':
+          String.fromEnvironment('FIREBASE_WEB_GOOGLE_WEB_CLIENT_ID'),
     };
     _applyEnvMap(merged, defineEnv);
 
     // 2. Local working directory / user directory files (non-web)
     if (!kIsWeb) {
-      final dirs = <String>[Directory.current.path];
+      final dirs = <String>[];
+      final cwd = currentDirectoryPath;
+      if (cwd.isNotEmpty) dirs.add(cwd);
       if (_userDirOverride != null && _userDirOverride!.isNotEmpty) {
         dirs.add(_userDirOverride!);
       }
@@ -200,10 +286,16 @@ class LocalSecrets {
         }
       }
 
-      // 3. OS Environment variable overrides (highest priority)
-      try {
-        _applyEnvMap(merged, Platform.environment);
-      } catch (_) {}
+      // 3. OS Environment variable overrides
+      if (platformEnvironment.isNotEmpty) {
+        _applyEnvMap(merged, platformEnvironment);
+      }
+    }
+
+    // 4. User-entered Gemini API key saved in browser localStorage / app settings
+    final userGemini = getUserGeminiApiKey();
+    if (userGemini.isNotEmpty) {
+      merged['gemini_api_key'] = userGemini;
     }
 
     merged['gemini_model'] =
@@ -357,9 +449,9 @@ class LocalSecrets {
 
   static Map<String, dynamic> _readJsonFile(String path) {
     try {
-      final f = File(path);
-      if (!f.existsSync()) return {};
-      final decoded = jsonDecode(f.readAsStringSync());
+      final raw = readFileStringSync(path);
+      if (raw == null || raw.isEmpty) return {};
+      final decoded = jsonDecode(raw);
       if (decoded is Map) return Map<String, dynamic>.from(decoded);
     } catch (_) {}
     return {};
@@ -367,9 +459,9 @@ class LocalSecrets {
 
   static Map<String, String> _readDotenvFile(String path) {
     try {
-      final f = File(path);
-      if (!f.existsSync()) return {};
-      return parseDotenv(f.readAsStringSync());
+      final raw = readFileStringSync(path);
+      if (raw == null || raw.isEmpty) return {};
+      return parseDotenv(raw);
     } catch (_) {}
     return {};
   }

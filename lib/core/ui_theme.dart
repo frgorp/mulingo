@@ -810,6 +810,7 @@ class StorybookDropdown<T> extends StatelessWidget {
     this.borderColor = UITheme.borderSoft,
     this.height = 42,
     this.fontSize = 14,
+    this.isExpanded = false,
   });
 
   final T value;
@@ -818,6 +819,7 @@ class StorybookDropdown<T> extends StatelessWidget {
   final Color borderColor;
   final double height;
   final double fontSize;
+  final bool isExpanded;
 
   @override
   Widget build(BuildContext context) {
@@ -839,6 +841,7 @@ class StorybookDropdown<T> extends StatelessWidget {
           value: value,
           items: items,
           onChanged: onChanged,
+          isExpanded: isExpanded,
           dropdownColor: UITheme.bgSurface,
           borderRadius: BorderRadius.circular(14),
           style: UITheme.bodyBoldStyle(size: fontSize, color: UITheme.textDark),

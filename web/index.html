@@ -1,58 +1,186 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
-  <!--
-    If you are serving your web app in a path other than the root, change the
-    href value below to reflect the base path you are serving from.
-
-    The path provided below has to start and end with a slash "/" in order for
-    it to work correctly.
-
-    For more details:
-    * https://developer.mozilla.org/en-US/docs/Web/HTML/Element/base
-
-    This is a placeholder for base href that will be replaced by the value of
-    the `--base-href` argument provided to `flutter build`.
-  -->
   <base href="$FLUTTER_BASE_HREF">
 
   <meta charset="UTF-8">
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
-  <meta name="description" content="A new Flutter project.">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="description" content="Mulingo — Gamified music theory, sight-reading, singing & multi-instrument learning app.">
+  <meta name="theme-color" content="#C84B4B">
 
-  <!--
-    Uncomment the tag below to lay the app out underneath the parts of the
-    screen that the device obstructs, such as a display cutout, the rounded
-    corners of the screen, or a home indicator.
-
-    Without it, the browser keeps the app clear of them, and `SafeArea` and
-    `MediaQuery.paddingOf` report no padding. With it, the app covers the whole
-    screen, and it is up to the app to keep its own content out of the way,
-    which is what `SafeArea` is for.
-  -->
-  <!-- <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover"> -->
-
-  <!-- iOS meta tags & icons -->
+  <!-- iOS / PWA meta tags & icons -->
   <meta name="mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black">
-  <meta name="apple-mobile-web-app-title" content="mulingo">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Mulingo">
   <link rel="apple-touch-icon" href="icons/Icon-192.png">
 
   <!-- Favicon -->
   <link rel="icon" type="image/png" href="favicon.png"/>
 
-  <title>mulingo</title>
+  <title>Mulingo — Music Theory, Singing &amp; Instruments</title>
   <link rel="manifest" href="manifest.json">
+
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      width: 100%;
+      background-color: #F7F1E3;
+      color: #3A2D28;
+      font-family: system-ui, -apple-system, sans-serif;
+      overflow: hidden;
+    }
+    #mulingo-loader {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      background: #F7F1E3;
+      z-index: 9999;
+      transition: opacity 0.25s ease;
+    }
+    #mulingo-loader h1 {
+      margin: 0;
+      font-size: 28px;
+      color: #C84B4B;
+      letter-spacing: 0.4px;
+    }
+    #mulingo-loader p {
+      margin: 0;
+      font-size: 14px;
+      color: #7B6B60;
+    }
+  </style>
 </head>
 <body>
-  <!--
-    You can customize the "flutter_bootstrap.js" script.
-    This is useful to provide a custom configuration to the Flutter loader
-    or to give the user feedback during the initialization process.
+  <div id="mulingo-loader" aria-live="polite">
+    <h1>Mulingo</h1>
+    <p>Tuning instruments &amp; warming up...</p>
+  </div>
 
-    For more details:
-    * https://docs.flutter.dev/platform-integration/web/initialization
-  -->
+  <script>
+    (function () {
+      var fbSdkPromise = null;
+      var fbInitKey = '';
+
+      function loadScript(src) {
+        return new Promise(function (resolve, reject) {
+          var s = document.createElement('script');
+          s.src = src;
+          s.async = true;
+          s.onload = resolve;
+          s.onerror = function () { reject(new Error('Failed to load ' + src)); };
+          document.head.appendChild(s);
+        });
+      }
+
+      function ensureFirebaseAuth(apiKey, projectId, authDomain) {
+        if (!fbSdkPromise) {
+          fbSdkPromise = loadScript('https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js')
+            .then(function () {
+              return loadScript('https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js');
+            });
+        }
+        return fbSdkPromise.then(function () {
+          var key = apiKey + '|' + projectId + '|' + authDomain;
+          if (!window.firebase.apps.length) {
+            window.firebase.initializeApp({
+              apiKey: apiKey,
+              authDomain: authDomain,
+              projectId: projectId
+            });
+            fbInitKey = key;
+          } else if (fbInitKey && fbInitKey !== key) {
+            var existing = window.firebase.apps[0];
+            return existing.delete().then(function () {
+              window.firebase.initializeApp({
+                apiKey: apiKey,
+                authDomain: authDomain,
+                projectId: projectId
+              });
+              fbInitKey = key;
+              return window.firebase.auth();
+            });
+          }
+          return window.firebase.auth();
+        });
+      }
+
+      function serializeUser(user) {
+        return user.getIdToken(true).then(function (idToken) {
+          return JSON.stringify({
+            idToken: idToken || '',
+            refreshToken: user.refreshToken || '',
+            localId: user.uid || '',
+            email: user.email || '',
+            displayName: user.displayName || '',
+            expiresIn: '3500'
+          });
+        });
+      }
+
+      window.mulingoFirebaseSignIn = function (apiKey, projectId, authDomain) {
+        return ensureFirebaseAuth(apiKey, projectId, authDomain).then(function (auth) {
+          var provider = new window.firebase.auth.GoogleAuthProvider();
+          provider.setCustomParameters({ prompt: 'select_account' });
+          return auth.signInWithPopup(provider).then(function (res) {
+            if (res && res.user) return serializeUser(res.user);
+            return JSON.stringify({ error: 'No user returned from Google Sign-In.' });
+          }).catch(function (err) {
+            var code = (err && err.code) ? String(err.code) : '';
+            if (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment') {
+              try { window.sessionStorage.setItem('mulingo_fb_redirect_pending', '1'); } catch (_) {}
+              return auth.signInWithRedirect(provider).then(function () {
+                return JSON.stringify({ redirecting: true });
+              });
+            }
+            return JSON.stringify({
+              code: code,
+              error: (err && err.message) ? String(err.message) : 'Google Sign-In failed.'
+            });
+          });
+        }).catch(function (err) {
+          return JSON.stringify({
+            error: (err && err.message) ? String(err.message) : 'Could not load Firebase Auth SDK.'
+          });
+        });
+      };
+
+      window.mulingoFirebaseConsumeRedirect = function (apiKey, projectId, authDomain) {
+        var pending = false;
+        try { pending = window.sessionStorage.getItem('mulingo_fb_redirect_pending') === '1'; } catch (_) {}
+        if (!pending) return Promise.resolve('');
+        try { window.sessionStorage.removeItem('mulingo_fb_redirect_pending'); } catch (_) {}
+        return ensureFirebaseAuth(apiKey, projectId, authDomain).then(function (auth) {
+          return auth.getRedirectResult().then(function (res) {
+            if (res && res.user) return serializeUser(res.user);
+            return '';
+          });
+        }).catch(function () { return ''; });
+      };
+
+      window.mulingoFirebaseSignOut = function () {
+        if (window.firebase && window.firebase.apps && window.firebase.apps.length) {
+          return window.firebase.auth().signOut().catch(function () {});
+        }
+        return Promise.resolve();
+      };
+
+      window.addEventListener('flutter-first-frame', function () {
+        var el = document.getElementById('mulingo-loader');
+        if (el) {
+          el.style.opacity = '0';
+          setTimeout(function () { if (el.parentNode) el.parentNode.removeChild(el); }, 260);
+        }
+      });
+    })();
+  </script>
+
   <script src="flutter_bootstrap.js" async></script>
 </body>
 </html>

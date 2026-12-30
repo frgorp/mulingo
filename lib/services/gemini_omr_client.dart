@@ -1,12 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show SocketException;
 import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 import 'package:image/image.dart' as img;
 
 import '../core/music_theory.dart';
+import '../core/platform_io.dart';
 import 'local_secrets.dart';
 
 /// Optional Gemini Multimodal Sheet Music Photo OMR Client for Mulingo.
@@ -293,11 +293,12 @@ class GeminiOmrClient {
     } on TimeoutException {
       return _makeError(
           'Gemini AI scan timed out — check your connection or use Offline Scanner.');
-    } on SocketException {
-      // Never echo exception text: it may embed the request URL/API key.
-      return _makeError(
-          'Could not reach Gemini AI (network code 2). Offline Scanner is always ready!');
-    } catch (_) {
+    } catch (e) {
+      if (isSocketException(e)) {
+        // Never echo exception text: it may embed the request URL/API key.
+        return _makeError(
+            'Could not reach Gemini AI (network code 2). Offline Scanner is always ready!');
+      }
       return _makeError(
           'Could not reach Gemini AI (network code 4). Offline Scanner is always ready!');
     } finally {

@@ -1,11 +1,11 @@
 import 'dart:convert';
-import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 
 import '../core/music_theory.dart';
+import '../core/platform_io.dart';
 import 'sheet_music_scanner.dart';
 
 /// Pure-Dart 100% offline sheet-music file importer for Mulingo.
@@ -51,12 +51,9 @@ class SheetFileImporter {
   static Map<String, dynamic> importFile(String filePath) {
     final cleanPath = filePath.trim();
     if (cleanPath.isEmpty) return _fail('No file path provided.');
-    final f = File(cleanPath);
-    if (!f.existsSync()) return _fail('File not found: $cleanPath');
-    Uint8List bytes;
-    try {
-      bytes = f.readAsBytesSync();
-    } catch (_) {
+    if (!fileExistsSync(cleanPath)) return _fail('File not found: $cleanPath');
+    final bytes = readFileBytesSync(cleanPath);
+    if (bytes == null) {
       final ext = _extension(cleanPath);
       if (ext == 'mid' || ext == 'midi') {
         return _fail('Could not open MIDI file.');
@@ -97,10 +94,8 @@ class SheetFileImporter {
   /// Reads and parses a compressed `.mxl` archive from disk.
   static Map<String, dynamic> parseMxlFile(String filePath,
       [String fallbackTitle = 'Imported MusicXML']) {
-    Uint8List bytes;
-    try {
-      bytes = File(filePath).readAsBytesSync();
-    } catch (_) {
+    final bytes = readFileBytesSync(filePath);
+    if (bytes == null) {
       return _fail('Could not open compressed .mxl archive.');
     }
     return parseMxlBytes(bytes, fallbackTitle);

@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show Directory, File, Platform;
 import 'dart:math' as math;
 
 import 'package:audioplayers/audioplayers.dart';
@@ -8,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show MissingPluginException, rootBundle;
 
 import '../core/music_theory.dart';
+import '../core/platform_io.dart';
 
 /// One multisampled OGG root note from `assets/audio/samples/manifest.json`.
 class SampleEntry {
@@ -43,11 +43,7 @@ class AudioEngine extends ChangeNotifier {
 
   static bool _detectTestMode() {
     if (kIsWeb) return false;
-    try {
-      return Platform.environment.containsKey('FLUTTER_TEST');
-    } catch (_) {
-      return false;
-    }
+    return platformEnvironment.containsKey('FLUTTER_TEST');
   }
 
   static const String manifestAsset = 'assets/audio/samples/manifest.json';
@@ -129,11 +125,7 @@ class AudioEngine extends ChangeNotifier {
 
   static bool get _isAndroid {
     if (kIsWeb) return false;
-    try {
-      return Platform.isAndroid;
-    } catch (_) {
-      return false;
-    }
+    return platformIsAndroid;
   }
 
   /// Android SoundPool natively resamples pitch (true musical pitch shifting,
@@ -1000,19 +992,22 @@ class AudioEngine extends ChangeNotifier {
   }
 
   String? _cachedTempWavPath(String key, Uint8List wavBytes) {
+    if (kIsWeb) return null;
     final hit = _tempWavPaths[key];
     if (hit != null) return hit;
     try {
+      final tmp = systemTempPath;
+      if (tmp.isEmpty) return null;
       final safe = key.replaceAll(RegExp(r'[^a-zA-Z0-9_.-]'), '_');
-      final file = File('${Directory.systemTemp.path}/mulingo_$safe.wav');
-      if (!file.existsSync() || file.lengthSync() != wavBytes.length) {
-        file.writeAsBytesSync(wavBytes, flush: true);
+      final path = '$tmp/mulingo_$safe.wav';
+      if (!fileExistsSync(path) || fileLengthSync(path) != wavBytes.length) {
+        if (!writeFileBytesSync(path, wavBytes)) return null;
       }
       if (_tempWavPaths.length >= maxSynthCache) {
         _tempWavPaths.remove(_tempWavPaths.keys.first);
       }
-      _tempWavPaths[key] = file.path;
-      return file.path;
+      _tempWavPaths[key] = path;
+      return path;
     } catch (_) {
       return null;
     }

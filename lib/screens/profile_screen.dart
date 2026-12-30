@@ -9,6 +9,7 @@ import '../core/ui_theme.dart';
 import '../instruments/instrument_registry.dart';
 import '../services/audio_engine.dart';
 import '../services/cloud_sync.dart';
+import '../services/local_secrets.dart';
 import '../services/midi_input_engine.dart';
 import '../state/app_state.dart';
 import '../widgets/avatar_badge_widget.dart';
@@ -98,12 +99,14 @@ class ProfileScreenState extends State<ProfileScreen> {
   final TextEditingController _renameCtrl = TextEditingController();
   final TextEditingController _callbackCtrl = TextEditingController();
   final TextEditingController _backupCtrl = TextEditingController();
+  final TextEditingController _geminiKeyCtrl = TextEditingController();
 
   late final Listenable _listenable = Listenable.merge([
     AppState.instance,
     CloudSync.instance,
     AudioEngine.instance,
     MidiInputEngine.instance,
+    LocalSecrets.changes,
   ]);
 
   String _selectedAvatar = 'pip';
@@ -113,6 +116,9 @@ class ProfileScreenState extends State<ProfileScreen> {
   bool _restoreOpen = false;
   String _backupStatus = '';
   bool _backupStatusOk = true;
+  bool _geminiKeyObscured = true;
+  String _geminiKeyStatus = '';
+  bool _geminiKeyStatusOk = true;
 
   // Inline Audio-Visual Sync Test calibrator (4 beats, 0 idle tickers).
   static const int syncTestTotalBeats = 4;
@@ -146,6 +152,7 @@ class ProfileScreenState extends State<ProfileScreen> {
     _renameCtrl.dispose();
     _callbackCtrl.dispose();
     _backupCtrl.dispose();
+    _geminiKeyCtrl.dispose();
     super.dispose();
   }
 
@@ -1455,6 +1462,156 @@ class ProfileScreenState extends State<ProfileScreen> {
           if (callbackRow != null) ...[_vgap(10), callbackRow],
           _vgap(10),
           _buildBackupPanel(),
+          _vgap(10),
+          _buildGeminiKeyPanel(),
+        ],
+      ),
+    );
+  }
+
+  void _onSaveGeminiKey() {
+    final raw = _geminiKeyCtrl.text.trim();
+    if (raw.isEmpty) {
+      setState(() {
+        _geminiKeyStatus = 'Paste a Gemini API key first, or tap Clear Key.';
+        _geminiKeyStatusOk = false;
+      });
+      return;
+    }
+    LocalSecrets.setUserGeminiApiKey(raw);
+    _geminiKeyCtrl.clear();
+    AudioEngine.instance.playSfx('correct');
+    setState(() {
+      _geminiKeyStatus =
+          'Saved locally (${LocalSecrets.getMaskedGeminiApiKey()}) — AI Sheet Scan is now unlocked!';
+      _geminiKeyStatusOk = true;
+    });
+  }
+
+  void _onClearGeminiKey() {
+    LocalSecrets.clearUserGeminiApiKey();
+    _geminiKeyCtrl.clear();
+    _tap();
+    setState(() {
+      _geminiKeyStatus = 'Cleared your saved Gemini API key from this browser/device.';
+      _geminiKeyStatusOk = true;
+    });
+  }
+
+  Widget _buildGeminiKeyPanel() {
+    final hasAny = LocalSecrets.hasGeminiApiKey();
+    final hasUser = LocalSecrets.hasUserGeminiApiKey();
+    final masked = LocalSecrets.getMaskedGeminiApiKey();
+    final fs = _isMobile ? _btnFs : 13.0;
+    final h = _isMobile ? _btnH : 40.0;
+
+    final desc = hasUser
+        ? 'Using your local Gemini key ($masked) — stored only in this browser/device storage, never sent to Mulingo servers.'
+        : (hasAny
+            ? 'Gemini AI Scan is active ($masked). Paste a personal key below to override it locally.'
+            : 'Offline Sheet Photo OMR & MusicXML/MIDI work 100% free with no key. Paste your own Google AI Studio Gemini API key to unlock ✨ AI Scan (saved only locally on this browser/device).');
+
+    final input = TextField(
+      key: const Key('gemini_key_input'),
+      controller: _geminiKeyCtrl,
+      obscureText: _geminiKeyObscured,
+      autocorrect: false,
+      enableSuggestions: false,
+      style: UITheme.bodyStyle(size: _isMobile ? 15 : 13),
+      decoration: InputDecoration(
+        isDense: true,
+        fillColor: UITheme.bgSubtle,
+        hintText: 'Paste your Gemini API key (AIza...)...',
+        constraints: BoxConstraints(minHeight: h),
+        suffixIcon: IconButton(
+          key: const Key('gemini_key_eye_btn'),
+          tooltip: _geminiKeyObscured ? 'Show key' : 'Hide key',
+          icon: Icon(
+            _geminiKeyObscured ? Icons.visibility_rounded : Icons.visibility_off_rounded,
+            size: 18,
+            color: UITheme.textMuted,
+          ),
+          onPressed: () => setState(() => _geminiKeyObscured = !_geminiKeyObscured),
+        ),
+      ),
+      onSubmitted: (_) => _onSaveGeminiKey(),
+    );
+
+    final saveBtn = StorybookButton(
+      key: const Key('gemini_key_save_btn'),
+      label: 'Save Key',
+      fillColor: UITheme.purple,
+      shadowColor: UITheme.purpleShadow,
+      fontSize: fs,
+      radius: 12,
+      height: h,
+      expand: _vpW < 520,
+      onPressed: _onSaveGeminiKey,
+    );
+
+    final clearBtn = hasUser
+        ? StorybookSoftButton(
+            key: const Key('gemini_key_clear_btn'),
+            label: 'Clear Key',
+            tintBg: _removeTint,
+            textColor: UITheme.redShadow,
+            fontSize: fs,
+            radius: 12,
+            height: h,
+            expand: _vpW < 520,
+            onPressed: _onClearGeminiKey,
+          )
+        : null;
+
+    return _subPanel(
+      color: UITheme.bgSurface,
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              _heading('AI Sheet Scanner (Optional Gemini Key)', _subFs),
+              StorybookPill(
+                key: const Key('gemini_key_badge'),
+                text: hasAny ? 'AI Scan Ready' : 'Optional',
+                backgroundColor: hasAny ? UITheme.purple : _offPillColor,
+                textColor: hasAny ? Colors.white : UITheme.textMuted,
+                fontSize: 11,
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              ),
+            ],
+          ),
+          _vgap(6),
+          _body(desc, size: _isMobile ? 14.5 : 12, key: const Key('gemini_key_desc')),
+          _vgap(8),
+          if (_vpW < 520) ...[
+            input,
+            _vgap(8),
+            saveBtn,
+            if (clearBtn != null) ...[_vgap(6), clearBtn],
+          ] else
+            Row(
+              children: [
+                Expanded(child: input),
+                const SizedBox(width: 8),
+                saveBtn,
+                if (clearBtn != null) ...[const SizedBox(width: 6), clearBtn],
+              ],
+            ),
+          if (_geminiKeyStatus.isNotEmpty) ...[
+            _vgap(6),
+            Text(
+              _geminiKeyStatus,
+              key: const Key('gemini_key_status_lbl'),
+              style: UITheme.bodyStyle(
+                size: _isMobile ? 14 : 12,
+                color: _geminiKeyStatusOk ? UITheme.greenShadow : UITheme.redShadow,
+              ),
+            ),
+          ],
         ],
       ),
     );

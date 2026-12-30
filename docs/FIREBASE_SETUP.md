@@ -239,3 +239,22 @@ DRY_RUN=1 make distribute
 
 > **Automatic Monotonic Versioning:** `make apk` and `make distribute` pass `--build-number` from the monotonic git commit count (`git rev-list --count HEAD`) and `--build-name` as `<major>.<minor>.<commit_count>` to `flutter build apk` — so every new commit uploads as a strictly newer build in Firebase App Distribution without dirtying tracked build files! You can still override either value anytime via `VERSION_CODE=...` or `VERSION_NAME=...`.
 
+---
+
+## 5. GitHub Pages Web Hosting & Hybrid Storage (`.github/workflows/pages.yml`)
+
+Mulingo's Flutter Web build uses **hybrid persistence**:
+- **Zero-login guest play:** Progress (`mulingo_save_v2`), imported sheets, compositions, and custom karaoke charts automatically persist locally in browser `window.localStorage`.
+- **Optional Google Sign-In + Firestore Sync:** Signing in via **Profile → Sign in with Google** opens Firebase Auth's Google popup (with automatic redirect fallback on popup-blocked mobile browsers), merges local + cloud progress conflict-free, and auto-syncs in the background.
+
+### One-Time GitHub Pages Setup
+1. In GitHub, open **Settings → Pages → Source** and choose **GitHub Actions**.
+2. In **Settings → Secrets and variables → Actions** (Variables or Secrets), add your public Firebase Web config:
+   - `FIREBASE_WEB_API_KEY` (or `FIREBASE_API_KEY`)
+   - `FIREBASE_WEB_PROJECT_ID` (or `FIREBASE_PROJECT_ID`)
+   - `FIREBASE_WEB_APP_ID` (optional)
+   - `FIREBASE_WEB_AUTH_DOMAIN` (optional; defaults to `<project_id>.firebaseapp.com`)
+3. In **Firebase Console → Authentication → Settings → Authorized domains**, click **Add domain** and add `<your-github-username>.github.io`.
+4. **Never add `GEMINI_API_KEY` to public web builds** — `.github/workflows/pages.yml` and `make web` explicitly omit it. Learners who want `✨ AI Scan (Gemini)` can paste their own key in **Profile → Settings** or inside **Import Sheet → Enter My Gemini Key** (stored only in their browser's `localStorage`).
+
+

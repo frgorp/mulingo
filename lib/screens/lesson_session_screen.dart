@@ -418,6 +418,98 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
       t.cancel();
     }
     _timers.clear();
+    _cancelPreviewHighlight();
+  }
+
+  final List<Timer> _previewTimers = [];
+  int _previewStepIdx = -1;
+  int _previewMidi = -1;
+  String _previewChord = '';
+
+  /// True while a "Hear Piece" preview is actively highlighting fingerings.
+  bool get isPreviewingFingering =>
+      _previewStepIdx >= 0 || _previewMidi >= 0 || _previewChord.isNotEmpty;
+
+  /// Active MIDI note currently highlighted by "Hear Piece" (or -1 when idle).
+  int get previewHighlightMidi => _previewMidi;
+
+  /// Active step index highlighted by "Hear Piece" (or -1 when idle).
+  int get previewHighlightStep => _previewStepIdx;
+
+  void _cancelPreviewHighlight({bool rebuild = false}) {
+    for (final t in _previewTimers) {
+      t.cancel();
+    }
+    _previewTimers.clear();
+    final had = isPreviewingFingering;
+    _previewStepIdx = -1;
+    _previewMidi = -1;
+    _previewChord = '';
+    if (rebuild && had && mounted) setState(() {});
+  }
+
+  void _schedulePreviewSteps(
+    List<({double delaySec, int idx, int midi, String chord})> steps,
+    double endDelaySec,
+  ) {
+    _cancelPreviewHighlight();
+    if (steps.isEmpty) return;
+    final token = _exToken;
+    final lagSec = AudioEngine.instance.outputLatencySec;
+
+    void applyStep(({double delaySec, int idx, int midi, String chord}) s) {
+      if (!mounted || token != _exToken || _answered) return;
+      if (_hasMeter && s.midi >= 0) {
+        _meter.setTargetMidi(s.midi, instrumentId: _instrumentId);
+      }
+      setState(() {
+        _previewStepIdx = s.idx;
+        _previewMidi = s.midi;
+        _previewChord = s.chord;
+      });
+    }
+
+    for (final step in steps) {
+      final delayMs = ((step.delaySec + lagSec) * 1000).round();
+      if (delayMs <= 0) {
+        applyStep(step);
+      } else {
+        late final Timer t;
+        t = Timer(Duration(milliseconds: delayMs), () {
+          _previewTimers.remove(t);
+          applyStep(step);
+        });
+        _previewTimers.add(t);
+      }
+    }
+
+    final clearMs = math.max(120, ((endDelaySec + lagSec) * 1000).round());
+    late final Timer endTimer;
+    endTimer = Timer(Duration(milliseconds: clearMs), () {
+      _previewTimers.remove(endTimer);
+      if (!mounted || token != _exToken) return;
+      _cancelPreviewHighlight(rebuild: true);
+      if (_hasMeter) {
+        final restore = _currentRestoreTargetMidi();
+        if (restore >= 0) _meter.setTargetMidi(restore, instrumentId: _instrumentId);
+      }
+    });
+    _previewTimers.add(endTimer);
+  }
+
+  int _currentRestoreTargetMidi() {
+    switch (_currentType) {
+      case 'staff_play_phrase':
+        return _phraseStep < _phraseNotes.length ? _phraseNotes[_phraseStep] : -1;
+      case 'scale_play':
+        return _scaleStep < _scaleNotes.length ? _scaleNotes[_scaleStep] : -1;
+      case 'bowed_play_along':
+        return _bowedStep < _bowedNotes.length ? _bowedNotes[_bowedStep] : -1;
+      case 'wind_brass_play':
+        return _wbStep < _wbNotes.length ? _wbNotes[_wbStep] : -1;
+      default:
+        return -1;
+    }
   }
 
   void _later(Duration d, VoidCallback fn) {
@@ -1009,7 +1101,7 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
 
   bool _preparingPromptAudio = false;
 
-  void _playPromptAudio() {
+  void _playPromptAudio({bool highlightFingering = false}) {
     if (_exIndex >= _exercises.length) return;
     final ex = _exercises[_exIndex];
     final rawTimbre = _s(ex['timbre']).trim();
@@ -1022,28 +1114,36 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
       unawaited(AudioEngine.instance.preparePlayback(timbres: [timbre]).then((_) {
         if (!mounted || token != _exToken) return;
         setState(() => _preparingPromptAudio = false);
-        _firePromptAudio(ex, timbre);
+        _firePromptAudio(ex, timbre, highlightFingering: highlightFingering);
       }));
       return;
     }
-    _firePromptAudio(ex, timbre);
+    _firePromptAudio(ex, timbre, highlightFingering: highlightFingering);
   }
 
-  void _firePromptAudio(Map<String, dynamic> ex, String timbre) {
+  void _firePromptAudio(Map<String, dynamic> ex, String timbre, {bool highlightFingering = false}) {
     final type = _s(ex['type']);
+    _cancelPreviewHighlight();
     _gateMicForPromptAudio(ex, type);
     final ae = AudioEngine.instance;
     if (type == 'staff_play_phrase') {
       var tSec = 0.0;
       const beatSec = 0.48;
+      final steps = <({double delaySec, int idx, int midi, String chord})>[];
       for (var i = 0; i < _phraseNotes.length; i++) {
         final m = _phraseNotes[i];
         final dBeats = (i < _phraseDurs.length && _phraseDurs[i] > 0) ? _phraseDurs[i] : 1.0;
         final stepSec = dBeats * beatSec;
         if (m >= 0) {
           ae.playNote(m, duration: math.max(0.18, stepSec * 0.9), timbre: timbre, volume: 0.85, delay: tSec);
+          if (highlightFingering) {
+            steps.add((delaySec: tSec, idx: i, midi: m, chord: ''));
+          }
         }
         tSec += stepSec;
+      }
+      if (highlightFingering && steps.isNotEmpty) {
+        _schedulePreviewSteps(steps, tSec + 0.15);
       }
       return;
     }
@@ -1079,21 +1179,66 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
               ? 'guitar'
               : ((inst == 'ukulele' || timbre == 'ukulele') ? 'ukulele' : 'piano');
           if (_comboStep > 0 && _comboStep < _comboChords.length) {
-            _playScheduledChord(ae, _comboChords[_comboStep], chordInst, duration: 1.45);
+            final sym = _comboChords[_comboStep];
+            _playScheduledChord(ae, sym, chordInst, duration: 1.45);
+            if (highlightFingering) {
+              _schedulePreviewSteps([(delaySec: 0.0, idx: _comboStep, midi: -1, chord: sym)], 1.45);
+            }
           } else {
+            final steps = <({double delaySec, int idx, int midi, String chord})>[];
             for (var i = 0; i < _comboChords.length; i++) {
-              _playScheduledChord(ae, _comboChords[i], chordInst, delaySec: i * 1.1, duration: 1.05);
+              final delay = i * 1.1;
+              _playScheduledChord(ae, _comboChords[i], chordInst, delaySec: delay, duration: 1.05);
+              if (highlightFingering) {
+                steps.add((delaySec: delay, idx: i, midi: -1, chord: _comboChords[i]));
+              }
+            }
+            if (highlightFingering && steps.isNotEmpty) {
+              _schedulePreviewSteps(steps, _comboChords.length * 1.1 + 0.15);
             }
           }
         case 'scale_play':
-          ae.playMelody(_ints(ex['target_midis']), stepSec: 0.34, timbre: timbre, noteDuration: 0.32);
+          final notes = _scaleNotes.isNotEmpty ? _scaleNotes : _ints(ex['target_midis']);
+          ae.playMelody(notes, stepSec: 0.34, timbre: timbre, noteDuration: 0.32);
+          if (highlightFingering && notes.isNotEmpty) {
+            _schedulePreviewSteps(
+              [for (var i = 0; i < notes.length; i++) (delaySec: i * 0.34, idx: i, midi: notes[i], chord: '')],
+              notes.length * 0.34 + 0.15,
+            );
+          }
         case 'bowed_play_along':
+          final notes = _bowedNotes.isNotEmpty ? _bowedNotes : _ints(ex['target_midis']);
+          ae.playMelody(notes, stepSec: 0.48, timbre: timbre, noteDuration: 0.44);
+          if (highlightFingering && notes.isNotEmpty) {
+            _schedulePreviewSteps(
+              [for (var i = 0; i < notes.length; i++) (delaySec: i * 0.48, idx: i, midi: notes[i], chord: '')],
+              notes.length * 0.48 + 0.15,
+            );
+          }
         case 'wind_brass_play':
-          ae.playMelody(_ints(ex['target_midis']), stepSec: 0.48, timbre: timbre, noteDuration: 0.44);
+          final notes = _wbNotes.isNotEmpty ? _wbNotes : _ints(ex['target_midis']);
+          ae.playMelody(notes, stepSec: 0.48, timbre: timbre, noteDuration: 0.44);
+          if (highlightFingering && notes.isNotEmpty) {
+            _schedulePreviewSteps(
+              [for (var i = 0; i < notes.length; i++) (delaySec: i * 0.48, idx: i, midi: notes[i], chord: '')],
+              notes.length * 0.48 + 0.15,
+            );
+          }
         case 'mic_pitch_match':
-          ae.playNote(_i(ex['target_midi'], 60), duration: 1.15, timbre: timbre);
+          final tm = _i(ex['target_midi'], 60);
+          ae.playNote(tm, duration: 1.15, timbre: timbre);
+          if (highlightFingering) {
+            _schedulePreviewSteps([(delaySec: 0.0, idx: 0, midi: tm, chord: '')], 1.15);
+          }
         case 'mic_melody_sing':
-          ae.playMelody(_ints(ex['target_midis']), stepSec: 0.58, timbre: timbre, noteDuration: 0.52);
+          final notes = _ints(ex['target_midis']);
+          ae.playMelody(notes, stepSec: 0.58, timbre: timbre, noteDuration: 0.52);
+          if (highlightFingering && notes.isNotEmpty) {
+            _schedulePreviewSteps(
+              [for (var i = 0; i < notes.length; i++) (delaySec: i * 0.58, idx: i, midi: notes[i], chord: '')],
+              notes.length * 0.58 + 0.15,
+            );
+          }
         case 'mic_vocal_glide':
           final gs = _i(ex['start_midi'], 60);
           ae.playMelody([gs, _i(ex['peak_midi'], gs + 7), _i(ex['end_midi'], gs)],
@@ -2795,7 +2940,9 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
               : (_hearPieceTypes.contains(type)
                   ? (small ? 'Hear' : 'Hear Piece')
                   : (small ? 'Listen' : 'Listen Again')),
-          onPressed: _preparingPromptAudio ? null : _playPromptAudio,
+          onPressed: _preparingPromptAudio
+              ? null
+              : () => _playPromptAudio(highlightFingering: _hearPieceTypes.contains(type)),
           fillColor: _preparingPromptAudio ? UITheme.orange : UITheme.blue,
           shadowColor: _preparingPromptAudio ? UITheme.orangeShadow : UITheme.blueShadow,
           fontSize: fs,
@@ -3403,6 +3550,8 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
     ];
     out.add(Wrap(alignment: WrapAlignment.center, crossAxisAlignment: WrapCrossAlignment.center, spacing: 8, runSpacing: 6, children: meta));
 
+    final previewing = isPreviewingFingering;
+    final activeStep = _previewStepIdx >= 0 ? _previewStepIdx : _phraseStep;
     final staff = StaffWidget(
       key: const Key('phrase_staff'),
       midis: _phraseNotes,
@@ -3413,7 +3562,7 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
       preferFlats: pf,
       displayOctaveShift: mod.writtenStaffMidiOffset,
       colorNotes: _shouldColorStaff(ex),
-      highlightIndex: _phraseStep < _phraseNotes.length ? _phraseStep : -1,
+      highlightIndex: activeStep < _phraseNotes.length ? activeStep : -1,
       completedCount: _phraseStep,
       height: clef == 'grand' ? 184 : (isMob ? 146 : 166),
     );
@@ -3427,10 +3576,13 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
       return out;
     }
 
-    final cur = _phraseStep < _phraseNotes.length ? _phraseNotes[_phraseStep] : _phraseNotes.last;
+    final cur = _previewMidi >= 0
+        ? _previewMidi
+        : (_phraseStep < _phraseNotes.length ? _phraseNotes[_phraseStep] : _phraseNotes.last);
+    final showFingering = _guided || previewing;
     if (nmode == MusicTheory.notationStaffAndThinPitch) {
       final isOta = _phraseInst == MusicTheory.instrumentOtamatone;
-      final left = _bowedStaffColumn(staff, hideTargetName: !isOta || !_guided);
+      final left = _bowedStaffColumn(staff, hideTargetName: !isOta || !showFingering);
       final board = _hideCues
           ? const SizedBox.shrink()
           : (isOta
@@ -3439,9 +3591,12 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
                   targetMidi: cur,
                   liveMidiFloat: _liveMidiF,
                   liveDetected: _liveDetected,
-                  showNoteGuides: _guided,
-                  sightReadMode: ex['force_black_ink'] == true || !_guided,
-                  onNoteTapped: (m) => _onPhraseNoteInput(m, 'tap'),
+                  showNoteGuides: showFingering,
+                  sightReadMode: !previewing && (ex['force_black_ink'] == true || !_guided),
+                  onNoteTapped: (m) {
+                    _cancelPreviewHighlight();
+                    _onPhraseNoteInput(m, 'tap');
+                  },
                   height: small ? 164 : 182,
                 )
               : BowedStringWidget(
@@ -3450,9 +3605,12 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
                   targetMidi: cur,
                   liveMidiFloat: _liveMidiF,
                   liveDetected: _liveDetected,
-                  showFingerTapes: _guided,
-                  sightReadMode: ex['force_black_ink'] == true || !_guided,
-                  onNoteTapped: (m) => _onPhraseNoteInput(m, 'tap'),
+                  showFingerTapes: showFingering,
+                  sightReadMode: !previewing && (ex['force_black_ink'] == true || !_guided),
+                  onNoteTapped: (m) {
+                    _cancelPreviewHighlight();
+                    _onPhraseNoteInput(m, 'tap');
+                  },
                   height: 240,
                 ));
       if (isOta) {
@@ -3495,12 +3653,16 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
         key: ValueKey('phrase_fret_$_exToken'),
         instrumentId: inst,
         mode: FretboardMode.freePlay,
+        guideMidi: previewing && cur >= 0 ? cur : null,
         startFret: sf,
         numFrets: nf,
         title: isG
             ? 'Read the staff above & tap the matching Guitar fret!'
             : 'Read the staff above & tap the matching Ukulele fret!',
-        onStringFretTapped: (s, f, m) => _onPhraseNoteInput(m, 'tap'),
+        onStringFretTapped: (s, f, m) {
+          _cancelPreviewHighlight();
+          _onPhraseNoteInput(m, 'tap');
+        },
         height: nf > 7 ? 300 : (nf > 4 ? 265 : 236),
       ));
     } else if (inst == MusicTheory.instrumentFlute || inst == MusicTheory.instrumentDizi) {
@@ -3508,8 +3670,8 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
         key: _windKey,
         instrumentId: inst,
         targetMidi: cur,
-        interactiveMode: true,
-        showFingering: _guided,
+        interactiveMode: !previewing,
+        showFingering: showFingering,
         onFingeringSubmitted: (matched, detail) {
           if (_answered || !_phraseActive || _phraseStep >= _phraseNotes.length) return;
           final c = _phraseNotes[_phraseStep];
@@ -3531,9 +3693,9 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
       out.add(TrumpetValveWidget(
         key: _trumpetKey,
         targetMidi: cur,
-        mode: TrumpetValveWidget.modeInteractive,
-        showGuide: _guided,
-        hideTargetName: !_guided,
+        mode: previewing ? TrumpetValveWidget.modeDiagram : TrumpetValveWidget.modeInteractive,
+        showGuide: showFingering,
+        hideTargetName: !showFingering,
         autoPlayAudio: false,
         onNoteBlown: (m, v) {
           if (_answered || !_phraseActive) return;
@@ -3572,9 +3734,12 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
         start: ps,
         end: pe,
         height: isMob ? 174 : 212,
-        labels: _guided,
-        guides: const [],
-        onPressed: (m) => _onPhraseNoteInput(m, 'tap'),
+        labels: showFingering,
+        guides: previewing && cur >= 0 ? [cur] : const [],
+        onPressed: (m) {
+          _cancelPreviewHighlight();
+          _onPhraseNoteInput(m, 'tap');
+        },
       ));
     }
     return out;
@@ -3828,13 +3993,15 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
   List<Widget> _stageChordProgression(Map<String, dynamic> ex, bool small, bool isMob) {
     final inst = _s(ex['instrument_id'], MusicTheory.instrumentPiano);
     final out = <Widget>[];
+    final previewing = isPreviewingFingering;
+    final activeComboIdx = _previewStepIdx >= 0 ? _previewStepIdx : _comboStep;
     final stepper = <Widget>[];
     for (var i = 0; i < _comboChords.length; i++) {
       final done = i < _comboStep;
-      final active = i == _comboStep;
+      final active = i == activeComboIdx;
       stepper.add(_slotPill(
         LessonSessionScreen.formatChordSymbol(_comboChords[i]),
-        done ? UITheme.green : (active ? UITheme.blue : const Color(0xFFCBD5E4)),
+        active ? UITheme.blue : (done ? UITheme.green : const Color(0xFFCBD5E4)),
         done || active ? Colors.white : UITheme.textDark,
         key: Key('combo_pill_$i'),
         fs: 15,
@@ -3865,7 +4032,10 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
         runSpacing: 8,
         children: stepper));
 
-    final cur = _comboStep < _comboChords.length ? _comboChords[_comboStep] : _comboChords.last;
+    final cur = _previewChord.isNotEmpty
+        ? _previewChord
+        : (_comboStep < _comboChords.length ? _comboChords[_comboStep] : _comboChords.last);
+    final showFingering = _guided || previewing;
     if (inst == MusicTheory.instrumentGuitar || inst == MusicTheory.instrumentUkulele) {
       final kind = inst == MusicTheory.instrumentGuitar ? 'guitar' : 'ukulele';
       final tip = _comboStep + 1 < _comboChords.length
@@ -3882,17 +4052,23 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
       out.add(_fretted(
         kind,
         cur,
-        hideGuide: !_guided,
+        hideGuide: !showFingering,
         anchorStrings: anchors,
-        frets: _comboFrets,
-        onChanged: (frets) => _onFrettedShapeChanged(inst, frets),
+        frets: previewing ? null : _comboFrets,
+        onChanged: (frets) {
+          _cancelPreviewHighlight();
+          _onFrettedShapeChanged(inst, frets);
+        },
         height: kind == 'guitar' ? 250 : 245,
       ));
       out.add(_frettedChordActions(kind,
           confirmKey: const Key('combo_next_btn'),
           confirmLabel: 'PLAY CHORD & SWITCH',
           confirmFontSize: 15,
-          onConfirm: () => _comboCheckAndSwitch(inst)));
+          onConfirm: () {
+            _cancelPreviewHighlight();
+            _comboCheckAndSwitch(inst);
+          }));
       return out;
     }
     out.add(_chordSlotStrip(small));
@@ -3908,8 +4084,12 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
         end: pe,
         height: isMob ? 178 : 215,
         multi: true,
-        labels: _guided,
-        onSelection: _onChordSelectionLive,
+        labels: showFingering,
+        guides: previewing && _previewChord.isNotEmpty ? _pianoChordMidis(_previewChord) : null,
+        onSelection: (sel) {
+          _cancelPreviewHighlight();
+          _onChordSelectionLive(sel);
+        },
       ));
     }
     out.add(Center(
@@ -3946,11 +4126,16 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
           : (inst == MusicTheory.instrumentTrumpet ? 'Bb' : 'C'),
     );
     final pf = _preferFlatsFor(ex, inst, keySig, _scaleNotes);
+    final previewing = isPreviewingFingering;
+    final activeStep = _previewStepIdx >= 0 ? _previewStepIdx : _scaleStep;
+    final showFingering = _guided || previewing;
     final staffCap = small ? 8 : 16;
-    final winStart = _scaleNotes.length > staffCap ? (_scaleStep ~/ staffCap) * staffCap : 0;
+    final winStart = _scaleNotes.length > staffCap ? (activeStep ~/ staffCap) * staffCap : 0;
     final staffNotes = _scaleNotes.sublist(winStart, math.min(_scaleNotes.length, winStart + staffCap));
-    final localStep = _scaleStep - winStart;
-    final next = _scaleStep < _scaleNotes.length ? _scaleNotes[_scaleStep] : _scaleNotes.last;
+    final localStep = activeStep - winStart;
+    final next = _previewMidi >= 0
+        ? _previewMidi
+        : (_scaleStep < _scaleNotes.length ? _scaleNotes[_scaleStep] : _scaleNotes.last);
     final out = <Widget>[
       StaffWidget(
         key: const Key('scale_staff'),
@@ -3961,7 +4146,7 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
         displayOctaveShift: mod.writtenStaffMidiOffset,
         colorNotes: _shouldColorStaff(ex),
         highlightIndex: localStep >= 0 && localStep < staffNotes.length ? localStep : -1,
-        completedCount: localStep.clamp(0, staffNotes.length),
+        completedCount: (_scaleStep - winStart).clamp(0, staffNotes.length),
         height: clef == 'grand' ? (small ? 156 : 174) : (small ? 112 : (_hideCues ? 136 : 124)),
       ),
     ];
@@ -4023,17 +4208,20 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
         key: ValueKey('scale_fret_$_exToken'),
         instrumentId: inst,
         mode: FretboardMode.freePlay,
-        guideMidi: _guided ? next : null,
+        guideMidi: showFingering ? next : null,
         startFret: sf,
         numFrets: nf,
         title: inst == MusicTheory.instrumentGuitar
-            ? (_guided
+            ? (showFingering
                 ? 'Tap fret for: ${_fn(next, preferFlats: pf)}'
                 : 'Read the staff above & tap the Guitar fret!')
-            : (_guided
+            : (showFingering
                 ? 'Tap Ukulele fret for: ${_fn(next, preferFlats: pf)}'
                 : 'Read the staff above & tap the Ukulele fret!'),
-        onStringFretTapped: (s, f, m) => _onScaleInput(m, inst),
+        onStringFretTapped: (s, f, m) {
+          _cancelPreviewHighlight();
+          _onScaleInput(m, inst);
+        },
         height: small ? (nf > 4 ? 248 : 232) : (nf > 7 ? 310 : (nf > 4 ? 275 : 240)),
       ));
     } else if (inst == MusicTheory.instrumentFlute || inst == MusicTheory.instrumentDizi) {
@@ -4042,8 +4230,8 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
         key: _windKey,
         instrumentId: inst,
         targetMidi: next,
-        interactiveMode: true,
-        showFingering: _guided,
+        interactiveMode: !previewing,
+        showFingering: showFingering,
         onFingeringSubmitted: (matched, detail) {
           if (_answered || _scaleStep >= _scaleNotes.length) return;
           if (matched) {
@@ -4069,9 +4257,9 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
       out.add(TrumpetValveWidget(
         key: _trumpetKey,
         targetMidi: next,
-        mode: _guided ? TrumpetValveWidget.modeDiagram : TrumpetValveWidget.modeInteractive,
-        showGuide: _guided,
-        hideTargetName: !_guided,
+        mode: showFingering ? TrumpetValveWidget.modeDiagram : TrumpetValveWidget.modeInteractive,
+        showGuide: showFingering,
+        hideTargetName: !showFingering,
         autoPlayAudio: false,
         onNoteBlown: (m, v) {
           if (_answered || _scaleStep >= _scaleNotes.length) return;
@@ -4108,8 +4296,12 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
         start: _i(ex['piano_start_midi'], 60),
         end: _i(ex['piano_end_midi'], 76),
         height: isMob ? 175 : 210,
-        labels: _guided,
-        onPressed: (m) => _onScaleInput(m, inst),
+        labels: showFingering,
+        guides: previewing && next >= 0 ? [next] : null,
+        onPressed: (m) {
+          _cancelPreviewHighlight();
+          _onScaleInput(m, inst);
+        },
       ));
     }
     return out;
@@ -4120,7 +4312,12 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
     final hide = _hideCues;
     final keySig = _s(ex['key_signature'], 'C');
     final pf = _preferFlatsFor(ex, _bowedInst, keySig);
-    final cur = _bowedStep < _bowedNotes.length ? _bowedNotes[_bowedStep] : _bowedNotes.last;
+    final previewing = isPreviewingFingering;
+    final activeStep = _previewStepIdx >= 0 ? _previewStepIdx : _bowedStep;
+    final showFingering = _guided || previewing;
+    final cur = _previewMidi >= 0
+        ? _previewMidi
+        : (_bowedStep < _bowedNotes.length ? _bowedNotes[_bowedStep] : _bowedNotes.last);
     final out = <Widget>[];
     out.add(Wrap(alignment: WrapAlignment.center, spacing: 8, runSpacing: 8, children: [
       StorybookButton(
@@ -4189,9 +4386,9 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
     }
     final clef = _s(ex['clef'], _bowedInst == MusicTheory.instrumentCello ? 'bass' : 'treble');
     final staffCap = small ? 8 : 12;
-    final winStart = _bowedNotes.length > staffCap ? (_bowedStep ~/ staffCap) * staffCap : 0;
+    final winStart = _bowedNotes.length > staffCap ? (activeStep ~/ staffCap) * staffCap : 0;
     final staffNotes = _bowedNotes.sublist(winStart, math.min(_bowedNotes.length, winStart + staffCap));
-    final localStep = _bowedStep - winStart;
+    final localStep = activeStep - winStart;
     final left = _bowedStaffColumn(
       StaffWidget(
         key: const Key('bowed_staff'),
@@ -4201,10 +4398,10 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
         preferFlats: pf,
         colorNotes: _shouldColorStaff(ex),
         highlightIndex: localStep >= 0 && localStep < staffNotes.length ? localStep : -1,
-        completedCount: localStep.clamp(0, staffNotes.length),
+        completedCount: (_bowedStep - winStart).clamp(0, staffNotes.length),
         height: small ? 116 : (hide ? 172 : 160),
       ),
-      hideTargetName: !_guided,
+      hideTargetName: !showFingering,
       compact: small,
     );
     final board = hide
@@ -4215,9 +4412,10 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
             targetMidi: cur,
             liveMidiFloat: _liveMidiF,
             liveDetected: _liveDetected,
-            showFingerTapes: _guided,
-            sightReadMode: !_guided,
+            showFingerTapes: showFingering,
+            sightReadMode: !showFingering,
             onNoteTapped: (m) {
+              _cancelPreviewHighlight();
               if (_answered || !_bowedActive) return;
               if (_bowedStep < _bowedNotes.length) {
                 if (m == _bowedNotes[_bowedStep]) {
@@ -4267,14 +4465,19 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
           : (_wbInst == MusicTheory.instrumentTrumpet ? 'Bb' : 'C'),
     );
     final pf = _preferFlatsFor(ex, _wbInst, keySig);
-    final interactiveValves = ex['interactive_valves'] == true || !_guided;
-    final cur = _wbStep < _wbNotes.length ? _wbNotes[_wbStep] : _wbNotes.last;
+    final previewing = isPreviewingFingering;
+    final activeStep = _previewStepIdx >= 0 ? _previewStepIdx : _wbStep;
+    final showFingering = _guided || previewing;
+    final interactiveValves = !previewing && (ex['interactive_valves'] == true || !_guided);
+    final cur = _previewMidi >= 0
+        ? _previewMidi
+        : (_wbStep < _wbNotes.length ? _wbNotes[_wbStep] : _wbNotes.last);
     final out = <Widget>[
       if (small && _wbNotes.length > 5)
         Center(
           child: StorybookPill(
             key: const Key('wb_step_summary_pill'),
-            text: 'Step ${math.min(_wbStep + 1, _wbNotes.length)}/${_wbNotes.length} · Next: ${!_guided ? '#${math.min(_wbStep + 1, _wbNotes.length)}' : _fn(cur, preferFlats: pf)}',
+            text: 'Step ${math.min(activeStep + 1, _wbNotes.length)}/${_wbNotes.length} · Next: ${!showFingering ? '#${math.min(activeStep + 1, _wbNotes.length)}' : _fn(cur, preferFlats: pf)}',
             backgroundColor: UITheme.skyTint,
             textColor: UITheme.blueShadow,
             fontSize: 13,
@@ -4283,8 +4486,8 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
       else
         _stepPillWrap(
           count: _wbNotes.length,
-          step: _wbStep,
-          labelFor: (i) => !_guided ? '#${i + 1}' : _fn(_wbNotes[i], preferFlats: pf),
+          step: activeStep,
+          labelFor: (i) => !showFingering ? '#${i + 1}' : _fn(_wbNotes[i], preferFlats: pf),
           activeColor: UITheme.blue,
         ),
       StaffWidget(
@@ -4306,8 +4509,8 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
         key: _trumpetKey,
         targetMidi: cur,
         mode: interactive ? TrumpetValveWidget.modeInteractive : TrumpetValveWidget.modeDiagram,
-        showGuide: _guided,
-        hideTargetName: !_guided,
+        showGuide: showFingering,
+        hideTargetName: !showFingering,
         autoPlayAudio: false,
         onNoteBlown: (m, v) {
           if (_answered || !_wbActive) return;
@@ -4369,8 +4572,8 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
         key: _windKey,
         instrumentId: _wbInst,
         targetMidi: cur,
-        interactiveMode: true,
-        showFingering: _guided,
+        interactiveMode: !previewing,
+        showFingering: showFingering,
         onFingeringSubmitted: (matched, detail) {
           if (_answered || !_wbActive) return;
           if (matched) {

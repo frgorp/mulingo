@@ -1,14 +1,14 @@
 import 'dart:async';
-import 'dart:io' show Platform;
-import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:record/record.dart';
 
 import '../core/music_theory.dart';
+import '../core/platform_io.dart';
 import '../dsp/acoustic_coach.dart';
 import '../dsp/yin_detector.dart';
+import 'dsp_worker.dart';
 
 /// Real-time microphone pitch detection and acoustic feature extraction engine.
 ///
@@ -32,11 +32,7 @@ class MicPitchEngine extends ChangeNotifier {
 
   static bool _detectTestMode() {
     if (kIsWeb) return false;
-    try {
-      return Platform.environment.containsKey('FLUTTER_TEST');
-    } catch (_) {
-      return false;
-    }
+    return platformEnvironment.containsKey('FLUTTER_TEST');
   }
 
   static const int bufferSize = 2048;
@@ -99,14 +95,13 @@ class MicPitchEngine extends ChangeNotifier {
   int _oddByte = -1;
   int _listenGen = 0;
 
-  // --- Background isolate worker ---
-  Isolate? _worker;
-  SendPort? _workerPort;
-  ReceivePort? _workerInbox;
-  Completer<SendPort>? _workerReady;
-  bool _workerBusy = false;
+  // --- Background isolate worker (synchronous fallback on web) ---
+  late final DspWorker _dspWorker = DspWorker(
+    analyzeSync: analyzeDsp,
+    onFrameResult: _onWorkerResult,
+  );
 
-  bool get isWorkerRunning => _worker != null;
+  bool get isWorkerRunning => _dspWorker.isRunning;
 
   // ===========================================================================
   // Listening lifecycle
@@ -163,7 +158,7 @@ class MicPitchEngine extends ChangeNotifier {
         _lastError = '$e';
       });
       _micAvailable = true;
-      unawaited(_ensureWorker());
+      if (!kIsWeb && !testMode) unawaited(_dspWorker.ensureStarted());
       notifyListeners();
       return true;
     } catch (e) {
@@ -195,7 +190,6 @@ class MicPitchEngine extends ChangeNotifier {
     final was = _listening;
     _listening = false;
     _listenGen++;
-    _workerBusy = false;
     final sub = _micSub;
     _micSub = null;
     if (sub != null) {
@@ -250,20 +244,18 @@ class MicPitchEngine extends ChangeNotifier {
 
     if (_samplesSinceAnalysis < hop || _ringFilled < bufferSize) return;
     _samplesSinceAnalysis = 0;
-    if (_workerBusy) return; // drop frame rather than queue latency
+    if (_dspWorker.isBusy) return; // drop frame rather than queue latency
     final frame = _linearize();
-    if (kIsWeb || _workerPort == null) {
+    if (kIsWeb ||
+        !_dspWorker.dispatchFrame(
+          gen: _listenGen,
+          sampleRate: micSampleRate,
+          frame: frame,
+          minFreq: _minFreqFor(_currentInstrument),
+          maxFreq: _maxFreqFor(_currentInstrument),
+        )) {
       processPcmSamples(frame, micSampleRate);
-      return;
     }
-    _workerBusy = true;
-    _workerPort!.send([
-      _listenGen,
-      micSampleRate,
-      TransferableTypedData.fromList([frame]),
-      _minFreqFor(_currentInstrument),
-      _maxFreqFor(_currentInstrument),
-    ]);
   }
 
   static double _int16(int lo, int hi) {
@@ -544,94 +536,19 @@ class MicPitchEngine extends ChangeNotifier {
   /// back to synchronous DSP on web / when isolates are unavailable). Does not publish.
   Future<Map<String, dynamic>> analyzeInBackground(List<double> samples, int sampleRate,
       {double minFreq = 70.0, double maxFreq = 1250.0}) async {
-    SendPort? port;
-    try {
-      port = await _ensureWorker(force: true);
-    } catch (_) {
-      port = null;
-    }
-    if (port == null) return analyzeDsp(samples, sampleRate, minFreq: minFreq, maxFreq: maxFreq);
-    final reply = ReceivePort();
-    port.send([
-      -1,
-      sampleRate,
-      TransferableTypedData.fromList([Float64List.fromList(samples)]),
-      minFreq,
-      maxFreq,
-      reply.sendPort,
-    ]);
-    final msg = await reply.first as List;
-    reply.close();
-    final res = msg[1] as Map;
-    return {
-      'yin': Map<String, dynamic>.from(res['yin'] as Map),
-      'features': Map<String, dynamic>.from(res['features'] as Map),
-    };
+    if (kIsWeb) return analyzeDsp(samples, sampleRate, minFreq: minFreq, maxFreq: maxFreq);
+    return _dspWorker.analyzeOnce(samples, sampleRate, minFreq: minFreq, maxFreq: maxFreq);
   }
 
-  Future<SendPort?> _ensureWorker({bool force = false}) async {
-    if (kIsWeb || (testMode && !force)) return null;
-    if (_workerPort != null) return _workerPort;
-    if (_workerReady != null) return _workerReady!.future;
-    final ready = _workerReady = Completer<SendPort>();
-    final inbox = _workerInbox = ReceivePort();
-    inbox.listen(_onWorkerMessage);
-    try {
-      _worker = await Isolate.spawn(_workerMain, inbox.sendPort, debugName: 'MicPitchDSP');
-    } catch (e) {
-      debugPrint('MicPitchEngine: isolate unavailable ($e) — using synchronous DSP.');
-      inbox.close();
-      _workerInbox = null;
-      _workerReady = null;
-      if (!ready.isCompleted) ready.completeError(e);
-      return null;
-    }
-    return ready.future;
-  }
-
-  void _onWorkerMessage(dynamic msg) {
-    if (msg is SendPort) {
-      _workerPort = msg;
-      if (!(_workerReady?.isCompleted ?? true)) _workerReady!.complete(msg);
-      return;
-    }
-    if (msg is! List || msg.length < 2) return;
-    _workerBusy = false;
-    final gen = msg[0] as int;
+  void _onWorkerResult(int gen, Map<String, dynamic> res) {
     if (gen != _listenGen || !_listening) return;
-    final res = msg[1] as Map;
     final info = _buildInfoFromDsp(
-        Map<String, dynamic>.from(res['yin'] as Map), Map<String, dynamic>.from(res['features'] as Map));
+      Map<String, dynamic>.from(res['yin'] as Map),
+      Map<String, dynamic>.from(res['features'] as Map),
+    );
     _publish(info);
   }
 
   /// Shuts the reusable background isolate down (it restarts lazily on next listen).
-  void shutdownWorker() {
-    _workerPort?.send('quit');
-    _worker?.kill(priority: Isolate.beforeNextEvent);
-    _worker = null;
-    _workerPort = null;
-    _workerInbox?.close();
-    _workerInbox = null;
-    _workerReady = null;
-    _workerBusy = false;
-  }
-
-  static void _workerMain(SendPort mainPort) {
-    final inbox = ReceivePort();
-    mainPort.send(inbox.sendPort);
-    inbox.listen((dynamic msg) {
-      if (msg == 'quit') {
-        inbox.close();
-        return;
-      }
-      if (msg is! List || msg.length < 5) return;
-      final gen = msg[0] as int;
-      final sr = msg[1] as int;
-      final data = (msg[2] as TransferableTypedData).materialize().asFloat64List();
-      final res = analyzeDsp(data, sr, minFreq: msg[3] as double, maxFreq: msg[4] as double);
-      final replyTo = msg.length > 5 && msg[5] is SendPort ? msg[5] as SendPort : mainPort;
-      replyTo.send([gen, res]);
-    });
-  }
+  void shutdownWorker() => _dspWorker.shutdown();
 }

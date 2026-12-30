@@ -1,12 +1,12 @@
 {
-    "name": "mulingo",
-    "short_name": "mulingo",
+    "name": "Mulingo — Music Theory, Singing & Instruments",
+    "short_name": "Mulingo",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
-    "orientation": "portrait-primary",
+    "background_color": "#F7F1E3",
+    "theme_color": "#C84B4B",
+    "description": "Gamified music theory, sight-reading, singing & multi-instrument learning app.",
+    "orientation": "any",
     "prefer_related_applications": false,
     "icons": [
         {

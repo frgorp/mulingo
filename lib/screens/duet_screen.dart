@@ -69,6 +69,7 @@ class _DuetPlayer {
   List<Map<String, dynamic>> events = <Map<String, dynamic>>[];
   int hits = 0;
   int total = 0;
+  int previewIdx = 0;
   String activeChord = 'C';
   double micCooldown = 0.0;
   String status = 'Ready to play!';
@@ -444,6 +445,8 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
     _rebuildCharts();
     _p1PreviewTriggered.clear();
     _p2PreviewTriggered.clear();
+    _p1.previewIdx = 0;
+    _p2.previewIdx = 0;
     final lagBeats = AudioEngine.instance.outputLatencySec * (_bpm / 60.0);
     _audioBeat = 0.0;
     _currentBeat = -lagBeats;
@@ -451,6 +454,8 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
     _lastTickBeat = -1;
     _isPreviewing = true;
     _lastElapsed = Duration.zero;
+    _syncPlayerGuides(_p1);
+    _syncPlayerGuides(_p2);
     if (!_ticker.isActive) _ticker.start();
     _firePreviewEvents(_p1, _p1PreviewTriggered);
     _firePreviewEvents(_p2, _p2PreviewTriggered);
@@ -466,6 +471,8 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
     _micStarted = false;
     _p1PreviewTriggered.clear();
     _p2PreviewTriggered.clear();
+    _p1.previewIdx = 0;
+    _p2.previewIdx = 0;
     if (_ticker.isActive) _ticker.stop();
     teardownLiveAudio(stopMic: stopMic, stopAudio: wasActive);
     if (wasActive) {
@@ -523,12 +530,35 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
       }
       _firePreviewEvents(_p1, _p1PreviewTriggered);
       _firePreviewEvents(_p2, _p2PreviewTriggered);
+      bool advancePreview(_DuetPlayer p) {
+        var nextIdx = p.previewIdx;
+        for (var i = 0; i < p.events.length; i++) {
+          final eb = (p.events[i]['beat'] as num).toDouble();
+          if (eb <= _currentBeat + 0.02) {
+            nextIdx = i;
+          } else {
+            break;
+          }
+        }
+        if (nextIdx != p.previewIdx) {
+          p.previewIdx = nextIdx;
+          _syncPlayerGuides(p);
+          return true;
+        }
+        return false;
+      }
+      final visualChanged = advancePreview(_p1) | advancePreview(_p2);
+      if (visualChanged) {
+        setState(() {});
+      }
       if (_currentBeat >= _totalBeats + 0.6) {
         setState(() {
           _stopDuetInternal();
           _audioBeat = 0.0;
           _currentBeat = 0.0;
           _beat.value = 0.0;
+          _syncPlayerGuides(_p1);
+          _syncPlayerGuides(_p2);
         });
       }
       return;
@@ -598,6 +628,11 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
   }
 
   List<Map<String, dynamic>> _nextPending(_DuetPlayer p, [int count = 4]) {
+    if (_isPreviewing) {
+      if (p.events.isEmpty) return const [];
+      final start = p.previewIdx.clamp(0, p.events.length - 1);
+      return p.events.skip(start).take(count).toList();
+    }
     final out = <Map<String, dynamic>>[];
     for (final ev in p.events) {
       if (ev['hit'] != true && ev['missed'] != true) {
@@ -617,7 +652,7 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
     final targetMidi = (cur['midi'] as num).toInt();
     if (p.hasMeter) p.meter.setTargetMidi(targetMidi, instrumentId: p.inst);
     if (p.hasLane) p.lane.setLiveTarget(targetMidi);
-    if (p.module.isChordInstrument && p.diff == 'easy') {
+    if (p.module.isChordInstrument && (p.diff == 'easy' || _isPreviewing)) {
       p.activeChord = '${cur['chord']}';
     }
   }
@@ -1177,6 +1212,7 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
             borderColor: mod.color,
             height: compact ? 46 : 42,
             fontSize: 13,
+            isExpanded: true,
             items: [
               for (final m in modules)
                 DropdownMenuItem<String>(
@@ -1327,7 +1363,7 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
             targetMidi: target,
             liveMidiFloat: p.liveMidiFloat,
             liveDetected: p.liveDetected,
-            showFingerTapes: p.diff != 'hard',
+            showFingerTapes: p.diff != 'hard' || _isPreviewing,
             height: 156,
             onNoteTapped: (m) => _onPlayerNoteInput(p.num, m, ''),
           ),
@@ -1373,7 +1409,7 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
             targetMidi: target,
             liveMidiFloat: p.liveMidiFloat,
             liveDetected: p.liveDetected,
-            showNoteGuides: p.diff != 'hard',
+            showNoteGuides: p.diff != 'hard' || _isPreviewing,
             sightReadMode: p.hideCues,
             showOctaveSwitch: false,
             height: 146,
@@ -1396,6 +1432,7 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
   List<Widget> _pianoStage(_DuetPlayer p, int lo, int hi, double height) {
     final target = _targetMidi(p, -1);
     final kh = p.num == 1 ? 'PC Keys: Z X C V B N M ,' : 'PC Keys: Q W E R T Y U I';
+    final showGuides = p.diff != 'hard' || _isPreviewing;
     return [
       PianoWidget(
         key: p.pianoKey,
@@ -1403,8 +1440,8 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
         endMidi: hi,
         height: height,
         colorKeys: AppState.instance.colorKeysEnabled,
-        showLabels: p.diff != 'hard',
-        guideMidis: (p.diff == 'hard' || target < 0) ? const <int>[] : <int>[target],
+        showLabels: showGuides,
+        guideMidis: (!showGuides || target < 0) ? const <int>[] : <int>[target],
         timbre: p.module.timbre,
         keyboardInputEnabled: false,
         onNotePressed: (m) => _onPlayerNoteInput(p.num, m, ''),

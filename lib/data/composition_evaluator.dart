@@ -4,13 +4,15 @@
 // ignore_for_file: prefer_single_quotes
 
 import 'dart:convert';
-import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' show Color;
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:path_provider/path_provider.dart';
 
 import '../core/music_theory.dart';
+import '../core/platform_io.dart';
+import '../core/web_bridge.dart';
 
 class CompositionEvaluator {
   CompositionEvaluator._();
@@ -555,9 +557,13 @@ class CompositionEvaluator {
   // Persistence (<storage>/compositions/*.json)
   // ---------------------------------------------------------------------------
 
+  static const String webCompositionsKey = 'mulingo_compositions_v1';
+  static bool get _useWebKv =>
+      storageDirOverride == null && (kIsWeb || WebBridge.memoryStoreForTesting != null);
+
   /// Resolves & caches the app storage directory (no-op when [storageDirOverride] is set).
   static Future<void> init() async {
-    if (storageDirOverride != null || _cachedStorageDir != null) return;
+    if (_useWebKv || storageDirOverride != null || _cachedStorageDir != null) return;
     try {
       final dir = await getApplicationDocumentsDirectory();
       _cachedStorageDir = dir.path;
@@ -573,7 +579,7 @@ class CompositionEvaluator {
   static String? get compositionsDirPath {
     final root = storageDir;
     if (root == null) return null;
-    return "$root${Platform.pathSeparator}$compDir";
+    return "$root$platformPathSeparator$compDir";
   }
 
   /// Saves a composition JSON (sync; requires [storageDirOverride] or a prior [init]).
@@ -591,13 +597,19 @@ class CompositionEvaluator {
       "timbre": timbre,
       "bpm": bpm,
     };
+    if (_useWebKv) {
+      final all = listCompositions()..add(data);
+      WebBridge.kvSet(webCompositionsKey, jsonEncode(all));
+      return data;
+    }
     final dirPath = compositionsDirPath;
     if (dirPath != null) {
-      try {
-        Directory(dirPath).createSync(recursive: true);
-        File("$dirPath${Platform.pathSeparator}$compId.json").writeAsStringSync(
-            const JsonEncoder.withIndent("\t").convert(data));
-      } catch (_) {}
+      createDirectorySync(dirPath);
+      writeFileStringSync(
+        "$dirPath$platformPathSeparator$compId.json",
+        const JsonEncoder.withIndent("\t").convert(data),
+        createParent: true,
+      );
     }
     return data;
   }
@@ -612,26 +624,34 @@ class CompositionEvaluator {
   /// Lists saved compositions (sync; requires [storageDirOverride] or a prior [init]).
   static List<Map<String, dynamic>> listCompositions() {
     final out = <Map<String, dynamic>>[];
+    if (_useWebKv) {
+      final raw = WebBridge.kvGet(webCompositionsKey);
+      if (raw == null || raw.isEmpty) return out;
+      try {
+        final parsed = jsonDecode(raw);
+        if (parsed is List) {
+          for (final item in parsed) {
+            if (item is Map && item.containsKey("steps")) {
+              out.add(Map<String, dynamic>.from(item));
+            }
+          }
+        }
+      } catch (_) {}
+      return out;
+    }
     final dirPath = compositionsDirPath;
     if (dirPath == null) return out;
-    final dir = Directory(dirPath);
-    if (!dir.existsSync()) return out;
-    try {
-      final files = dir
-          .listSync()
-          .whereType<File>()
-          .where((f) => f.path.endsWith(".json"))
-          .toList()
-        ..sort((a, b) => a.path.compareTo(b.path));
-      for (final f in files) {
-        try {
-          final parsed = jsonDecode(f.readAsStringSync());
-          if (parsed is Map && parsed.containsKey("steps")) {
-            out.add(Map<String, dynamic>.from(parsed));
-          }
-        } catch (_) {}
-      }
-    } catch (_) {}
+    if (!directoryExistsSync(dirPath)) return out;
+    for (final path in listDirectoryFilesSync(dirPath, suffix: ".json")) {
+      final raw = readFileStringSync(path);
+      if (raw == null || raw.isEmpty) continue;
+      try {
+        final parsed = jsonDecode(raw);
+        if (parsed is Map && parsed.containsKey("steps")) {
+          out.add(Map<String, dynamic>.from(parsed));
+        }
+      } catch (_) {}
+    }
     return out;
   }
 

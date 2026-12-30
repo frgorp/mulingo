@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
@@ -8,7 +7,10 @@ import 'package:path_provider/path_provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../core/map_utils.dart';
 import '../core/music_theory.dart';
+import '../core/platform_io.dart';
+import '../core/web_bridge.dart';
 import '../state/app_state.dart';
+import 'audio_engine.dart';
 import 'local_secrets.dart';
 
 /// Offline-first 100% Pure Firebase Google Sign-In + Cloud Firestore v2 Sync.
@@ -21,6 +23,7 @@ class CloudSync extends ChangeNotifier {
       'https://identitytoolkit.googleapis.com/v1';
   static const String firebaseTokenUrl =
       'https://securetoken.googleapis.com/v1/token';
+  static const String webAuthStorageKey = 'mulingo_auth_v1';
 
   Map<String, dynamic> config = {};
   String activePlatform = '';
@@ -34,19 +37,22 @@ class CloudSync extends ChangeNotifier {
   int _tokenExpiryUnix = 0;
   String lastSyncStatus = 'Offline (Local Save)';
 
-  HttpServer? _callbackServer;
+  LoopbackAuthServer? _callbackServer;
+  Timer? _autoSyncTimer;
   String _pendingState = '';
   String _pendingSessionId = '';
   bool _authPending = false;
   bool _syncInProgress = false;
   String? _authCachePath;
 
+  bool get _useWebKvAuth => kIsWeb || WebBridge.memoryStoreForTesting != null;
+
   bool get authPending => _authPending;
   bool get syncInProgress => _syncInProgress;
   bool get needsManualUri => _pendingSessionId.isNotEmpty;
 
   Future<void> initialize() async {
-    if (!kIsWeb) {
+    if (!_useWebKvAuth) {
       try {
         final dir = await getApplicationDocumentsDirectory();
         _authCachePath = '${dir.path}/mulingo_auth.json';
@@ -54,6 +60,37 @@ class CloudSync extends ChangeNotifier {
     }
     loadConfig();
     _loadCachedAuth();
+
+    // On Web, automatically finish any pending Firebase signInWithRedirect return.
+    if ((kIsWeb || WebBridge.webRedirectOverrideForTesting != null) &&
+        isConfigured &&
+        !isSignedIn) {
+      final res = await WebBridge.firebaseWebConsumeRedirectResult(
+        apiKey: (config['api_key'] ?? '').toString().trim(),
+        projectId: (config['project_id'] ?? '').toString().trim(),
+        authDomain: normalizeAuthDomain(
+          (config['auth_domain'] ?? '').toString(),
+          (config['project_id'] ?? '').toString(),
+        ),
+      );
+      if (res != null &&
+          (res['idToken'] ?? '').toString().isNotEmpty &&
+          (res['localId'] ?? '').toString().isNotEmpty) {
+        _applyAuthResponse(res);
+        unawaited(syncNow());
+      }
+    }
+  }
+
+  /// Schedules a gentle background sync after local state saves while signed in.
+  void scheduleDebouncedAutoSync() {
+    if (AudioEngine.testMode || !isConfigured || !isSignedIn) return;
+    _autoSyncTimer?.cancel();
+    _autoSyncTimer = Timer(const Duration(seconds: 4), () {
+      if (isConfigured && isSignedIn && !_syncInProgress) {
+        unawaited(syncNow());
+      }
+    });
   }
 
   void loadConfig([String platformOverride = '']) {
@@ -90,11 +127,15 @@ class CloudSync extends ChangeNotifier {
       };
 
   void _loadCachedAuth() {
-    if (kIsWeb || _authCachePath == null) return;
+    String? raw;
+    if (_useWebKvAuth) {
+      raw = WebBridge.kvGet(webAuthStorageKey);
+    } else if (_authCachePath != null) {
+      raw = readFileStringSync(_authCachePath!);
+    }
+    if (raw == null || raw.isEmpty) return;
     try {
-      final f = File(_authCachePath!);
-      if (!f.existsSync()) return;
-      final d = jsonDecode(f.readAsStringSync());
+      final d = jsonDecode(raw);
       if (d is Map && (d['refresh_token'] ?? '').toString().isNotEmpty) {
         userUid = (d['uid'] ?? '').toString();
         userEmail = (d['email'] ?? '').toString();
@@ -112,20 +153,22 @@ class CloudSync extends ChangeNotifier {
   }
 
   void _saveCachedAuth() {
-    if (kIsWeb || _authCachePath == null) return;
-    try {
-      final f = File(_authCachePath!);
-      f.writeAsStringSync(jsonEncode({
-        'uid': userUid,
-        'email': userEmail,
-        'name': userName,
-        'refresh_token': _refreshToken,
-      }));
-    } catch (_) {}
+    final payload = jsonEncode({
+      'uid': userUid,
+      'email': userEmail,
+      'name': userName,
+      'refresh_token': _refreshToken,
+    });
+    if (_useWebKvAuth) {
+      WebBridge.kvSet(webAuthStorageKey, payload);
+      return;
+    }
+    if (_authCachePath == null) return;
+    writeFileStringSync(_authCachePath!, payload, createParent: true);
   }
 
   Future<void> cancelPendingSignIn() async {
-    await _callbackServer?.close(force: true);
+    await _callbackServer?.close();
     _callbackServer = null;
     _pendingState = '';
     _pendingSessionId = '';
@@ -137,6 +180,8 @@ class CloudSync extends ChangeNotifier {
   }
 
   Future<void> signOut() async {
+    _autoSyncTimer?.cancel();
+    _autoSyncTimer = null;
     await cancelPendingSignIn();
     _syncInProgress = false;
     isSignedIn = false;
@@ -147,11 +192,11 @@ class CloudSync extends ChangeNotifier {
     _refreshToken = '';
     _tokenExpiryUnix = 0;
     lastSyncStatus = 'Signed out (Local offline save active)';
-    if (!kIsWeb && _authCachePath != null) {
-      try {
-        final f = File(_authCachePath!);
-        if (f.existsSync()) f.deleteSync();
-      } catch (_) {}
+    if (_useWebKvAuth) {
+      WebBridge.kvRemove(webAuthStorageKey);
+      if (kIsWeb) unawaited(WebBridge.firebaseWebSignOut());
+    } else if (_authCachePath != null) {
+      deleteFileSync(_authCachePath!);
     }
     notifyListeners();
   }
@@ -255,32 +300,96 @@ btn.addEventListener("click",async function(){btn.disabled=true;try{var r=await 
 
   Future<void> startGoogleSignIn() async {
     if (!isConfigured) {
-      lastSyncStatus =
-          'Configure FIREBASE_API_KEY & FIREBASE_PROJECT_ID in .env first.';
+      lastSyncStatus = kIsWeb
+          ? 'Firebase Web config is not set on this build — progress is saved locally in your browser.'
+          : 'Configure FIREBASE_API_KEY & FIREBASE_PROJECT_ID in .env first.';
       notifyListeners();
       return;
     }
 
-    await _callbackServer?.close(force: true);
+    await _callbackServer?.close();
     _callbackServer = null;
 
+    // Web (GitHub Pages / browser): invoke Firebase JS Auth popup directly in-page
+    // (with automatic redirect fallback on popup-blocked mobile browsers).
+    if (kIsWeb || WebBridge.webSignInOverrideForTesting != null) {
+      _authPending = true;
+      lastSyncStatus = 'Opening Google Sign-In...';
+      notifyListeners();
+      final res = await WebBridge.firebaseWebSignIn(
+        apiKey: (config['api_key'] ?? '').toString().trim(),
+        projectId: (config['project_id'] ?? '').toString().trim(),
+        authDomain: normalizeAuthDomain(
+          (config['auth_domain'] ?? '').toString(),
+          (config['project_id'] ?? '').toString(),
+        ),
+      );
+      if (res != null && res['redirecting'] == true) {
+        lastSyncStatus = 'Redirecting to Google Sign-In...';
+        notifyListeners();
+        return;
+      }
+      _authPending = false;
+      if (res != null &&
+          (res['idToken'] ?? '').toString().isNotEmpty &&
+          (res['localId'] ?? '').toString().isNotEmpty) {
+        _applyAuthResponse(res);
+        await syncNow();
+        return;
+      }
+      final errCode = (res?['code'] ?? '').toString();
+      final errMsg = (res?['error'] ?? '').toString().trim();
+      if (errCode.contains('popup-closed-by-user') ||
+          errCode.contains('cancelled-popup-request')) {
+        lastSyncStatus = 'Google Sign-In cancelled (Browser save active)';
+      } else if (errCode.contains('unauthorized-domain')) {
+        lastSyncStatus =
+            'Add this site domain under Firebase Console -> Authentication -> Authorized domains.';
+      } else if (errMsg.isNotEmpty) {
+        lastSyncStatus = 'Google Sign-In failed: $errMsg';
+      } else {
+        lastSyncStatus = 'Google Sign-In did not complete (Browser save active).';
+      }
+      notifyListeners();
+      return;
+    }
+
     if (!kIsWeb) {
-      try {
-        _callbackServer = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-        final port = _callbackServer!.port;
-        _pendingState =
-            '${DateTime.now().millisecondsSinceEpoch}_${math.Random().nextInt(999999)}';
+      _pendingState =
+          '${DateTime.now().millisecondsSinceEpoch}_${math.Random().nextInt(999999)}';
+      final server = await LoopbackAuthServer.start(
+        buildLoginHtml: () => buildLocalFirebaseLoginHtml(
+          (config['api_key'] ?? '').toString(),
+          (config['project_id'] ?? '').toString(),
+          (config['auth_domain'] ?? '').toString(),
+          _pendingState,
+        ),
+        onCompletePost: (bodyStr) async {
+          try {
+            final d = jsonDecode(bodyStr) as Map<String, dynamic>;
+            if (d['state'] == _pendingState &&
+                (d['idToken'] ?? '').toString().isNotEmpty &&
+                (d['localId'] ?? '').toString().isNotEmpty) {
+              _authPending = false;
+              _pendingState = '';
+              _applyAuthResponse(d);
+              _callbackServer = null;
+              unawaited(syncNow());
+              return true;
+            }
+          } catch (_) {}
+          return false;
+        },
+      );
+      if (server != null) {
+        _callbackServer = server;
         _authPending = true;
         lastSyncStatus =
             'Finish Google Sign-In in your browser (click Continue with Google)...';
         notifyListeners();
-
-        _listenLoopback(_callbackServer!);
-        final uri = Uri.parse('http://localhost:$port/login');
+        final uri = Uri.parse('http://localhost:${server.port}/login');
         await launchUrl(uri, mode: LaunchMode.externalApplication);
         return;
-      } catch (_) {
-        _callbackServer = null;
       }
     }
 
@@ -316,52 +425,6 @@ btn.addEventListener("click",async function(){btn.disabled=true;try{var r=await 
       lastSyncStatus = 'Offline — could not reach Firebase ($e).';
       notifyListeners();
     }
-  }
-
-  void _listenLoopback(HttpServer server) {
-    server.listen((HttpRequest req) async {
-      final path = req.uri.path;
-      if (req.method == 'GET' && (path == '/' || path == '/login')) {
-        req.response
-          ..statusCode = HttpStatus.ok
-          ..headers.contentType = ContentType.html
-          ..write(buildLocalFirebaseLoginHtml(
-            (config['api_key'] ?? '').toString(),
-            (config['project_id'] ?? '').toString(),
-            (config['auth_domain'] ?? '').toString(),
-            _pendingState,
-          ));
-        await req.response.close();
-        return;
-      }
-      if (req.method == 'POST' && path == '/complete') {
-        final bodyStr = await utf8.decoder.bind(req).join();
-        try {
-          final d = jsonDecode(bodyStr) as Map<String, dynamic>;
-          if (d['state'] == _pendingState &&
-              (d['idToken'] ?? '').toString().isNotEmpty &&
-              (d['localId'] ?? '').toString().isNotEmpty) {
-            req.response
-              ..statusCode = HttpStatus.ok
-              ..headers.contentType = ContentType.json
-              ..write('{"ok":true}');
-            await req.response.close();
-            _authPending = false;
-            _pendingState = '';
-            _applyAuthResponse(d);
-            await server.close(force: true);
-            _callbackServer = null;
-            await syncNow();
-            return;
-          }
-        } catch (_) {}
-        req.response.statusCode = HttpStatus.badRequest;
-        await req.response.close();
-        return;
-      }
-      req.response.statusCode = HttpStatus.notFound;
-      await req.response.close();
-    });
   }
 
   Future<void> completeGoogleSignInFromUri(String callbackUri) async {

@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -7,10 +6,12 @@ import 'package:flutter/services.dart';
 import 'package:image/image.dart' as img;
 
 import '../core/music_theory.dart';
+import '../core/platform_io.dart';
 import '../core/ui_theme.dart';
 import '../dsp/melody_transcriber.dart';
 import '../services/audio_engine.dart';
 import '../services/gemini_omr_client.dart';
+import '../services/local_secrets.dart';
 import '../services/mic_pitch_engine.dart';
 import '../services/sheet_file_importer.dart';
 import '../services/sheet_music_scanner.dart';
@@ -139,7 +140,9 @@ class SheetMusicImportDialog extends StatefulWidget {
 
 class SheetMusicImportDialogState extends State<SheetMusicImportDialog> {
   late String _tab;
-  late final bool _geminiAvailable;
+  bool _geminiAvailable = false;
+  bool _geminiKeyFormOpen = false;
+  final TextEditingController _geminiKeyInput = TextEditingController();
 
   // ---------------- Photo OMR ----------------
   img.Image? _lastImage;
@@ -214,25 +217,37 @@ class SheetMusicImportDialogState extends State<SheetMusicImportDialog> {
     ].contains(widget.initialTab)
         ? widget.initialTab
         : SheetMusicImportDialog.tabPhoto;
-    bool avail = false;
+    _refreshGeminiAvailable();
+    LocalSecrets.changes.addListener(_onLocalSecretsChanged);
+    _lane.configureTargets(const [67], holdSec: 0.65, freeTuner: true);
+  }
+
+  void _refreshGeminiAvailable() {
+    var avail = false;
     try {
       avail = GeminiOmrClient.isAvailable();
     } catch (_) {
       avail = false;
     }
     _geminiAvailable = avail;
-    _lane.configureTargets(const [67], holdSec: 0.65, freeTuner: true);
+  }
+
+  void _onLocalSecretsChanged() {
+    if (!mounted) return;
+    setState(_refreshGeminiAvailable);
   }
 
   @override
   void dispose() {
     _aiGen++;
+    LocalSecrets.changes.removeListener(_onLocalSecretsChanged);
     _stopRecordingInternal(stopMic: true);
     _filePreviewTimer?.cancel();
     _recPreviewTimer?.cancel();
     _omrTitle.dispose();
     _fileTitle.dispose();
     _recTitle.dispose();
+    _geminiKeyInput.dispose();
     _lane.dispose();
     super.dispose();
   }
@@ -278,7 +293,7 @@ class SheetMusicImportDialogState extends State<SheetMusicImportDialog> {
       final f = res.files.first;
       Uint8List? bytes = f.bytes;
       if (bytes == null && f.path != null) {
-        bytes = await File(f.path!).readAsBytes();
+        bytes = await readFileBytesAsync(f.path!);
       }
       if (bytes == null) return null;
       return PickedSheetFile(name: f.name, bytes: bytes);
@@ -1229,11 +1244,74 @@ class SheetMusicImportDialogState extends State<SheetMusicImportDialog> {
         ),
         if (!_geminiAvailable) ...[
           const SizedBox(height: 6),
-          Text(
-            GeminiOmrClient.missingKeyTip,
-            key: const Key('import_gemini_tip'),
-            style: UITheme.bodyStyle(size: 12, color: UITheme.purpleShadow),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                GeminiOmrClient.missingKeyTip,
+                key: const Key('import_gemini_tip'),
+                style: UITheme.bodyStyle(size: 12, color: UITheme.purpleShadow),
+              ),
+              StorybookSoftButton(
+                key: const Key('import_gemini_key_toggle'),
+                label: _geminiKeyFormOpen ? 'Hide Key Box' : 'Enter My Gemini Key',
+                tintBg: UITheme.purpleTint,
+                textColor: UITheme.purpleShadow,
+                fontSize: 12,
+                radius: 10,
+                height: 32,
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                onPressed: () => setState(() => _geminiKeyFormOpen = !_geminiKeyFormOpen),
+              ),
+            ],
           ),
+          if (_geminiKeyFormOpen) ...[
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    key: const Key('import_gemini_key_input'),
+                    controller: _geminiKeyInput,
+                    obscureText: true,
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    style: UITheme.bodyStyle(size: 13),
+                    decoration: const InputDecoration(
+                      isDense: true,
+                      fillColor: UITheme.bgSubtle,
+                      hintText: 'Paste your Gemini API key (saved locally only)...',
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                StorybookButton(
+                  key: const Key('import_gemini_key_save'),
+                  label: 'Save',
+                  fillColor: UITheme.purple,
+                  shadowColor: UITheme.purpleShadow,
+                  fontSize: 13,
+                  radius: 10,
+                  height: 38,
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                  onPressed: () {
+                    final raw = _geminiKeyInput.text.trim();
+                    if (raw.isEmpty) return;
+                    LocalSecrets.setUserGeminiApiKey(raw);
+                    _geminiKeyInput.clear();
+                    setState(() {
+                      _geminiKeyFormOpen = false;
+                      _refreshGeminiAvailable();
+                      _omrStatus = 'Gemini API key saved locally — tap ✨ AI Scan (Gemini) anytime!';
+                      _omrStatusColor = UITheme.greenShadow;
+                    });
+                  },
+                ),
+              ],
+            ),
+          ],
         ],
         const SizedBox(height: 10),
         Wrap(

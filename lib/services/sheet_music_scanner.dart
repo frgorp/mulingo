@@ -1,10 +1,12 @@
 import 'dart:convert';
-import 'dart:io';
 import 'dart:math' as math;
-import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:image/image.dart' as img;
 import 'package:path_provider/path_provider.dart';
+
+import '../core/platform_io.dart';
+import '../core/web_bridge.dart';
 
 import '../core/music_theory.dart';
 
@@ -88,8 +90,12 @@ class SheetMusicScanner {
   static String? get importedPath {
     final d = storageDir;
     if (d == null) return null;
-    return '$d${Platform.pathSeparator}$importedFileName';
+    return '$d$platformPathSeparator$importedFileName';
   }
+
+  static const String webImportedSongsKey = 'mulingo_imported_songs_v1';
+  static bool get _useWebKv =>
+      storageDirOverride == null && (kIsWeb || WebBridge.memoryStoreForTesting != null);
 
   // ---------------------------------------------------------------------------
   // Scanning
@@ -106,10 +112,8 @@ class SheetMusicScanner {
   /// Loads a PNG/JPG/WEBP file from disk and runs offline OMR scanning on it.
   static Map<String, dynamic> scanImageFile(String filePath,
       {String clef = 'treble', String keySig = 'C'}) {
-    Uint8List bytes;
-    try {
-      bytes = File(filePath).readAsBytesSync();
-    } catch (_) {
+    final bytes = readFileBytesSync(filePath);
+    if (bytes == null) {
       return _scanError(
           'Could not load image file (use PNG, JPG, or WEBP).', null);
     }
@@ -555,12 +559,17 @@ class SheetMusicScanner {
   /// missing or storage is not yet resolved.
   static List<Map<String, dynamic>> loadImportedSongs([String? path]) {
     final out = <Map<String, dynamic>>[];
-    final p = path ?? importedPath;
-    if (p == null) return out;
-    final f = File(p);
+    String? raw;
+    if (path == null && _useWebKv) {
+      raw = WebBridge.kvGet(webImportedSongsKey);
+    } else {
+      final p = path ?? importedPath;
+      if (p == null) return out;
+      raw = readFileStringSync(p);
+    }
+    if (raw == null || raw.isEmpty) return out;
     try {
-      if (!f.existsSync()) return out;
-      final parsed = jsonDecode(f.readAsStringSync());
+      final parsed = jsonDecode(raw);
       if (parsed is List) {
         for (final item in parsed) {
           if (item is Map && item.containsKey('id') && item.containsKey('notes')) {
@@ -575,23 +584,23 @@ class SheetMusicScanner {
   /// Async convenience: resolves storage first, then loads.
   static Future<List<Map<String, dynamic>>> loadImportedSongsAsync(
       [String? path]) async {
-    if (path == null) await ensureStorageDir();
+    if (path == null && !_useWebKv) await ensureStorageDir();
     return loadImportedSongs(path);
   }
 
   /// Writes the full imported songs list (pretty-printed with tab indentation).
   static bool writeImportedSongs(List<Map<String, dynamic>> songs,
       [String? path]) {
+    if (path == null && _useWebKv) {
+      return WebBridge.kvSet(webImportedSongsKey, jsonEncode(songs));
+    }
     final p = path ?? importedPath;
     if (p == null) return false;
-    try {
-      final f = File(p);
-      f.parent.createSync(recursive: true);
-      f.writeAsStringSync(const JsonEncoder.withIndent('\t').convert(songs));
-      return true;
-    } catch (_) {
-      return false;
-    }
+    return writeFileStringSync(
+      p,
+      const JsonEncoder.withIndent('\t').convert(songs),
+      createParent: true,
+    );
   }
 
   /// Builds the Songbook song map for scanned notes (without saving).

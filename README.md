@@ -244,9 +244,22 @@ Mulingo runs **100% offline by default** with zero keys required. When you want 
    - At runtime, `LocalSecrets.getFirebaseConfig()` automatically detects the active platform (`android` / `windows` / `linux` / `macos` / `web` / `ios`) and overlays platform-specific `FIREBASE_<PLATFORM>_*` values (or `.env.<platform>`) on top of shared `FIREBASE_*` defaults, resolving: **OS env vars → local/app-data `.env.<platform>` → `.env` → compile-time `--dart-define`** (with legacy `secrets.json` fallback).
    - Full variable reference & per-platform pure Firebase walkthrough: [docs/FIREBASE_SETUP.md](docs/FIREBASE_SETUP.md).
 
+## Hosting on GitHub Pages (Hybrid Web Storage + Firebase Sync)
+
+Mulingo compiles cleanly to a static Flutter Web bundle (`.github/workflows/pages.yml` + `make web`) that runs directly on **GitHub Pages** with free HTTPS (enabling live browser microphone pitch detection):
+
+1. **Enable GitHub Pages:** In your GitHub repo go to **Settings → Pages → Source** and select **GitHub Actions**. Pushing to `main` automatically runs `flutter analyze`, `flutter test`, `flutter build web --release --base-href /<repo>/`, and publishes to `https://<user>.github.io/<repo>/`.
+2. **Hybrid Persistence (`localStorage` + Firebase Cloud Sync):**
+   - Visitors can start learning immediately with zero login — progress, imported sheets, compositions, and custom karaoke charts persist locally in browser `localStorage`.
+   - To enable cross-device **Google Sign-In + Firestore sync** on GitHub Pages:
+     1. Add your public Firebase Web config (`FIREBASE_WEB_API_KEY`, `FIREBASE_WEB_PROJECT_ID`, `FIREBASE_WEB_APP_ID`, `FIREBASE_WEB_AUTH_DOMAIN` — or shared `FIREBASE_*`) under **GitHub Repo → Settings → Secrets and variables → Actions**.
+     2. Add `<your-username>.github.io` to **Firebase Console → Authentication → Settings → Authorized domains**.
+     3. Ensure Firestore Security Rules restrict `users/{uid}/**` to `request.auth.uid == uid` (see [docs/FIREBASE_SETUP.md](docs/FIREBASE_SETUP.md)).
+3. **Bring Your Own Gemini API Key (Optional):** Public GitHub Pages builds never embed `GEMINI_API_KEY`. Offline Sheet Photo OMR & MusicXML/MIDI always work free, and learners can optionally paste their own Gemini API key in **Profile → Settings** (or inline inside **Import Sheet → Enter My Gemini Key**) — stored solely in their own browser's `localStorage`.
+
 ## Running Automated Tests
 
-Mulingo includes **315 automated Flutter unit, widget, and visual parity tests** (`0` analyzer warnings, `0` RenderFlex overflows across `360×740` mobile & `1280×800` tablet) covering **Early-Exit YIN pitch detection (`0.07 ms/frame`)**, real-time **AcousticCoach** & **VocalCoachAnalyzer**, offline **MelodyTranscriber**, hybrid multisampled OGG + procedural WAV **AudioEngine**, Isolate **MicPitchEngine** & **MidiInputEngine**, all **9 pluggable `InstrumentModule`s**, full **Curriculum** (including the 6-unit Flagship Singing Course + `ear_echo_play`), **22+ Songbook songs + Two-Hand LH**, **5 Pop songs**, **7 Duets**, **8 Karaoke songs**, offline **Photo OMR / MusicXML / `.mxl` / MIDI / Gemini AI Scan / YouTube LRC-VTT**, true multi-touch **PianoWidget**, Swipe-to-Strum **Guitar/Ukulele**, **Strings/Winds/Trumpet** technique cues, **Scroll ↔ Page View**, **5-tab `MainShell`**, **3-Tier Notation Policy**, **SM-2 SRS `Smart Review`**, and **Firebase Firestore v2** conflict-free merge:
+Mulingo includes **376+ automated Flutter unit, widget, and visual parity tests** (`0` analyzer warnings, `0` RenderFlex overflows across `360×740` mobile & `1280×800` tablet) covering **Early-Exit YIN pitch detection (`0.07 ms/frame`)**, real-time **AcousticCoach** & **VocalCoachAnalyzer**, offline **MelodyTranscriber**, hybrid multisampled OGG + procedural WAV **AudioEngine**, Isolate **MicPitchEngine** & **MidiInputEngine**, all **10 pluggable `InstrumentModule`s** (including playable **Otamatone**), full **Curriculum** (including the 6-unit Flagship Singing Course + `ear_echo_play` + Otamatone Fun Lab), **22+ Songbook songs + Two-Hand LH**, **5 Pop songs**, **7 Duets**, **8 Karaoke songs**, **Hear Piece live fingering highlights**, hybrid **Web `localStorage` + Firebase Web Auth + BYO Gemini key**, offline **Photo OMR / MusicXML / `.mxl` / MIDI / Gemini AI Scan / YouTube LRC-VTT**, true multi-touch **PianoWidget**, Swipe-to-Strum **Guitar/Ukulele**, **Strings/Winds/Trumpet/Otamatone** technique cues, **Scroll ↔ Page View**, **5-tab `MainShell`**, **3-Tier Notation Policy**, **SM-2 SRS `Smart Review`**, and **Firebase Firestore v2** conflict-free merge:
 
 ```bash
 make test
