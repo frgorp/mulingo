@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:ui' show Color;
 
 import '../core/music_theory.dart';
@@ -79,7 +80,12 @@ class UkuleleModule extends InstrumentModule {
   // ===========================================================================
 
   @override
-  int songbookShift(List<dynamic> rawNotes) => 0;
+  int songbookShift(List<dynamic> rawNotes) {
+    final midis = InstrumentModule.pitchedMidis(rawNotes);
+    if (midis.isEmpty) return 0;
+    final lo = midis.reduce(math.min);
+    return lo < 60 ? 12 : 0;
+  }
 
   @override
   int get popMelodyShift => 0;
@@ -123,11 +129,12 @@ class UkuleleModule extends InstrumentModule {
       'lessons': <Map<String, dynamic>>[
         {
           'id': 'ukulele_strings',
-          'title': 'Meet the 4 Strings (G-C-E-A)',
-          'subtitle': 'Good Cats Eat Apples — pluck all 4 ukulele strings!',
+          'title': 'First Fretted Notes (Frets 1–3)',
+          'subtitle':
+              'Press frets 1–3 on C, E & A strings to play your first fretted ukulele notes!',
           'xp': 30,
           'gems': 12,
-          'icon': 'GCE',
+          'icon': 'FRT',
           'generator': 'ukulele_strings',
         },
         {
@@ -142,7 +149,8 @@ class UkuleleModule extends InstrumentModule {
         {
           'id': 'ukulele_chords_2',
           'title': 'Island Chord Shapes',
-          'subtitle': 'Master G, G7, Dm, and A chords by sight and ear!',
+          'subtitle':
+              'Master G, G7, Dm, D, Em, and A chords by sight and ear!',
           'xp': 45,
           'gems': 20,
           'icon': 'G7',
@@ -151,7 +159,8 @@ class UkuleleModule extends InstrumentModule {
         {
           'id': 'ukulele_chord_combos',
           'title': 'Ukulele Chord Combinations',
-          'subtitle': 'Practice real song progressions (C–Am–F–C & C–G–Am–F)!',
+          'subtitle':
+              'Practice real song progressions (C–Am–F–C, C–G–Am–F, G–D–Em–C & Am–Dm–Em–Am)!',
           'xp': 55,
           'gems': 25,
           'icon': 'CMB',
@@ -199,7 +208,7 @@ class UkuleleModule extends InstrumentModule {
       case 'ukulele_chords_1':
         return _genUkuleleChords(const ['C', 'Am', 'F']);
       case 'ukulele_chords_2':
-        return _genUkuleleChords(const ['G', 'G7', 'Dm', 'A']);
+        return _genUkuleleChords(const ['G', 'G7', 'Dm', 'D', 'Em', 'A']);
       case 'ukulele_chord_combos':
         return buildChordCombos();
       default:
@@ -225,6 +234,24 @@ class UkuleleModule extends InstrumentModule {
       'hint': 'From left to right: G – C – E – A (Good Cats Eat Apples)!',
       'target_string': stringIdx,
       'target_fret': 0,
+      'audio_note': MusicTheory.ukuleleOpenMidi[stringIdx],
+      'timbre': 'ukulele',
+    };
+  }
+
+  Map<String, dynamic> _makeUkuleleScaleEx(List<int> notes, String prompt) {
+    return {
+      'type': 'scale_play',
+      'instrument_id': MusicTheory.instrumentUkulele,
+      'scale_id': 'major',
+      'prompt': prompt,
+      'hint':
+          'Press cleanly right behind frets 1, 2, or 3 (Finger 1 -> Fret 1, Finger 2 -> Fret 2, Finger 3 -> Fret 3)!',
+      'target_midis': notes,
+      'piano_start_midi': 60,
+      'piano_end_midi': 76,
+      'start_fret': 1,
+      'num_frets': 4,
       'timbre': 'ukulele',
     };
   }
@@ -242,26 +269,63 @@ class UkuleleModule extends InstrumentModule {
   }
 
   List<Map<String, dynamic>> _genUkuleleStrings() {
+    final frettedTeach = <String, dynamic>{
+      'title': 'First Fretted Notes on Ukulele (Frets 1–3)',
+      'body':
+          'Each fret climbs one half-step! Start from your open C, E, and A strings and press right behind Frets 1–3 to unlock every note of the C Major scale (C4–D4–E4–F4–G4–A4–B4–C5).',
+      'clef': 'treble',
+      'midis': <int>[60, 62, 64, 65, 67, 69, 71, 72],
+      'key_signature': 'C',
+      'time_signature': '',
+      'rhythm_symbol': '',
+      'timbre': 'ukulele',
+    };
+    final ex0 = _makeUkuleleStringEx(
+      1,
+      'Anchor Warm-Up: Pluck your open C string (String 3) — home base before fretting!',
+    );
+    ex0['teach_card'] = frettedTeach;
     return [
-      _makeUkuleleStringEx(0, 'Pluck String 4 — Top G string (Good)!'),
-      _makeUkuleleStringEx(1, 'Pluck String 3 — Thickest C string (Cats)!'),
-      _makeUkuleleStringEx(2, 'Pluck String 2 — E string (Eat)!'),
-      _makeUkuleleStringEx(3, 'Pluck String 1 — High A string (Apples)!'),
+      ex0,
+      _makeUkuleleScaleEx(
+        const [60, 62, 64, 65, 67],
+        'C & E Strings (Frets 0–3): Play open C4 -> D4 (C Fret 2) -> open E4 -> F4 (E Fret 1) -> G4 (E Fret 3)!',
+      ),
+      _makeUkuleleScaleEx(
+        const [69, 71, 72, 71, 69],
+        'High A String (Frets 0–3): Play open A4 -> B4 (A Fret 2) -> C5 (A Fret 3) -> B4 -> A4!',
+      ),
+      _makeUkuleleScaleEx(
+        const [60, 62, 64, 65, 67, 69, 72],
+        'Island Fretboard Melody (Frets 0–3): Connect C4 – D4 – E4 – F4 – G4 – A4 – C5!',
+      ),
     ];
   }
 
   List<Map<String, dynamic>> _genUkuleleChords(List<String> symbols) {
     final exs = <Map<String, dynamic>>[];
     for (var i = 0; i < symbols.length; i++) {
-      exs.add(_makeUkuleleChordEx(symbols[i], i < 2));
+      exs.add(_makeUkuleleChordEx(symbols[i], true));
     }
-    final quizSym = symbols[0];
-    final choices = <String>[];
-    for (final sym in symbols) {
-      choices.add('${MusicTheory.ukuleleChords[sym]!['name']}');
+    final quizSym = symbols[symbols.length > 1 ? 1 : 0];
+    final targetName = '${MusicTheory.ukuleleChords[quizSym]!['name']}';
+    final rawChoices = <String>[
+      for (final sym in symbols) '${MusicTheory.ukuleleChords[sym]!['name']}',
+    ];
+    if (rawChoices.length < 3) {
+      rawChoices.add('G Major');
     }
-    if (choices.length < 3) {
-      choices.add('G Major');
+    var shift = (symbols.length + quizSym.codeUnitAt(0)) % rawChoices.length;
+    var rotated = <String>[
+      for (var k = 0; k < rawChoices.length; k++)
+        rawChoices[(k + shift) % rawChoices.length],
+    ];
+    if (rotated.length > 1 && rotated.indexOf(targetName) == 0) {
+      shift = (shift + 1) % rawChoices.length;
+      rotated = <String>[
+        for (var k = 0; k < rawChoices.length; k++)
+          rawChoices[(k + shift) % rawChoices.length],
+      ];
     }
     exs.add({
       'type': 'multiple_choice',
@@ -271,8 +335,8 @@ class UkuleleModule extends InstrumentModule {
       'ukulele_diagram': quizSym,
       'audio_ukulele_chord': quizSym,
       'timbre': 'ukulele',
-      'choices': choices,
-      'correct_index': 0,
+      'choices': rotated,
+      'correct_index': rotated.indexOf(targetName),
     });
     return exs;
   }

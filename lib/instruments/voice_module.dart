@@ -316,15 +316,27 @@ class VoiceModule extends InstrumentModule {
           ),
         ];
       case 'sing_warmup':
+        final warmupTeach = <String, dynamic>{
+          'title': 'Tall Posture & Relaxed Belly Breath',
+          'body':
+              'Stand or sit tall with relaxed shoulders and a soft, un-clenched jaw. Take a silent, deep belly breath (keep your shoulders down!), then sing or hum smoothly into the center of the green pitch zone.',
+          'midis': <int>[homeMidi, homeMidi + 2, homeMidi + 4, homeMidi + 5],
+          'key_signature': 'C',
+          'time_signature': '',
+          'rhythm_symbol': '',
+          'timbre': 'voice',
+        };
+        final w0 = _makeMicNoteEx(homeMidi,
+            "Tall posture & deep belly breath! Sing or hum ${fn(homeMidi)} ('Laaa')");
+        w0['teach_card'] = warmupTeach;
         return [
-          _makeMicNoteEx(
-              homeMidi, "Deep breath! Sing and hold ${fn(homeMidi)} ('Laaa')"),
+          w0,
           _makeMicNoteEx(homeMidi + 2,
-              "Step gently up and hold ${fn(homeMidi + 2)} ('Laaa')"),
+              "Step gently up and sing ${fn(homeMidi + 2)} ('Laaa')"),
           _makeMicNoteEx(homeMidi + 4,
-              "Smile bright and hold ${fn(homeMidi + 4)} ('Miii')"),
+              "Smile bright and sing ${fn(homeMidi + 4)} ('Miii')"),
           _makeMicNoteEx(homeMidi + 5,
-              'Hold ${fn(homeMidi + 5)} steady until the star ring fills!'),
+              'Hold ${fn(homeMidi + 5)} smoothly until the star ring fills!'),
         ];
       case 'sing_solfege':
         return [
@@ -586,7 +598,7 @@ class VoiceModule extends InstrumentModule {
       'type': 'mic_pitch_match',
       'prompt': prompt,
       'hint':
-          'Tap Listen Again, then sing or play into your mic! Watch the green zone on the Pitch Meter.',
+          'Tap Listen Again, take a relaxed belly breath, then sing or hum smoothly into your mic! Watch the green zone on the Pitch Meter.',
       'target_midi': targetMidi,
       'hold_seconds': 0.72,
       'timbre': 'voice',

@@ -101,12 +101,12 @@ class ViolinModule extends InstrumentModule {
       'lessons': <Map<String, dynamic>>[
         {
           'id': 'violin_open_strings',
-          'title': 'Tune & Bow Open Strings',
+          'title': 'String Crossings & Low-2nd Finger',
           'subtitle':
-              'Check your G, D, A, and E strings with live intonation feedback!',
+              'Float smoothly across G–D–A–E strings & tuck Low-2nd finger for F♮ and C♮!',
           'xp': 35,
           'gems': 15,
-          'icon': 'GDA',
+          'icon': 'XNG',
           'generator': 'violin_open_strings',
         },
         {
@@ -166,31 +166,56 @@ class ViolinModule extends InstrumentModule {
       String genId, int homeMidi) {
     switch (genId) {
       case 'violin_open_strings':
-        const opens = <int>[55, 62, 69, 76];
+        final crossingTeach = <String, dynamic>{
+          'title': 'Smooth String Crossings & Low-2nd Finger',
+          'body':
+              'Guide every string change by floating your right elbow smoothly between G, D, A, and E string levels — keep your wrist relaxed! To play natural F4 (D string) or natural C5 (A string), tuck Finger 2 snugly right beside Finger 1 (Low-2nd finger).',
+          'clef': 'treble',
+          'midis': <int>[62, 64, 65, 69, 71, 72],
+          'key_signature': 'C',
+          'time_signature': '',
+          'rhythm_symbol': '',
+          'timbre': 'violin',
+        };
+        final vEx0 = makeBowedExercise(
+          [55, 62, 69, 62, 69, 76],
+          'String Crossings: Float your bow arm smoothly G3 -> D4 -> A4 -> D4 -> A4 -> E5!',
+          false,
+          68,
+        );
+        vEx0['teach_card'] = crossingTeach;
         return [
+          vEx0,
           makeBowedExercise(
-            [opens[0], opens[1]],
-            'Violin Open Strings: Bow ${MusicTheory.midiToFullName(opens[0])} then ${MusicTheory.midiToFullName(opens[1])} right in the green!',
+            [62, 64, 65, 67, 65, 64, 62],
+            'D-String Low-2nd Finger: Tuck F♮4 close to E4 (D – E – F♮ – G – F♮ – E – D)!',
             false,
-            68,
+            70,
           ),
           makeBowedExercise(
-            [opens[2], opens[3]],
-            'Violin Open Strings: Bow ${MusicTheory.midiToFullName(opens[2])} then ${MusicTheory.midiToFullName(opens[3])} smoothly!',
-            false,
-            68,
-          ),
-          makeBowedExercise(
-            [opens[0], opens[1], opens[2], opens[3]],
-            'All 4 Open Strings in a row! Try toggling Metronome mode!',
+            [69, 71, 72, 74, 72, 71, 69],
+            'A-String Low-2nd Finger: Tuck C♮5 close to B4 (A – B – C♮ – D – C♮ – B – A)!',
             true,
             72,
           ),
         ];
       case 'violin_first_pos':
+        final firstPosTeach = <String, dynamic>{
+          'title': '1st Position Suzuki Finger Tapes (D Major)',
+          'body':
+              'In D Major (2♯: F# & C#), Finger 1 lands on the 1st tape (whole step), High-2nd finger stretches a whole step to the 2nd tape (F# / C#), and Finger 3 sits snugly a half-step beside Finger 2!',
+          'clef': 'treble',
+          'midis': <int>[62, 64, 66, 67, 69],
+          'key_signature': 'D',
+          'time_signature': '',
+          'rhythm_symbol': '',
+          'timbre': 'violin',
+        };
+        final fp0 = makeBowedExercise([62, 64, 66, 67],
+            'Violin D String (1st Position): D – E – F# – G!', false, 72);
+        fp0['teach_card'] = firstPosTeach;
         return [
-          makeBowedExercise([62, 64, 66, 67],
-              'Violin D String (1st Position): D – E – F# – G!', false, 72),
+          fp0,
           makeBowedExercise([69, 71, 73, 74],
               'Violin A String (1st Position): A – B – C# – D!', false, 72),
           makeBowedExercise([62, 64, 66, 67, 69],
@@ -205,8 +230,11 @@ class ViolinModule extends InstrumentModule {
               'Violin Play-Along: Twinkle (Part 2) — watch F# & E intonation!',
               true,
               78),
-          makeBowedExercise([66, 66, 67, 69, 69, 67, 66, 64],
-              'Violin Play-Along: Ode to Joy in D Major!', true, 80),
+          makeBowedExercise(
+              [66, 66, 67, 69, 69, 67, 66, 64, 62, 62, 64, 66, 64, 62, 62],
+              'Violin Play-Along: Ode to Joy in D Major (resolving cleanly home to D4)!',
+              true,
+              80),
         ];
       default:
         return <Map<String, dynamic>>[];

@@ -191,6 +191,9 @@ class MusicTheory {
   static const List<String> noteNames = [
     'C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'
   ];
+  static const List<String> flatNoteNames = [
+    'C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B'
+  ];
   static const List<String> solfegeNames = [
     'Do', 'Di', 'Re', 'Ri', 'Mi', 'Fa', 'Fi', 'Sol', 'Si', 'La', 'Li', 'Ti'
   ];
@@ -473,6 +476,14 @@ class MusicTheory {
     'Am7': {'name': 'A Minor 7', 'symbol': 'Am7', 'quality': 'minor', 'frets': [-1, 0, 2, 0, 1, 0], 'fingers': [0, 0, 2, 0, 1, 0], 'hint': 'Just 2 fingers! Lift finger 3 off Am for a warm pop ballad vibe!'},
     'G7': {'name': 'G7 (Pop Dominant)', 'symbol': 'G7', 'quality': 'major', 'frets': [3, 2, 0, 0, 0, 1], 'fingers': [3, 2, 0, 0, 0, 1], 'hint': 'Wide stretch from low G (3) to high F (1) — loves resolving to C!'},
     'Dsus4': {'name': 'D sus 4 (Pop)', 'symbol': 'Dsus4', 'quality': 'major', 'frets': [-1, -1, 0, 2, 3, 3], 'fingers': [0, 0, 0, 1, 3, 4], 'hint': 'Add your pinky on high e fret 3 to D Major for instant pop sparkle!'},
+    'Bb': {'name': 'Bb Major', 'symbol': 'Bb', 'quality': 'major', 'frets': [-1, 1, 3, 3, 3, 1], 'fingers': [0, 1, 2, 3, 4, 1], 'hint': 'A-shape barre at fret 1 (skip low E) — essential for Key of F & Bb songs!'},
+    'Bbm': {'name': 'Bb Minor', 'symbol': 'Bbm', 'quality': 'minor', 'frets': [-1, 1, 3, 3, 2, 1], 'fingers': [0, 1, 3, 4, 2, 1], 'hint': 'Am-shape barre at fret 1 (skip low E) — rich cinematic minor chord!'},
+    'Bm': {'name': 'B Minor', 'symbol': 'Bm', 'quality': 'minor', 'frets': [-1, 2, 4, 4, 3, 2], 'fingers': [0, 1, 3, 4, 2, 1], 'hint': 'Am-shape barre at fret 2 (skip low E) — classic Key of D & G minor chord!'},
+    'F#m': {'name': 'F# Minor', 'symbol': 'F#m', 'quality': 'minor', 'frets': [2, 4, 4, 2, 2, 2], 'fingers': [1, 3, 4, 1, 1, 1], 'hint': 'Em-shape barre at fret 2 across all 6 strings — lush Key of D & A minor!'},
+    'Cmaj7': {'name': 'C Major 7', 'symbol': 'Cmaj7', 'quality': 'major', 'frets': [-1, 3, 2, 0, 0, 0], 'fingers': [0, 3, 2, 0, 0, 0], 'hint': 'Just 2 fingers! Lift finger 1 off C Major so the open B string shimmers!'},
+    'Gadd9': {'name': 'G add 9', 'symbol': 'Gadd9', 'quality': 'major', 'frets': [3, 2, 0, 2, 0, 3], 'fingers': [3, 1, 0, 2, 0, 4], 'hint': 'Add G-string fret 2 (A) to G Major for a sparkling acoustic pop ring!'},
+    'D7': {'name': 'D7 (Dominant 7)', 'symbol': 'D7', 'quality': 'major', 'frets': [-1, -1, 0, 2, 1, 2], 'fingers': [0, 0, 0, 2, 1, 3], 'hint': 'Reverse triangle on the top 3 strings — loves resolving home to G Major!'},
+    'Bm7': {'name': 'B Minor 7', 'symbol': 'Bm7', 'quality': 'minor', 'frets': [-1, 2, 0, 2, 0, 2], 'fingers': [0, 1, 0, 2, 0, 3], 'hint': 'Breezy 3-finger open-position Bm7 across fret 2 (skip low E) — no barre needed!'},
   };
 
   static const List<int> ukuleleOpenMidi = [67, 60, 64, 69];
@@ -493,6 +504,11 @@ class MusicTheory {
     'Fmaj7': {'name': 'F Major 7 (Dreamy)', 'symbol': 'Fmaj7', 'quality': 'major', 'frets': [2, 4, 1, 3], 'fingers': [2, 4, 1, 3], 'hint': 'Lush, dreamy pop ballad chord!'},
     'Cadd9': {'name': 'C add 9 (Sparkle)', 'symbol': 'Cadd9', 'quality': 'major', 'frets': [0, 2, 0, 3], 'fingers': [0, 1, 0, 3], 'hint': 'Start on C (A fret 3) and add finger 1 on C-string fret 2!'},
     'Dsus4': {'name': 'D sus 4', 'symbol': 'Dsus4', 'quality': 'major', 'frets': [2, 2, 3, 0], 'fingers': [1, 2, 3, 0], 'hint': 'Bright floating acoustic pop suspense!'},
+    'E': {'name': 'E Major', 'symbol': 'E', 'quality': 'major', 'frets': [4, 4, 4, 2], 'fingers': [2, 3, 4, 1], 'hint': 'Classic 4-4-4-2 shape: index on A-string fret 2, three fingers stacked on fret 4!'},
+    'Bb': {'name': 'Bb Major', 'symbol': 'Bb', 'quality': 'major', 'frets': [3, 2, 1, 1], 'fingers': [3, 2, 1, 1], 'hint': 'Mini-barre fret 1 across E & A strings, then step up C-2 and G-3!'},
+    'Bbm': {'name': 'Bb Minor', 'symbol': 'Bbm', 'quality': 'minor', 'frets': [3, 1, 1, 1], 'fingers': [3, 1, 1, 1], 'hint': 'Barre fret 1 across the top 3 strings and add ring finger on G-string fret 3!'},
+    'Bm': {'name': 'B Minor', 'symbol': 'Bm', 'quality': 'minor', 'frets': [4, 2, 2, 2], 'fingers': [3, 1, 1, 1], 'hint': 'Slide Bbm up one fret: barre fret 2 across C-E-A and add G-string fret 4!'},
+    'F#m': {'name': 'F# Minor', 'symbol': 'F#m', 'quality': 'minor', 'frets': [2, 1, 2, 0], 'fingers': [2, 1, 3, 0], 'hint': 'Start with A Major (2-1-0-0) and tuck finger 3 onto E-string fret 2!'},
   };
 
   static const Map<String, Map<String, dynamic>> chordProgressions = {
@@ -612,6 +628,7 @@ class MusicTheory {
       'title': 'Twinkle, Twinkle, Little Star',
       'artist': 'Traditional',
       'bpm': 96,
+      'tonic_semi': 0,
       'notes': [
         {'semi': 0, 'beats': 1.0, 'lyric': 'Twin-'},
         {'semi': 0, 'beats': 1.0, 'lyric': 'kle'},
@@ -634,6 +651,7 @@ class MusicTheory {
       'title': 'Ode to Joy (Sing-Along)',
       'artist': 'Beethoven',
       'bpm': 100,
+      'tonic_semi': 0,
       'notes': [
         {'semi': 4, 'beats': 1.0, 'lyric': 'Joy-'},
         {'semi': 4, 'beats': 1.0, 'lyric': 'ful,'},
@@ -657,6 +675,7 @@ class MusicTheory {
       'title': 'Row, Row, Row Your Boat',
       'artist': 'Traditional',
       'bpm': 92,
+      'tonic_semi': 0,
       'notes': [
         {'semi': 0, 'beats': 1.5, 'lyric': 'Row,'},
         {'semi': 0, 'beats': 1.5, 'lyric': 'row,'},
@@ -675,6 +694,7 @@ class MusicTheory {
       'title': 'Happy Birthday Warm-Up',
       'artist': 'Traditional',
       'bpm': 90,
+      'tonic_semi': 5,
       'notes': [
         {'semi': 0, 'beats': 0.75, 'lyric': 'Hap-'},
         {'semi': 0, 'beats': 0.75, 'lyric': 'py'},
@@ -695,6 +715,7 @@ class MusicTheory {
       'title': 'Amazing Grace',
       'artist': 'Traditional (3/4 Soulful)',
       'bpm': 74,
+      'tonic_semi': 5,
       'notes': [
         {'semi': 0, 'beats': 1.0, 'lyric': 'A-'},
         {'semi': 5, 'beats': 2.0, 'lyric': 'maz-'},
@@ -719,6 +740,7 @@ class MusicTheory {
       'title': 'Happy Celebration Song',
       'artist': 'Mulingo Original (Octave Leap!)',
       'bpm': 106,
+      'tonic_semi': 0,
       'notes': [
         {'semi': 0, 'beats': 1.0, 'lyric': 'Raise'},
         {'semi': 4, 'beats': 1.0, 'lyric': 'your'},
@@ -746,6 +768,7 @@ class MusicTheory {
       'title': 'Sakura, Sakura (Vocal)',
       'artist': 'Traditional Japanese',
       'bpm': 80,
+      'tonic_semi': 4,
       'notes': [
         {'semi': 9, 'beats': 1.0, 'lyric': 'Sa-'},
         {'semi': 9, 'beats': 1.0, 'lyric': 'ku-'},
@@ -775,6 +798,7 @@ class MusicTheory {
       'title': 'Starlight Pop Chorus',
       'artist': 'Mulingo Pop Studio',
       'bpm': 110,
+      'tonic_semi': 0,
       'notes': [
         {'semi': 4, 'beats': 0.5, 'lyric': "We're"},
         {'semi': 7, 'beats': 1.0, 'lyric': 'chas-'},
@@ -820,15 +844,20 @@ class MusicTheory {
     return 69.0 + 12.0 * (math.log(freq / 440.0) / math.ln2);
   }
 
-  static String midiToNoteName(int midi) => noteNames[posMod(midi, 12)];
+  static String midiToNoteName(int midi, {bool preferFlats = false}) =>
+      (preferFlats ? flatNoteNames : noteNames)[posMod(midi, 12)];
 
-  static String midiToFullName(int midi) {
+  static String midiToFullName(int midi, {bool preferFlats = false}) {
     final pc = posMod(midi, 12);
     final octave = (midi / 12.0).floor() - 1;
-    return '${noteNames[pc]}$octave';
+    final names = preferFlats ? flatNoteNames : noteNames;
+    return '${names[pc]}$octave';
   }
 
   static String midiToSolfege(int midi) => solfegeNames[posMod(midi, 12)];
+
+  static String midiToMovableSolfege(int midi, int tonicMidi) =>
+      solfegeNames[posMod(midi - tonicMidi, 12)];
 
   static Color midiToColor(int midi) => noteColors[posMod(midi, 12)];
 
@@ -1016,15 +1045,18 @@ class MusicTheory {
         'text': 'No Capo needed — play easy Key of C shapes!',
       };
     }
-    if (instrumentId == instrumentGuitar) {
+    if (instrumentId == instrumentGuitar ||
+        instrumentId == instrumentUkulele) {
       final capoFromG = posMod(t - 7, 12);
       if (capoFromG <= 5) {
+        final instLabel =
+            instrumentId == instrumentUkulele ? 'Ukulele' : 'Guitar';
         if (capoFromG == 0) {
           return {
             'capo': 0,
             'shape_key': 'G',
             'shape_offset': 7,
-            'text': 'No Capo needed — play Guitar-friendly Key of G shapes!',
+            'text': 'No Capo needed — play $instLabel-friendly Key of G shapes!',
           };
         }
         return {
@@ -1122,7 +1154,7 @@ class MusicTheory {
         case 3: finger = 2; label = '2nd finger ($sName)';
         case 4: finger = 3; label = '3rd finger ($sName)';
         case 5: finger = 4; label = '4th finger ($sName)';
-        case 6: finger = 1; label = '3rd pos 1st finger ($sName)';
+        case 6: finger = 2; label = '3rd pos 2nd finger (or ext.) ($sName)';
         case 7: finger = 1; label = '4th pos 1st finger ($sName)';
         case 8: finger = 2; label = '4th pos 2nd finger ($sName)';
         case 9: finger = 3; label = '4th pos 3rd finger ($sName)';
@@ -1139,10 +1171,10 @@ class MusicTheory {
         case 5: finger = 3; label = '3rd finger ($sName)';
         case 6: finger = 3; label = 'High 3rd finger ($sName)';
         case 7: finger = 4; label = '4th finger ($sName)';
-        case 8: finger = 2; label = '3rd pos 2nd finger ($sName)';
-        case 9: finger = 3; label = '3rd pos 3rd finger ($sName)';
-        case 10: finger = 3; label = '3rd pos high 3rd ($sName)';
-        case 11: finger = 4; label = '3rd pos 4th finger ($sName)';
+        case 8: finger = 3; label = '3rd pos 3rd finger ($sName)';
+        case 9: finger = 3; label = '3rd pos high 3rd ($sName)';
+        case 10: finger = 4; label = '3rd pos 4th finger ($sName)';
+        case 11: finger = 4; label = '3rd pos high 4th ($sName)';
         default: finger = 4; label = 'High pos 4th ($sName)';
       }
     }
@@ -1212,10 +1244,18 @@ class MusicTheory {
         right = midi >= 72 ? [false, false, false] : [true, true, true];
         pinky = midi >= 72;
       case 1:
-        thumb = false;
-        left = [false, false, false];
-        right = [false, false, false];
-        pinky = true;
+        if (midi < 72) {
+          // Low C#4 (61): all main fingers closed + footjoint C# key.
+          thumb = true;
+          left = [true, true, true];
+          right = [true, true, true];
+          pinky = true;
+        } else {
+          thumb = false;
+          left = [false, false, false];
+          right = [false, false, false];
+          pinky = true;
+        }
       case 2:
         left = [!highOct, true, true];
         pinky = false;
@@ -1241,14 +1281,18 @@ class MusicTheory {
         right = [false, false, false];
     }
 
-    final octHint = highOct
-        ? 'Focused fast air (Upper Register)'
-        : 'Warm gentle air (Lower Register)';
+    final isLowCSharp = pc == 1 && midi < 72;
+    final octHint = isLowCSharp
+        ? 'Warm gentle air + Foot C# key (Lower Register)'
+        : highOct
+            ? 'Focused fast air (Upper Register)'
+            : 'Warm gentle air (Lower Register)';
     return {
       'thumb': thumb,
       'left': left,
       'right': right,
       'pinky': pinky,
+      'foot_cs': isLowCSharp,
       'high_oct': highOct,
       'octave_hint': octHint,
       'label': '${midiToFullName(midi)} — $octHint',
@@ -1256,13 +1300,10 @@ class MusicTheory {
   }
 
   static Map<String, dynamic> diziFingering(int midi) {
-    final m = midi.clamp(62, 86);
-    int refM = m;
-    while (refM < 69) {
-      refM += 12;
-    }
+    // Authentic Key-of-D Dizi (全按作5) physical range is A4 (69) through A6 (93).
+    final refM = midi.clamp(69, 93);
     final rel = refM - 69;
-    final overblow = rel >= 12;
+    final overblow = refM >= 81;
     List<int> holes = [2, 2, 2, 2, 2, 2];
     String jianpu = '5';
 
@@ -1280,7 +1321,13 @@ class MusicTheory {
       case 10: holes = [0, 2, 2, 0, 0, 0]; jianpu = '4';
       case 11: holes = [0, 0, 0, 0, 0, 0]; jianpu = '#4';
     }
-    final jp = '$jianpu${overblow ? "'" : ""}';
+    // Jianpu octave markers anchored at tonic D5 (74):
+    //   < 74 -> low dot (5., 6., 7.), 74..85 -> plain (1..7), >= 86 -> high prime (1'..5').
+    final jp = refM < 74
+        ? '$jianpu.'
+        : refM >= 86
+            ? "$jianpu'"
+            : jianpu;
     final breathTxt = overblow
         ? 'Overblow (Bright High Octave!)'
         : 'Gentle Breath (Warm Middle Octave)';
@@ -1289,7 +1336,7 @@ class MusicTheory {
       'overblow': overblow,
       'jianpu': jp,
       'breath_hint': breathTxt,
-      'label': '${midiToFullName(m)} (Jianpu $jp) — $breathTxt',
+      'label': '${midiToFullName(refM)} (Jianpu $jp) — $breathTxt',
     };
   }
 
@@ -1309,28 +1356,30 @@ class MusicTheory {
       84: [false, false, false],
     };
     final valves = table[written] ?? const [false, false, false];
-    final partial = written < 60
-        ? '1st Partial (Relaxed Low Buzz)'
-        : written < 67
-            ? '2nd Partial (Warm Core Buzz)'
-            : written < 72
-                ? '3rd Partial (Firm Mid-High Buzz)'
-                : written < 76
-                    ? '4th Partial (Bright High Buzz)'
-                    : '5th+ Partial (Fast Soaring Air!)';
+    final partial = written <= 60
+        ? '2nd Partial (Relaxed Low Buzz)'
+        : written <= 67
+            ? '3rd Partial (Warm Core Buzz)'
+            : written <= 72
+                ? '4th Partial (Firm Mid-High Buzz)'
+                : written <= 76
+                    ? '5th Partial (Bright High Buzz)'
+                    : '6th+ Partial (Fast Soaring Air!)';
     final pressed = <String>[];
     for (int i = 0; i < 3; i++) {
       if (valves[i]) pressed.add('${i + 1}');
     }
     final combo = pressed.isEmpty ? 'OPEN (0)' : 'Valves ${pressed.join("-")}';
+    final concertName = midiToFullName(concertMidi, preferFlats: true);
+    final writtenName = midiToFullName(written, preferFlats: true);
     return {
       'valves': List<bool>.from(valves),
       'combo': combo,
-      'written_name': midiToFullName(written),
-      'concert_name': midiToFullName(concertMidi),
+      'written_name': writtenName,
+      'concert_name': concertName,
       'partial': partial,
       'label':
-          'Concert ${midiToFullName(concertMidi)} (Written ${midiToFullName(written)})  |  $combo  |  $partial',
+          'Concert $concertName | Written $writtenName  |  $combo  |  $partial',
     };
   }
 
@@ -1408,6 +1457,7 @@ class MusicTheory {
   }) {
     final vr = getVocalRange(vocalRangeId);
     final home = (vr['home_midi'] as int) + transposeSemis;
+    final tonicSemi = (songDict['tonic_semi'] as num? ?? 0).toInt();
     final bpm = (songDict['bpm'] as num? ?? 96.0).toDouble();
     final secPerBeat = 60.0 / math.max(40.0, bpm);
     final events = <Map<String, dynamic>>[];
@@ -1429,6 +1479,8 @@ class MusicTheory {
       'title': (songDict['title'] ?? 'Song').toString(),
       'artist': (songDict['artist'] ?? '').toString(),
       'bpm': bpm,
+      'tonic_semi': tonicSemi,
+      'tonic_midi': home + tonicSemi,
       'total_duration': t + 0.8,
       'events': events,
     };

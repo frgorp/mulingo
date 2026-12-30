@@ -48,6 +48,9 @@ class TrumpetModule extends InstrumentModule {
   @override
   bool get usesMicByDefault => true;
 
+  @override
+  bool get preferFlats => true;
+
   // ===========================================================================
   // 3. PLAYABLE RANGES & TRANSPOSITION
   // ===========================================================================
@@ -167,13 +170,14 @@ class TrumpetModule extends InstrumentModule {
       'id': 'unit_trumpet',
       'title': 'Trumpet Brass Studio: 3 Valves, Buzz & Pop Hooks',
       'subtitle':
-          'Interactive 3-valve piston trainer, lip partials, live pitch meter, fanfares & Blues!',
+          'Interactive 3-valve piston trainer, lip partials, live tone coach & breath support, fanfares & Blues!',
       'color': const Color(0xFFD4952A),
       'lessons': <Map<String, dynamic>>[
         {
           'id': 'trumpet_valve_basics',
-          'title': '3 Brass Valves & First 5 Notes',
-          'subtitle': 'Master Open (0), 1–3, 1–2, 1 & 2 valve combinations!',
+          'title': 'All 7 Brass Valve Combos (Bb3 – Bb4)',
+          'subtitle':
+              'Master every piston combo — 0, 2, 1, 1–2, 2–3, 1–3 & 1–2–3 — in Concert Bb!',
           'xp': 35,
           'gems': 15,
           'icon': '123',
@@ -182,7 +186,8 @@ class TrumpetModule extends InstrumentModule {
         {
           'id': 'trumpet_lip_partials',
           'title': 'Lip Buzz Partials (Play Higher with 0 Valves!)',
-          'subtitle': 'Jump between C, G, C5 & E5 using air speed and lip buzz!',
+          'subtitle':
+              'Jump between Concert Bb3, F4, Bb4 & D5 (Written C–G–C–E) using air speed and lip buzz!',
           'xp': 45,
           'gems': 20,
           'icon': 'BUZ',
@@ -236,25 +241,43 @@ class TrumpetModule extends InstrumentModule {
     final out = <Map<String, dynamic>>[];
     switch (genId) {
       case 'trumpet_valve_basics':
-        out.add(_makeTrumpetEx([58, 60, 62, 63, 65],
-            'Trumpet First 5 Notes (Concert Bb3–F4 / Written C4–G4): Press the brass valves!',
-            true));
-        out.add(_makeTrumpetEx([58, 62, 65, 62, 58],
-            'Trumpet Open & 1-2 Fanfare (Written C – E – G – E – C)!', true));
+        final trumpetTeach = <String, dynamic>{
+          'title': 'Concert Pitch vs. Written Bb Trumpet & All 7 Valve Combos',
+          'body':
+              'A Bb Trumpet transposes: reading Written C4 (Open 0) sounds Concert Bb3 — one whole step lower! The 3 pistons lower pitch by 1 half-step (Valve 2), 2 half-steps (Valve 1), or 3 half-steps (Valve 3), giving all 7 chromatic combos: Open (0), 2, 1, 1–2, 2–3, 1–3, and 1–2–3!',
+          'clef': 'treble',
+          'midis': <int>[58, 60, 62, 63, 65, 70],
+          'key_signature': 'Bb',
+          'time_signature': '',
+          'rhythm_symbol': '',
+          'timbre': 'trumpet',
+        };
+        final tEx0 = _makeTrumpetEx(
+          [58, 59, 60, 61, 62],
+          'Low Valve Combos: Concert Bb3 (0) -> B3 (1–2–3) -> C4 (1–3) -> Db4 (2–3) -> D4 (1–2)!',
+          true,
+        );
+        tEx0['teach_card'] = trumpetTeach;
+        out.add(tEx0);
+        out.add(_makeTrumpetEx(
+          [63, 64, 65, 66, 69, 70],
+          'Middle & Upper Valve Combos: Concert Eb4 (1) -> E4 (2) -> F4 (0) -> Gb4 (2–3) -> A4 (2) -> Bb4 (0)!',
+          true,
+        ));
         out.add({
           'type': 'multiple_choice',
           'prompt':
-              'How many piston valves does a standard Bb Trumpet use to play every chromatic note?',
+              'When you play Written C4 (Open 0) on a Bb Trumpet, what Concert pitch rings out?',
           'hint':
-              'Combined with different lip-buzz partials, just a few valves cover over 2.5 octaves!',
+              'Bb Trumpet sounds one whole step (2 semitones) lower than written — Written C4 = Concert Bb3!',
           'audio_melody': <int>[58, 65, 70],
           'timbre': 'trumpet',
           'choices': <String>[
-            '3 valves + lip buzz partials!',
-            '12 valves',
-            '88 keys',
+            'Concert C4 (same as written)',
+            'Concert Bb3 (one whole step lower!)',
+            'Concert Eb4 (a minor 3rd higher)',
           ],
-          'correct_index': 0,
+          'correct_index': 1,
         });
         break;
       case 'trumpet_lip_partials':
@@ -262,20 +285,22 @@ class TrumpetModule extends InstrumentModule {
             'Zero-Valve Lip Slurs! Play Concert Bb3 -> F4 -> Bb4 -> D5 ALL OPEN!',
             false));
         out.add(_makeTrumpetEx([65, 67, 69, 70, 72],
-            'Upper-Middle Trumpet Climb (Written G4 up to D5)!', true));
+            'Upper-Middle Trumpet Climb: Concert F4 -> G4 -> A4 -> Bb4 -> C5 (Written G4–D5)!',
+            true));
         out.add(_makeTrumpetEx([70, 65, 62, 58],
-            'Bold Brass Descending Arpeggio (Bb4 -> F4 -> D4 -> Bb3)!', false));
+            'Bold Brass Descending Arpeggio (Concert Bb4 -> F4 -> D4 -> Bb3)!',
+            false));
         break;
       case 'trumpet_fanfare_blues':
         final bluesSc =
             MusicTheory.getWorldScaleMidis('blues_scale', rootOverride: 60);
         out.add(_makeTrumpetEx(bluesSc,
-            'Soulful Trumpet Blues Scale (C – Eb – F – F# Blue Note – G – Bb – C)!',
+            'Soulful Trumpet Blues Scale (C4 – Eb4 – F4 – Gb4 Blue Note – G4 – Bb4 – C5)!',
             false));
-        out.add(_makeTrumpetEx(
-            [58, 65, 65, 70, 70, 74, 70], 'Hero Brass Pop Fanfare Hook!', false));
+        out.add(_makeTrumpetEx([58, 65, 65, 70, 70, 74, 70],
+            'Hero Brass Pop Fanfare Hook (Concert Bb3 – F4 – Bb4 – D5)!', false));
         out.add(_makeTrumpetEx([60, 63, 65, 66, 67, 65, 63, 60],
-            'Jazz & Pop Trumpet Blues Riff!', false));
+            'Jazz & Pop Trumpet Blues Riff (C4 – Eb4 – F4 – Gb4 – G4)!', false));
         break;
     }
     return out;
@@ -288,9 +313,10 @@ class TrumpetModule extends InstrumentModule {
       'instrument_id': MusicTheory.instrumentTrumpet,
       'prompt': prompt,
       'hint':
-          'Press the matching Brass Valves (1, 2, 3) and match your lip buzz partial — or blow into your mic!',
+          'Press the matching Brass Valves (1, 2, 3) for Concert Bb/Eb spellings and match your lip buzz partial — or blow into your mic!',
       'target_midis': notes,
       'interactive_valves': interactiveValves,
+      'prefer_flats': true,
       'timbre': 'trumpet',
     };
   }

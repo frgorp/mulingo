@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:ui' show Color;
 
 import '../core/music_theory.dart';
@@ -55,7 +56,13 @@ class CelloModule extends InstrumentModule {
   // ===========================================================================
 
   @override
-  int songbookShift(List<dynamic> rawNotes) => -12;
+  int songbookShift(List<dynamic> rawNotes) {
+    final midis = InstrumentModule.pitchedMidis(rawNotes);
+    if (midis.isEmpty) return -12;
+    final lo = midis.reduce(math.min);
+    // Only transpose Treble-register melodies down an octave; preserve Bass-clef songs.
+    return lo >= 52 ? -12 : 0;
+  }
 
   @override
   int get popMelodyShift => -12;
@@ -101,19 +108,19 @@ class CelloModule extends InstrumentModule {
       'lessons': <Map<String, dynamic>>[
         {
           'id': 'cello_open_strings',
-          'title': 'Tune & Bow Open Strings',
+          'title': 'C-String, G-String & Smooth Bowing',
           'subtitle':
-              'Play resonant C, G, D, and A open strings right in tune!',
+              'Sink warm arm weight into deep C & G strings, cross smoothly & stop your first low notes!',
           'xp': 35,
           'gems': 15,
-          'icon': 'CGD',
+          'icon': 'C-G',
           'generator': 'cello_open_strings',
         },
         {
           'id': 'cello_first_pos',
           'title': '1st Position Finger Tapes',
           'subtitle':
-              'Play C–D–E–F–G with teacher sharp/flat intonation guidance!',
+              'Play G–A–B–C & D–E–F#–G–A with teacher sharp/flat intonation guidance!',
           'xp': 45,
           'gems': 18,
           'icon': '1ST',
@@ -166,31 +173,56 @@ class CelloModule extends InstrumentModule {
       String genId, int homeMidi) {
     switch (genId) {
       case 'cello_open_strings':
-        const opens = <int>[36, 43, 50, 57];
+        final bowingTeach = <String, dynamic>{
+          'title': 'Deep C & G Resonance + Smooth Bowing',
+          'body':
+              'Draw the bow straight and parallel to the bridge while letting relaxed arm weight sink into the thick C and G strings! In Cello 1st Position, fingers 1–2–3–4 sit one half-step apart (use Finger 1 for a whole step, Finger 3 for a major 3rd, and Finger 4 for a 4th).',
+          'clef': 'bass',
+          'midis': <int>[36, 38, 40, 41, 43],
+          'key_signature': 'C',
+          'time_signature': '',
+          'rhythm_symbol': '',
+          'timbre': 'cello',
+        };
+        final cEx0 = makeBowedExercise(
+          [36, 43, 36, 43, 50, 43],
+          'C & G String Crossings: Sink relaxed arm weight across C2 -> G2 -> C2 -> G2 -> D3 -> G2!',
+          false,
+          64,
+        );
+        cEx0['teach_card'] = bowingTeach;
         return [
+          cEx0,
           makeBowedExercise(
-            [opens[0], opens[1]],
-            'Cello Open Strings: Bow ${MusicTheory.midiToFullName(opens[0])} then ${MusicTheory.midiToFullName(opens[1])} right in the green!',
+            [36, 38, 40, 41, 43],
+            'Deep C-String Climb: Open C2 -> D2 (F1) -> E2 (F3) -> F2 (F4) -> Open G2!',
             false,
-            68,
+            66,
           ),
           makeBowedExercise(
-            [opens[2], opens[3]],
-            'Cello Open Strings: Bow ${MusicTheory.midiToFullName(opens[2])} then ${MusicTheory.midiToFullName(opens[3])} smoothly!',
-            false,
-            68,
-          ),
-          makeBowedExercise(
-            [opens[0], opens[1], opens[2], opens[3]],
-            'All 4 Open Strings in a row! Try toggling Metronome mode!',
+            [36, 43, 50, 57, 50, 43, 36],
+            'Smooth Full-Cello Bowing Wave: Sweep cleanly C2 -> G2 -> D3 -> A3 and back home!',
             true,
-            72,
+            68,
           ),
         ];
       case 'cello_first_pos':
+        final celloPosTeach = <String, dynamic>{
+          'title': 'Cello 1st Position Frame (G & D Strings)',
+          'body':
+              'Keep your thumb relaxed behind Finger 2 and spread your fingers evenly a half-step apart: on the G string, F1 = A2, F3 = B2, F4 = C3; on the D string, F1 = E3, F3 = F#3, F4 = G3!',
+          'clef': 'bass',
+          'midis': <int>[43, 45, 47, 48, 50],
+          'key_signature': 'G',
+          'time_signature': '',
+          'rhythm_symbol': '',
+          'timbre': 'cello',
+        };
+        final cf0 = makeBowedExercise([43, 45, 47, 48],
+            'Cello G String (1st Position): G – A – B – C!', false, 68);
+        cf0['teach_card'] = celloPosTeach;
         return [
-          makeBowedExercise([43, 45, 47, 48],
-              'Cello G String (1st Position): G – A – B – C!', false, 68),
+          cf0,
           makeBowedExercise([50, 52, 54, 55],
               'Cello D String (1st Position): D – E – F# – G!', false, 68),
           makeBowedExercise([50, 52, 54, 55, 57],
