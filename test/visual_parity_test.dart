@@ -10,6 +10,7 @@ import 'package:mulingo/data/curriculum.dart';
 import 'package:mulingo/data/exercise_generator.dart';
 import 'package:mulingo/screens/lesson_session_screen.dart';
 import 'package:mulingo/screens/main_shell.dart';
+import 'package:mulingo/screens/navigation_callbacks.dart';
 import 'package:mulingo/services/mic_pitch_engine.dart';
 import 'package:mulingo/state/app_state.dart';
 
@@ -191,8 +192,8 @@ void main() {
       );
     }
 
-    // Create -> Melody Composer
-    shellKey.currentState!.selectTab(3);
+    // Practice -> Compose & Scales (Melody Composer)
+    shellKey.currentState!.openPracticeSubtab(MulingoRouter.practiceSubCompose);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 200));
     if (captureGoldens) {
@@ -203,7 +204,7 @@ void main() {
     }
 
     // Progress -> Badges & 7-Day Rhythm
-    shellKey.currentState!.selectTab(4);
+    shellKey.currentState!.selectTab(MulingoRouter.tabProgress);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 200));
     if (captureGoldens) {

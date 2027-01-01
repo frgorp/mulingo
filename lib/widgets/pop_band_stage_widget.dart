@@ -306,7 +306,8 @@ class _PopBandPainter extends CustomPainter {
     final Color secCol = PopBandStageWidget.sectionColor(secName);
 
     final groove = MusicTheory.popGrooves[widget.grooveId] ?? MusicTheory.popGrooves['island_strum']!;
-    final bool usePiano = widget.instrumentId == MusicTheory.instrumentPiano;
+    final bool usePiano = widget.instrumentId == MusicTheory.instrumentPiano ||
+        widget.instrumentId == MusicTheory.instrumentTheory;
     final bool isMelodic = _melodic.contains(widget.instrumentId);
     final List slots = (usePiano ? groove['piano_slots'] : groove['slots']) as List;
     final String grooveTitle = usePiano ? 'PIANO GROOVE' : (isMelodic ? 'BAND PULSE' : 'STRUM PATTERN');

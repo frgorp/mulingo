@@ -16,12 +16,11 @@ class MulingoRouter {
     this.onOpenWorldScales,
   });
 
-  /// Tab indices matching MainShell's 5 primary destinations.
+  /// Tab indices matching MainShell's 4 primary destinations.
   static const int tabLearn = 0;
   static const int tabSongs = 1;
   static const int tabPractice = 2;
-  static const int tabCreate = 3;
-  static const int tabProgress = 4;
+  static const int tabProgress = 3;
 
   /// SongsHub sub-tab indices.
   static const int songsSubSongbook = 0;

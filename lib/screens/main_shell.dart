@@ -22,7 +22,6 @@ import 'practice_hub_screen.dart';
 import 'profile_screen.dart';
 import 'screen_helpers.dart';
 import 'songs_hub_screen.dart';
-import 'theory_screen.dart';
 
 class _NavDestination {
   const _NavDestination({
@@ -38,7 +37,7 @@ class _NavDestination {
   final Color accent;
 }
 
-/// Responsive 5-destination Koriko storybook application shell with native
+/// Responsive 4-destination Koriko storybook application shell with native
 /// edge-to-edge SafeArea, instant IndexedStack tab switching, and zero idle
 /// hidden tickers.
 class MainShell extends StatefulWidget {
@@ -76,12 +75,6 @@ class MainShellState extends State<MainShell> {
       accent: UITheme.purple,
     ),
     _NavDestination(
-      id: 'create',
-      label: 'Create',
-      icon: 'create',
-      accent: UITheme.orange,
-    ),
-    _NavDestination(
       id: 'progress',
       label: 'Progress',
       icon: 'progress',
@@ -97,8 +90,6 @@ class MainShellState extends State<MainShell> {
       GlobalKey<SongsHubScreenState>();
   final GlobalKey<PracticeHubScreenState> practiceHubKey =
       GlobalKey<PracticeHubScreenState>();
-  final GlobalKey<TheoryScreenState> theoryScreenKey =
-      GlobalKey<TheoryScreenState>();
   final ValueNotifier<int> _songsSubtab = ValueNotifier<int>(0);
   final ValueNotifier<int> _practiceSubtab = ValueNotifier<int>(0);
   final ValueNotifier<String?> _pendingSongId = ValueNotifier<String?>(null);
@@ -137,6 +128,7 @@ class MainShellState extends State<MainShell> {
       onSwitchTab: selectTab,
       onOpenKaraokeSong: openKaraokeSong,
       onOpenSongbookSong: openSongbookSong,
+      onOpenWorldScales: openWorldScales,
     );
   }
 
@@ -154,7 +146,6 @@ class MainShellState extends State<MainShell> {
   void _stopBackgroundHubs() {
     songsHubKey.currentState?.stopAll();
     practiceHubKey.currentState?.stopAll();
-    theoryScreenKey.currentState?.stopPlayback();
     teardownLiveAudio(stopMic: true, stopDrone: true);
   }
 
@@ -187,6 +178,24 @@ class MainShellState extends State<MainShell> {
       _showProfile = false;
       _activeLesson = null;
     });
+  }
+
+  void openWorldScales() {
+    _stopBackgroundHubs();
+    _practiceSubtab.value = MulingoRouter.practiceSubCompose;
+    setState(() {
+      _tabIndex = MulingoRouter.tabPractice;
+      _showProfile = false;
+      _activeLesson = null;
+    });
+    final hub = practiceHubKey.currentState;
+    if (hub != null) {
+      hub.openWorldScales();
+    } else {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) practiceHubKey.currentState?.openWorldScales();
+      });
+    }
   }
 
   void openSongbookSong([String? songId]) {
@@ -489,11 +498,15 @@ class MainShellState extends State<MainShell> {
     if (chosen != null && chosen != AppState.instance.activeInstrument) {
       _stopBackgroundHubs();
       AppState.instance.setActiveInstrument(chosen);
-      AudioEngine.instance.preloadTimbre(chosen);
+      AudioEngine.instance.preloadTimbre(
+        InstrumentRegistry.getModule(chosen).timbre,
+      );
       AudioEngine.instance.playSfx('tap');
     } else if (AppState.instance.activeInstrument != initialCurrent) {
       _stopBackgroundHubs();
-      AudioEngine.instance.preloadTimbre(AppState.instance.activeInstrument);
+      AudioEngine.instance.preloadTimbre(
+        InstrumentRegistry.getModule(AppState.instance.activeInstrument).timbre,
+      );
     }
   }
 
@@ -589,7 +602,6 @@ class MainShellState extends State<MainShell> {
       LogicalKeyboardKey.digit2,
       LogicalKeyboardKey.digit3,
       LogicalKeyboardKey.digit4,
-      LogicalKeyboardKey.digit5,
     ];
     final tabIdx = tabKeys.indexOf(event.logicalKey);
     if (tabIdx >= 0) {
@@ -756,18 +768,11 @@ class MainShellState extends State<MainShell> {
             router: _router,
             subtabNotifier: _practiceSubtab,
             onLaunchDailyPitch: openDailyPitch,
+            onCelebrate: () => _celebration.burst(),
           ),
         ),
         TickerMode(
           enabled: _tabIndex == 3,
-          child: TheoryScreen(
-            key: theoryScreenKey,
-            router: _router,
-            onCelebrationRequested: () => _celebration.burst(),
-          ),
-        ),
-        TickerMode(
-          enabled: _tabIndex == 4,
           child: BadgesScreen(router: _router),
         ),
       ],
@@ -964,21 +969,23 @@ class MainShellState extends State<MainShell> {
           borderRadius: BorderRadius.circular(16),
           child: Container(
             height: isSmallPhone ? 46 : 42,
-            padding: const EdgeInsets.symmetric(horizontal: 12),
+            padding: EdgeInsets.symmetric(horizontal: isSmallPhone ? 9 : 12),
             child: Row(
               mainAxisSize:
                   isSmallPhone ? MainAxisSize.max : MainAxisSize.min,
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                InstrumentIconWidget(instId, size: isSmallPhone ? 28 : 26),
-                const SizedBox(width: 8),
+                InstrumentIconWidget(instId, size: isSmallPhone ? 24 : 26),
+                SizedBox(width: isSmallPhone ? 6 : 8),
                 Flexible(
                   child: Text(
                     '$instName ▾',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: UITheme.displayStyle(
-                      size: isSmallPhone ? 16 : 14,
+                      size: isSmallPhone
+                          ? (instName.length > 10 ? 14.5 : 16)
+                          : 14,
                       color: UITheme.textDark,
                     ),
                   ),
@@ -1222,13 +1229,13 @@ class MainShellState extends State<MainShell> {
             onTap: () => selectTab(index),
             borderRadius: BorderRadius.circular(14),
             child: SizedBox(
-              height: isSmallPhone ? 62 : 58,
+              height: isSmallPhone ? 64 : 58,
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   NavIconWidget(
                     dest.icon,
-                    size: isSmallPhone ? 23 : 21,
+                    size: isSmallPhone ? 24 : 22,
                     color: active ? dest.accent : UITheme.textMuted,
                     filled: active,
                   ),
@@ -1238,7 +1245,7 @@ class MainShellState extends State<MainShell> {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: UITheme.displayStyle(
-                      size: isSmallPhone ? 11.5 : 12,
+                      size: isSmallPhone ? 12.5 : 13,
                       color: fg,
                       weight: active ? FontWeight.w700 : FontWeight.w600,
                     ),

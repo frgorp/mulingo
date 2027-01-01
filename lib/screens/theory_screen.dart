@@ -43,6 +43,7 @@ class TheoryScreen extends StatefulWidget {
     super.key,
     this.router = const MulingoRouter(),
     this.initialSubtab = TheoryScreen.subtabCompose,
+    this.showTrackTab = false,
     this.onCelebrationRequested,
     this.songbookSavePath,
   });
@@ -111,6 +112,11 @@ class TheoryScreen extends StatefulWidget {
 
   final MulingoRouter router;
   final String initialSubtab;
+
+  /// When `false` (default), hides the redundant `Theory Path` sub-tab because
+  /// Theory Labs 1–5 live natively under the `Music Theory` instrument in
+  /// `LearnPathScreen`. Pass `true` explicitly to expose the legacy 3rd tab.
+  final bool showTrackTab;
 
   /// Confetti celebration hook when a composed melody passes or exports.
   final VoidCallback? onCelebrationRequested;
@@ -644,10 +650,18 @@ class TheoryScreenState extends State<TheoryScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text('Music Theory & Song Composition',
-                  style: UITheme.displayStyle(size: w < 560 ? 18 : 20), maxLines: 2, overflow: TextOverflow.ellipsis),
+              Text(
+                  widget.showTrackTab
+                      ? 'Music Theory & Song Composition'
+                      : 'Melody Composer & World Scales',
+                  style: UITheme.displayStyle(size: w < 560 ? 18 : 20),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis),
               const SizedBox(height: 2),
-              Text('Learn how music works — compose Happy, Sad, Festive, or Spooky melodies!',
+              Text(
+                  widget.showTrackTab
+                      ? 'Learn how music works — compose Happy, Sad, Festive, or Spooky melodies!'
+                      : 'Compose Happy, Sad, Festive, or Spooky melodies and explore 9 cultural scales!',
                   style: UITheme.bodyStyle(size: 12, color: UITheme.textMuted)),
             ],
           ),
@@ -656,10 +670,15 @@ class TheoryScreenState extends State<TheoryScreen> {
     );
 
     final bool mobile = w < 560;
-    final tabs = [
+    final tabs = <List<Object>>[
       [TheoryScreen.subtabCompose, mobile ? 'Compose' : 'Melody Composer', UITheme.purple],
-      [TheoryScreen.subtabWorld, mobile ? 'World' : 'World Scales', UITheme.red],
-      [TheoryScreen.subtabTrack, mobile ? 'Theory' : 'Theory Path', UITheme.teal],
+      [
+        TheoryScreen.subtabWorld,
+        (mobile && widget.showTrackTab) ? 'World' : 'World Scales',
+        UITheme.red,
+      ],
+      if (widget.showTrackTab)
+        [TheoryScreen.subtabTrack, mobile ? 'Theory' : 'Theory Path', UITheme.teal],
     ];
     Widget seg(List<Object> t, {bool expand = false}) => StorybookSegmentedButton(
           key: Key('theory_subtab_${t[0]}'),

@@ -93,7 +93,7 @@ void main() {
     expect(find.text('Learn'), findsOneWidget);
     expect(find.text('Songs'), findsOneWidget);
     expect(find.text('Practice'), findsOneWidget);
-    expect(find.text('Create'), findsOneWidget);
+    expect(find.text('Create'), findsNothing);
     expect(find.text('Progress'), findsOneWidget);
   });
 }

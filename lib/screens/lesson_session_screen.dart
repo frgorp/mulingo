@@ -673,6 +673,9 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
     return (maxEnd - startFret + 1).clamp(3, 12);
   }
 
+  bool _isKeyboardInst(String id) =>
+      id == MusicTheory.instrumentPiano || id == MusicTheory.instrumentTheory;
+
   bool _pianoMicRequested() =>
       AppState.instance.practiceInputMode == AppState.practiceModeMic || _hideCues;
 
@@ -697,10 +700,10 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
 
   bool _exerciseUsesMic(String type) {
     if (type == 'staff_play_phrase') {
-      return _phraseInst != MusicTheory.instrumentPiano || _pianoMicRequested();
+      return !_isKeyboardInst(_phraseInst) || _pianoMicRequested();
     }
     if (type == 'echo_play') {
-      return _echoInst != MusicTheory.instrumentPiano || _pianoMicRequested();
+      return !_isKeyboardInst(_echoInst) || _pianoMicRequested();
     }
     return type == 'mic_pitch_match' ||
         type == 'mic_melody_sing' ||
@@ -1531,7 +1534,7 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
       }
       if (_phraseBeatOn) _startPhraseBeat();
     }
-    if (_phraseInst != MusicTheory.instrumentPiano || _pianoMicRequested()) {
+    if (!_isKeyboardInst(_phraseInst) || _pianoMicRequested()) {
       _startMic(_phraseInst);
     }
   }
@@ -1653,7 +1656,7 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
     }
     if (_guided) {
       _pianoGuides = [_scaleNotes.first];
-      if (inst == MusicTheory.instrumentPiano) _fingerHints = LessonSessionScreen.fingerHintsForScale(_scaleNotes);
+      if (_isKeyboardInst(inst)) _fingerHints = LessonSessionScreen.fingerHintsForScale(_scaleNotes);
     }
   }
 
@@ -1762,7 +1765,7 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
         _echoInst == MusicTheory.instrumentTrumpet) {
       _hasTone = true;
     }
-    if (_echoInst != MusicTheory.instrumentPiano || _pianoMicRequested()) {
+    if (!_isKeyboardInst(_echoInst) || _pianoMicRequested()) {
       MicPitchEngine.instance.suppressForMs(suppressMs);
       _startMic(_echoInst);
     }
@@ -3699,7 +3702,7 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
 
     // Tier 1: set-pitch instruments -> black-ink staff ONLY (no pitch bar!)
     out.add(staff);
-    if (_phraseInst != MusicTheory.instrumentPiano || _pianoMicRequested()) {
+    if (!_isKeyboardInst(_phraseInst) || _pianoMicRequested()) {
       out.add(_micStatusBanner(
         inst: _phraseInst,
         targetLabel: showFingering ? _fn(cur, preferFlats: pf) : 'Note #${math.min(activeStep + 1, _phraseNotes.length)}',

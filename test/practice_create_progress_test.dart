@@ -95,20 +95,23 @@ void main() {
   // ---------------------------------------------------------------------------
   group('PracticeHubScreen', () {
     for (final entry in kSizes.entries) {
-      testWidgets('3-tab hub switches Daily / Sight-Read / Studio without overflow at ${entry.key}', (tester) async {
+      testWidgets('4-tab hub switches Daily / Sight-Read / Studio / Compose without overflow at ${entry.key}',
+          (tester) async {
         final key = GlobalKey<PracticeHubScreenState>();
         await pumpScreen(tester, entry.value, PracticeHubScreen(key: key));
         expect(tester.takeException(), isNull);
         final mobile = entry.value.width < 560;
         expect(find.text(mobile ? 'Daily' : 'Daily Pitch'), findsOneWidget);
-        expect(find.text(mobile ? 'Studio' : 'Free Studio'), findsOneWidget);
         expect(find.text(mobile ? 'Sprint' : 'Sight-Read'), findsOneWidget);
+        expect(find.text(mobile ? 'Studio' : 'Free Studio'), findsOneWidget);
+        expect(find.text(mobile ? 'Compose' : 'Compose & Scales'), findsOneWidget);
         final tabH = tester.getSize(find.byKey(const Key('practice_tab_daily'))).height;
         expect(tabH, greaterThanOrEqualTo(mobile ? 48 : 42));
-        // All three sub-screens are mounted in the IndexedStack.
+        // All four sub-screens are mounted in the IndexedStack.
         expect(find.byType(DailyPitchScreen, skipOffstage: false), findsOneWidget);
         expect(find.byType(SightReadingSprintScreen, skipOffstage: false), findsOneWidget);
         expect(find.byType(PracticeStudioScreen, skipOffstage: false), findsOneWidget);
+        expect(find.byType(TheoryScreen, skipOffstage: false), findsOneWidget);
         expect(key.currentState!.activeMode, 'daily');
         expect(find.text('Daily Pitch Training'), findsOneWidget);
 
@@ -121,6 +124,13 @@ void main() {
         await tester.pump(const Duration(milliseconds: 100));
         expect(key.currentState!.activeMode, 'studio');
         expect(find.text('Free-Play Studio'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+
+        await tapKey(tester, 'practice_tab_compose');
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(key.currentState!.activeMode, 'compose');
+        expect(find.byType(MelodyComposerWidget), findsOneWidget);
+        expect(find.byKey(const Key('theory_subtab_track')), findsNothing);
         expect(tester.takeException(), isNull);
 
         await tapKey(tester, 'practice_tab_daily');
@@ -1033,12 +1043,13 @@ void _theoryTests() {
 
   group('TheoryScreen', () {
     for (final entry in kSizes.entries) {
-      testWidgets('all 3 sub-tabs render with zero overflow at ${entry.key}', (tester) async {
+      testWidgets('default 2 sub-tabs render with zero overflow at ${entry.key}', (tester) async {
         final key = GlobalKey<TheoryScreenState>();
         await theoryPumpAt(tester, entry.value, TheoryScreen(key: key));
         expect(tester.takeException(), isNull);
         expect(find.byType(MelodyComposerWidget), findsOneWidget);
         expect(find.byKey(const Key('composer_songbook_btn')), findsOneWidget);
+        expect(find.byKey(const Key('theory_subtab_track')), findsNothing);
         for (final cid in CompositionEvaluator.challengeOrder) {
           expect(find.byKey(Key('theory_challenge_$cid')), findsOneWidget);
         }
@@ -1051,10 +1062,6 @@ void _theoryTests() {
         expect(key.currentState!.subtab, TheoryScreen.subtabWorld);
         expect(find.byKey(const Key('world_staff')), findsOneWidget);
         expect(find.byType(WindFingeringWidget), findsOneWidget); // China → Dizi signature
-        expect(tester.takeException(), isNull);
-
-        await tapKey(tester, 'theory_subtab_track');
-        expect(find.byKey(const Key('theory_path_pane')), findsOneWidget);
         expect(tester.takeException(), isNull);
 
         await tapKey(tester, 'theory_subtab_compose');
@@ -1226,16 +1233,18 @@ void _theoryTests() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('Theory Path lists every lab lesson and launches via router', (tester) async {
+    testWidgets('Theory Path remains functional when showTrackTab is true', (tester) async {
       final started = <Map<String, dynamic>>[];
       await theoryPumpAt(
         tester,
         kMobile,
         TheoryScreen(
           initialSubtab: TheoryScreen.subtabTrack,
+          showTrackTab: true,
           router: MulingoRouter(onStartLesson: (lesson, {instrumentId}) => started.add(lesson)),
         ),
       );
+      expect(find.byKey(const Key('theory_subtab_track')), findsOneWidget);
       final units = Curriculum.getTheoryAndCompositionUnits();
       expect(units.length, greaterThanOrEqualTo(5));
       for (final u in units) {
@@ -1493,12 +1502,15 @@ void _crossScreenRegressionTests() {
       MaterialApp(
         theme: UITheme.buildThemeData(),
         debugShowCheckedModeBanner: false,
-        home: MainShell(key: shellKey, initialTab: MulingoRouter.tabCreate, suppressAutoOnboarding: true),
+        home: MainShell(key: shellKey, initialTab: MulingoRouter.tabPractice, suppressAutoOnboarding: true),
       ),
     );
     await tester.pumpAndSettle();
 
-    final theoryState = shellKey.currentState!.theoryScreenKey.currentState!;
+    shellKey.currentState!.openPracticeSubtab(MulingoRouter.practiceSubCompose);
+    await tester.pumpAndSettle();
+
+    final theoryState = shellKey.currentState!.practiceHubKey.currentState!.theoryKey.currentState!;
     theoryState.setSteps([60, 64, 67, 72, -1, 69, 67, 60]);
     await tester.pump();
     expect(theoryState.steps, [60, 64, 67, 72, -1, 69, 67, 60]);
@@ -1506,11 +1518,17 @@ void _crossScreenRegressionTests() {
     // Resize below 880px (Left Rail -> Bottom Nav Bar) and back above 880px.
     tester.view.physicalSize = kMobile;
     await tester.pumpAndSettle();
-    expect(shellKey.currentState!.theoryScreenKey.currentState!.steps, [60, 64, 67, 72, -1, 69, 67, 60]);
+    expect(
+      shellKey.currentState!.practiceHubKey.currentState!.theoryKey.currentState!.steps,
+      [60, 64, 67, 72, -1, 69, 67, 60],
+    );
 
     tester.view.physicalSize = kTablet;
     await tester.pumpAndSettle();
-    expect(shellKey.currentState!.theoryScreenKey.currentState!.steps, [60, 64, 67, 72, -1, 69, 67, 60]);
+    expect(
+      shellKey.currentState!.practiceHubKey.currentState!.theoryKey.currentState!.steps,
+      [60, 64, 67, 72, -1, 69, 67, 60],
+    );
     expect(tester.takeException(), isNull);
   });
 

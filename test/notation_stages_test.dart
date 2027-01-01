@@ -773,8 +773,9 @@ void main() {
       );
       await tester.pump();
       expect(find.text('Compose'), findsOneWidget);
-      expect(find.text('World'), findsOneWidget);
-      expect(find.text('Theory'), findsOneWidget);
+      expect(find.text('World Scales'), findsOneWidget);
+      expect(find.text('Theory'), findsNothing);
+      expect(find.byKey(const Key('theory_subtab_track')), findsNothing);
       expect(find.byKey(const Key('theory_challenge_strip')), findsOneWidget);
       expect(find.byKey(const Key('composer_tip_toggle')), findsOneWidget);
       expect(mobKey.currentState!.snapToKey, isTrue);
