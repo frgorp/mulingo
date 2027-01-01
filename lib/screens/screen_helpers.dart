@@ -54,17 +54,150 @@ void teardownLiveAudio({
   if (stopAudio) AudioEngine.instance.stopAll(notify: notifyAudio);
 }
 
-/// Compact warm Koriko storybook loading toast/pill shown while
-/// [AudioEngine.preparePlayback] caches & pins instrument samples into memory
-/// before launching synchronized audio-visual playback.
+/// Compact warm Koriko storybook loading toast/pill shown while [AudioEngine]
+/// renders full-track PCM WAV audio or caches instrument samples before
+/// launching synchronized audio-visual playback.
+///
+/// - When [progress] is provided (`0.0..1.0`), renders a smooth warm
+///   [StorybookProgressBar] with percentage (zero idle spinner).
+/// - When [progress] is `null`, falls back to a compact `16×16` spinner.
+/// - Shows optional subtle [detail] text when `!compact`.
+/// - Shows a compact 1-tap `Cancel` soft pill (`Key('audio_loading_cancel_btn')`)
+///   when [onCancel] is supplied.
 Widget audioLoadingBanner({
   Key? key = const Key('audio_loading_banner'),
-  String label = 'Loading audio for sync…',
+  String label = 'Preparing audio…',
+  double? progress,
+  String? detail,
+  VoidCallback? onCancel,
   bool compact = false,
 }) {
+  final hasDetail = !compact && detail != null && detail.trim().isNotEmpty;
+  final cancelBtn = onCancel == null
+      ? null
+      : Material(
+          color: Colors.transparent,
+          child: Ink(
+            decoration: BoxDecoration(
+              color: UITheme.bgSurface,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(
+                color: UITheme.orangeShadow.withValues(alpha: 0.35),
+                width: 1.0,
+              ),
+            ),
+            child: InkWell(
+              key: const Key('audio_loading_cancel_btn'),
+              onTap: onCancel,
+              borderRadius: BorderRadius.circular(10),
+              child: Padding(
+                padding: EdgeInsets.symmetric(
+                  horizontal: compact ? 8 : 10,
+                  vertical: compact ? 4 : 5,
+                ),
+                child: Text(
+                  'Cancel',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: UITheme.bodyBoldStyle(
+                    size: compact ? 11.5 : 12,
+                    color: UITheme.orangeShadow,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+
+  if (progress != null) {
+    final pct = progress.clamp(0.0, 1.0).toDouble();
+    final pctText = '${(pct * 100).round()}%';
+    return ConstrainedBox(
+      constraints: BoxConstraints(
+        minWidth: compact ? 200 : 260,
+        maxWidth: compact ? 336 : 480,
+      ),
+      child: Container(
+        key: key,
+        padding: EdgeInsets.symmetric(
+          horizontal: compact ? 10 : 14,
+          vertical: compact ? 6 : 8,
+        ),
+        decoration: BoxDecoration(
+          color: UITheme.goldTint,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: UITheme.yellow, width: 1.2),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Expanded(
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Flexible(
+                        child: Text(
+                          label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: UITheme.bodyBoldStyle(
+                            size: compact ? 12.5 : 13.5,
+                            color: UITheme.orangeShadow,
+                          ),
+                        ),
+                      ),
+                      if (hasDetail) ...[
+                        const SizedBox(width: 6),
+                        Flexible(
+                          child: Text(
+                            '· ${detail.trim()}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: UITheme.bodyStyle(
+                              size: 12,
+                              color: UITheme.textMuted,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  pctText,
+                  maxLines: 1,
+                  style: UITheme.bodyBoldStyle(
+                    size: compact ? 12 : 13,
+                    color: UITheme.orangeShadow,
+                  ),
+                ),
+                if (cancelBtn != null) ...[
+                  const SizedBox(width: 8),
+                  cancelBtn,
+                ],
+              ],
+            ),
+            SizedBox(height: compact ? 5 : 6),
+            StorybookProgressBar(
+              value: pct,
+              fillColor: UITheme.orange,
+              trackColor: const Color(0xFFEBDAB6),
+              height: compact ? 6 : 7,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   return Container(
     key: key,
-    padding: EdgeInsets.symmetric(horizontal: compact ? 12 : 14, vertical: compact ? 8 : 9),
+    padding: EdgeInsets.symmetric(horizontal: compact ? 12 : 14, vertical: compact ? 7 : 8),
     decoration: BoxDecoration(
       color: UITheme.goldTint,
       borderRadius: BorderRadius.circular(14),
@@ -85,12 +218,19 @@ Widget audioLoadingBanner({
         const SizedBox(width: 10),
         Flexible(
           child: Text(
-            label,
+            hasDetail ? '$label · ${detail.trim()}' : label,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: UITheme.bodyBoldStyle(size: compact ? 13 : 13.5, color: UITheme.orangeShadow),
+            style: UITheme.bodyBoldStyle(
+              size: compact ? 12.5 : 13.5,
+              color: UITheme.orangeShadow,
+            ),
           ),
         ),
+        if (cancelBtn != null) ...[
+          const SizedBox(width: 8),
+          cancelBtn,
+        ],
       ],
     ),
   );

@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 /// Native `dart:io` implementation for [platform_io.dart].
@@ -83,6 +85,14 @@ bool fileExistsSync(String path) {
   }
 }
 
+Future<bool> fileExistsAsync(String path) async {
+  try {
+    return await File(path).exists();
+  } catch (_) {
+    return false;
+  }
+}
+
 String? readFileStringSync(String path) {
   try {
     final f = File(path);
@@ -123,6 +133,16 @@ int fileLengthSync(String path) {
   }
 }
 
+Future<int> fileLengthAsync(String path) async {
+  try {
+    final f = File(path);
+    if (!await f.exists()) return -1;
+    return await f.length();
+  } catch (_) {
+    return -1;
+  }
+}
+
 bool writeFileStringSync(String path, String content, {bool createParent = false}) {
   try {
     final f = File(path);
@@ -149,10 +169,38 @@ bool writeFileBytesSync(String path, Uint8List bytes, {bool createParent = false
   }
 }
 
+/// Non-blocking async binary file write without synchronous `fsync` stalls.
+Future<bool> writeFileBytesAsync(
+  String path,
+  Uint8List bytes, {
+  bool createParent = false,
+}) async {
+  try {
+    final f = File(path);
+    if (createParent) {
+      await f.parent.create(recursive: true);
+    }
+    await f.writeAsBytes(bytes, flush: false);
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
 bool deleteFileSync(String path) {
   try {
     final f = File(path);
     if (f.existsSync()) f.deleteSync();
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+Future<bool> deleteFileAsync(String path) async {
+  try {
+    final f = File(path);
+    if (await f.exists()) await f.delete();
     return true;
   } catch (_) {
     return false;
@@ -271,4 +319,91 @@ class LoopbackAuthServer {
       await _server.close(force: true);
     } catch (_) {}
   }
+}
+
+/// Top-level or static worker function executed inside [runProgressIsolate].
+typedef ProgressIsolateWorker<M, R> = R? Function(
+  M message,
+  void Function(double progress, String stage) onProgress,
+);
+
+void _progressIsolateEntry(List<dynamic> args) {
+  final reply = args[0] as SendPort;
+  final worker = args[1] as Function;
+  final message = args[2];
+  try {
+    final result = worker(
+      message,
+      (double progress, String stage) {
+        reply.send(<dynamic>['p', progress, stage]);
+      },
+    );
+    Isolate.exit(reply, <dynamic>['r', result]);
+  } catch (e) {
+    Isolate.exit(reply, <dynamic>['e', '$e']);
+  }
+}
+
+/// Runs [worker] in a background [Isolate], forwarding `(progress, stage)` updates
+/// and terminating the isolate immediately if [isCancelled] returns true.
+Future<R?> runProgressIsolate<M, R>({
+  required M message,
+  required ProgressIsolateWorker<M, R> worker,
+  void Function(double progress, String stage)? onProgress,
+  bool Function()? isCancelled,
+  String debugName = 'MulingoAudioWorker',
+}) async {
+  if (isCancelled?.call() == true) return null;
+  final inbox = ReceivePort();
+  final completer = Completer<R?>();
+  Isolate? isolate;
+  Timer? cancelPoller;
+
+  void finish(R? value) {
+    cancelPoller?.cancel();
+    cancelPoller = null;
+    inbox.close();
+    if (!completer.isCompleted) completer.complete(value);
+  }
+
+  if (isCancelled != null) {
+    cancelPoller = Timer.periodic(const Duration(milliseconds: 25), (_) {
+      if (isCancelled()) {
+        isolate?.kill(priority: Isolate.immediate);
+        finish(null);
+      }
+    });
+  }
+
+  inbox.listen((dynamic msg) {
+    if (isCancelled?.call() == true) {
+      isolate?.kill(priority: Isolate.immediate);
+      finish(null);
+      return;
+    }
+    if (msg is! List || msg.isEmpty) return;
+    final tag = msg[0];
+    if (tag == 'p' && msg.length >= 3) {
+      onProgress?.call((msg[1] as num).toDouble(), msg[2] as String);
+    } else if (tag == 'r' && msg.length >= 2) {
+      finish(msg[1] as R?);
+    } else if (tag == 'e') {
+      finish(null);
+    }
+  });
+
+  try {
+    isolate = await Isolate.spawn<List<dynamic>>(
+      _progressIsolateEntry,
+      <dynamic>[inbox.sendPort, worker, message],
+      debugName: debugName,
+    );
+    if (isCancelled?.call() == true) {
+      isolate.kill(priority: Isolate.immediate);
+      finish(null);
+    }
+  } catch (_) {
+    finish(null);
+  }
+  return completer.future;
 }

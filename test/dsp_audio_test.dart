@@ -1,14 +1,17 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:audioplayers/audioplayers.dart';
-import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mulingo/core/ui_theme.dart';
 import 'package:mulingo/dsp/acoustic_coach.dart';
 import 'package:mulingo/dsp/melody_transcriber.dart';
 import 'package:mulingo/dsp/vocal_coach_analyzer.dart';
 import 'package:mulingo/dsp/yin_detector.dart';
+import 'package:mulingo/screens/screen_helpers.dart';
 import 'package:mulingo/services/audio_engine.dart';
 import 'package:mulingo/services/mic_pitch_engine.dart';
 import 'package:mulingo/services/midi_input_engine.dart';
@@ -746,5 +749,444 @@ void main() {
       midi.removeListener(l);
       await sub.cancel();
     });
+  });
+
+  // ===========================================================================
+  group('AudioTrackRenderer & ADPCM sample bank', () {
+    test('all 36 companion .adpcm files exist and decode cleanly within [-1, 1]', () {
+      final engine = AudioEngine.instance;
+      engine.loadManifestJson(File('assets/audio/samples/manifest.json').readAsStringSync());
+      final entries = [for (final list in engine.sampleBank.values) ...list];
+      expect(entries.length, 36);
+
+      var totalBytes = 0;
+      var decodeMicros = 0;
+      final sw = Stopwatch();
+      for (final entry in entries) {
+        final adpcmPath = AudioTrackRenderer.adpcmPathForOgg(entry.assetPath);
+        final file = File(adpcmPath);
+        expect(file.existsSync(), isTrue, reason: 'missing companion ADPCM: $adpcmPath');
+        final raw = file.readAsBytesSync();
+        totalBytes += raw.length;
+        expect(String.fromCharCodes(raw.sublist(0, 4)), 'MADP', reason: adpcmPath);
+
+        sw
+          ..reset()
+          ..start();
+        final decoded = AudioTrackRenderer.decodeAdpcm(raw);
+        sw.stop();
+        decodeMicros += sw.elapsedMicroseconds;
+
+        expect(decoded.sampleRate, 22050, reason: adpcmPath);
+        expect(decoded.samples.length, greaterThan(22050), reason: adpcmPath);
+
+        var peak = 0.0;
+        var sumSq = 0.0;
+        var invalidIdx = -1;
+        for (var i = 0; i < decoded.samples.length; i++) {
+          final v = decoded.samples[i];
+          if (!v.isFinite || v.abs() > 1.0) {
+            invalidIdx = i;
+            break;
+          }
+          if (v.abs() > peak) peak = v.abs();
+          sumSq += v * v;
+        }
+        expect(invalidIdx, -1, reason: '$adpcmPath has out-of-range sample at $invalidIdx');
+        final rms = math.sqrt(sumSq / decoded.samples.length);
+        expect(peak, greaterThan(0.08), reason: '$adpcmPath must be non-silent');
+        expect(rms, greaterThan(0.005), reason: '$adpcmPath must have audible RMS energy');
+      }
+      final avgMs = decodeMicros / 1000.0 / entries.length;
+      debugPrint(
+        'Decoded 36 ADPCM files (${(totalBytes / 1024).toStringAsFixed(1)} KB total) '
+        'in ${(decodeMicros / 1000.0).toStringAsFixed(1)} ms (avg ${avgMs.toStringAsFixed(2)} ms/sample)',
+      );
+      expect(totalBytes, lessThan(900 * 1024));
+      expect(() => AudioTrackRenderer.decodeAdpcm(Uint8List.fromList([1, 2, 3, 4])),
+          throwsFormatException);
+      expect(
+        () => AudioTrackRenderer.decodeAdpcm(Uint8List(24)),
+        throwsFormatException,
+      );
+    });
+
+    test('AudioTrackSpec.cacheKey is deterministic and sensitive to musical changes', () {
+      const base = AudioTrackSpec(
+        events: [
+          AudioTrackEvent(startSec: 0.0, durationSec: 0.5, midi: 60, timbre: 'piano', volume: 0.85),
+          AudioTrackEvent(startSec: 0.5, durationSec: 0.5, midi: 64, timbre: 'piano', volume: 0.85),
+          AudioTrackEvent(startSec: 0.0, durationSec: 0.16, timbre: 'kick', volume: 0.8, kind: 'drum'),
+        ],
+        durationSec: 1.2,
+      );
+      const identical = AudioTrackSpec(
+        events: [
+          AudioTrackEvent(startSec: 0.0, durationSec: 0.5, midi: 60, timbre: 'piano', volume: 0.85),
+          AudioTrackEvent(startSec: 0.5, durationSec: 0.5, midi: 64, timbre: 'piano', volume: 0.85),
+          AudioTrackEvent(startSec: 0.0, durationSec: 0.16, timbre: 'kick', volume: 0.8, kind: 'drum'),
+        ],
+        durationSec: 1.2,
+      );
+      const diffMidi = AudioTrackSpec(
+        events: [
+          AudioTrackEvent(startSec: 0.0, durationSec: 0.5, midi: 62, timbre: 'piano', volume: 0.85),
+          AudioTrackEvent(startSec: 0.5, durationSec: 0.5, midi: 64, timbre: 'piano', volume: 0.85),
+          AudioTrackEvent(startSec: 0.0, durationSec: 0.16, timbre: 'kick', volume: 0.8, kind: 'drum'),
+        ],
+        durationSec: 1.2,
+      );
+      const diffLoop = AudioTrackSpec(
+        events: [
+          AudioTrackEvent(startSec: 0.0, durationSec: 0.5, midi: 60, timbre: 'piano', volume: 0.85),
+          AudioTrackEvent(startSec: 0.5, durationSec: 0.5, midi: 64, timbre: 'piano', volume: 0.85),
+          AudioTrackEvent(startSec: 0.0, durationSec: 0.16, timbre: 'kick', volume: 0.8, kind: 'drum'),
+        ],
+        durationSec: 1.2,
+        loopable: true,
+      );
+
+      expect(base.cacheKey, equals(identical.cacheKey));
+      expect(base.cacheKey, isNot(equals(diffMidi.cacheKey)));
+      expect(base.cacheKey, isNot(equals(diffLoop.cacheKey)));
+    });
+
+    test('renders multi-note + chord + drum + click WAV with 80 ms lead-in, soft limit, monotonic progress & cancel',
+        () async {
+      AudioTrackRenderer.clearDecodedSampleCache();
+      final engine = AudioEngine.instance;
+      engine.loadManifestJson(File('assets/audio/samples/manifest.json').readAsStringSync());
+      final bank = <String, List<({int midi, String assetPath})>>{
+        for (final e in engine.sampleBank.entries)
+          e.key: [for (final s in e.value) (midi: s.midi, assetPath: s.assetPath)],
+      };
+
+      const spec = AudioTrackSpec(
+        durationSec: 1.6,
+        leadInSec: 0.08,
+        events: [
+          AudioTrackEvent(startSec: 0.0, durationSec: 0.055, timbre: 'click', volume: 0.8, kind: 'click', accent: true),
+          AudioTrackEvent(startSec: 0.0, durationSec: 0.16, timbre: 'kick', volume: 0.9, kind: 'drum'),
+          // Loud 4-note chord to exercise tanh soft-limiter without digital clipping.
+          AudioTrackEvent(startSec: 0.0, durationSec: 0.7, midi: 60, timbre: 'piano', volume: 0.95),
+          AudioTrackEvent(startSec: 0.0, durationSec: 0.7, midi: 64, timbre: 'piano', volume: 0.95),
+          AudioTrackEvent(startSec: 0.0, durationSec: 0.7, midi: 67, timbre: 'piano', volume: 0.95),
+          AudioTrackEvent(startSec: 0.0, durationSec: 0.7, midi: 72, timbre: 'piano', volume: 0.95),
+          AudioTrackEvent(startSec: 0.4, durationSec: 0.5, midi: 48, timbre: 'bass', volume: 0.85),
+          AudioTrackEvent(startSec: 0.8, durationSec: 0.14, timbre: 'snare', volume: 0.85, kind: 'drum'),
+          AudioTrackEvent(startSec: 0.8, durationSec: 0.5, midi: 69, timbre: 'violin', volume: 0.8),
+        ],
+      );
+
+      for (final useIso in const [true, false]) {
+        final progressValues = <double>[];
+        final stages = <String>[];
+        final wav = await AudioTrackRenderer.renderTrack(
+          spec,
+          sampleBank: bank,
+          useIsolate: useIso,
+          onProgress: (p, st) {
+            progressValues.add(p);
+            stages.add(st);
+          },
+        );
+        expect(wav, isNotNull, reason: 'useIsolate=$useIso');
+        final bytes = wav!;
+        final bd = ByteData.sublistView(bytes);
+        expect(String.fromCharCodes(bytes.sublist(0, 4)), 'RIFF');
+        expect(String.fromCharCodes(bytes.sublist(8, 12)), 'WAVE');
+        expect(bd.getUint16(20, Endian.little), 1); // PCM
+        expect(bd.getUint16(22, Endian.little), 1); // mono
+        expect(bd.getUint32(24, Endian.little), 22050);
+        expect(bd.getUint16(34, Endian.little), 16);
+
+        final dataLen = bd.getUint32(40, Endian.little);
+        final sampleCount = dataLen ~/ 2;
+        final leadInSamples = (0.08 * 22050).round();
+        expect(sampleCount, greaterThanOrEqualTo(leadInSamples + (1.6 * 22050).round()));
+
+        // First 80 ms must be exact digital silence.
+        for (var i = 0; i < leadInSamples; i++) {
+          expect(bd.getInt16(44 + i * 2, Endian.little), 0, reason: 'lead-in sample $i');
+        }
+
+        // Musical body must be audible and safely below 16-bit full-scale hard clipping.
+        var maxAbs = 0;
+        for (var i = leadInSamples; i < sampleCount; i++) {
+          final v = bd.getInt16(44 + i * 2, Endian.little).abs();
+          if (v > maxAbs) maxAbs = v;
+        }
+        expect(maxAbs, greaterThan(4000), reason: 'rendered audio must be clearly audible');
+        expect(maxAbs, lessThan(32000), reason: 'tanh soft-limiter prevents hard clipping');
+
+        // Progress callbacks must be monotonic within [0, 1] and end at 1.0.
+        expect(progressValues, isNotEmpty);
+        for (var i = 1; i < progressValues.length; i++) {
+          expect(progressValues[i], greaterThanOrEqualTo(progressValues[i - 1]));
+        }
+        expect(progressValues.first, greaterThanOrEqualTo(0.0));
+        expect(progressValues.last, 1.0);
+        expect(stages.last, 'Ready');
+      }
+
+      // Procedural fallback when .adpcm asset loader returns null still produces audible WAV.
+      AudioTrackRenderer.clearDecodedSampleCache();
+      final fallbackWav = await AudioTrackRenderer.renderTrack(
+        spec,
+        sampleBank: bank,
+        assetLoader: (_) async => null,
+        useIsolate: false,
+      );
+      expect(fallbackWav, isNotNull);
+      final fbd = ByteData.sublistView(fallbackWav!);
+      var fbPeak = 0;
+      for (var i = 44; i < fallbackWav.length; i += 2) {
+        final v = fbd.getInt16(i, Endian.little).abs();
+        if (v > fbPeak) fbPeak = v;
+      }
+      expect(fbPeak, greaterThan(3000));
+
+      // Cancellation before and during render returns null cleanly.
+      final preCancelled = await AudioTrackRenderer.renderTrack(
+        spec,
+        sampleBank: bank,
+        isCancelled: () => true,
+      );
+      expect(preCancelled, isNull);
+
+      var cancelNow = false;
+      final midCancelled = await AudioTrackRenderer.renderTrack(
+        spec,
+        sampleBank: bank,
+        useIsolate: false,
+        onProgress: (p, _) {
+          if (p >= 0.02) cancelNow = true;
+        },
+        isCancelled: () => cancelNow,
+      );
+      expect(midCancelled, isNull);
+    });
+  });
+
+  // ===========================================================================
+  group('AudioEngine track cache & cache-poisoning fixes', () {
+    final engine = AudioEngine.instance;
+
+    setUp(() {
+      engine.setMuted(false);
+      engine.stopAll();
+      engine.clearEventLog();
+      AudioEngine.testPrepareHook = null;
+      AudioEngine.testTrackCacheStrict = true;
+      engine.resetPreparedCacheForTest();
+    });
+
+    tearDown(() {
+      AudioEngine.testPrepareHook = null;
+      AudioEngine.testTrackCacheStrict = false;
+      engine.resetPreparedCacheForTest();
+    });
+
+    AudioTrackSpec makeSpec(int midi) => AudioTrackSpec(
+          durationSec: 0.6,
+          events: [
+            AudioTrackEvent(startSec: 0.0, durationSec: 0.4, midi: midi, timbre: 'piano', volume: 0.85),
+            const AudioTrackEvent(startSec: 0.0, durationSec: 0.16, timbre: 'kick', volume: 0.8, kind: 'drum'),
+            const AudioTrackEvent(startSec: 0.25, durationSec: 0.055, timbre: 'click', volume: 0.7, kind: 'click', accent: true),
+          ],
+        );
+
+    test('prepareTrack, LRU cache hit, playPreparedTrack logging, stopTrack & LRU eviction', () async {
+      engine.loadManifestJson(File('assets/audio/samples/manifest.json').readAsStringSync());
+      final spec = makeSpec(60);
+
+      expect(engine.isTrackPrepared(spec), isFalse);
+      final progress = <double>[];
+      final ok1 = await engine.prepareTrack(
+        spec,
+        onProgress: (p, _) => progress.add(p),
+      );
+      expect(ok1, isTrue);
+      expect(engine.isTrackPrepared(spec), isTrue);
+      expect(engine.cachedTrackCount, 1);
+      expect(engine.cachedTrackBytes, greaterThan(44));
+      expect(progress.last, 1.0);
+
+      // Second call is an instant cache hit (no hook re-run, single 1.0 progress).
+      var hookCalls = 0;
+      AudioEngine.testPrepareHook = () async {
+        hookCalls++;
+      };
+      final hitProgress = <double>[];
+      final ok2 = await engine.prepareTrack(
+        spec,
+        onProgress: (p, _) => hitProgress.add(p),
+      );
+      expect(ok2, isTrue);
+      expect(hookCalls, 0);
+      expect(hitProgress, [1.0]);
+      AudioEngine.testPrepareHook = null;
+
+      // playPreparedTrack logs note, drum, and click into eventLog in testMode; activeTrackPositionSec stays null.
+      await engine.playPreparedTrack(spec);
+      expect(engine.isTrackPlaying, isTrue);
+      expect(engine.activeTrackPositionSec, isNull, reason: 'testMode leaves clock to widget Ticker');
+      expect(engine.eventLog.where((e) => e['type'] == 'note' && e['midi'] == 60), isNotEmpty);
+      expect(engine.eventLog.where((e) => e['type'] == 'drum' && e['timbre'] == 'kick'), isNotEmpty);
+      expect(engine.eventLog.where((e) => e['type'] == 'click' && e['accent'] == true), isNotEmpty);
+
+      engine.stopTrack();
+      expect(engine.isTrackPlaying, isFalse);
+
+      // LRU eviction: prepare maxCachedTracks + 1 distinct specs -> oldest gets evicted.
+      final oldest = spec;
+      for (var i = 1; i <= AudioEngine.maxCachedTracks; i++) {
+        final nextSpec = makeSpec(60 + i);
+        expect(await engine.prepareTrack(nextSpec), isTrue);
+      }
+      expect(engine.cachedTrackCount, AudioEngine.maxCachedTracks);
+      expect(engine.isTrackPrepared(oldest), isFalse, reason: 'oldest track evicted by LRU');
+    });
+
+    test('cache-poisoning fix: failed or cancelled preparePlayback & prepareTrack never mark ready', () async {
+      final spec = makeSpec(64);
+
+      // 1. Failing hook in preparePlayback does NOT poison cache.
+      AudioEngine.testPrepareHook = () => Future<void>.error(StateError('audio init failed'));
+      await engine.preparePlayback(timbres: ['piano'], includeDrums: true, includeClick: true, includeBass: true);
+      expect(engine.isPlaybackPrepared(timbres: ['piano']), isFalse);
+      expect(engine.isPlaybackPrepared(includeDrums: true), isFalse);
+      expect(engine.isPlaybackPrepared(includeClick: true), isFalse);
+      expect(engine.isPlaybackPrepared(includeBass: true), isFalse);
+
+      // 2. Failing hook in prepareTrack returns false and does NOT poison cache.
+      expect(await engine.prepareTrack(spec), isFalse);
+      expect(engine.isTrackPrepared(spec), isFalse);
+
+      // 3. Mid-flight cancellation in preparePlayback does NOT poison cache.
+      var cancelled = false;
+      final gate1 = Completer<void>();
+      AudioEngine.testPrepareHook = () => gate1.future;
+      final pbFut = engine.preparePlayback(
+        timbres: ['guitar'],
+        includeDrums: true,
+        isCancelled: () => cancelled,
+      );
+      cancelled = true;
+      gate1.complete();
+      await pbFut;
+      expect(engine.isPlaybackPrepared(timbres: ['guitar']), isFalse);
+      expect(engine.isPlaybackPrepared(includeDrums: true), isFalse);
+
+      // 4. Mid-flight cancellation in prepareTrack returns false and does NOT poison cache.
+      var trackCancelled = false;
+      final gate2 = Completer<void>();
+      AudioEngine.testPrepareHook = () => gate2.future;
+      final trkFut = engine.prepareTrack(
+        spec,
+        interactiveTimbres: ['guitar'],
+        isCancelled: () => trackCancelled,
+      );
+      trackCancelled = true;
+      gate2.complete();
+      expect(await trkFut, isFalse);
+      expect(engine.isTrackPrepared(spec), isFalse);
+      expect(engine.isPlaybackPrepared(timbres: ['guitar']), isFalse);
+
+      // 5. Subsequent healthy run succeeds cleanly!
+      AudioEngine.testPrepareHook = () async {};
+      expect(await engine.prepareTrack(spec, interactiveTimbres: ['guitar']), isTrue);
+      expect(engine.isTrackPrepared(spec), isTrue);
+      expect(engine.isPlaybackPrepared(timbres: ['guitar']), isTrue);
+    });
+  });
+
+  // ===========================================================================
+  group('audioLoadingBanner widget', () {
+    for (final entry in <(String, Size, bool)>[
+      ('360x740 mobile', const Size(360, 740), true),
+      ('1280x800 tablet', const Size(1280, 800), false),
+    ]) {
+      testWidgets('renders progress, detail & Cancel cleanly at ${entry.$1}', (tester) async {
+        tester.view.physicalSize = entry.$2;
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        var cancelTapped = 0;
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: UITheme.buildThemeData(),
+            home: Scaffold(
+              body: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    audioLoadingBanner(
+                      label: 'Caching full track…',
+                      progress: 0.65,
+                      detail: 'Mixing track',
+                      onCancel: () => cancelTapped++,
+                      compact: entry.$3,
+                    ),
+                    const SizedBox(height: 12),
+                    audioLoadingBanner(
+                      key: const Key('audio_loading_banner_spinner'),
+                      label: 'Preparing audio…',
+                      detail: 'Warming voices',
+                      onCancel: () => cancelTapped++,
+                      compact: entry.$3,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        expect(tester.takeException(), isNull);
+        expect(find.byKey(const Key('audio_loading_banner')), findsOneWidget);
+        expect(find.text('65%'), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('audio_loading_banner')),
+            matching: find.byType(StorybookProgressBar),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('audio_loading_banner')),
+            matching: find.byType(CircularProgressIndicator),
+          ),
+          findsNothing,
+          reason: 'determinate progress banner uses StorybookProgressBar with zero idle spinner',
+        );
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('audio_loading_banner_spinner')),
+            matching: find.byType(CircularProgressIndicator),
+          ),
+          findsOneWidget,
+        );
+        if (entry.$3) {
+          expect(find.textContaining('Mixing track'), findsNothing);
+        } else {
+          expect(find.textContaining('Mixing track'), findsOneWidget);
+        }
+
+        await tester.tap(
+          find.descendant(
+            of: find.byKey(const Key('audio_loading_banner')),
+            matching: find.byKey(const Key('audio_loading_cancel_btn')),
+          ),
+        );
+        await tester.pump();
+        expect(cancelTapped, 1);
+        expect(tester.takeException(), isNull);
+      });
+    }
   });
 }

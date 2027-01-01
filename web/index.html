@@ -268,6 +268,406 @@
         return releaseWakeLock();
       };
 
+      // Shared single-AudioContext Web Audio backend for pre-rendered track WAVs,
+      // interactive multisamples, procedural SFX, and click-free tonic drone.
+      (function initMulingoWebAudio() {
+        var AudioCtxCtor = window.AudioContext || window.webkitAudioContext;
+        var ctx = null;
+        var buffers = Object.create(null);
+        var bufferOrder = [];
+        var decoding = Object.create(null);
+        var activeVoices = [];
+        var trackState = null;
+        var trackToken = 0;
+        var droneState = null;
+        var droneToken = 0;
+        var gestureBound = false;
+        var MAX_BUFFERS = 128;
+
+        function ensureContext() {
+          if (!AudioCtxCtor) return null;
+          if (!ctx || ctx.state === 'closed') {
+            try {
+              ctx = new AudioCtxCtor({ latencyHint: 'interactive' });
+            } catch (_) {
+              try {
+                ctx = new AudioCtxCtor();
+              } catch (_e2) {
+                return null;
+              }
+            }
+          }
+          if (!gestureBound) {
+            gestureBound = true;
+            var unlock = function () {
+              if (ctx && ctx.state === 'suspended') {
+                try { ctx.resume().catch(function () {}); } catch (_) {}
+              }
+            };
+            window.addEventListener('pointerdown', unlock, { passive: true, capture: true });
+            window.addEventListener('keydown', unlock, { passive: true, capture: true });
+          }
+          return ctx;
+        }
+
+        function resumeContext() {
+          var c = ensureContext();
+          if (!c) return Promise.resolve(null);
+          if (c.state === 'running') return Promise.resolve(c);
+          try {
+            return c.resume().then(function () { return c; }).catch(function () { return c; });
+          } catch (_) {
+            return Promise.resolve(c);
+          }
+        }
+
+        function touchBufferKey(key) {
+          var idx = bufferOrder.indexOf(key);
+          if (idx >= 0) bufferOrder.splice(idx, 1);
+          bufferOrder.push(key);
+          while (bufferOrder.length > MAX_BUFFERS) {
+            var oldest = bufferOrder.shift();
+            if (oldest && (!trackState || trackState.key !== oldest) && (!droneState || droneState.key !== oldest)) {
+              delete buffers[oldest];
+            }
+          }
+        }
+
+        function decodeArrayBuffer(c, arrayBuf) {
+          return new Promise(function (resolve, reject) {
+            try {
+              var p = c.decodeAudioData(arrayBuf, resolve, reject);
+              if (p && typeof p.then === 'function') {
+                p.then(resolve, reject);
+              }
+            } catch (err) {
+              reject(err);
+            }
+          });
+        }
+
+        function stopTrackInternal() {
+          trackToken++;
+          var st = trackState;
+          trackState = null;
+          if (!st) return;
+          st.playing = false;
+          try { st.source.onended = null; } catch (_) {}
+          try { st.source.stop(0); } catch (_) {}
+          try { st.source.disconnect(); } catch (_) {}
+          try { st.gain.disconnect(); } catch (_) {}
+        }
+
+        function stopDroneInternal(fadeOutSec) {
+          droneToken++;
+          var st = droneState;
+          droneState = null;
+          if (!st) return;
+          var c = ctx;
+          var fade = (typeof fadeOutSec === 'number' && fadeOutSec > 0.005) ? fadeOutSec : 0.0;
+          if (c && fade > 0.0) {
+            try {
+              var now = c.currentTime;
+              st.gain.gain.cancelScheduledValues(now);
+              st.gain.gain.setValueAtTime(st.gain.gain.value, now);
+              st.gain.gain.linearRampToValueAtTime(0.0001, now + fade);
+              st.source.stop(now + fade + 0.02);
+              return;
+            } catch (_) {}
+          }
+          try { st.source.stop(0); } catch (_) {}
+          try { st.source.disconnect(); } catch (_) {}
+          try { st.gain.disconnect(); } catch (_) {}
+        }
+
+        window.mulingoWebAudio = {
+          isSupported: function () {
+            return !!AudioCtxCtor;
+          },
+
+          warmup: function () {
+            return resumeContext().then(function (c) {
+              if (!c) return false;
+              try {
+                var buf = c.createBuffer(1, 1, c.sampleRate || 22050);
+                var src = c.createBufferSource();
+                var gain = c.createGain();
+                gain.gain.value = 0.0;
+                src.buffer = buf;
+                src.connect(gain);
+                gain.connect(c.destination);
+                src.start(0);
+              } catch (_) {}
+              return true;
+            });
+          },
+
+          hasBuffer: function (key) {
+            return !!buffers[key];
+          },
+
+          evictBuffer: function (key) {
+            delete buffers[key];
+            var idx = bufferOrder.indexOf(key);
+            if (idx >= 0) bufferOrder.splice(idx, 1);
+          },
+
+          decodeBytes: function (key, bytes) {
+            if (!key || !bytes) return Promise.resolve(false);
+            if (buffers[key]) {
+              touchBufferKey(key);
+              return Promise.resolve(true);
+            }
+            if (decoding[key]) return decoding[key];
+            var c = ensureContext();
+            if (!c) return Promise.resolve(false);
+            var copy;
+            try {
+              copy = bytes.slice().buffer;
+            } catch (_) {
+              return Promise.resolve(false);
+            }
+            var p = decodeArrayBuffer(c, copy).then(function (audioBuf) {
+              delete decoding[key];
+              if (!audioBuf) return false;
+              buffers[key] = audioBuf;
+              touchBufferKey(key);
+              return true;
+            }).catch(function () {
+              delete decoding[key];
+              return false;
+            });
+            decoding[key] = p;
+            return p;
+          },
+
+          decodeUrl: function (key, url) {
+            if (!key || !url) return Promise.resolve(false);
+            if (buffers[key]) {
+              touchBufferKey(key);
+              return Promise.resolve(true);
+            }
+            if (decoding[key]) return decoding[key];
+            var c = ensureContext();
+            if (!c || typeof fetch !== 'function') return Promise.resolve(false);
+            var p = fetch(url).then(function (resp) {
+              if (!resp || !resp.ok) throw new Error('HTTP ' + (resp ? resp.status : 0));
+              return resp.arrayBuffer();
+            }).then(function (ab) {
+              return decodeArrayBuffer(c, ab);
+            }).then(function (audioBuf) {
+              delete decoding[key];
+              if (!audioBuf) return false;
+              buffers[key] = audioBuf;
+              touchBufferKey(key);
+              return true;
+            }).catch(function () {
+              delete decoding[key];
+              return false;
+            });
+            decoding[key] = p;
+            return p;
+          },
+
+          playBuffer: function (key, volume, rate, loop, offsetSec, durationSec, releaseSec) {
+            var buf = buffers[key];
+            if (!buf) return false;
+            var c = ensureContext();
+            if (!c) return false;
+            if (c.state === 'suspended') {
+              try { c.resume().catch(function () {}); } catch (_) {}
+            }
+            try {
+              var src = c.createBufferSource();
+              var gain = c.createGain();
+              src.buffer = buf;
+              var safeRate = (typeof rate === 'number' && rate > 0.05 && rate <= 8.0) ? rate : 1.0;
+              src.playbackRate.value = safeRate;
+              src.loop = !!loop;
+              var vol = (typeof volume === 'number') ? Math.max(0.0, Math.min(1.0, volume)) : 0.85;
+              var now = c.currentTime;
+              gain.gain.setValueAtTime(vol, now);
+              src.connect(gain);
+              gain.connect(c.destination);
+
+              var off = (typeof offsetSec === 'number' && offsetSec > 0.0)
+                ? Math.min(offsetSec, Math.max(0.0, buf.duration - 0.005))
+                : 0.0;
+              var voice = { source: src, gain: gain };
+              activeVoices.push(voice);
+              src.onended = function () {
+                var i = activeVoices.indexOf(voice);
+                if (i >= 0) activeVoices.splice(i, 1);
+                try { src.disconnect(); } catch (_) {}
+                try { gain.disconnect(); } catch (_) {}
+              };
+
+              src.start(now, off);
+              if (!loop && typeof durationSec === 'number' && durationSec > 0.01) {
+                var rel = (typeof releaseSec === 'number' && releaseSec > 0.01) ? releaseSec : 0.06;
+                var stopAt = now + durationSec + rel;
+                gain.gain.setValueAtTime(vol, now + durationSec);
+                gain.gain.linearRampToValueAtTime(0.0001, stopAt);
+                src.stop(stopAt + 0.015);
+              }
+              return true;
+            } catch (_) {
+              return false;
+            }
+          },
+
+          playTrack: function (key, volume, loop, offsetSec, loopStartSec) {
+            stopTrackInternal();
+            var buf = buffers[key];
+            if (!buf) return Promise.resolve(false);
+            var token = ++trackToken;
+            return resumeContext().then(function (c) {
+              if (!c || token !== trackToken) return false;
+              var b = buffers[key];
+              if (!b) return false;
+              try {
+                var src = c.createBufferSource();
+                var gain = c.createGain();
+                src.buffer = b;
+                src.loop = !!loop;
+                var ls = (typeof loopStartSec === 'number' && loopStartSec > 0.0 && loopStartSec < b.duration)
+                  ? loopStartSec
+                  : 0.0;
+                if (src.loop) {
+                  src.loopStart = ls;
+                  src.loopEnd = b.duration;
+                }
+                var vol = (typeof volume === 'number') ? Math.max(0.0, Math.min(1.0, volume)) : 1.0;
+                var now = c.currentTime;
+                gain.gain.setValueAtTime(vol, now);
+                src.connect(gain);
+                gain.connect(c.destination);
+
+                var off = (typeof offsetSec === 'number' && offsetSec > 0.0)
+                  ? Math.min(offsetSec, Math.max(0.0, b.duration - 0.005))
+                  : 0.0;
+                var st = {
+                  key: key,
+                  source: src,
+                  gain: gain,
+                  startedAtCtxTime: now,
+                  startOffsetSec: off,
+                  durationSec: b.duration,
+                  loop: !!loop,
+                  loopStartSec: ls,
+                  playing: true
+                };
+                trackState = st;
+                src.onended = function () {
+                  if (trackState === st && token === trackToken) {
+                    st.playing = false;
+                    trackState = null;
+                  }
+                  try { src.disconnect(); } catch (_) {}
+                  try { gain.disconnect(); } catch (_) {}
+                };
+                src.start(now, off);
+                return true;
+              } catch (_) {
+                return false;
+              }
+            });
+          },
+
+          stopTrack: function () {
+            stopTrackInternal();
+          },
+
+          getTrackPositionSec: function () {
+            if (!trackState || !trackState.playing || !ctx) return -1;
+            var elapsed = Math.max(0.0, ctx.currentTime - trackState.startedAtCtxTime) + trackState.startOffsetSec;
+            if (trackState.loop && trackState.durationSec > trackState.loopStartSec) {
+              if (elapsed >= trackState.durationSec) {
+                var span = trackState.durationSec - trackState.loopStartSec;
+                return trackState.loopStartSec + ((elapsed - trackState.loopStartSec) % span);
+              }
+              return elapsed;
+            }
+            if (elapsed >= trackState.durationSec) {
+              return trackState.durationSec;
+            }
+            return elapsed;
+          },
+
+          isTrackPlaying: function () {
+            return !!(trackState && trackState.playing);
+          },
+
+          playDrone: function (key, volume, fadeInSec) {
+            stopDroneInternal(0.0);
+            var buf = buffers[key];
+            if (!buf) return Promise.resolve(false);
+            var token = ++droneToken;
+            return resumeContext().then(function (c) {
+              if (!c || token !== droneToken) return false;
+              var b = buffers[key];
+              if (!b) return false;
+              try {
+                var src = c.createBufferSource();
+                var gain = c.createGain();
+                src.buffer = b;
+                src.loop = true;
+                var vol = (typeof volume === 'number') ? Math.max(0.0, Math.min(1.0, volume)) : 0.24;
+                var fade = (typeof fadeInSec === 'number' && fadeInSec > 0.01) ? fadeInSec : 0.35;
+                var now = c.currentTime;
+                gain.gain.setValueAtTime(0.0001, now);
+                gain.gain.linearRampToValueAtTime(Math.max(0.0001, vol), now + fade);
+                src.connect(gain);
+                gain.connect(c.destination);
+                droneState = { key: key, source: src, gain: gain };
+                src.start(now);
+                return true;
+              } catch (_) {
+                return false;
+              }
+            });
+          },
+
+          setDroneVolume: function (volume) {
+            if (!droneState || !ctx) return;
+            var vol = (typeof volume === 'number') ? Math.max(0.0, Math.min(1.0, volume)) : 0.0;
+            try {
+              var now = ctx.currentTime;
+              droneState.gain.gain.cancelScheduledValues(now);
+              droneState.gain.gain.setValueAtTime(vol, now);
+            } catch (_) {}
+          },
+
+          stopDrone: function (fadeOutSec) {
+            stopDroneInternal(fadeOutSec);
+          },
+
+          stopAllVoices: function () {
+            var voices = activeVoices.splice(0, activeVoices.length);
+            for (var i = 0; i < voices.length; i++) {
+              try { voices[i].source.onended = null; } catch (_) {}
+              try { voices[i].source.stop(0); } catch (_) {}
+              try { voices[i].source.disconnect(); } catch (_) {}
+              try { voices[i].gain.disconnect(); } catch (_) {}
+            }
+          },
+
+          dispose: function () {
+            stopTrackInternal();
+            stopDroneInternal(0.0);
+            window.mulingoWebAudio.stopAllVoices();
+            buffers = Object.create(null);
+            bufferOrder = [];
+            decoding = Object.create(null);
+            if (ctx) {
+              var old = ctx;
+              ctx = null;
+              try { old.close().catch(function () {}); } catch (_) {}
+            }
+          }
+        };
+      })();
+
       window.addEventListener('flutter-first-frame', function () {
         var el = document.getElementById('mulingo-loader');
         if (el) {

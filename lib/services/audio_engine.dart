@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:math' as math;
 
@@ -8,6 +9,28 @@ import 'package:flutter/services.dart' show MissingPluginException, rootBundle;
 
 import '../core/music_theory.dart';
 import '../core/platform_io.dart';
+import '../core/web_bridge.dart';
+import 'audio_track_renderer.dart';
+
+export 'audio_track_renderer.dart'
+    show AudioTrackEvent, AudioTrackRenderer, AudioTrackSpec, DecodedAdpcmSample;
+
+/// Top-level Isolate entry point for off-UI-thread procedural WAV synthesis.
+Uint8List _synthesizeProceduralWavIsolate(List<dynamic> args) {
+  final timbre = args[0] as String;
+  final freq = (args[1] as num).toDouble();
+  final duration = (args[2] as num).toDouble();
+  return AudioTrackRenderer.encodeWav16(
+    AudioTrackRenderer.synthesizeTimbre(timbre, freq, duration),
+  );
+}
+
+/// Top-level Isolate entry point for off-UI-thread tonic drone WAV synthesis.
+Uint8List _synthesizeDroneWavIsolate(int midi) {
+  return AudioTrackRenderer.encodeWav16(
+    AudioTrackRenderer.synthesizeDroneLoop(midi),
+  );
+}
 
 /// One multisampled OGG root note from `assets/audio/samples/manifest.json`.
 class SampleEntry {
@@ -19,17 +42,46 @@ class SampleEntry {
   /// Flutter asset key, e.g. `assets/audio/samples/piano/piano_60.ogg`.
   final String assetPath;
 
+  /// Companion 4-bit IMA ADPCM asset key for pure-Dart full-track mixing.
+  String get adpcmAssetPath => AudioTrackRenderer.adpcmPathForOgg(assetPath);
+
   /// Path relative to the audioplayers `assets/` cache prefix (for [AssetSource]).
   String get audioCachePath => assetPath.startsWith('assets/') ? assetPath.substring(7) : assetPath;
 }
 
-/// Hybrid multisampled + procedural audio engine.
+class _CachedTrack {
+  _CachedTrack({
+    required this.key,
+    required this.wavBytes,
+    required this.leadInSec,
+    required this.durationSec,
+    this.filePath,
+  });
+
+  final String key;
+  final Uint8List wavBytes;
+  final double leadInSec;
+  final double durationSec;
+  String? filePath;
+  bool webDecoded = false;
+
+  int get byteLength => wavBytes.length;
+}
+
+/// Hybrid multisampled + pre-rendered full-track + procedural audio engine.
 ///
-///  1. Pitched OGG multisamples (9 instruments) played through a pooled set of
-///     `audioplayers` [AudioPlayer]s with `setPlaybackRate(2^(semis/12))` repitching.
-///  2. A pure-Dart procedural PCM WAV generator ([generateWavBytes] + [synthesizeTimbre])
-///     for drums (`kick`, `snare`, `hihat`, `clap`), metronome clicks, marimba SFX, pop bass,
-///     the warm Tonic Intonation Drone, and any timbre without bundled samples.
+///  1. **Pre-rendered full-track WAV playback** ([prepareTrack] / [playPreparedTrack]):
+///     pure-Dart background Isolate (or 8 ms chunked Web) mixing of `.adpcm` root samples
+///     + procedural drums/bass/clicks into a single mono 16-bit PCM WAV with `80 ms` leading
+///     silence, LRU disk/RAM cache (8 tracks / 16 MB), dedicated pre-bound [_trackPlayer]
+///     (or shared single-`AudioContext` Web Audio buffer), and hardware-locked playhead clock
+///     ([activeTrackPositionSec]).
+///  2. **Low-latency interactive playback** ([playNote], [playChord], [playDrum], [playClick]):
+///     - Android: pinned `SoundPool` voices with native `[0.5, 2.0]` repitching.
+///     - Web: single shared `window.mulingoWebAudio` `AudioContext` with decoded `AudioBuffer`s.
+///     - Desktop: async disk-cached WAVs (`DeviceFileSource`) reusing pooled players.
+///  3. **Pure-Dart procedural synthesis** ([generateWavBytes], [synthesizeTimbre],
+///     [synthesizeDroneLoop]) offloaded off the UI thread during preparation & drone startup.
 ///
 /// 100% safe headless no-op when [testMode] is true or the audio plugin is unavailable:
 /// every call still updates state + [eventLog] (so logic is testable) but never throws.
@@ -59,13 +111,16 @@ class AudioEngine extends ChangeNotifier {
   static const double _bassRootDurationSec = 1.15;
   static const List<int> otamatoneRootMidis = [55, 62, 69, 76];
   static const double _otamatoneRootDurationSec = 0.72;
-  static const int synthSampleRate = 22050;
+  static const int synthSampleRate = AudioTrackRenderer.defaultSampleRate;
   static const int maxEventLog = 256;
   static const int maxSynthCache = 96;
+  static const int maxCachedTracks = 8;
+  static const int maxTrackCacheBytes = 16 * 1024 * 1024; // 16 MB
+  static const double _driftClampSec = 0.025; // ±25 ms gentle drift correction
   static const double droneFadeInSec = 0.45;
   static const double droneFadeOutSec = 0.32;
 
-  static const Set<String> drumKinds = {'kick', 'snare', 'hihat', 'clap'};
+  static const Set<String> drumKinds = AudioTrackRenderer.drumKinds;
   static const Set<String> _shortProceduralTimbres = {
     'click',
     'kick',
@@ -128,6 +183,8 @@ class AudioEngine extends ChangeNotifier {
     return platformIsAndroid;
   }
 
+  static bool get _useWebAudio => kIsWeb && WebBridge.audioIsSupported;
+
   /// Android SoundPool natively resamples pitch (true musical pitch shifting,
   /// unlike Android MediaPlayer.setSpeed which time-stretches at constant pitch)
   /// across `[0.5, 2.0]` (±12 semitones).
@@ -145,9 +202,15 @@ class AudioEngine extends ChangeNotifier {
   @visibleForTesting
   static int? testSyncOffsetMsOverride;
 
-  /// Optional test hook invoked by [preparePlayback] to test async loading UI & cancellation.
+  /// Optional test hook invoked by [preparePlayback] and [prepareTrack] to test
+  /// async loading UI, errors, and cancellation.
   @visibleForTesting
   static Future<void> Function()? testPrepareHook;
+
+  /// When true in [testMode], [isTrackPrepared] enforces real LRU track cache
+  /// membership even when [testPrepareHook] is `null` (for unit tests).
+  @visibleForTesting
+  static bool testTrackCacheStrict = false;
 
   bool get muted => _muted;
   set muted(bool v) => setMuted(v);
@@ -201,32 +264,63 @@ class AudioEngine extends ChangeNotifier {
   int get loadedSampleCount => _sampleBank.values.fold(0, (a, b) => a + b.length);
   bool get isManifestLoaded => _manifestLoaded;
 
-  // --- Platform voices ---
+  // --- Platform voices & interactive cache ---
   bool _pluginAvailable = true;
   final List<_PoolVoice> _pool = [];
   int _poolCursor = 0;
   final List<_PoolVoice> _lowLatencyPool = [];
   int _lowLatencyCursor = 0;
   final Map<String, AudioPlayer> _pinnedSamples = {};
-  final Map<String, Future<void>> _pinFutures = {};
+  final Map<String, Future<bool>> _pinFutures = {};
   final Set<String> _pinnedReady = {};
   final Set<String> _preparedTimbres = {};
   bool _preparedDrums = false;
   bool _preparedClick = false;
   bool _preparedBass = false;
   bool _voicesWarmed = false;
+  bool _sinkWarmed = false;
   final Map<String, String> _tempWavPaths = {};
   final Set<Timer> _timers = {};
   final Map<String, Uint8List> _synthCache = {};
 
-  /// Clears preparation tracking flags (for widget/unit tests verifying loading UI).
+  // --- Full-track pre-rendered LRU cache & dedicated track player ---
+  final LinkedHashMap<String, _CachedTrack> _trackCache = LinkedHashMap<String, _CachedTrack>();
+  int _trackCacheBytes = 0;
+  final Set<String> _preparedTrackKeys = {};
+  AudioPlayer? _trackPlayer;
+  StreamSubscription<Duration>? _trackPosSub;
+  StreamSubscription<void>? _trackCompleteSub;
+  String? _boundTrackKey;
+  bool _trackPlaying = false;
+  AudioTrackSpec? _activeTrackSpec;
+  bool _activeTrackLoop = false;
+  final Stopwatch _trackClock = Stopwatch();
+  double _trackBaseWavSec = 0.0;
+  double _trackDriftSec = 0.0;
+  bool _trackHasHwPos = false;
+
+  /// Number of pre-rendered WAV tracks currently held in the LRU cache.
+  @visibleForTesting
+  int get cachedTrackCount => _trackCache.length;
+
+  /// Total bytes currently held across the pre-rendered track LRU cache.
+  @visibleForTesting
+  int get cachedTrackBytes => _trackCacheBytes;
+
+  /// Clears preparation tracking flags and LRU track cache (for tests verifying loading UI).
   @visibleForTesting
   void resetPreparedCacheForTest() {
+    _stopTrackInternal(clearBound: true);
     _preparedTimbres.clear();
     _preparedDrums = false;
     _preparedClick = false;
     _preparedBass = false;
     _voicesWarmed = false;
+    _sinkWarmed = false;
+    _preparedTrackKeys.clear();
+    _trackCache.clear();
+    _trackCacheBytes = 0;
+    _boundTrackKey = null;
   }
 
   bool get isAvailable => !testMode && _pluginAvailable;
@@ -235,6 +329,8 @@ class AudioEngine extends ChangeNotifier {
   bool _droneActive = false;
   int _droneMidi = -1;
   double _droneVolume = 0.24;
+  int _droneToken = 0;
+  bool _droneOnWebAudio = false;
   AudioPlayer? _dronePlayer;
   Timer? _droneFadeTimer;
 
@@ -265,7 +361,9 @@ class AudioEngine extends ChangeNotifier {
 
   Future<void> _init() async {
     if (testMode) return;
-    unawaited(_safe(() => AudioPlayer.global.setAudioContext(mixAudioContext)));
+    if (!_useWebAudio) {
+      unawaited(_safe(() => AudioPlayer.global.setAudioContext(mixAudioContext)));
+    }
     try {
       final raw = await rootBundle.loadString(manifestAsset);
       loadManifestJson(raw);
@@ -278,13 +376,537 @@ class AudioEngine extends ChangeNotifier {
     }
   }
 
-  /// Pre-decodes a timbre's OGG root samples into Android's native SoundPool
-  /// RAM so even the first note or chord plays with < 5 ms latency and zero
-  /// race conditions when multiple chord notes share one root sample.
+  /// Pre-decodes a timbre's OGG root samples into RAM / SoundPool / Web Audio
+  /// so even the first note or chord plays with minimal latency.
   void preloadTimbre(String timbre) {
     if (!isAvailable) return;
     unawaited(preparePlayback(timbres: [timbre]));
   }
+
+  // ===========================================================================
+  // Full-track pre-rendering, LRU caching & hardware-synced playback
+  // ===========================================================================
+
+  /// Synchronous check whether [spec] is already rendered, cached, and ready
+  /// for zero-lag [playPreparedTrack] invocation.
+  bool isTrackPrepared(AudioTrackSpec spec) {
+    final key = spec.cacheKey;
+    if (testMode) {
+      if (testPrepareHook == null && !testTrackCacheStrict) return true;
+      return _preparedTrackKeys.contains(key);
+    }
+    if (!isAvailable) return true;
+    final cached = _trackCache[key];
+    if (cached == null) return false;
+    if (_useWebAudio) {
+      return cached.webDecoded && WebBridge.audioHasBuffer(key);
+    }
+    return _boundTrackKey == key && (cached.filePath != null || cached.wavBytes.isNotEmpty);
+  }
+
+  /// Renders [spec] off the UI thread into a single mono 16-bit PCM WAV with
+  /// `leadInSec` silence, writes it to the LRU cache (max 8 tracks / 16 MB),
+  /// pre-binds it to the dedicated [_trackPlayer] (or Web Audio `AudioBuffer`),
+  /// warms optional interactive timbres/drums/click/bass, and wakes the OS audio sink.
+  ///
+  /// Returns `false` if cancelled via [isCancelled] or if preparation fails
+  /// (never poisoning cached flags on failure or cancellation).
+  Future<bool> prepareTrack(
+    AudioTrackSpec spec, {
+    Iterable<String> interactiveTimbres = const [],
+    bool includeDrums = false,
+    bool includeClick = false,
+    bool includeBass = false,
+    void Function(double progress, String stage)? onProgress,
+    bool Function()? isCancelled,
+  }) async {
+    final cleanInteractive = <String>{
+      for (final raw in interactiveTimbres)
+        if (raw.trim().isNotEmpty) raw.trim(),
+    };
+    final needsInteractive =
+        cleanInteractive.isNotEmpty || includeDrums || includeClick || includeBass;
+
+    var lastReported = 0.0;
+    void report(double p, String stage) {
+      if (isCancelled?.call() == true) return;
+      final clamped = p.clamp(0.0, 1.0).toDouble();
+      final mono = clamped < lastReported ? lastReported : clamped;
+      lastReported = mono;
+      onProgress?.call(mono, stage);
+    }
+
+    if (isCancelled?.call() == true) return false;
+
+    final trackReady = isTrackPrepared(spec);
+    final interactiveReady = !needsInteractive ||
+        isPlaybackPrepared(
+          timbres: cleanInteractive,
+          includeDrums: includeDrums,
+          includeClick: includeClick,
+          includeBass: includeBass,
+        );
+    if (trackReady && interactiveReady) {
+      _touchTrackCache(spec.cacheKey);
+      report(1.0, 'Ready');
+      return true;
+    }
+
+    if (testMode) {
+      final hook = testPrepareHook;
+      if (hook != null) {
+        report(0.10, 'Preparing audio');
+        try {
+          await hook();
+        } catch (e) {
+          debugPrint('AudioEngine.prepareTrack testPrepareHook failed: $e');
+          return false;
+        }
+        if (isCancelled?.call() == true) return false;
+      }
+
+      if (testTrackCacheStrict) {
+        final existing = _touchTrackCache(spec.cacheKey);
+        if (existing == null) {
+          final wavBytes = await AudioTrackRenderer.renderTrack(
+            spec,
+            sampleBank: _buildRendererSampleBank(),
+            onProgress: (p, st) => report(0.10 + p * 0.85, st),
+            isCancelled: isCancelled,
+          );
+          if (wavBytes == null || isCancelled?.call() == true) return false;
+          _putTrackCache(spec, wavBytes);
+        }
+      }
+
+      if (isCancelled?.call() == true) return false;
+      _preparedTrackKeys.add(spec.cacheKey);
+      _preparedTimbres.addAll(cleanInteractive);
+      if (includeDrums) _preparedDrums = true;
+      if (includeClick) _preparedClick = true;
+      if (includeBass) _preparedBass = true;
+      _voicesWarmed = true;
+      report(1.0, 'Ready');
+      return true;
+    }
+
+    await init();
+    if (isCancelled?.call() == true) return false;
+    if (!isAvailable) {
+      _preparedTrackKeys.add(spec.cacheKey);
+      _preparedTimbres.addAll(cleanInteractive);
+      if (includeDrums) _preparedDrums = true;
+      if (includeClick) _preparedClick = true;
+      if (includeBass) _preparedBass = true;
+      _voicesWarmed = true;
+      report(1.0, 'Ready');
+      return true;
+    }
+
+    // 1. Render or fetch cached full-track WAV bytes.
+    var cached = _touchTrackCache(spec.cacheKey);
+    if (cached == null) {
+      final wavBytes = await AudioTrackRenderer.renderTrack(
+        spec,
+        sampleBank: _buildRendererSampleBank(),
+        onProgress: (p, st) => report(p * 0.72, st),
+        isCancelled: isCancelled,
+      );
+      if (wavBytes == null || isCancelled?.call() == true) return false;
+
+      String? filePath;
+      if (!kIsWeb) {
+        filePath = await _writeTrackTempWavAsync(spec.cacheKey, wavBytes);
+        if (isCancelled?.call() == true) return false;
+      }
+      cached = _putTrackCache(spec, wavBytes, filePath: filePath);
+    } else {
+      report(0.72, 'Using cached track');
+    }
+
+    // 2. Decode into Web Audio buffer OR pre-bind dedicated native _trackPlayer.
+    report(0.74, 'Buffering track');
+    if (_useWebAudio) {
+      if (!WebBridge.audioHasBuffer(spec.cacheKey)) {
+        final decoded = await WebBridge.audioDecodeBytes(spec.cacheKey, cached.wavBytes);
+        if (!decoded || isCancelled?.call() == true) return false;
+      }
+      cached.webDecoded = true;
+    } else {
+      final bound = await _bindTrackPlayer(cached);
+      if (!bound || isCancelled?.call() == true) return false;
+    }
+    report(0.86, 'Warming audio');
+
+    // 3. Warm optional interactive banks (for hybrid modes like Tempo Play / Duet).
+    if (needsInteractive) {
+      final interactiveOk = await _prepareInteractiveAssets(
+        timbres: cleanInteractive,
+        includeDrums: includeDrums,
+        includeClick: includeClick,
+        includeBass: includeBass,
+        onProgress: (p, st) => report(0.86 + p * 0.10, st),
+        isCancelled: isCancelled,
+      );
+      if (!interactiveOk || isCancelled?.call() == true) return false;
+    }
+
+    // 4. Fire 1-time silent sink warmup so OS DAC / Bluetooth A2DP is already awake.
+    await _warmHardwareSinkOnce();
+    if (isCancelled?.call() == true) return false;
+
+    _preparedTrackKeys.add(spec.cacheKey);
+    report(1.0, 'Ready');
+    return true;
+  }
+
+  /// Launches playback of a pre-rendered [AudioTrackSpec] immediately from the
+  /// already-bound [_trackPlayer] or cached Web Audio `AudioBuffer`.
+  ///
+  /// Under [testMode], logs the track's events chronologically into [eventLog]
+  /// so widget/unit tests asserting notes/drums/clicks stay compatible.
+  Future<void> playPreparedTrack(
+    AudioTrackSpec spec, {
+    bool loop = false,
+    double startOffsetSec = 0.0,
+  }) async {
+    if (_muted) return;
+    _stopTrackInternal(clearBound: false);
+    _activeTrackSpec = spec;
+    _activeTrackLoop = loop;
+    _trackPlaying = true;
+
+    if (testMode) {
+      final sorted = List<AudioTrackEvent>.from(spec.events)
+        ..sort((a, b) => a.startSec.compareTo(b.startSec));
+      for (final ev in sorted) {
+        if (ev.volume <= 0.0005) continue;
+        if (ev.kind == 'drum' || drumKinds.contains(ev.timbre)) {
+          final gain = ev.volume * _musicVolume;
+          if (gain <= 0.001) continue;
+          _log({
+            'type': 'drum',
+            'timbre': ev.timbre,
+            'duration': ev.durationSec,
+            'volume': gain,
+            'delay': ev.startSec,
+            'premixed': true,
+          });
+        } else if (ev.kind == 'click' || ev.timbre == 'click') {
+          final gain = ev.volume * _sfxVolume;
+          if (gain <= 0.001) continue;
+          _log({
+            'type': 'click',
+            'timbre': 'click',
+            'duration': ev.durationSec,
+            'volume': gain,
+            'delay': ev.startSec,
+            'accent': ev.accent || ev.midi == 1 || ev.midi >= 80,
+            'premixed': true,
+          });
+        } else if (ev.midi >= 21 && ev.midi <= 108) {
+          final gain = ev.volume * volumeForChannel(channelForTimbre(ev.timbre));
+          if (gain <= 0.001) continue;
+          final sample = findNearestSample(ev.timbre, ev.midi);
+          final rate = sample != null ? playbackRateFor(ev.midi, sample.midi) : 1.0;
+          _log({
+            'type': 'note',
+            'midi': ev.midi,
+            'timbre': ev.timbre,
+            'duration': ev.durationSec,
+            'volume': gain,
+            'delay': ev.startSec,
+            'sampled': sample != null,
+            'rate': rate,
+            'premixed': true,
+          });
+        }
+      }
+      return;
+    }
+
+    if (!isAvailable) return;
+    var cached = _touchTrackCache(spec.cacheKey);
+    if (cached == null) {
+      final ok = await prepareTrack(spec);
+      if (!ok || !_trackPlaying || _activeTrackSpec?.cacheKey != spec.cacheKey) return;
+      cached = _touchTrackCache(spec.cacheKey);
+      if (cached == null) return;
+    }
+
+    final wavStartSec =
+        startOffsetSec > 0.001 ? (spec.leadInSec + startOffsetSec) : 0.0;
+
+    if (_useWebAudio) {
+      if (!WebBridge.audioHasBuffer(spec.cacheKey)) {
+        final decoded = await WebBridge.audioDecodeBytes(spec.cacheKey, cached.wavBytes);
+        if (!decoded || !_trackPlaying || _activeTrackSpec?.cacheKey != spec.cacheKey) return;
+        cached.webDecoded = true;
+      }
+      final started = await WebBridge.audioPlayTrack(
+        spec.cacheKey,
+        volume: 1.0,
+        loop: loop,
+        offsetSec: wavStartSec,
+        loopStartSec: loop ? spec.leadInSec : 0.0,
+      );
+      if (started) return;
+    }
+
+    final player = _ensureTrackPlayer();
+    if (player == null) return;
+    if (_boundTrackKey != spec.cacheKey) {
+      final bound = await _bindTrackPlayer(cached);
+      if (!bound || !_trackPlaying || _activeTrackSpec?.cacheKey != spec.cacheKey) return;
+    }
+
+    await _safe(() async {
+      await player.setReleaseMode(loop ? ReleaseMode.loop : ReleaseMode.stop);
+      await player.setVolume(1.0);
+      if (wavStartSec > 0.001) {
+        await player.seek(Duration(microseconds: (wavStartSec * 1e6).round()));
+      }
+      _trackBaseWavSec = wavStartSec;
+      _trackDriftSec = 0.0;
+      _trackHasHwPos = false;
+      _trackClock
+        ..reset()
+        ..start();
+      await player.resume();
+    });
+  }
+
+  /// Stops active pre-rendered track playback (keeping cached WAV & source ready).
+  void stopTrack() => _stopTrackInternal(clearBound: false);
+
+  void _stopTrackInternal({required bool clearBound}) {
+    final wasPlaying = _trackPlaying;
+    _trackPlaying = false;
+    _activeTrackSpec = null;
+    _activeTrackLoop = false;
+    _trackClock
+      ..stop()
+      ..reset();
+    _trackBaseWavSec = 0.0;
+    _trackDriftSec = 0.0;
+    _trackHasHwPos = false;
+
+    if (testMode) {
+      if (clearBound) _boundTrackKey = null;
+      return;
+    }
+
+    if (_useWebAudio) {
+      WebBridge.audioStopTrack();
+    }
+
+    final player = _trackPlayer;
+    if (player != null && isAvailable) {
+      if (clearBound) {
+        _boundTrackKey = null;
+        unawaited(_safe(() => player.stop()));
+      } else if (wasPlaying) {
+        // Pause + seek(0) keeps MediaPlayer/GStreamer prepared for 0 ms instant replay.
+        unawaited(_safe(() async {
+          try {
+            await player.pause();
+            await player.seek(Duration.zero);
+          } catch (_) {
+            _boundTrackKey = null;
+            await player.stop();
+          }
+        }));
+      }
+    } else if (clearBound) {
+      _boundTrackKey = null;
+    }
+  }
+
+  /// Whether a pre-rendered track is currently playing.
+  bool get isTrackPlaying {
+    if (testMode) return _trackPlaying;
+    if (_useWebAudio) return _trackPlaying && WebBridge.audioIsTrackPlaying();
+    return _trackPlaying;
+  }
+
+  /// Hardware-locked musical playback position in seconds (`rawPos - spec.leadInSec`).
+  ///
+  /// Smoothly interpolated at 60 fps via monotonic [Stopwatch] with `±25 ms` drift
+  /// clamping on native, or sub-ms `audioCtx.currentTime` on Web.
+  /// Always returns `null` when idle or under [testMode] so widget test `Ticker`s
+  /// drive playhead clocks cleanly.
+  double? get activeTrackPositionSec {
+    if (testMode || !_trackPlaying || _activeTrackSpec == null) return null;
+    final spec = _activeTrackSpec!;
+    if (_useWebAudio) {
+      final raw = WebBridge.audioGetTrackPositionSec();
+      if (raw == null) return null;
+      return raw - spec.leadInSec;
+    }
+    final raw = _trackBaseWavSec + (_trackClock.elapsedMicroseconds / 1e6) + _trackDriftSec;
+    var musical = raw - spec.leadInSec;
+    if (_activeTrackLoop && spec.durationSec > 0.05 && musical >= spec.durationSec) {
+      musical = musical % spec.durationSec;
+    }
+    return musical;
+  }
+
+  Map<String, List<({int midi, String assetPath})>> _buildRendererSampleBank() {
+    final out = <String, List<({int midi, String assetPath})>>{};
+    _sampleBank.forEach((timbre, entries) {
+      out[timbre] = [
+        for (final e in entries) (midi: e.midi, assetPath: e.assetPath),
+      ];
+    });
+    return out;
+  }
+
+  _CachedTrack? _touchTrackCache(String key) {
+    final entry = _trackCache.remove(key);
+    if (entry == null) return null;
+    _trackCache[key] = entry;
+    return entry;
+  }
+
+  _CachedTrack _putTrackCache(AudioTrackSpec spec, Uint8List wavBytes, {String? filePath}) {
+    final key = spec.cacheKey;
+    final prev = _trackCache.remove(key);
+    if (prev != null) {
+      _trackCacheBytes -= prev.byteLength;
+    }
+    final entry = _CachedTrack(
+      key: key,
+      wavBytes: wavBytes,
+      leadInSec: spec.leadInSec,
+      durationSec: spec.durationSec,
+      filePath: filePath,
+    );
+    _trackCache[key] = entry;
+    _trackCacheBytes += entry.byteLength;
+
+    while (_trackCache.length > maxCachedTracks ||
+        (_trackCacheBytes > maxTrackCacheBytes && _trackCache.length > 1)) {
+      final oldestKey = _trackCache.keys.first;
+      if (oldestKey == key) break;
+      final evicted = _trackCache.remove(oldestKey);
+      if (evicted != null) {
+        _trackCacheBytes -= evicted.byteLength;
+        _preparedTrackKeys.remove(oldestKey);
+        if (_boundTrackKey == oldestKey) _boundTrackKey = null;
+        if (evicted.filePath != null) {
+          unawaited(deleteFileAsync(evicted.filePath!));
+        }
+        if (_useWebAudio) {
+          WebBridge.audioEvictBuffer(oldestKey);
+        }
+      }
+    }
+    return entry;
+  }
+
+  Future<String?> _writeTrackTempWavAsync(String key, Uint8List wavBytes) async {
+    if (kIsWeb) return null;
+    final tmp = systemTempPath;
+    if (tmp.isEmpty) return null;
+    final safe = key.replaceAll(RegExp(r'[^a-zA-Z0-9_.-]'), '_');
+    final path = '$tmp/mulingo_track_$safe.wav';
+    if (await fileExistsAsync(path) && await fileLengthAsync(path) == wavBytes.length) {
+      return path;
+    }
+    final ok = await writeFileBytesAsync(path, wavBytes);
+    return ok ? path : null;
+  }
+
+  AudioPlayer? _ensureTrackPlayer() {
+    if (!isAvailable) return null;
+    if (_trackPlayer != null) return _trackPlayer;
+    try {
+      final p = AudioPlayer();
+      _trackPlayer = p;
+      _trackPosSub = p.onPositionChanged.listen(_onTrackPositionTick);
+      _trackCompleteSub = p.onPlayerComplete.listen((_) {
+        if (!_activeTrackLoop) {
+          _trackPlaying = false;
+          _trackClock.stop();
+        }
+      });
+      return p;
+    } catch (e) {
+      _disablePlugin(e);
+      return null;
+    }
+  }
+
+  void _onTrackPositionTick(Duration pos) {
+    if (!_trackPlaying) return;
+    final hwSec = pos.inMicroseconds / 1e6;
+    final predicted = _trackBaseWavSec + (_trackClock.elapsedMicroseconds / 1e6) + _trackDriftSec;
+    final err = hwSec - predicted;
+    if (!_trackHasHwPos || err.abs() > 0.25) {
+      // Lock cleanly on first hardware callback or large seek/loop wrap.
+      _trackDriftSec += err;
+      _trackHasHwPos = true;
+    } else {
+      _trackDriftSec += err.clamp(-_driftClampSec, _driftClampSec);
+    }
+  }
+
+  Future<bool> _bindTrackPlayer(_CachedTrack cached) async {
+    final p = _ensureTrackPlayer();
+    if (p == null) return false;
+    var ok = false;
+    await _safe(() async {
+      await p.setPlayerMode(PlayerMode.mediaPlayer);
+      await p.setReleaseMode(ReleaseMode.stop);
+      await p.setAudioContext(mixAudioContext);
+      await p.stop();
+      final src = cached.filePath != null
+          ? DeviceFileSource(cached.filePath!, mimeType: 'audio/wav')
+          : BytesSource(cached.wavBytes, mimeType: 'audio/wav');
+      await p.setSource(src);
+      _boundTrackKey = cached.key;
+      ok = true;
+    });
+    if (!ok) _boundTrackKey = null;
+    return ok;
+  }
+
+  Future<void> _warmHardwareSinkOnce() async {
+    if (_sinkWarmed || !isAvailable) return;
+    if (_useWebAudio) {
+      final ok = await WebBridge.audioWarmup();
+      if (ok) _sinkWarmed = true;
+      return;
+    }
+    // Play a tiny 20 ms silent WAV once so AudioFlinger / PipeWire / Bluetooth A2DP is awake.
+    const key = 'sink_warmup_silent';
+    final silentSamples = Float32List((0.02 * synthSampleRate).round());
+    final wav = AudioTrackRenderer.encodeWav16FromFloat32(silentSamples);
+    final path = await _cachedTempWavPathAsync(key, wav);
+    await _safe(() async {
+      final voice = _acquireVoice(lowLatency: _isAndroid, preferredSourceKey: key);
+      if (voice == null) return;
+      await _configureVoice(voice);
+      final p = voice.player;
+      final src = path != null
+          ? DeviceFileSource(path, mimeType: 'audio/wav')
+          : BytesSource(wav, mimeType: 'audio/wav');
+      await p.setSource(src);
+      voice.lastSourceKey = key;
+      await p.setVolume(0.0001);
+      voice.lastVolume = 0.0001;
+      await p.resume();
+      await Future<void>.delayed(const Duration(milliseconds: 28));
+      await p.stop();
+      voice.busy = false;
+      voice.playing = false;
+      _sinkWarmed = true;
+    });
+  }
+
+  // ===========================================================================
+  // Interactive bank pre-caching (backward-compatible + cache-poisoning fixed)
+  // ===========================================================================
 
   /// Synchronous check whether all requested [timbres], drums, metronome click,
   /// and bass roots are already cached & pinned in RAM so playback can start
@@ -319,6 +941,13 @@ class AudioEngine extends ChangeNotifier {
             if (!_pinnedReady.contains(e.audioCachePath)) return false;
           }
         }
+      } else if (_useWebAudio) {
+        final entries = _sampleBank[t];
+        if (entries != null) {
+          for (final e in entries) {
+            if (!WebBridge.audioHasBuffer(e.audioCachePath)) return false;
+          }
+        }
       }
     }
     if (includeDrums && !_preparedDrums) return false;
@@ -331,137 +960,304 @@ class AudioEngine extends ChangeNotifier {
   /// and voice pool slot required for [timbres] BEFORE the visual playhead starts.
   ///
   /// Safe to call repeatedly; already-cached assets finish immediately.
+  /// Never marks resources prepared if preparation throws, times out, or is cancelled.
   Future<void> preparePlayback({
     Iterable<String> timbres = const [],
     bool includeDrums = false,
     bool includeClick = false,
     bool includeBass = false,
+    void Function(double progress, String stage)? onProgress,
+    bool Function()? isCancelled,
   }) async {
     final cleanTimbres = <String>{
       for (final raw in timbres)
         if (raw.trim().isNotEmpty) raw.trim(),
     };
+    if (isCancelled?.call() == true) return;
     if (isPlaybackPrepared(
       timbres: cleanTimbres,
       includeDrums: includeDrums,
       includeClick: includeClick,
       includeBass: includeBass,
     )) {
+      onProgress?.call(1.0, 'Ready');
       return;
     }
     if (testMode) {
       final hook = testPrepareHook;
-      if (hook != null) await hook();
+      if (hook != null) {
+        onProgress?.call(0.15, 'Preparing audio');
+        try {
+          await hook();
+        } catch (e) {
+          // Cache-poisoning fix: never mark prepared when hook fails!
+          debugPrint('AudioEngine.preparePlayback testPrepareHook failed: $e');
+          return;
+        }
+        if (isCancelled?.call() == true) return;
+      }
+      if (isCancelled?.call() == true) return;
       _preparedTimbres.addAll(cleanTimbres);
       if (includeDrums) _preparedDrums = true;
       if (includeClick) _preparedClick = true;
       if (includeBass) _preparedBass = true;
       _voicesWarmed = true;
+      onProgress?.call(1.0, 'Ready');
       return;
     }
 
     await init();
+    if (isCancelled?.call() == true) return;
     if (!isAvailable) {
       _preparedTimbres.addAll(cleanTimbres);
       if (includeDrums) _preparedDrums = true;
       if (includeClick) _preparedClick = true;
       if (includeBass) _preparedBass = true;
       _voicesWarmed = true;
+      onProgress?.call(1.0, 'Ready');
       return;
     }
 
-    final tasks = <Future<void>>[];
+    final ok = await _prepareInteractiveAssets(
+      timbres: cleanTimbres,
+      includeDrums: includeDrums,
+      includeClick: includeClick,
+      includeBass: includeBass,
+      onProgress: onProgress,
+      isCancelled: isCancelled,
+    );
+    if (ok && isCancelled?.call() != true) {
+      await _warmHardwareSinkOnce();
+      if (isCancelled?.call() != true) {
+        onProgress?.call(1.0, 'Ready');
+      }
+    }
+  }
 
-    // 1. Pre-warm & configure playback voice pool so chords never stall on IPC setup.
-    if (!_voicesWarmed) {
-      if (_isAndroid) {
-        _ensureLowLatencyPoolCount(lowLatencyPrewarmVoices);
-        for (final v in _lowLatencyPool) {
-          tasks.add(_configureVoice(v));
-        }
-      } else {
-        _ensureMediaPoolCount(desktopPrewarmVoices);
-        for (final v in _pool) {
-          tasks.add(_configureVoice(v));
-        }
+  Future<bool> _prepareInteractiveAssets({
+    required Set<String> timbres,
+    required bool includeDrums,
+    required bool includeClick,
+    required bool includeBass,
+    void Function(double progress, String stage)? onProgress,
+    bool Function()? isCancelled,
+  }) async {
+    if (isCancelled?.call() == true) return false;
+
+    var totalUnits = 0;
+    var doneUnits = 0;
+    void tick(String stage) {
+      doneUnits++;
+      if (totalUnits > 0 && isCancelled?.call() != true) {
+        onProgress?.call((doneUnits / totalUnits).clamp(0.0, 0.96), stage);
       }
     }
 
-    // 2. Pre-decode / cache all OGG multisamples for each requested timbre (plus Otamatone synth roots).
-    for (final t in cleanTimbres) {
+    // Plan work units up front for truthful progress reporting.
+    if (!_voicesWarmed) totalUnits++;
+    for (final t in timbres) {
+      if (!_preparedTimbres.contains(t)) totalUnits++;
+    }
+    if (includeDrums && !_preparedDrums) totalUnits++;
+    if (includeClick && !_preparedClick) totalUnits++;
+    if (includeBass && !_preparedBass) totalUnits++;
+    if (totalUnits == 0) return true;
+
+    var allSucceeded = true;
+
+    // 1. Pre-warm & configure playback voice pool (or Web Audio context).
+    if (!_voicesWarmed) {
+      if (isCancelled?.call() == true) return false;
+      var voicesOk = false;
+      try {
+        if (_useWebAudio) {
+          voicesOk = await WebBridge.audioWarmup().timeout(const Duration(seconds: 4));
+        } else if (_isAndroid) {
+          _ensureLowLatencyPoolCount(lowLatencyPrewarmVoices);
+          final results = await Future.wait([
+            for (final v in _lowLatencyPool) _configureVoice(v),
+          ]).timeout(const Duration(seconds: 6));
+          voicesOk = results.every((r) => r);
+        } else {
+          _ensureMediaPoolCount(desktopPrewarmVoices);
+          final results = await Future.wait([
+            for (final v in _pool) _configureVoice(v),
+          ]).timeout(const Duration(seconds: 6));
+          voicesOk = results.every((r) => r);
+        }
+      } catch (e) {
+        debugPrint('AudioEngine: voice pool warmup failed: $e');
+        voicesOk = false;
+      }
+      if (isCancelled?.call() == true) return false;
+      if (voicesOk) {
+        _voicesWarmed = true;
+      } else {
+        allSucceeded = false;
+      }
+      tick('Warming voices');
+    }
+
+    // 2. Pre-decode / cache all OGG multisamples (and Otamatone synth roots) per timbre.
+    for (final t in timbres) {
       if (_preparedTimbres.contains(t)) continue;
-      if (t == 'otamatone' || t == 'otamatone_wah') {
-        for (final variant in const ['otamatone', 'otamatone_wah']) {
-          for (final root in otamatoneRootMidis) {
-            tasks.add(_prepareProceduralVoice(variant, MusicTheory.midiToFreq(root), _otamatoneRootDurationSec));
+      if (isCancelled?.call() == true) return false;
+      var timbreOk = false;
+      try {
+        if (t == 'otamatone' || t == 'otamatone_wah') {
+          final tasks = <Future<bool>>[];
+          for (final variant in const ['otamatone', 'otamatone_wah']) {
+            for (final root in otamatoneRootMidis) {
+              tasks.add(_prepareProceduralVoice(
+                variant,
+                MusicTheory.midiToFreq(root),
+                _otamatoneRootDurationSec,
+              ));
+            }
+          }
+          final results = await Future.wait(tasks).timeout(const Duration(seconds: 8));
+          timbreOk = results.every((r) => r);
+        } else {
+          final entries = _sampleBank[t];
+          if (entries == null || entries.isEmpty) {
+            timbreOk = true;
+          } else {
+            final results = await Future.wait([
+              for (final entry in entries) _prepareSampleEntry(entry),
+            ]).timeout(const Duration(seconds: 8));
+            timbreOk = results.every((r) => r);
           }
         }
-        continue;
+      } catch (e) {
+        debugPrint('AudioEngine: prepare timbre "$t" failed: $e');
+        timbreOk = false;
       }
-      final entries = _sampleBank[t];
-      if (entries == null || entries.isEmpty) {
+      if (isCancelled?.call() == true) return false;
+      if (timbreOk) {
         _preparedTimbres.add(t);
-        continue;
+      } else {
+        allSucceeded = false;
       }
-      for (final entry in entries) {
-        if (_isAndroid) {
-          tasks.add(_ensureSamplePinned(entry.audioCachePath, AssetSource(entry.audioCachePath)));
-        } else {
-          tasks.add(_safe(() async {
-            await AudioCache.instance.load(entry.audioCachePath);
-          }));
-        }
-      }
+      tick('Caching $t');
     }
 
-    // 3. Pre-synthesize & pin backing drums.
+    // 3. Pre-synthesize & cache backing drums off UI thread.
     if (includeDrums && !_preparedDrums) {
+      if (isCancelled?.call() == true) return false;
       const drumSpecs = <(String, double, double)>[
         ('kick', 120.0, 0.16),
         ('snare', 210.0, 0.14),
         ('hihat', 7000.0, 0.05),
         ('clap', 1200.0, 0.16),
       ];
-      for (final spec in drumSpecs) {
-        tasks.add(_prepareProceduralVoice(spec.$1, spec.$2, spec.$3));
-      }
-    }
-
-    // 4. Pre-synthesize & pin accented + regular metronome clicks.
-    if (includeClick && !_preparedClick) {
-      tasks.add(_prepareProceduralVoice('click', 1350.0, 0.055));
-      tasks.add(_prepareProceduralVoice('click', 880.0, 0.055));
-    }
-
-    // 5. Pre-synthesize & pin the 3 canonical bass roots (C2, G2, D3).
-    if (includeBass && !_preparedBass) {
-      for (final root in bassRootMidis) {
-        tasks.add(_prepareProceduralVoice('bass', MusicTheory.midiToFreq(root), _bassRootDurationSec));
-      }
-    }
-
-    if (tasks.isNotEmpty) {
+      var drumsOk = false;
       try {
-        await Future.wait(tasks).timeout(const Duration(seconds: 6));
+        final results = await Future.wait([
+          for (final spec in drumSpecs) _prepareProceduralVoice(spec.$1, spec.$2, spec.$3),
+        ]).timeout(const Duration(seconds: 8));
+        drumsOk = results.every((r) => r);
       } catch (e) {
-        debugPrint('AudioEngine.preparePlayback timed out or failed: $e');
+        debugPrint('AudioEngine: prepare drums failed: $e');
+        drumsOk = false;
       }
+      if (isCancelled?.call() == true) return false;
+      if (drumsOk) {
+        _preparedDrums = true;
+      } else {
+        allSucceeded = false;
+      }
+      tick('Caching drums');
     }
-    _voicesWarmed = true;
-    _preparedTimbres.addAll(cleanTimbres);
-    if (includeDrums) _preparedDrums = true;
-    if (includeClick) _preparedClick = true;
-    if (includeBass) _preparedBass = true;
+
+    // 4. Pre-synthesize & cache accented + regular metronome clicks off UI thread.
+    if (includeClick && !_preparedClick) {
+      if (isCancelled?.call() == true) return false;
+      var clickOk = false;
+      try {
+        final results = await Future.wait([
+          _prepareProceduralVoice('click', 1350.0, 0.055),
+          _prepareProceduralVoice('click', 880.0, 0.055),
+        ]).timeout(const Duration(seconds: 6));
+        clickOk = results.every((r) => r);
+      } catch (e) {
+        debugPrint('AudioEngine: prepare click failed: $e');
+        clickOk = false;
+      }
+      if (isCancelled?.call() == true) return false;
+      if (clickOk) {
+        _preparedClick = true;
+      } else {
+        allSucceeded = false;
+      }
+      tick('Caching metronome');
+    }
+
+    // 5. Pre-synthesize & cache the 3 canonical bass roots (C2, G2, D3) off UI thread.
+    if (includeBass && !_preparedBass) {
+      if (isCancelled?.call() == true) return false;
+      var bassOk = false;
+      try {
+        final results = await Future.wait([
+          for (final root in bassRootMidis)
+            _prepareProceduralVoice('bass', MusicTheory.midiToFreq(root), _bassRootDurationSec),
+        ]).timeout(const Duration(seconds: 8));
+        bassOk = results.every((r) => r);
+      } catch (e) {
+        debugPrint('AudioEngine: prepare bass failed: $e');
+        bassOk = false;
+      }
+      if (isCancelled?.call() == true) return false;
+      if (bassOk) {
+        _preparedBass = true;
+      } else {
+        allSucceeded = false;
+      }
+      tick('Caching bass');
+    }
+
+    return allSucceeded;
   }
 
-  Future<void> _prepareProceduralVoice(String timbre, double freq, double duration) async {
-    final bytes = _cachedSynth(timbre, freq, duration);
-    if (!_isAndroid || !_shortProceduralTimbres.contains(timbre)) return;
-    final key = _shortWavKey(timbre, freq, duration);
-    final path = _cachedTempWavPath(key, bytes);
-    if (path != null) {
-      await _ensureSamplePinned(key, DeviceFileSource(path, mimeType: 'audio/wav'));
+  Future<bool> _prepareSampleEntry(SampleEntry entry) async {
+    if (_isAndroid) {
+      return _ensureSamplePinned(entry.audioCachePath, AssetSource(entry.audioCachePath));
     }
+    if (_useWebAudio) {
+      if (WebBridge.audioHasBuffer(entry.audioCachePath)) return true;
+      try {
+        final bd = await rootBundle.load(entry.assetPath);
+        final bytes = bd.buffer.asUint8List(bd.offsetInBytes, bd.lengthInBytes);
+        return await WebBridge.audioDecodeBytes(entry.audioCachePath, bytes);
+      } catch (_) {
+        return false;
+      }
+    }
+    // Desktop: copy to AudioCache temp file AND verify it loaded cleanly.
+    var ok = false;
+    await _safe(() async {
+      await AudioCache.instance.load(entry.audioCachePath);
+      ok = true;
+    });
+    return ok;
+  }
+
+  Future<bool> _prepareProceduralVoice(String timbre, double freq, double duration) async {
+    final qDur = _quantizeDuration(timbre, duration);
+    final bytes = await _cachedSynthAsync(timbre, freq, qDur);
+    final key = _shortWavKey(timbre, freq, qDur);
+    if (_useWebAudio) {
+      if (WebBridge.audioHasBuffer(key)) return true;
+      return WebBridge.audioDecodeBytes(key, bytes);
+    }
+    if (_isAndroid) {
+      if (!_shortProceduralTimbres.contains(timbre)) return true;
+      final path = await _cachedTempWavPathAsync(key, bytes);
+      if (path == null) return false;
+      return _ensureSamplePinned(key, DeviceFileSource(path, mimeType: 'audio/wav'));
+    }
+    // Desktop: cache temp WAV asynchronously so DeviceFileSource avoids playbin thrash.
+    final path = await _cachedTempWavPathAsync(key, bytes);
+    return path != null;
   }
 
   void _ensureLowLatencyPoolCount(int target) {
@@ -496,18 +1292,24 @@ class AudioEngine extends ChangeNotifier {
     }
   }
 
-  Future<void> _ensureSamplePinned(String key, Source src) {
-    if (_pinnedReady.contains(key)) return Future<void>.value();
+  Future<bool> _ensureSamplePinned(String key, Source src) {
+    if (_pinnedReady.contains(key)) return Future<bool>.value(true);
     final existing = _pinFutures[key];
     if (existing != null) return existing;
-    final future = _safe(() async {
-      final p = _pinnedSamples[key] ??= AudioPlayer();
-      await p.setPlayerMode(PlayerMode.lowLatency);
-      await p.setReleaseMode(ReleaseMode.stop);
-      await p.setAudioContext(mixAudioContext);
-      await p.setSource(src);
-      _pinnedReady.add(key);
-    });
+    final future = () async {
+      var ok = false;
+      await _safe(() async {
+        final p = _pinnedSamples[key] ??= AudioPlayer();
+        await p.setPlayerMode(PlayerMode.lowLatency);
+        await p.setReleaseMode(ReleaseMode.stop);
+        await p.setAudioContext(mixAudioContext);
+        await p.setSource(src);
+        _pinnedReady.add(key);
+        ok = true;
+      });
+      if (!ok) _pinFutures.remove(key);
+      return ok;
+    }();
     _pinFutures[key] = future;
     return future;
   }
@@ -589,11 +1391,7 @@ class AudioEngine extends ChangeNotifier {
         'sfx': _sfxVolume,
       };
 
-  static String channelForTimbre(String timbre) {
-    if (timbre == 'bass' || drumKinds.contains(timbre)) return 'music';
-    if (timbre == 'click' || timbre == 'sfx' || timbre == 'marimba') return 'sfx';
-    return 'guide';
-  }
+  static String channelForTimbre(String timbre) => AudioTrackRenderer.channelForTimbre(timbre);
 
   double volumeForChannel(String channel) {
     switch (channel) {
@@ -607,7 +1405,7 @@ class AudioEngine extends ChangeNotifier {
   }
 
   // ===========================================================================
-  // Public playback API
+  // Public interactive playback API
   // ===========================================================================
 
   /// Plays one pitched note ([midi] 21..108) for [duration] seconds.
@@ -631,59 +1429,96 @@ class AudioEngine extends ChangeNotifier {
     if (!isAvailable) return;
     _later(delay, () {
       if (_muted) return;
+      final rel = _releaseFor(timbre, duration);
+
+      // Web: shared single-AudioContext decoded buffer playback with true repitching.
+      if (_useWebAudio) {
+        if (sample != null) {
+          if (!WebBridge.audioPlayBuffer(
+            sample.audioCachePath,
+            volume: gain,
+            rate: rate,
+            durationSec: duration,
+            releaseSec: rel,
+          )) {
+            unawaited(_loadAndPlayWebSample(sample, gain, rate, duration, rel));
+          }
+          return;
+        }
+        if (timbre == 'otamatone' || timbre == 'otamatone_wah') {
+          final root = nearestOtamatoneRoot(midi);
+          final rootFreq = MusicTheory.midiToFreq(root);
+          final otaRate = playbackRateFor(midi, root);
+          _playProceduralWeb(timbre, rootFreq, _otamatoneRootDurationSec, gain,
+              rate: otaRate, durationSec: duration, releaseSec: 0.045);
+          return;
+        }
+        if (timbre == 'bass') {
+          final root = nearestBassRoot(midi);
+          final rootFreq = MusicTheory.midiToFreq(root);
+          final bassRate = playbackRateFor(midi, root);
+          _playProceduralWeb('bass', rootFreq, _bassRootDurationSec, gain,
+              rate: bassRate, durationSec: duration, releaseSec: 0.05);
+          return;
+        }
+        final qDur = _quantizeDuration(timbre, duration);
+        _playProceduralWeb(timbre, MusicTheory.midiToFreq(midi), qDur, gain,
+            durationSec: duration, releaseSec: 0.05);
+        return;
+      }
+
       if (sample != null && (!_isAndroid || canSoundPoolRepitch(rate))) {
         final src = AssetSource(sample.audioCachePath);
         if (_isAndroid) {
-          _playLowLatency(sample.audioCachePath, src, gain, rate, duration, _releaseFor(timbre, duration));
+          _playLowLatency(sample.audioCachePath, src, gain, rate, duration, rel);
         } else {
-          _playPooled(src, sample.audioCachePath, gain, rate, duration, _releaseFor(timbre, duration));
+          _playPooled(src, sample.audioCachePath, gain, rate, duration, rel);
         }
       } else if (_isAndroid && (timbre == 'otamatone' || timbre == 'otamatone_wah')) {
         final root = nearestOtamatoneRoot(midi);
         final otaRate = playbackRateFor(midi, root);
         final rootFreq = MusicTheory.midiToFreq(root);
         if (canSoundPoolRepitch(otaRate)) {
-          final bytes = _cachedSynth(timbre, rootFreq, _otamatoneRootDurationSec);
-          _playShortProceduralAndroid(
+          _playShortProceduralNative(
             timbre,
             rootFreq,
             _otamatoneRootDurationSec,
-            bytes,
             gain,
             0.045,
             rate: otaRate,
             holdOverrideSec: duration,
           );
         } else {
-          final bytes = _cachedSynth(timbre, MusicTheory.midiToFreq(midi), duration);
-          _playPooled(BytesSource(bytes, mimeType: 'audio/wav'), null, gain, 1.0, duration + 0.08, 0.05);
+          _playDesktopOrFallbackProcedural(timbre, MusicTheory.midiToFreq(midi), duration, gain, 0.05);
         }
       } else if (_isAndroid && timbre == 'bass') {
         final root = nearestBassRoot(midi);
         final bassRate = playbackRateFor(midi, root);
         final rootFreq = MusicTheory.midiToFreq(root);
         if (canSoundPoolRepitch(bassRate)) {
-          final bytes = _cachedSynth('bass', rootFreq, _bassRootDurationSec);
-          _playShortProceduralAndroid(
+          _playShortProceduralNative(
             'bass',
             rootFreq,
             _bassRootDurationSec,
-            bytes,
             gain,
             0.05,
             rate: bassRate,
             holdOverrideSec: duration,
           );
         } else {
-          final bytes = _cachedSynth(timbre, MusicTheory.midiToFreq(midi), duration);
-          _playPooled(BytesSource(bytes, mimeType: 'audio/wav'), null, gain, 1.0, duration + 0.08, 0.05);
+          _playDesktopOrFallbackProcedural(timbre, MusicTheory.midiToFreq(midi), duration, gain, 0.05);
         }
       } else {
-        final bytes = _cachedSynth(timbre, MusicTheory.midiToFreq(midi), duration);
         if (_isAndroid && _shortProceduralTimbres.contains(timbre)) {
-          _playShortProceduralAndroid(timbre, MusicTheory.midiToFreq(midi), duration, bytes, gain, 0.05);
+          _playShortProceduralNative(
+            timbre,
+            MusicTheory.midiToFreq(midi),
+            _quantizeDuration(timbre, duration),
+            gain,
+            0.05,
+          );
         } else {
-          _playPooled(BytesSource(bytes, mimeType: 'audio/wav'), null, gain, 1.0, duration + 0.08, 0.05);
+          _playDesktopOrFallbackProcedural(timbre, MusicTheory.midiToFreq(midi), duration, gain, 0.05);
         }
       }
     });
@@ -787,7 +1622,7 @@ class AudioEngine extends ChangeNotifier {
   }
 
   // ===========================================================================
-  // Warm Tonic Intonation Drone
+  // Warm Tonic Intonation Drone (off-UI-thread synthesis)
   // ===========================================================================
 
   /// Starts (or retunes to) a sustained warm cello/organ-like tonic pad: root + soft fifth.
@@ -801,16 +1636,58 @@ class AudioEngine extends ChangeNotifier {
     _log({'type': 'drone_start', 'midi': midi, 'volume': _droneVolume});
     notifyListeners();
     if (!isAvailable) return;
-    unawaited(_safe(() async {
+    final token = ++_droneToken;
+    unawaited(_startDroneAsync(midi, token));
+  }
+
+  Future<void> _startDroneAsync(int midi, int token) async {
+    final key = 'drone:$midi';
+    final cached = _synthCache[key];
+    final Uint8List wav;
+    if (cached != null) {
+      wav = cached;
+    } else {
+      wav = kIsWeb
+          ? generateWavBytes(synthesizeDroneLoop(midi))
+          : await compute(_synthesizeDroneWavIsolate, midi);
+      if (_synthCache.length >= maxSynthCache) _synthCache.remove(_synthCache.keys.first);
+      _synthCache[key] = wav;
+    }
+    if (token != _droneToken || !_droneActive || _muted) return;
+
+    if (_useWebAudio) {
+      final decoded = WebBridge.audioHasBuffer(key) || await WebBridge.audioDecodeBytes(key, wav);
+      if (token != _droneToken || !_droneActive || _muted) return;
+      if (decoded) {
+        _droneOnWebAudio = true;
+        await WebBridge.audioPlayDrone(
+          key,
+          volume: _droneVolume * _guideVolume,
+          fadeInSec: droneFadeInSec,
+        );
+        return;
+      }
+    }
+
+    _droneOnWebAudio = false;
+    final path = await _cachedTempWavPathAsync(key, wav);
+    if (token != _droneToken || !_droneActive || _muted) return;
+
+    await _safe(() async {
       final player = _dronePlayer ??= AudioPlayer();
       await player.setAudioContext(mixAudioContext);
       await player.stop();
+      if (token != _droneToken || !_droneActive || _muted) return;
       await player.setReleaseMode(ReleaseMode.loop);
       await player.setVolume(0.0);
-      await player.setSource(BytesSource(generateWavBytes(synthesizeDroneLoop(midi)), mimeType: 'audio/wav'));
+      final src = path != null
+          ? DeviceFileSource(path, mimeType: 'audio/wav')
+          : BytesSource(wav, mimeType: 'audio/wav');
+      await player.setSource(src);
+      if (token != _droneToken || !_droneActive || _muted) return;
       await player.resume();
       _fadeDrone(from: 0.0, to: _droneVolume * _guideVolume, seconds: droneFadeInSec);
-    }));
+    });
   }
 
   /// Fades the drone out smoothly (click-free).
@@ -818,9 +1695,16 @@ class AudioEngine extends ChangeNotifier {
     if (!_droneActive) return;
     _droneActive = false;
     _droneMidi = -1;
+    _droneToken++;
     _log({'type': 'drone_stop'});
     notifyListeners();
-    if (!isAvailable || _dronePlayer == null) return;
+    if (!isAvailable) return;
+    if (_droneOnWebAudio && _useWebAudio) {
+      _droneOnWebAudio = false;
+      WebBridge.audioStopDrone(fadeOutSec: droneFadeOutSec);
+      return;
+    }
+    if (_dronePlayer == null) return;
     _fadeDrone(from: _droneVolume * _guideVolume, to: 0.0, seconds: droneFadeOutSec, stopAtEnd: true);
   }
 
@@ -843,21 +1727,35 @@ class AudioEngine extends ChangeNotifier {
 
   void _applyDroneVolume(double v) {
     if (!isAvailable) return;
+    final clamped = v.clamp(0.0, 1.0).toDouble();
+    if (_droneOnWebAudio && _useWebAudio) {
+      WebBridge.audioSetDroneVolume(clamped);
+      return;
+    }
     final p = _dronePlayer;
-    if (p != null) unawaited(_safe(() => p.setVolume(v.clamp(0.0, 1.0).toDouble())));
+    if (p != null) unawaited(_safe(() => p.setVolume(clamped)));
   }
 
-  /// Stops every voice, pending scheduled note, and the drone immediately.
+  /// Stops every voice, active pre-rendered track, pending scheduled note, and the drone immediately.
   void stopAll({bool notify = true}) {
     for (final t in _timers) {
       t.cancel();
     }
     _timers.clear();
+    _stopTrackInternal(clearBound: false);
     final hadDrone = _droneActive;
     _droneActive = false;
     _droneMidi = -1;
+    _droneToken++;
     _droneFadeTimer?.cancel();
     if (isAvailable) {
+      if (_useWebAudio) {
+        WebBridge.audioStopAllVoices();
+        if (_droneOnWebAudio) {
+          _droneOnWebAudio = false;
+          WebBridge.audioStopDrone(fadeOutSec: 0.0);
+        }
+      }
       for (final v in _pool) {
         v.token++;
         v.playing = false;
@@ -881,6 +1779,57 @@ class AudioEngine extends ChangeNotifier {
   // Platform plumbing
   // ===========================================================================
 
+  Future<void> _loadAndPlayWebSample(
+    SampleEntry sample,
+    double gain,
+    double rate,
+    double duration,
+    double releaseSec,
+  ) async {
+    final ok = await _prepareSampleEntry(sample);
+    if (!ok || _muted) return;
+    WebBridge.audioPlayBuffer(
+      sample.audioCachePath,
+      volume: gain,
+      rate: rate,
+      durationSec: duration,
+      releaseSec: releaseSec,
+    );
+  }
+
+  void _playProceduralWeb(
+    String timbre,
+    double freq,
+    double synthDuration,
+    double gain, {
+    double rate = 1.0,
+    double? durationSec,
+    double releaseSec = 0.04,
+  }) {
+    final key = _shortWavKey(timbre, freq, synthDuration);
+    if (WebBridge.audioPlayBuffer(
+      key,
+      volume: gain,
+      rate: rate,
+      durationSec: durationSec ?? 0.0,
+      releaseSec: releaseSec,
+    )) {
+      return;
+    }
+    unawaited(() async {
+      final bytes = await _cachedSynthAsync(timbre, freq, synthDuration);
+      final ok = await WebBridge.audioDecodeBytes(key, bytes);
+      if (!ok || _muted) return;
+      WebBridge.audioPlayBuffer(
+        key,
+        volume: gain,
+        rate: rate,
+        durationSec: durationSec ?? 0.0,
+        releaseSec: releaseSec,
+      );
+    }());
+  }
+
   void _playProcedural(String timbre, double freq, double duration, double gain, double delay,
       {Map<String, dynamic>? extra}) {
     _log({
@@ -895,13 +1844,78 @@ class AudioEngine extends ChangeNotifier {
     if (!isAvailable) return;
     _later(delay, () {
       if (_muted) return;
-      final bytes = _cachedSynth(timbre, freq, duration);
+      if (_useWebAudio) {
+        _playProceduralWeb(timbre, freq, duration, gain, releaseSec: 0.03);
+        return;
+      }
       if (_isAndroid && _shortProceduralTimbres.contains(timbre)) {
-        _playShortProceduralAndroid(timbre, freq, duration, bytes, gain, 0.03);
+        _playShortProceduralNative(timbre, freq, duration, gain, 0.03);
       } else {
-        _playPooled(BytesSource(bytes, mimeType: 'audio/wav'), null, gain, 1.0, duration + 0.08, 0.03);
+        _playDesktopOrFallbackProcedural(timbre, freq, duration, gain, 0.03);
       }
     });
+  }
+
+  void _playShortProceduralNative(
+    String timbre,
+    double freq,
+    double duration,
+    double gain,
+    double releaseSec, {
+    double rate = 1.0,
+    double? holdOverrideSec,
+  }) {
+    final key = _shortWavKey(timbre, freq, duration);
+    final holdSec = holdOverrideSec ?? (duration + 0.08);
+    final cachedPath = _tempWavPaths[key];
+    if (cachedPath != null) {
+      _playLowLatency(key, DeviceFileSource(cachedPath, mimeType: 'audio/wav'), gain, rate, holdSec, releaseSec);
+      return;
+    }
+    unawaited(() async {
+      final bytes = await _cachedSynthAsync(timbre, freq, duration);
+      final path = await _cachedTempWavPathAsync(key, bytes);
+      if (_muted) return;
+      if (path != null) {
+        _playLowLatency(key, DeviceFileSource(path, mimeType: 'audio/wav'), gain, rate, holdSec, releaseSec);
+      } else {
+        _playPooled(BytesSource(bytes, mimeType: 'audio/wav'), null, gain, 1.0, holdSec, releaseSec);
+      }
+    }());
+  }
+
+  void _playDesktopOrFallbackProcedural(
+    String timbre,
+    double freq,
+    double duration,
+    double gain,
+    double releaseSec,
+  ) {
+    final qDur = _quantizeDuration(timbre, duration);
+    final key = _shortWavKey(timbre, freq, qDur);
+    final holdSec = duration + 0.08;
+    final cachedPath = _tempWavPaths[key];
+    if (cachedPath != null) {
+      _playPooled(DeviceFileSource(cachedPath, mimeType: 'audio/wav'), key, gain, 1.0, holdSec, releaseSec);
+      return;
+    }
+    unawaited(() async {
+      final bytes = await _cachedSynthAsync(timbre, freq, qDur);
+      final path = await _cachedTempWavPathAsync(key, bytes);
+      if (_muted) return;
+      if (path != null) {
+        _playPooled(DeviceFileSource(path, mimeType: 'audio/wav'), key, gain, 1.0, holdSec, releaseSec);
+      } else {
+        _playPooled(BytesSource(bytes, mimeType: 'audio/wav'), null, gain, 1.0, holdSec, releaseSec);
+      }
+    }());
+  }
+
+  double _quantizeDuration(String timbre, double duration) {
+    if (drumKinds.contains(timbre) || timbre == 'click') return duration;
+    // Bucket to 50 ms increments so desktop/web procedural cache hits consistently.
+    final bucketMs = ((math.max(0.05, duration) * 20.0).round() * 50).clamp(50, 4000);
+    return bucketMs / 1000.0;
   }
 
   void _later(double delaySec, void Function() fn) {
@@ -922,19 +1936,25 @@ class AudioEngine extends ChangeNotifier {
     return math.min(base, math.max(0.035, dur * 0.40));
   }
 
-  Future<void> _configureVoice(_PoolVoice voice) {
-    if (voice.configured) return Future<void>.value();
+  Future<bool> _configureVoice(_PoolVoice voice) {
+    if (voice.configured) return Future<bool>.value(true);
     final existing = voice.configFuture;
     if (existing != null) return existing;
-    final f = _safe(() async {
-      final p = voice.player;
-      if (voice.lowLatency) {
-        await p.setPlayerMode(PlayerMode.lowLatency);
-      }
-      await p.setReleaseMode(ReleaseMode.stop);
-      await p.setAudioContext(mixAudioContext);
-      voice.configured = true;
-    });
+    final f = () async {
+      var ok = false;
+      await _safe(() async {
+        final p = voice.player;
+        if (voice.lowLatency) {
+          await p.setPlayerMode(PlayerMode.lowLatency);
+        }
+        await p.setReleaseMode(ReleaseMode.stop);
+        await p.setAudioContext(mixAudioContext);
+        voice.configured = true;
+        ok = true;
+      });
+      if (!ok) voice.configFuture = null;
+      return ok;
+    }();
     voice.configFuture = f;
     return f;
   }
@@ -971,27 +1991,7 @@ class AudioEngine extends ChangeNotifier {
   String _shortWavKey(String timbre, double freq, double duration) =>
       'wav:$timbre:${freq.toStringAsFixed(1)}:${duration.toStringAsFixed(3)}';
 
-  void _playShortProceduralAndroid(
-    String timbre,
-    double freq,
-    double duration,
-    Uint8List wavBytes,
-    double gain,
-    double releaseSec, {
-    double rate = 1.0,
-    double? holdOverrideSec,
-  }) {
-    final key = _shortWavKey(timbre, freq, duration);
-    final path = _cachedTempWavPath(key, wavBytes);
-    final holdSec = holdOverrideSec ?? (duration + 0.08);
-    if (path != null) {
-      _playLowLatency(key, DeviceFileSource(path, mimeType: 'audio/wav'), gain, rate, holdSec, releaseSec);
-    } else {
-      _playPooled(BytesSource(wavBytes, mimeType: 'audio/wav'), null, gain, 1.0, holdSec, releaseSec);
-    }
-  }
-
-  String? _cachedTempWavPath(String key, Uint8List wavBytes) {
+  Future<String?> _cachedTempWavPathAsync(String key, Uint8List wavBytes) async {
     if (kIsWeb) return null;
     final hit = _tempWavPaths[key];
     if (hit != null) return hit;
@@ -1000,8 +2000,8 @@ class AudioEngine extends ChangeNotifier {
       if (tmp.isEmpty) return null;
       final safe = key.replaceAll(RegExp(r'[^a-zA-Z0-9_.-]'), '_');
       final path = '$tmp/mulingo_$safe.wav';
-      if (!fileExistsSync(path) || fileLengthSync(path) != wavBytes.length) {
-        if (!writeFileBytesSync(path, wavBytes)) return null;
+      if (!await fileExistsAsync(path) || await fileLengthAsync(path) != wavBytes.length) {
+        if (!await writeFileBytesAsync(path, wavBytes)) return null;
       }
       if (_tempWavPaths.length >= maxSynthCache) {
         _tempWavPaths.remove(_tempWavPaths.keys.first);
@@ -1032,8 +2032,6 @@ class AudioEngine extends ChangeNotifier {
     unawaited(_safe(() async {
       await _configureVoice(voice);
       if (voice.token != token) return;
-      // Ensure the sample is loaded & pinned in SoundPool before binding this
-      // voice so concurrent chord notes never race on an unloaded soundId.
       if (!_pinnedReady.contains(sourceKey)) {
         await _ensureSamplePinned(sourceKey, src);
         if (voice.token != token) return;
@@ -1092,7 +2090,6 @@ class AudioEngine extends ChangeNotifier {
         voice.lastVolume = vol;
         if (voice.token != token) return;
       }
-      // Always update rate when it differs from the voice's previous note (even back to 1.0).
       if ((voice.lastRate - rate).abs() > 0.0005) {
         await p.setPlaybackRate(rate);
         voice.lastRate = rate;
@@ -1104,7 +2101,6 @@ class AudioEngine extends ChangeNotifier {
   }
 
   void _scheduleNoteOff(_PoolVoice voice, int token, double vol, double holdSec, double releaseSec) {
-    // Note-off: gentle 2-step release fade, then stop and free the voice once stopped.
     _later(math.max(0.04, holdSec), () {
       if (voice.token != token) return;
       final fadeVol = vol * 0.35;
@@ -1123,11 +2119,13 @@ class AudioEngine extends ChangeNotifier {
     });
   }
 
-  Uint8List _cachedSynth(String timbre, double freq, double duration) {
+  Future<Uint8List> _cachedSynthAsync(String timbre, double freq, double duration) async {
     final key = '$timbre:${freq.toStringAsFixed(2)}:${duration.toStringAsFixed(3)}';
     final hit = _synthCache[key];
     if (hit != null) return hit;
-    final bytes = generateWavBytes(synthesizeTimbre(timbre, freq, duration));
+    final bytes = (kIsWeb || duration <= 0.18)
+        ? generateWavBytes(synthesizeTimbre(timbre, freq, duration))
+        : await compute(_synthesizeProceduralWavIsolate, <dynamic>[timbre, freq, duration]);
     if (_synthCache.length >= maxSynthCache) _synthCache.remove(_synthCache.keys.first);
     _synthCache[key] = bytes;
     return bytes;
@@ -1148,155 +2146,32 @@ class AudioEngine extends ChangeNotifier {
     debugPrint('AudioEngine: audio plugin unavailable ($e) — continuing silently.');
   }
 
+  @override
+  void dispose() {
+    unawaited(_trackPosSub?.cancel());
+    unawaited(_trackCompleteSub?.cancel());
+    stopAll(notify: false);
+    if (_useWebAudio) WebBridge.audioDispose();
+    super.dispose();
+  }
+
   // ===========================================================================
-  // Pure-Dart procedural PCM synthesis
+  // Pure-Dart procedural PCM synthesis (delegated to AudioTrackRenderer)
   // ===========================================================================
 
   /// Wraps mono float samples (-1..1) into a 16-bit PCM RIFF/WAVE file.
-  static Uint8List generateWavBytes(List<double> samples, {int sampleRate = synthSampleRate}) {
-    final dataLen = samples.length * 2;
-    final bytes = Uint8List(44 + dataLen);
-    final bd = ByteData.sublistView(bytes);
-    void ascii(int offset, String s) {
-      for (var i = 0; i < s.length; i++) {
-        bytes[offset + i] = s.codeUnitAt(i);
-      }
-    }
-
-    ascii(0, 'RIFF');
-    bd.setUint32(4, 36 + dataLen, Endian.little);
-    ascii(8, 'WAVE');
-    ascii(12, 'fmt ');
-    bd.setUint32(16, 16, Endian.little); // PCM fmt chunk size
-    bd.setUint16(20, 1, Endian.little); // PCM format
-    bd.setUint16(22, 1, Endian.little); // mono
-    bd.setUint32(24, sampleRate, Endian.little);
-    bd.setUint32(28, sampleRate * 2, Endian.little); // byte rate
-    bd.setUint16(32, 2, Endian.little); // block align
-    bd.setUint16(34, 16, Endian.little); // bits per sample
-    ascii(36, 'data');
-    bd.setUint32(40, dataLen, Endian.little);
-    for (var i = 0; i < samples.length; i++) {
-      final s = samples[i].clamp(-1.0, 1.0);
-      bd.setInt16(44 + i * 2, (s * 32767.0).round(), Endian.little);
-    }
-    return bytes;
-  }
-
-  static double _tanh(double x) {
-    if (x > 9.0) return 1.0;
-    if (x < -9.0) return -1.0;
-    final e = math.exp(2.0 * x);
-    return (e - 1.0) / (e + 1.0);
-  }
+  static Uint8List generateWavBytes(List<double> samples, {int sampleRate = synthSampleRate}) =>
+      AudioTrackRenderer.encodeWav16(samples, sampleRate: sampleRate);
 
   /// Renders one procedural synth voice to mono float samples in `[-1, 1]`.
-  /// Timbres: `marimba`, `bass`, `kick`, `snare`, `hihat`, `clap`, `click`, else a warm
-  /// additive keyboard tone (fallback for instruments without samples).
   static Float64List synthesizeTimbre(String timbre, double freq, double duration,
-      {int sampleRate = synthSampleRate, int seed = 7}) {
-    final dur = math.max(0.03, duration);
-    final n = math.max(1, (dur * sampleRate).round());
-    final out = Float64List(n);
-    final rng = math.Random(seed);
-    final dt = 1.0 / sampleRate;
-    const twoPi = 2.0 * math.pi;
-    var phase = 0.0;
-    for (var i = 0; i < n; i++) {
-      final age = i * dt;
-      double s;
-      switch (timbre) {
-        case 'marimba':
-          final env = math.min(1.0, age / 0.004) * math.exp(-age * 8.5);
-          s = (math.sin(phase) * 0.8 + math.sin(phase * 4.0) * 0.22 * math.exp(-age * 18.0)) * env;
-          phase += twoPi * freq * dt;
-        case 'bass':
-          final rel = age > dur - 0.06 ? math.max(0.0, (dur - age) / 0.06) : 1.0;
-          final env = math.min(1.0, age / 0.012) * (0.35 + 0.65 * math.exp(-age * 2.2)) * rel;
-          s = (math.sin(phase) * 0.78 + math.sin(phase * 2.0) * 0.22 * math.exp(-age * 3.0)) * env * 0.95;
-          phase += twoPi * freq * dt;
-        case 'kick':
-          final drop = 48.0 + 95.0 * math.exp(-age * 28.0);
-          s = math.sin(phase) * math.exp(-age * 18.0) * 1.15;
-          phase += twoPi * drop * dt;
-        case 'snare':
-          final noise = rng.nextDouble() * 2.0 - 1.0;
-          s = math.sin(phase) * 0.45 * math.exp(-age * 26.0) + noise * 0.65 * math.exp(-age * 20.0);
-          phase += twoPi * freq * dt;
-        case 'hihat':
-          final noise = rng.nextDouble() * 2.0 - 1.0;
-          s = (noise * 0.72 + math.sin(phase) * 0.28) * math.exp(-age * 68.0) * 0.65;
-          phase += twoPi * 6200.0 * dt;
-        case 'clap':
-          // Three quick noise bursts (hand-clap flam) + a short room tail.
-          final noise = rng.nextDouble() * 2.0 - 1.0;
-          var env = 0.0;
-          for (final onset in const [0.0, 0.011, 0.023]) {
-            if (age >= onset) env = math.max(env, math.exp(-(age - onset) * 140.0));
-          }
-          env = math.max(env, 0.35 * math.exp(-age * 22.0));
-          s = noise * env * 0.85;
-        case 'click':
-          s = (math.sin(phase) * 0.75 + math.sin(phase * 2.7) * 0.25) * math.exp(-age * 55.0);
-          phase += twoPi * freq * dt;
-        case 'otamatone':
-        case 'otamatone_wah':
-          // Iconic reedy Otamatone buzzer with playful vibrato + mouth-opening "wah" formant sweep!
-          final wah = timbre == 'otamatone_wah';
-          final rel = age > dur - 0.045 ? math.max(0.0, (dur - age) / 0.045) : 1.0;
-          final env = math.min(1.0, age / 0.018) * (0.78 + 0.22 * math.exp(-age * 2.0)) * rel;
-          final vib = 1.0 + (wah ? 0.016 : 0.010) * math.sin(twoPi * 5.8 * age);
-          // Mouth-open swell boosts upper nasal harmonics (2nd-5th) like squeezing the silicon cheeks.
-          final mouth = wah
-              ? (0.55 + 0.45 * math.sin(math.min(1.0, age / 0.14) * math.pi * 0.5))
-              : (0.28 + 0.24 * math.sin(math.min(1.0, age / 0.16) * math.pi * 0.5));
-          final buzz = math.sin(phase) * 0.52 +
-              math.sin(phase * 2.0) * (0.28 + 0.18 * mouth) +
-              math.sin(phase * 3.0) * (0.18 + 0.22 * mouth) +
-              math.sin(phase * 4.0) * (0.09 + 0.16 * mouth) +
-              math.sin(phase * 5.0) * (0.05 + 0.11 * mouth);
-          s = buzz * env * 0.88;
-          phase += twoPi * freq * vib * dt;
-        default:
-          final rel = age > dur - 0.06 ? math.max(0.0, (dur - age) / 0.06) : 1.0;
-          final env = math.min(1.0, age / 0.005) * (0.25 + 0.75 * math.exp(-age * 3.2)) * rel;
-          s = (math.sin(phase) * 0.7 +
-                  math.sin(phase * 2.0) * 0.2 * math.exp(-age * 4.0) +
-                  math.sin(phase * 3.0) * 0.08 * math.exp(-age * 6.0)) *
-              env;
-          phase += twoPi * freq * dt;
-      }
-      if (phase > twoPi * 64.0) phase -= twoPi * 64.0;
-      out[i] = _tanh(s * 1.1) * 0.9;
-    }
-    // 2 ms anti-click fade at the very end.
-    final fade = math.min(n, (0.002 * sampleRate).round());
-    for (var i = 0; i < fade; i++) {
-      out[n - 1 - i] *= i / fade;
-    }
-    return out;
-  }
+          {int sampleRate = synthSampleRate, int seed = 7}) =>
+      AudioTrackRenderer.synthesizeTimbre(timbre, freq, duration,
+          sampleRate: sampleRate, seed: seed);
 
-  /// Seamlessly loopable (~3.3 s) warm drone buffer: mellow root + soft perfect fifth with a
-  /// slow breathing shimmer, using whole-cycle lengths so the loop point is click-free.
-  static Float64List synthesizeDroneLoop(int midi, {int sampleRate = synthSampleRate}) {
-    final freq = MusicTheory.midiToFreq(midi);
-    var rootCycles = (freq * 10.0 / 3.0).round();
-    if (rootCycles.isOdd) rootCycles++;
-    rootCycles = math.max(2, rootCycles);
-    final n = (rootCycles / freq * sampleRate).round();
-    final fAdj = rootCycles * sampleRate / n; // exact whole cycles within n samples
-    final out = Float64List(n);
-    const twoPi = 2.0 * math.pi;
-    for (var i = 0; i < n; i++) {
-      final p = twoPi * fAdj * i / sampleRate;
-      final shimmer = 1.0 + 0.06 * math.sin(twoPi * i / n);
-      final root = math.sin(p) * 0.62 + math.sin(p * 2.0) * 0.17 + math.sin(p * 3.0) * 0.06;
-      final fifth = math.sin(p * 1.5) * 0.20 + math.sin(p * 3.0) * 0.04;
-      out[i] = (root + fifth) * shimmer * 0.82;
-    }
-    return out;
-  }
+  /// Seamlessly loopable (~3.3 s) warm drone buffer.
+  static Float64List synthesizeDroneLoop(int midi, {int sampleRate = synthSampleRate}) =>
+      AudioTrackRenderer.synthesizeDroneLoop(midi, sampleRate: sampleRate);
 }
 
 class _PoolVoice {
@@ -1304,7 +2179,7 @@ class _PoolVoice {
   final AudioPlayer player;
   final bool lowLatency;
   bool configured = false;
-  Future<void>? configFuture;
+  Future<bool>? configFuture;
   bool busy = false;
   bool playing = false;
   int token = 0;
