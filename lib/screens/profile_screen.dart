@@ -15,6 +15,7 @@ import '../state/app_state.dart';
 import '../widgets/avatar_badge_widget.dart';
 import '../widgets/instrument_catalog_dialog.dart';
 import '../widgets/instrument_icon_widget.dart';
+import '../widgets/vocal_range_finder_dialog.dart';
 import 'screen_helpers.dart';
 
 /// Multi-profile learner switcher, preferences (Display Size, Daily XP Goal,
@@ -903,17 +904,73 @@ class ProfileScreenState extends State<ProfileScreen> {
 
     // Vocal Range
     final curRange = app.vocalRangeId;
+    final pr = app.getPersonalVocalRange();
+    final calibrated = pr['calibrated'] == true;
+    final rangeSummary = MusicTheory.formatVocalRangeSummary(pr);
+    final testRangeBtn = StorybookButton(
+      key: const Key('profile_test_vocal_range_btn'),
+      label: 'Test My Vocal Range',
+      fillColor: UITheme.rose,
+      shadowColor: UITheme.roseShadow,
+      fontSize: _isMobile ? _btnFs : 13.5,
+      radius: 12,
+      height: _isMobile ? _btnH : 40,
+      expand: _vpW < 540.0,
+      onPressed: () async {
+        _tap();
+        await VocalRangeFinderDialog.show(context);
+        if (mounted) refresh();
+      },
+    );
+    final rangeHeader = Wrap(
+      spacing: 8,
+      runSpacing: 4,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        _heading('Singing Voice Range', _subFs),
+        if (calibrated)
+          fitPill(StorybookPill(
+            key: const Key('profile_vocal_range_pill'),
+            text: MusicTheory.formatVocalRangeSummary(pr, compact: true),
+            backgroundColor: UITheme.sageTint,
+            textColor: UITheme.greenShadow,
+            fontSize: 12,
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+          )),
+      ],
+    );
+    final rangeDesc = _body(
+      calibrated
+          ? 'Calibrated Voice Range: $rangeSummary — Singing lessons, Karaoke & Daily Pitch auto-fit your voice.'
+          : 'Pitch targets for Singing, Karaoke & Daily Pitch: '
+              '${MusicTheory.vocalRanges[curRange]?['name'] ?? ''} '
+              '(${MusicTheory.vocalRanges[curRange]?['label'] ?? ''}).',
+      size: _isMobile ? 15 : 12,
+      key: const Key('profile_vocal_range_summary'),
+    );
     final rangePanel = _subPanel(Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _heading('Singing Voice Range', _subFs),
-        _vgap(8),
-        _body(
-          'Pitch targets for Singing, Karaoke & Daily Pitch: '
-          '${MusicTheory.vocalRanges[curRange]?['name'] ?? ''} '
-          '(${MusicTheory.vocalRanges[curRange]?['label'] ?? ''}).',
-          size: _isMobile ? 15 : 12,
-        ),
+        if (_vpW < 540.0) ...[
+          rangeHeader,
+          _vgap(6),
+          rangeDesc,
+          _vgap(8),
+          testRangeBtn,
+        ] else
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [rangeHeader, _vgap(4), rangeDesc],
+                ),
+              ),
+              const SizedBox(width: 10),
+              testRangeBtn,
+            ],
+          ),
         _vgap(8),
         storybookGrid([
           for (final rid in _vocalRangeIds)

@@ -10,6 +10,7 @@ import '../state/app_state.dart';
 import 'instrument_icon_widget.dart';
 import 'mascot_widget.dart';
 import 'nav_icon_widget.dart';
+import 'vocal_range_finder_dialog.dart';
 
 /// Warm, skippable 2-step first-run storybook setup overlay:
 ///
@@ -631,7 +632,73 @@ class OnboardingOverlayState extends State<OnboardingOverlay> {
                   : 'Tap the on-screen keys, frets & note pads — works anywhere!'),
           style: UITheme.bodyStyle(size: 13, color: UITheme.textMuted),
         ),
+        if (_instrument == MusicTheory.instrumentVoice) ...[
+          const SizedBox(height: 12),
+          _buildOnboardingVoiceRangeStrip(smallMob),
+        ],
       ],
+    );
+  }
+
+  Widget _buildOnboardingVoiceRangeStrip(bool smallMob) {
+    final pr = AppState.instance.getPersonalVocalRange();
+    final calibrated = pr['calibrated'] == true;
+    final rangeSummary = MusicTheory.formatVocalRangeSummary(pr, compact: true);
+    return Container(
+      padding: EdgeInsets.symmetric(horizontal: smallMob ? 10 : 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: calibrated ? UITheme.sageTint : UITheme.roseTint,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: calibrated ? UITheme.green : UITheme.rose.withValues(alpha: 0.45),
+          width: 1.2,
+        ),
+      ),
+      child: Wrap(
+        spacing: 10,
+        runSpacing: 8,
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              NavIconWidget(
+                calibrated ? 'check' : 'mic',
+                size: 16,
+                color: calibrated ? UITheme.greenShadow : UITheme.roseShadow,
+              ),
+              const SizedBox(width: 7),
+              Flexible(
+                child: Text(
+                  calibrated
+                      ? 'My Range: $rangeSummary'
+                      : 'Optional: Find your exact vocal range (60s)',
+                  style: UITheme.bodyBoldStyle(
+                    size: smallMob ? 13 : 13.5,
+                    color: calibrated ? UITheme.greenShadow : UITheme.roseShadow,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          StorybookSoftButton(
+            key: const Key('onboarding_test_range_btn'),
+            label: calibrated ? 'Retest Range' : 'Test My Range',
+            tintBg: UITheme.bgSurface,
+            textColor: UITheme.roseShadow,
+            fontSize: smallMob ? 13 : 13.5,
+            radius: 999,
+            height: 36,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+            onPressed: () async {
+              AudioEngine.instance.playSfx('tap');
+              await VocalRangeFinderDialog.show(context);
+              if (mounted) setState(() {});
+            },
+          ),
+        ],
+      ),
     );
   }
 

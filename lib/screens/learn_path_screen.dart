@@ -20,6 +20,7 @@ import '../services/audio_engine.dart';
 import '../state/app_state.dart';
 import '../widgets/mascot_widget.dart';
 import '../widgets/nav_icon_widget.dart';
+import '../widgets/vocal_range_finder_dialog.dart';
 import 'navigation_callbacks.dart';
 import 'screen_helpers.dart';
 
@@ -108,7 +109,7 @@ class LearnPathScreen extends StatelessWidget {
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: UITheme.maxContentWidth),
                 child: LayoutBuilder(
-                  builder: (context, inner) => _buildContent(inner.maxWidth),
+                  builder: (context, inner) => _buildContent(context, inner.maxWidth),
                 ),
               ),
             ),
@@ -118,7 +119,7 @@ class LearnPathScreen extends StatelessWidget {
     );
   }
 
-  Widget _buildContent(double w) {
+  Widget _buildContent(BuildContext context, double w) {
     final app = AppState.instance;
     final inst = app.activeInstrument;
     final mod = InstrumentRegistry.getModule(inst);
@@ -151,7 +152,7 @@ class LearnPathScreen extends StatelessWidget {
           },
         ),
         SizedBox(height: gap),
-        _buildPathHeader(w, inst, mastery),
+        _buildPathHeader(context, w, inst, mastery),
         SizedBox(height: gap),
         ..._buildUnits(w, inst),
       ],
@@ -162,10 +163,11 @@ class LearnPathScreen extends StatelessWidget {
   // Guided Path header strip
   // ---------------------------------------------------------------------------
 
-  Widget _buildPathHeader(double w, String inst, Map<String, dynamic> mastery) {
+  Widget _buildPathHeader(BuildContext context, double w, String inst, Map<String, dynamic> mastery) {
     final app = AppState.instance;
     final smallMob = w < smallMobileBreakpoint;
     final isVoice = inst == MusicTheory.instrumentVoice;
+    final isTheory = inst == MusicTheory.instrumentTheory;
     final pillH = smallMob ? 40.0 : 38.0;
     final fs = smallMob ? 13.5 : 13.0;
     final pillPad = smallMob
@@ -192,6 +194,46 @@ class LearnPathScreen extends StatelessWidget {
 
     final actions = <Widget>[];
     if (isVoice) {
+      final pr = app.getPersonalVocalRange();
+      final calibrated = pr['calibrated'] == true;
+      final rangeSummary = MusicTheory.formatVocalRangeSummary(pr, compact: true);
+      final testLabel = calibrated
+          ? (smallMob ? '$rangeSummary · Retest' : 'My Range: $rangeSummary · Retest')
+          : 'Test My Range';
+      actions.add(
+        calibrated
+            ? StorybookSoftButton(
+                key: const Key('test_vocal_range_btn'),
+                label: testLabel,
+                onPressed: () {
+                  AudioEngine.instance.playSfx('tap');
+                  VocalRangeFinderDialog.show(context);
+                },
+                tintBg: UITheme.sageTint,
+                textColor: UITheme.greenShadow,
+                fontSize: smallMob ? 13 : 13.5,
+                radius: 999,
+                height: pillH,
+                padding: pillPad,
+                leading: const NavIconWidget('mic', size: 15, color: UITheme.greenShadow),
+              )
+            : StorybookButton(
+                key: const Key('test_vocal_range_btn'),
+                label: testLabel,
+                onPressed: () {
+                  AudioEngine.instance.playSfx('tap');
+                  VocalRangeFinderDialog.show(context);
+                },
+                fillColor: UITheme.rose,
+                shadowColor: UITheme.roseShadow,
+                fontSize: smallMob ? 13.5 : 13.5,
+                radius: 999,
+                height: pillH,
+                padding: pillPad,
+                leading: const NavIconWidget('mic', size: 15, color: Colors.white),
+              ),
+      );
+
       final rid = app.vocalRangeId;
       final vr = MusicTheory.getVocalRange(rid);
       final shortName = rid == 'soprano' ? 'Soprano' : (rid == 'alto' ? 'Alto' : 'Low');
@@ -208,6 +250,39 @@ class LearnPathScreen extends StatelessWidget {
         radius: 999,
         height: pillH,
         padding: pillPad,
+      ));
+    }
+
+    if (isTheory) {
+      actions.add(StorybookSoftButton(
+        key: const Key('theory_open_composer_btn'),
+        label: 'Melody Composer',
+        onPressed: () {
+          AudioEngine.instance.playSfx('tap');
+          router.openPracticeSubtab(MulingoRouter.practiceSubCompose);
+        },
+        tintBg: UITheme.purpleTint,
+        textColor: UITheme.purpleShadow,
+        fontSize: fs,
+        radius: 999,
+        height: pillH,
+        padding: pillPad,
+        leading: const NavIconWidget('create', size: 15, color: UITheme.purpleShadow),
+      ));
+      actions.add(StorybookSoftButton(
+        key: const Key('theory_open_world_btn'),
+        label: 'World Scales',
+        onPressed: () {
+          AudioEngine.instance.playSfx('tap');
+          router.openWorldScales();
+        },
+        tintBg: UITheme.tintSurface(UITheme.teal),
+        textColor: UITheme.tealShadow,
+        fontSize: fs,
+        radius: 999,
+        height: pillH,
+        padding: pillPad,
+        leading: const NavIconWidget('music', size: 15, color: UITheme.tealShadow),
       ));
     }
 

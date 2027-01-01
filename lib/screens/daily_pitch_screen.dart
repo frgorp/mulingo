@@ -18,6 +18,7 @@ import '../widgets/pitch_meter_widget.dart';
 import '../widgets/staff_widget.dart';
 import '../widgets/tone_coach_pill.dart';
 import '../widgets/vocal_pitch_lane_widget.dart';
+import '../widgets/vocal_range_finder_dialog.dart';
 import 'navigation_callbacks.dart';
 import 'screen_helpers.dart';
 
@@ -257,8 +258,12 @@ class DailyPitchScreenState extends State<DailyPitchScreen> {
   }
 
   void _configureIdleLane() {
-    final vr = MusicTheory.getVocalRange(AppState.instance.vocalRangeId);
-    _lane.configureTargets([vr['min_midi'] as int, vr['max_midi'] as int], holdSec: 0.5, freeTuner: true);
+    final pr = AppState.instance.getPersonalVocalRange();
+    final lo = (pr['low'] as num?)?.toInt() ?? 60;
+    final hi = (pr['high'] as num?)?.toInt() ?? 72;
+    final home = (pr['comfortable_home'] as num?)?.toInt() ?? lo;
+    _lane.tonicMidi = home;
+    _lane.configureTargets([lo, hi], holdSec: 0.5, freeTuner: true);
   }
 
   void _setStatus(String text, Color color) {
@@ -493,7 +498,8 @@ class DailyPitchScreenState extends State<DailyPitchScreen> {
 
   int get keyAnchorRoot {
     if (_isVoice) {
-      return MusicTheory.getVocalRange(AppState.instance.vocalRangeId)['home_midi'] as int;
+      final pr = AppState.instance.getPersonalVocalRange();
+      return (pr['comfortable_home'] as num?)?.toInt() ?? 60;
     }
     return _instRefMidi;
   }
@@ -525,8 +531,9 @@ class DailyPitchScreenState extends State<DailyPitchScreen> {
   void _playReference() {
     MicPitchEngine.instance.suppressForMs(1150);
     if (_isVoice) {
-      final vr = MusicTheory.getVocalRange(AppState.instance.vocalRangeId);
-      AudioEngine.instance.playNote(vr['home_midi'] as int, duration: 1.1, timbre: 'voice');
+      final pr = AppState.instance.getPersonalVocalRange();
+      final home = (pr['comfortable_home'] as num?)?.toInt() ?? 60;
+      AudioEngine.instance.playNote(home, duration: 1.1, timbre: 'voice');
     } else {
       final mod = InstrumentRegistry.getModule(_activeInst);
       AudioEngine.instance.playNote(_instRefMidi, duration: 1.1, timbre: mod.timbre, volume: 0.88);
@@ -574,16 +581,32 @@ class DailyPitchScreenState extends State<DailyPitchScreen> {
   }
 
   void _configureNextSirenGlide() {
-    final home = MusicTheory.getVocalRange(AppState.instance.vocalRangeId)['home_midi'] as int;
+    final pr = AppState.instance.getPersonalVocalRange();
+    final lo = (pr['low'] as num?)?.toInt() ?? 60;
+    final hi = (pr['high'] as num?)?.toInt() ?? 72;
+    final home = (pr['comfortable_home'] as num?)?.toInt() ?? lo;
+    final maxSpan = math.max(1, hi - lo);
     const intervals = [4, 7, 12];
-    final span = intervals[_sirenCyclesDone % intervals.length];
-    final spanLabel = span == 4 ? 'Gentle 3rd' : (span == 7 ? 'Smooth 5th' : 'Full Octave');
-    _lane.configureSiren(home, home + span, home);
+    final desired = intervals[_sirenCyclesDone % intervals.length];
+    final span = math.min(desired, maxSpan);
+    final root = MusicTheory.resolveVocalExerciseRoot(
+      lo,
+      hi,
+      comfortableHome: home,
+      requiredUpwardSpan: span,
+    );
+    final peak = (root + span).clamp(lo, hi);
+    final actualSpan = peak - root;
+    final spanLabel = actualSpan >= 12
+        ? 'Full Octave'
+        : (actualSpan >= 7 ? 'Smooth 5th' : (actualSpan >= 4 ? 'Gentle 3rd' : 'Easy Glide'));
+    _lane.tonicMidi = root;
+    _lane.configureSiren(root, peak, root);
     MicPitchEngine.instance.suppressForMs(850);
-    AudioEngine.instance.playMelody([home, home + span, home], stepSec: 0.24, timbre: 'voice', noteDuration: 0.22);
+    AudioEngine.instance.playMelody([root, peak, root], stepSec: 0.24, timbre: 'voice', noteDuration: 0.22);
     _setStatus(
       'Siren Warm-Up (${_sirenRemaining.ceil()}s left · $_sirenCyclesDone glides) — $spanLabel: '
-      '${MusicTheory.midiToFullName(home)} → ${MusicTheory.midiToFullName(home + span)} → ${MusicTheory.midiToFullName(home)}',
+      '${MusicTheory.midiToFullName(root)} → ${MusicTheory.midiToFullName(peak)} → ${MusicTheory.midiToFullName(root)}',
       UITheme.roseShadow,
     );
   }
@@ -1101,6 +1124,19 @@ class DailyPitchScreenState extends State<DailyPitchScreen> {
     );
   }
 
+  Future<void> _openRangeFinder() async {
+    stopMicTest();
+    final saved = await VocalRangeFinderDialog.show(context);
+    if (!mounted || saved == null) return;
+    _configureIdleLane();
+    setState(() {
+      _setStatus(
+        'Saved ${MusicTheory.formatVocalRangeSummary(saved)}! Lessons, Songbook & Karaoke now fit your voice.',
+        UITheme.greenShadow,
+      );
+    });
+  }
+
   Widget _buildMicCard(double w, bool narrow) {
     if (!_isVoice) return _buildInstrumentMicCard(w, narrow);
     final app = AppState.instance;
@@ -1206,15 +1242,30 @@ class DailyPitchScreenState extends State<DailyPitchScreen> {
     final calibrated = pr['calibrated'] == true;
     final lo = (pr['low'] as num?)?.toInt() ?? 60;
     final hi = (pr['high'] as num?)?.toInt() ?? 72;
+    final voiceTypeLabel = (pr['voice_type_label'] ?? '').toString();
+    final octSpan = (pr['octave_span'] as num?)?.toDouble() ?? ((hi - lo) / 12.0);
     final rangeLbl = Text(
       calibrated
-          ? 'My Range: ${MusicTheory.midiToFullName(lo)} – ${MusicTheory.midiToFullName(hi)} (${hi - lo} semitones)'
-          : 'My Range: not calibrated yet — tap Auto-Detect My Range!',
+          ? 'My Range: ${MusicTheory.midiToFullName(lo)} – ${MusicTheory.midiToFullName(hi)}'
+              '${voiceTypeLabel.isNotEmpty ? ' · $voiceTypeLabel' : ''}'
+              ' (${octSpan.toStringAsFixed(1)} oct · ${hi - lo} semitones)'
+          : 'My Range: not calibrated yet — try the 4-step Vocal Range Finder!',
       key: const Key('daily_range_label'),
       style: UITheme.displayStyle(
         size: narrow ? 15.5 : 15,
         color: calibrated ? UITheme.greenShadow : UITheme.textMuted,
       ),
+    );
+
+    final rangeFinderBtn = StorybookButton(
+      key: const Key('daily_range_finder_btn'),
+      label: calibrated ? 'Vocal Range Finder (Retest)' : 'Vocal Range Finder',
+      fillColor: UITheme.rose,
+      shadowColor: UITheme.roseShadow,
+      fontSize: fs,
+      height: btnH,
+      expand: true,
+      onPressed: _openRangeFinder,
     );
 
     final compactRangeLabels = w < 760.0;
@@ -1301,17 +1352,21 @@ class DailyPitchScreenState extends State<DailyPitchScreen> {
           const SizedBox(height: 10),
           rangeLbl,
           const SizedBox(height: 8),
-          if (!detecting && w >= 960.0)
+          if (!detecting && w >= 960.0) ...[
             Row(
               children: [
                 Expanded(flex: 3, child: rangeTray),
                 const SizedBox(width: 8),
                 Expanded(child: detectBtn),
               ],
-            )
-          else ...[
+            ),
+            const SizedBox(height: 8),
+            rangeFinderBtn,
+          ] else ...[
             rangeTray,
             if (!detecting) ...[
+              const SizedBox(height: 8),
+              rangeFinderBtn,
               const SizedBox(height: 8),
               detectBtn,
             ],

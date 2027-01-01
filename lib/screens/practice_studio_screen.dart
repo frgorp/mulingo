@@ -38,6 +38,7 @@ import '../widgets/staff_widget.dart';
 import '../widgets/tone_coach_pill.dart';
 import '../widgets/trumpet_valve_widget.dart';
 import '../widgets/vocal_pitch_lane_widget.dart';
+import '../widgets/vocal_range_finder_dialog.dart';
 import '../widgets/wind_fingering_widget.dart';
 import 'navigation_callbacks.dart';
 import 'screen_helpers.dart';
@@ -751,6 +752,7 @@ class PracticeStudioScreenState extends State<PracticeStudioScreen> {
     final key = _keyFor(mod.id);
     switch (mod.id) {
       case MusicTheory.instrumentPiano:
+      case MusicTheory.instrumentTheory:
         return _PianoPane(key: key, module: mod, width: w, onToggleMic: _onPaneToggleMic);
       case MusicTheory.instrumentGuitar:
       case MusicTheory.instrumentUkulele:
@@ -1715,11 +1717,28 @@ class _VoicePaneState extends _StudioPaneState<_VoicePane> {
   bool _freeTuner = false;
   bool _sirenMode = false;
   int _sirenSpanIdx = 0;
-  String _lastVocalRangeId = '';
+  String _lastVocalRangeSig = '';
   String _label = 'Turn on the mic, pick a Solfège target note, or tap Siren Glide Warm-Up to warm up your voice!';
 
-  Map<String, dynamic> get _vr => MusicTheory.getVocalRange(AppState.instance.vocalRangeId);
-  int get _home => (_vr['home_midi'] as num).toInt();
+  Map<String, dynamic> get _pr => AppState.instance.getPersonalVocalRange();
+  int get _low => (_pr['low'] as num?)?.toInt() ?? 60;
+  int get _high => (_pr['high'] as num?)?.toInt() ?? 72;
+  int get _home => (_pr['comfortable_home'] as num?)?.toInt() ?? _low;
+
+  int get _solfegeRoot {
+    final span = math.max(0, _high - _low);
+    return MusicTheory.resolveVocalExerciseRoot(
+      _low,
+      _high,
+      comfortableHome: _home,
+      requiredUpwardSpan: math.min(12, span),
+    );
+  }
+
+  String _rangeSignature() {
+    final pr = _pr;
+    return '${AppState.instance.vocalRangeId}|${pr['low']}|${pr['high']}|${pr['comfortable_home']}|${pr['voice_type']}|${pr['calibrated']}';
+  }
 
   VocalPitchLaneController get laneController => _lane;
   PitchMeterController get meterController => _meter;
@@ -1727,7 +1746,7 @@ class _VoicePaneState extends _StudioPaneState<_VoicePane> {
   @override
   void initState() {
     super.initState();
-    _lastVocalRangeId = AppState.instance.vocalRangeId;
+    _lastVocalRangeSig = _rangeSignature();
     AppState.instance.addListener(_onVocalRangeChanged);
     _meter = PitchMeterController(instrumentId: instId, toleranceCents: 28, tonicMidi: _home);
     _lane.onTargetLocked = (step) {
@@ -1744,17 +1763,19 @@ class _VoicePaneState extends _StudioPaneState<_VoicePane> {
             : 'AWESOME! You held that note right in tune! Pick another note below!';
       });
     };
+    _lane.tonicMidi = _home;
     _lane.configureTargets([_home], holdSec: 0.8);
     _meter.setTargetMidi(_home, instrumentId: instId);
   }
 
   void _onVocalRangeChanged() {
-    final cur = AppState.instance.vocalRangeId;
-    if (cur == _lastVocalRangeId) return;
-    _lastVocalRangeId = cur;
+    final sig = _rangeSignature();
+    if (sig == _lastVocalRangeSig) return;
+    _lastVocalRangeSig = sig;
     _freeTuner = false;
     _sirenMode = false;
     _resetCoach();
+    _lane.tonicMidi = _home;
     _lane.configureTargets([_home], holdSec: 0.8);
     _meter.tonicMidi = _home;
     _meter.setTargetMidi(_home, instrumentId: instId);
@@ -1778,10 +1799,11 @@ class _VoicePaneState extends _StudioPaneState<_VoicePane> {
 
   @override
   void paneActivate() {
-    _lastVocalRangeId = AppState.instance.vocalRangeId;
+    _lastVocalRangeSig = _rangeSignature();
     _freeTuner = false;
     _sirenMode = false;
     _resetCoach();
+    _lane.tonicMidi = _home;
     _lane.configureTargets([_home], holdSec: 0.8);
     _meter.tonicMidi = _home;
     _meter.setTargetMidi(_home, instrumentId: instId);
@@ -1837,11 +1859,13 @@ class _VoicePaneState extends _StudioPaneState<_VoicePane> {
     _freeTuner = true;
     _sirenMode = false;
     _resetCoach();
+    _lane.tonicMidi = _home;
     _lane.configureTargets(
-      [(_vr['min_midi'] as num).toInt(), (_vr['max_midi'] as num).toInt()],
+      [_low, _high],
       holdSec: 0.6,
       freeTuner: true,
     );
+    _meter.tonicMidi = _home;
     _meter.setTargetMidi(-1, instrumentId: instId);
     setState(() => _label = 'Free Vocal Tuner — sing any note or try a vocal siren glide up and down!');
   }
@@ -1850,26 +1874,47 @@ class _VoicePaneState extends _StudioPaneState<_VoicePane> {
     _freeTuner = false;
     _sirenMode = true;
     _resetCoach();
-    final hm = _home;
+    final lo = _low;
+    final hi = _high;
+    final maxSpan = math.max(1, hi - lo);
     const spans = [4, 7, 12];
     final idx = _sirenSpanIdx % spans.length;
-    final span = spans[idx];
+    final span = math.min(spans[idx], maxSpan);
     _sirenSpanIdx = idx + 1;
-    _lane.configureSiren(hm, hm + span, hm);
-    _meter.setTargetMidi(hm, instrumentId: instId);
+    final root = MusicTheory.resolveVocalExerciseRoot(
+      lo,
+      hi,
+      comfortableHome: _home,
+      requiredUpwardSpan: span,
+    );
+    final peak = (root + span).clamp(lo, hi);
+    _lane.tonicMidi = root;
+    _lane.configureSiren(root, peak, root);
+    _meter.tonicMidi = root;
+    _meter.setTargetMidi(root, instrumentId: instId);
     MicPitchEngine.instance.suppressForMs(800);
-    AudioEngine.instance.playMelody([hm, hm + span, hm], stepSec: 0.24, timbre: 'voice', noteDuration: 0.22);
+    AudioEngine.instance.playMelody([root, peak, root], stepSec: 0.24, timbre: 'voice', noteDuration: 0.22);
     setState(() {
-      _label = 'Siren Glide Warm-Up (${MusicTheory.midiToFullName(hm)} → '
-          '${MusicTheory.midiToFullName(hm + span)} → ${MusicTheory.midiToFullName(hm)}) — '
+      _label = 'Siren Glide Warm-Up (${MusicTheory.midiToFullName(root)} → '
+          '${MusicTheory.midiToFullName(peak)} → ${MusicTheory.midiToFullName(root)}) — '
           'hum smoothly along the glowing curve!';
     });
   }
 
   void _anchor() {
-    final root = _home;
+    final lo = _low;
+    final hi = _high;
+    final span = math.max(0, hi - lo);
+    final root = MusicTheory.resolveVocalExerciseRoot(
+      lo,
+      hi,
+      comfortableHome: _home,
+      requiredUpwardSpan: math.min(12, span),
+    );
+    final rawNotes = VocalCoachAnalyzer.buildKeyAnchorNotes(root);
+    final notes = [for (final n in rawNotes) n <= hi ? n : (n - 12).clamp(lo, hi)];
     MicPitchEngine.instance.suppressForMs(1150);
-    VocalCoachAnalyzer.playTonalAnchor(root);
+    AudioEngine.instance.playArpeggio(notes, stepSec: 0.22, noteDuration: 0.42, timbre: 'piano');
     setState(() {
       _label = 'Key Anchor: ${MusicTheory.midiToFullName(root)} home key (Do–Mi–Sol–Do) — now sing your home Do!';
     });
@@ -1879,20 +1924,60 @@ class _VoicePaneState extends _StudioPaneState<_VoicePane> {
     _freeTuner = false;
     _sirenMode = false;
     _resetCoach();
-    final target = _home + stepSemi;
+    final root = _solfegeRoot;
+    final target = (root + stepSemi).clamp(_low, _high);
     MicPitchEngine.instance.suppressForMs(800);
     AudioEngine.instance.playNote(target, duration: 1.1, timbre: 'voice', volume: 0.85);
+    _lane.tonicMidi = root;
     _lane.configureTargets([target], holdSec: 0.8);
+    _meter.tonicMidi = root;
     _meter.setTargetMidi(target, instrumentId: instId);
     setState(() {
-      _label = 'Target: ${MusicTheory.midiToFullName(target)} (${MusicTheory.midiToMovableSolfege(target, _home)}) — '
+      _label = 'Target: ${MusicTheory.midiToFullName(target)} (${MusicTheory.midiToMovableSolfege(target, root)}) — '
           'sing and center the Pitch Meter!';
+    });
+  }
+
+  Future<void> _openRangeFinder() async {
+    if (_micOn) {
+      setState(() => _micOn = false);
+      widget.onToggleMic(instId, false);
+    }
+    final saved = await VocalRangeFinderDialog.show(context);
+    if (!mounted || saved == null) return;
+    _onVocalRangeChanged();
+    setState(() {
+      _label = 'My Range updated: ${MusicTheory.formatVocalRangeSummary(saved)} — sirens & solfège now fit your voice!';
     });
   }
 
   @override
   Widget build(BuildContext context) {
+    final pr = _pr;
+    final calibrated = pr['calibrated'] == true;
+    final root = _solfegeRoot;
+    final rangeSummary = MusicTheory.formatVocalRangeSummary(pr, compact: true);
     return paneCard([
+      flow([
+        fitPill(StorybookPill(
+          key: const ValueKey('studio_voice_range_pill'),
+          text: calibrated ? 'My Range: $rangeSummary' : 'Preset: $rangeSummary',
+          backgroundColor: calibrated ? UITheme.sageTint : UITheme.roseTint,
+          textColor: calibrated ? UITheme.greenShadow : UITheme.roseShadow,
+          fontSize: 12.5,
+        )),
+        StorybookSoftButton(
+          key: const ValueKey('studio_test_range_btn'),
+          label: calibrated ? 'Retest Range' : 'Test My Range',
+          height: 36,
+          fontSize: 13,
+          radius: 999,
+          tintBg: UITheme.roseTint,
+          textColor: UITheme.roseShadow,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+          onPressed: _openRangeFinder,
+        ),
+      ]),
       Text(
         _label,
         key: ValueKey('studio_info_$instId'),
@@ -1936,19 +2021,20 @@ class _VoicePaneState extends _StudioPaneState<_VoicePane> {
       PitchMeterWidget(controller: _meter, thinMode: compact),
       flow([
         for (var i = 0; i < scaleSteps.length; i++)
-          ConstrainedBox(
-            constraints: const BoxConstraints(minWidth: 64),
-            child: StorybookButton(
-              key: ValueKey('studio_voice_solf_${solfLabels[i]}'),
-              label: solfLabels[i],
-              fontSize: 14,
-              height: 44,
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              fillColor: MusicTheory.midiToColor(_home + scaleSteps[i]),
-              shadowColor: UITheme.darken(MusicTheory.midiToColor(_home + scaleSteps[i]), 0.2),
-              onPressed: () => _solfege(scaleSteps[i]),
+          if (root + scaleSteps[i] <= _high)
+            ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: 64),
+              child: StorybookButton(
+                key: ValueKey('studio_voice_solf_${solfLabels[i]}'),
+                label: solfLabels[i],
+                fontSize: 14,
+                height: 44,
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                fillColor: MusicTheory.midiToColor(root + scaleSteps[i]),
+                shadowColor: UITheme.darken(MusicTheory.midiToColor(root + scaleSteps[i]), 0.2),
+                onPressed: () => _solfege(scaleSteps[i]),
+              ),
             ),
-          ),
       ]),
     ]);
   }
