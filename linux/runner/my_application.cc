@@ -14,6 +14,7 @@ struct _MyApplication {
   GtkWindow* main_window;
   FlMethodChannel* wakelock_channel;
   guint wakelock_cookie;
+  gboolean wakelock_desired;
 };
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
@@ -22,6 +23,7 @@ void my_application_set_wakelock(MyApplication* self, gboolean enabled) {
   if (self == nullptr) {
     return;
   }
+  self->wakelock_desired = enabled ? TRUE : FALSE;
   if (enabled) {
     if (self->wakelock_cookie == 0) {
       self->wakelock_cookie = gtk_application_inhibit(
@@ -77,6 +79,10 @@ static void wakelock_method_call_cb(FlMethodChannel* channel,
 // Called when first Flutter frame received.
 static void first_frame_cb(MyApplication* self, FlView* view) {
   gtk_widget_show(gtk_widget_get_toplevel(GTK_WIDGET(view)));
+  // Re-attempt idle inhibit now that the GtkWindow is mapped & visible.
+  if (self->wakelock_desired && self->wakelock_cookie == 0) {
+    my_application_set_wakelock(self, TRUE);
+  }
 }
 
 // Implements GApplication::activate.
@@ -210,6 +216,7 @@ static void my_application_init(MyApplication* self) {
   self->main_window = nullptr;
   self->wakelock_channel = nullptr;
   self->wakelock_cookie = 0;
+  self->wakelock_desired = FALSE;
 }
 
 MyApplication* my_application_new() {

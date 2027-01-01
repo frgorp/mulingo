@@ -92,9 +92,14 @@ ensure_mcj() {
 compute_shell_fingerprint() {
   {
     [ -f pubspec.lock ] && sha256sum pubspec.lock
+    [ -f android/build.gradle.kts ] && sha256sum android/build.gradle.kts
+    [ -f android/settings.gradle.kts ] && sha256sum android/settings.gradle.kts
+    [ -f android/gradle.properties ] && sha256sum android/gradle.properties
     [ -f android/app/build.gradle.kts ] && sha256sum android/app/build.gradle.kts
     [ -f android/app/src/main/AndroidManifest.xml ] && sha256sum android/app/src/main/AndroidManifest.xml
-    [ -f android/app/src/main/kotlin/com/mulingo/mulingo/MainActivity.kt ] && sha256sum android/app/src/main/kotlin/com/mulingo/mulingo/MainActivity.kt
+    if [ -d android/app/src/main ]; then
+      find android/app/src/main -type f \( -name '*.kt' -o -name '*.java' \) | sort | xargs -r sha256sum
+    fi
     if [ -d android/app/src/main/res ]; then
       find android/app/src/main/res -type f | sort | xargs -r sha256sum
     fi
@@ -186,30 +191,9 @@ ensure_mcj
 SHELL_FP="$(compute_shell_fingerprint)"
 BASE_SHELL_APK="${APK_CACHE_DIR}/base-${VARIANT}-${SHELL_FP}.apk"
 
-# Seed cached native Android shell from an already-built APK if matching variant exists
-if [ "${FORCE_GRADLE}" != "1" ] && [ ! -f "${BASE_SHELL_APK}" ]; then
-  if [ "${VARIANT}" = "release" ]; then
-    for cand in "build/app/outputs/flutter-apk/app-release.apk" "${OUT_APK}"; do
-      if [ -f "${cand}" ] && unzip -l "${cand}" "lib/arm64-v8a/libapp.so" >/dev/null 2>&1; then
-        mkdir -p "${APK_CACHE_DIR}"
-        cp -f "${cand}" "${BASE_SHELL_APK}"
-        printf '[mulingo] Seeded mcj native shell cache (%s) from %s\n' "${VARIANT}" "${cand}"
-        break
-      fi
-    done
-  else
-    for cand in "build/app/outputs/flutter-apk/app-debug.apk" "${OUT_APK}"; do
-      if [ -f "${cand}" ] && unzip -l "${cand}" "assets/flutter_assets/kernel_blob.bin" >/dev/null 2>&1; then
-        mkdir -p "${APK_CACHE_DIR}"
-        cp -f "${cand}" "${BASE_SHELL_APK}"
-        printf '[mulingo] Seeded mcj native shell cache (%s) from %s\n' "${VARIANT}" "${cand}"
-        break
-      fi
-    done
-  fi
-fi
-
-# Fast zero-Gradle path: flutter assemble (Dart + assets) + mcj repack (16 KiB zipalign + AOT apksigner)
+# Fast zero-Gradle path: only reuse a cached native shell whose fingerprint exactly
+# matches current native Kotlin/Java sources, manifest, Gradle config, res, and pubspec.lock.
+# Never copy an unverified pre-existing APK into BASE_SHELL_APK or native edits get skipped.
 if [ "${FORCE_GRADLE}" != "1" ] && [ -f "${BASE_SHELL_APK}" ]; then
   TMP_STAGE="$(mktemp -d "${TMPDIR:-/tmp}/mulingo-mcj-XXXXXX")"
   trap 'rm -rf "${TMP_STAGE}"' EXIT
