@@ -28,11 +28,11 @@
 | :---: | :---: |
 | ![Printed Page View Two-Hand](docs/screenshots/35_songbook_page_view_twohand.png) | ![Sight-Reading Sprint](docs/screenshots/36_sight_reading_sprint.png) |
 
-| Sight-Reading with Interactive Instrument Underneath (Clickable Dizi Holes!) | Record a Melody (Mic) → Auto-Generated Sheet Music & Chords! |
+| Early-Unit Dizi Lesson (6-Hole Vector Guide · Mic Listening · On-Demand Virtual Dizi) | Record a Melody (Mic) → Auto-Generated Sheet Music & Chords! |
 | :---: | :---: |
 | ![Sight-Reading Dizi Holes](docs/screenshots/41_sight_reading_dizi_holes.png) | ![Record Melody Transcriber](docs/screenshots/40_record_melody_transcriber.png) |
 
-| Offline MusicXML (`.musicxml`/`.mxl`) & MIDI (`.mid`) Importer | Teach-First Micro-Card (Learn Before Testing!) |
+| Offline MusicXML (`.musicxml`/`.mxl`) & MIDI (`.mid`) Importer | Teach-First Micro-Card (`Keys ✓` · `C4–G4` `RH 1–5` · Key-Position Mini Keyboard!) |
 | :---: | :---: |
 | ![MusicXML & MIDI Importer](docs/screenshots/39_import_musicxml_midi.png) | ![Lesson Teach First](docs/screenshots/37_lesson_teach_first.png) |
 
@@ -60,7 +60,7 @@
 | :---: | :---: |
 | ![World Scales Dizi](docs/screenshots/23_world_scales_dizi.png) | ![Melody Composer](docs/screenshots/14_theory_composer_sad.png) |
 
-| Trumpet Brass Studio (3 Interactive Piston Valves + Pitch Meter) | Pop Backing Band (2-Octave Piano + Bass/Chord Comping) |
+| Trumpet Unit 1 Lesson (Vector 3-Valve Guide · Mic Listening · On-Demand Virtual Trumpet) | Pop Backing Band (2-Octave Piano + Bass/Chord Comping) |
 | :---: | :---: |
 | ![Trumpet Valves Lesson](docs/screenshots/24_trumpet_valves_lesson.png) | ![Pop Songs Piano Band](docs/screenshots/22_pop_songs_piano_band.png) |
 
@@ -77,9 +77,9 @@
 | ![2-Octave Scale](docs/screenshots/19_multi_octave_2oct_scale.png) | ![2-Octave Piano Studio](docs/screenshots/20_piano_studio_2oct.png) |
 
 <details>
-<summary>More Screenshots (Daily Pitch & Range Finder CTA, Profiles & Vocal Range, Progress Hub, Major Scales, Piano/Guitar/Ukulele Chords, Flute & Studio)</summary>
+<summary>More Screenshots (Daily Pitch & Range Finder CTA, Profiles & Keep Screen Awake, Progress Hub, Major Scales, Piano/Guitar/Ukulele Chords, Flute & Studio)</summary>
 
-| Practice Hub (Daily Pitch · Sight-Read · Free Studio · Compose) | Profiles, Vocal Range Summary, Audio Mix & Cloud Sync |
+| Practice Hub (Daily Pitch · Sight-Read · Free Studio · Compose) | Profiles, Keep Screen Awake, Vocal Range, Audio Mix & Cloud Sync |
 | :---: | :---: |
 | ![Daily Pitch Training](docs/screenshots/02_daily_pitch.png) | ![Profile & Cloud Sync](docs/screenshots/18_profile_cloud_sync.png) |
 
@@ -103,6 +103,10 @@
 
 ## What's Included
 
+- **Early-Unit Fingering & Key-Position Guides + On-Demand Virtual Instruments + Hands-Free Screen Wake Lock:**
+  - **Progressive Fingering & Key-Position Guides (`FingeringGuide` & `FingeringGuideStrip`):** Early units (**Units 1–2**) automatically show compact, zero-tofu per-note guides on both Teach-First cards and active exercises — **6-hole vector Dizi diagrams** (`DiziHolesMiniWidget`), **3-valve vector Trumpet diagrams** (`TrumpetValvesMiniWidget`), **Piano key-position mini keyboards** (`KeyPositionMiniKeyboard` preserving 2- & 3-black-key landmarks + automatic `RH 1–5` fingerings), Flute key combos, Violin/Cello string+finger cues, Guitar/Ukulele frets, and Otamatone positions. Later units (**Units 3–6**), Daily Pitch, Smart Review, and Bridge mode fade guides OFF by default so learners build real literacy — with a 1-tap **`Fingering` / `Valves` / `Keys`** toggle and live **`Hear Piece`** note-by-note illumination (never spoiling blind ear quizzes or cluttering Voice).
+  - **Sheet-First Lessons with On-Demand Virtual Instruments:** Acoustic instruments (**Dizi, Flute, Trumpet, Violin, Cello**) and **Mic / MIDI** practice modes keep lessons calm and sheet-music-first with live **`Mic Listening`** status and compact read-only fingering strips — hiding the large interactive virtual instrument until you tap **`Virtual <Instrument>`** (or `Quiet Room`) when practicing without your instrument.
+  - **Hands-Free Screen Wake Lock (`WakeLockService`):** Automatically keeps your screen awake while reading sheet music or playing across **Android** (`FLAG_KEEP_SCREEN_ON`), **Web** (`navigator.wakeLock`), **Linux** (GTK idle inhibit), **macOS** (IOKit power assertion), and **Windows** (`SetThreadExecutionState`), safely releasing when backgrounded — configurable per profile via **Profile → Preferences → `Keep Screen Awake`**.
 - **Playable Multi-Touch Chords, Practice Input Modes (`Touch · Real Mic · MIDI`), Spaced Repetition & Step-by-Step Song Chunking:**
   - **Chords That Actually Feel Great on Touchscreens & Real Instruments:** True multi-touch (`Listener` pointer tracking) on tablets, automatic mobile wide-chord framing (`G4–B4–D5` / `A4–C5–E5` visible together with zero octave-flipping!), standard **`1–5` piano finger numbers**, live **Chord Slot Strip** (`[ C4 ✓ ] [ E4 ✓ ] [ G4 ? ]`) with auto-advance on match, Guitar/Ukulele **Swipe-to-Strum** (drag left↔right across strings for live Down/Up strums in Pop Band!) + **Anchor-Finger transition tips**, **1-Tap Smart Chord Pads** (plus validated chord-tone piano scoring) in Pop Band, and **Mic Arpeggio Chord Check** (roll chord notes sequentially into the mic on a real piano/guitar/ukulele — fixing Sight-Reading Mode too!).
   - **Spaced Repetition (`Smart Review`), Embedded `Echo Play` & Combined Pitch + Rhythm Timing Grading:** Tracks per-instrument concept strength & forgetting curves (`skill_memory`, synced from Lessons, Karaoke & Sight-Reading Sprint and merged conflict-free in Cloud Sync v2), embeds **"Ear-to-Instrument Echo"** lessons directly into all 9 guided paths, displays **"Skills Strengthened"** after lessons & a **"Memory Strength & Smart Review"** dashboard on Progress, adds **`ON BEAT! / EARLY / LATE` Rhythm Precision** grading in Songbook Tempo mode & Play-From-Staff **`Beat Guide`**, and puts a 1-tap **`Key Anchor`** right inside Singing lessons!
@@ -268,7 +272,7 @@ Mulingo compiles cleanly to a static Flutter Web bundle (`.github/workflows/page
 
 ## Running Automated Tests
 
-Mulingo includes **448+ automated Flutter unit, widget, and visual parity tests** (`0` analyzer warnings, `0` RenderFlex overflows across `360×740` mobile & `1280×800` tablet) covering **Early-Exit YIN pitch detection (`0.07 ms/frame`, down to `60 Hz` Bass `C2`)**, real-time **AcousticCoach** & **VocalCoachAnalyzer**, **4-step `VocalRangeFinderDialog` & full per-singer range adaptation across Bass/Baritone/Tenor/Alto/Mezzo/Soprano**, offline **MelodyTranscriber**, hybrid multisampled OGG + procedural WAV **AudioEngine**, Isolate **MicPitchEngine** & **MidiInputEngine**, all **11 pluggable `InstrumentModule`s** (including **Music Theory** & playable **Otamatone** + 35-module scalable **My Instruments** catalog stress tests), full **Curriculum** (including the adaptive 6-unit Flagship Singing Course + 5 Music Theory Labs + `ear_echo_play` + Otamatone Fun Lab), **22+ Songbook songs + Two-Hand LH**, **5 Pop songs**, **7 Duets**, **8 Karaoke songs**, **Hear Piece live fingering highlights**, hybrid **Web `localStorage` + Firebase Web Auth + BYO Gemini key**, offline **Photo OMR / MusicXML / `.mxl` / MIDI / Gemini AI Scan / YouTube LRC-VTT**, true multi-touch **PianoWidget**, Swipe-to-Strum **Guitar/Ukulele**, **Strings/Winds/Trumpet/Otamatone** technique cues, **Scroll ↔ Page View**, **4-tab `MainShell`**, **3-Tier Notation Policy**, **SM-2 SRS `Smart Review`**, and **Firebase Firestore v2** conflict-free merge (including timestamped vocal-range & enabled-instrument merges):
+Mulingo includes **495+ automated Flutter unit, widget, and visual parity tests** (`0` analyzer warnings, `0` RenderFlex overflows across `360×740` mobile & `1280×800` tablet) covering **Early-Exit YIN pitch detection (`0.07 ms/frame`, down to `60 Hz` Bass `C2`)**, real-time **AcousticCoach** & **VocalCoachAnalyzer**, **4-step `VocalRangeFinderDialog` & full per-singer range adaptation across Bass/Baritone/Tenor/Alto/Mezzo/Soprano**, **cross-platform `WakeLockService` & Profile toggle**, **early-vs-late `FingeringGuide` / `FingeringGuideStrip` & on-demand virtual instruments**, offline **MelodyTranscriber**, hybrid multisampled OGG + procedural WAV **AudioEngine**, Isolate **MicPitchEngine** & **MidiInputEngine**, all **11 pluggable `InstrumentModule`s** (including **Music Theory** & playable **Otamatone** + 35-module scalable **My Instruments** catalog stress tests), full **Curriculum** (including the adaptive 6-unit Flagship Singing Course + 5 Music Theory Labs + `ear_echo_play` + Otamatone Fun Lab), **22+ Songbook songs + Two-Hand LH**, **5 Pop songs**, **7 Duets**, **8 Karaoke songs**, **Hear Piece live fingering highlights**, hybrid **Web `localStorage` + Firebase Web Auth + BYO Gemini key**, offline **Photo OMR / MusicXML / `.mxl` / MIDI / Gemini AI Scan / YouTube LRC-VTT**, true multi-touch **PianoWidget**, Swipe-to-Strum **Guitar/Ukulele**, **Strings/Winds/Trumpet/Otamatone** technique cues, **Scroll ↔ Page View**, **4-tab `MainShell`**, **3-Tier Notation Policy**, **SM-2 SRS `Smart Review`**, and **Firebase Firestore v2** conflict-free merge (including timestamped vocal-range & enabled-instrument merges):
 
 ```bash
 make test
@@ -304,20 +308,20 @@ mulingo/
 ├── android/                              # Native Android edge-to-edge (shortEdges, #F7F1E3 launch bg, RECORD_AUDIO)
 ├── lib/
 │   ├── main.dart                         # Edge-to-edge SystemChrome entry point & MulingoApp
-│   ├── core/                             # ui_theme.dart, music_theory.dart, bootstrap.dart, map_utils.dart, canvas_text.dart
+│   ├── core/                             # ui_theme.dart, music_theory.dart, fingering_guide.dart, bootstrap.dart, map_utils.dart, canvas_text.dart
 │   ├── state/                            # app_state.dart (SAVE_VERSION=2, strict per-instrument progress & SM-2 SRS)
 │   ├── dsp/                              # yin_detector.dart (0.07 ms), acoustic_coach.dart, vocal_coach_analyzer.dart, melody_transcriber.dart
 │   ├── instruments/                      # instrument_module.dart, instrument_registry.dart + 11 modular instrument plugins (incl. Music Theory & Otamatone)
 │   ├── data/                             # curriculum.dart, exercise_generator.dart, songbook/pop/duet catalogs, composition_evaluator.dart
-│   ├── services/                         # audio_engine.dart, mic_pitch_engine.dart, midi_input_engine.dart, cloud_sync.dart, local_secrets.dart, sheet_music_scanner.dart, sheet_file_importer.dart, gemini_omr_client.dart, youtube_importer.dart
-│   ├── widgets/                          # 30 Koriko storybook widgets (StaffWidget, VocalPitchLane, VocalRangeFinderDialog, InstrumentCatalogDialog, PitchMeter, multi-touch Piano, Swipe-to-Strum Guitar/Uke, Otamatone, SheetPage, SongPlayAlong, MelodyComposer, dialogs, Mascot, NavIcon, etc.)
+│   ├── services/                         # audio_engine.dart, mic_pitch_engine.dart, midi_input_engine.dart, wake_lock_service.dart, cloud_sync.dart, local_secrets.dart, sheet_music_scanner.dart, sheet_file_importer.dart, gemini_omr_client.dart, youtube_importer.dart
+│   ├── widgets/                          # 31 Koriko storybook widgets (StaffWidget, FingeringGuideStrip, VocalPitchLane, VocalRangeFinderDialog, InstrumentCatalogDialog, PitchMeter, multi-touch Piano, Swipe-to-Strum Guitar/Uke, Otamatone, SheetPage, SongPlayAlong, MelodyComposer, dialogs, Mascot, NavIcon, etc.)
 │   └── screens/                          # main_shell.dart + 4 streamlined hubs (Learn, Songs, Practice [incl. Compose & World Scales], Progress), LessonSessionScreen, ProfileScreen
 ├── assets/
 │   ├── audio/samples/                    # 36 MIT-licensed studio 64k mono OGG Vorbis multisamples (478 KB) + manifest.json
 │   ├── fonts/                            # Bundled SIL OFL 1.1 Quicksand & Lato fonts + LICENSES.txt
 │   ├── icons/                            # App icons (PNG, ICO, Android adaptive layers)
 │   └── mascot/                           # 6 original storybook companions x 4 moods (24 PNG sprites)
-├── test/                                 # 448+ unit, widget, overflow & visual parity tests across 360x740 & 1280x800
+├── test/                                 # 495+ unit, widget, overflow & visual parity tests across 360x740 & 1280x800
 ├── docs/FIREBASE_SETUP.md                # Unified .env (Gemini AI Scan + Pure Firebase) + Modular Firestore v2 guide
 └── tools/
     ├── build_apk.sh                      # Turnkey Flutter Android APK builder (auto-bootstraps Flutter 3.50.4)
