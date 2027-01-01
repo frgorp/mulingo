@@ -99,6 +99,8 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
   int _keyShift = 0;
   bool _micStandOn = false;
   bool _showVirtualInst = false;
+  bool _bridgePeekFingering = false;
+  String _lastPracticeMode = AppState.practiceModeTouch;
   bool _optionsExpanded = false;
   bool _wasNarrow = false;
 
@@ -188,7 +190,9 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
     final app = AppState.instance;
     _cueStage = app.cueStage;
     _hideCues = _cueStage >= AppState.cueStageSightRead;
-    _micStandOn = app.practiceInputMode == AppState.practiceModeMic;
+    _lastPracticeMode = app.practiceInputMode;
+    _micStandOn = _lastPracticeMode == AppState.practiceModeMic ||
+        _lastPracticeMode == AppState.practiceModeMidi;
     _selectSong(_songId);
     _micSub = MicPitchEngine.instance.pitchStream.listen(_onMicPitch);
     _midiSub = MidiInputEngine.instance.noteStream.listen(_onMidiNote);
@@ -260,7 +264,11 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
     if (!mounted) return;
     final app = AppState.instance;
     final vrChanged = _isVoice && _vocalRangeSig() != _lastVocalRangeSig;
-    if (app.activeInstrument != _activeInstBuilt || app.cueStage != _cueStage || vrChanged) {
+    final modeChanged = app.practiceInputMode != _lastPracticeMode;
+    if (app.activeInstrument != _activeInstBuilt ||
+        app.cueStage != _cueStage ||
+        modeChanged ||
+        vrChanged) {
       refresh();
     }
   }
@@ -311,13 +319,22 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
   void refresh() {
     final app = AppState.instance;
     final stageChanged = app.cueStage != _cueStage;
+    final modeChanged = app.practiceInputMode != _lastPracticeMode;
     final vrChanged = _isVoice && _vocalRangeSig() != _lastVocalRangeSig;
     _setState(() {
+      if (modeChanged) {
+        _lastPracticeMode = app.practiceInputMode;
+        _micStandOn = _lastPracticeMode == AppState.practiceModeMic ||
+            _lastPracticeMode == AppState.practiceModeMidi;
+        if (_micStandOn) _showVirtualInst = false;
+      }
       if (stageChanged) {
         _cueStage = app.cueStage;
         _hideCues = _cueStage >= AppState.cueStageSightRead;
+        _bridgePeekFingering = false;
       }
       if (_inst != _activeInstBuilt || vrChanged) {
+        _bridgePeekFingering = false;
         stopSong();
         _reloadSongEvents();
       } else if (stageChanged) {
@@ -2390,14 +2407,19 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
     } else if (inst == MusicTheory.instrumentTrumpet) {
       noun = 'Valves';
     }
+    final isMidi = _lastPracticeMode == AppState.practiceModeMidi;
     return Row(
       key: const Key('songbook_mic_stand_row'),
       children: [
         Expanded(
           child: Text(
-            narrow
-                ? 'Real Instrument Mic · Play from the sheet!'
-                : 'Real Instrument Mic: listening — play straight from the sheet music!',
+            isMidi
+                ? (narrow
+                    ? 'MIDI Keyboard · Play from the sheet!'
+                    : 'MIDI Keyboard: ready — play straight from the sheet music!')
+                : (narrow
+                    ? 'Real Instrument Mic · Play from the sheet!'
+                    : 'Real Instrument Mic: listening — play straight from the sheet music!'),
             style: UITheme.bodyBoldStyle(size: narrow ? 14 : 13, color: UITheme.roseShadow),
           ),
         ),
@@ -2611,42 +2633,126 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
         );
       case MusicTheory.instrumentFlute:
       case MusicTheory.instrumentDizi:
-        return Center(
-          child: ConstrainedBox(
-            constraints: BoxConstraints(maxWidth: math.max(240.0, math.min(w, 560.0))),
-            child: WindFingeringWidget(
-              key: const Key('songbook_wind'),
-              instrumentId: inst,
-              targetMidi: tm >= 0 ? tm : 74,
-              showFingering: showFingering,
-              onNotePlayed: _handlePlayedMidi,
-              height: 158,
+        final showWindDiagram = showFingering || _bridgePeekFingering;
+        if (!showWindDiagram) {
+          return Center(
+            child: StorybookSoftButton(
+              key: const Key('songbook_bridge_fingering_toggle'),
+              label: 'Show Fingering',
+              onPressed: () {
+                _setState(() => _bridgePeekFingering = true);
+                AudioEngine.instance.playSfx('tap');
+              },
+              tintBg: UITheme.skyTint,
+              textColor: UITheme.blueShadow,
+              fontSize: narrow ? 14 : 13,
+              radius: 12,
+              height: narrow ? 42 : 36,
             ),
-          ),
+          );
+        }
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Center(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: math.max(240.0, math.min(w, 560.0))),
+                child: WindFingeringWidget(
+                  key: const Key('songbook_wind'),
+                  instrumentId: inst,
+                  targetMidi: tm >= 0 ? tm : 74,
+                  showFingering: showWindDiagram,
+                  onNotePlayed: _handlePlayedMidi,
+                  height: 158,
+                ),
+              ),
+            ),
+            if (!guided && !_demoPlaying && _bridgePeekFingering) ...[
+              const SizedBox(height: 6),
+              Center(
+                child: StorybookSoftButton(
+                  key: const Key('songbook_bridge_fingering_toggle'),
+                  label: 'Hide Fingering',
+                  onPressed: () {
+                    _setState(() => _bridgePeekFingering = false);
+                    AudioEngine.instance.playSfx('tap');
+                  },
+                  tintBg: UITheme.bgSubtle,
+                  textColor: UITheme.textMuted,
+                  fontSize: narrow ? 13.5 : 12.5,
+                  radius: 12,
+                  height: narrow ? 38 : 34,
+                ),
+              ),
+            ],
+          ],
         );
       case MusicTheory.instrumentTrumpet:
-        return Center(
-          child: ConstrainedBox(
-            constraints: BoxConstraints(maxWidth: math.max(240.0, math.min(w, 560.0))),
-            child: TrumpetValveWidget(
-              key: const Key('songbook_trumpet'),
-              targetMidi: tm >= 0 ? tm : 65,
-              showGuide: showFingering,
-              hideTargetName: !showFingering,
-              autoPlayAudio: false,
-              onNoteBlown: (midi, _) {
-                final ok = !_isPlaying ||
-                    tm < 0 ||
-                    midi == tm ||
-                    MusicTheory.posMod(midi, 12) == MusicTheory.posMod(tm, 12);
-                if (ok) {
-                  AudioEngine.instance.playNote(midi, duration: 0.75, timbre: 'trumpet', volume: 0.85);
-                }
-                _handlePlayedMidi(midi);
+        final showTrumpetDiagram = showFingering || _bridgePeekFingering;
+        if (!showTrumpetDiagram) {
+          return Center(
+            child: StorybookSoftButton(
+              key: const Key('songbook_bridge_fingering_toggle'),
+              label: 'Show Valves',
+              onPressed: () {
+                _setState(() => _bridgePeekFingering = true);
+                AudioEngine.instance.playSfx('tap');
               },
-              height: 162,
+              tintBg: UITheme.skyTint,
+              textColor: UITheme.blueShadow,
+              fontSize: narrow ? 14 : 13,
+              radius: 12,
+              height: narrow ? 42 : 36,
             ),
-          ),
+          );
+        }
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Center(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: math.max(240.0, math.min(w, 560.0))),
+                child: TrumpetValveWidget(
+                  key: const Key('songbook_trumpet'),
+                  targetMidi: tm >= 0 ? tm : 65,
+                  showGuide: showTrumpetDiagram,
+                  hideTargetName: !showTrumpetDiagram,
+                  autoPlayAudio: false,
+                  onNoteBlown: (midi, _) {
+                    final ok = !_isPlaying ||
+                        tm < 0 ||
+                        midi == tm ||
+                        MusicTheory.posMod(midi, 12) == MusicTheory.posMod(tm, 12);
+                    if (ok) {
+                      AudioEngine.instance.playNote(midi, duration: 0.75, timbre: 'trumpet', volume: 0.85);
+                    }
+                    _handlePlayedMidi(midi);
+                  },
+                  height: 162,
+                ),
+              ),
+            ),
+            if (!guided && !_demoPlaying && _bridgePeekFingering) ...[
+              const SizedBox(height: 6),
+              Center(
+                child: StorybookSoftButton(
+                  key: const Key('songbook_bridge_fingering_toggle'),
+                  label: 'Hide Valves',
+                  onPressed: () {
+                    _setState(() => _bridgePeekFingering = false);
+                    AudioEngine.instance.playSfx('tap');
+                  },
+                  tintBg: UITheme.bgSubtle,
+                  textColor: UITheme.textMuted,
+                  fontSize: narrow ? 13.5 : 12.5,
+                  radius: 12,
+                  height: narrow ? 38 : 34,
+                ),
+              ),
+            ],
+          ],
         );
       default:
         final r = _pianoRange();

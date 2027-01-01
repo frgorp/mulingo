@@ -14,12 +14,15 @@ import 'package:mulingo/services/audio_engine.dart';
 import 'package:mulingo/services/mic_pitch_engine.dart';
 import 'package:mulingo/state/app_state.dart';
 import 'package:mulingo/widgets/bowed_string_widget.dart';
+import 'package:mulingo/widgets/fingering_guide_strip.dart';
 import 'package:mulingo/widgets/guitar_fretboard_widget.dart';
 import 'package:mulingo/widgets/lesson_summary_view.dart';
 import 'package:mulingo/widgets/lesson_teach_card.dart';
+import 'package:mulingo/widgets/mic_status_pill.dart';
 import 'package:mulingo/widgets/piano_widget.dart';
 import 'package:mulingo/widgets/pitch_meter_widget.dart';
 import 'package:mulingo/widgets/staff_widget.dart';
+import 'package:mulingo/widgets/trumpet_valve_widget.dart';
 import 'package:mulingo/widgets/ukulele_fretboard_widget.dart';
 import 'package:mulingo/widgets/vocal_pitch_lane_widget.dart';
 import 'package:mulingo/widgets/wind_fingering_widget.dart';
@@ -736,7 +739,7 @@ void main() {
       }
     });
 
-    testWidgets('Bowed Wait mode hides BPM buttons and fits Staff + Fingerboard above the fold on 360x740',
+    testWidgets('Bowed Wait mode hides BPM buttons, uses on-demand Virtual Violin & fits 360x740',
         (tester) async {
       AppState.instance.setActiveInstrument(MusicTheory.instrumentViolin);
       final exs = ExerciseGenerator.generateLesson('basics_notes', instrumentId: MusicTheory.instrumentViolin);
@@ -753,6 +756,16 @@ void main() {
 
       final staff = tester.widget<StaffWidget>(find.byKey(const Key('bowed_staff')));
       expect(staff.height, 116);
+      // Default: read-only FingeringGuideStrip + thin PitchMeter + MicStatusPill, NO virtual BowedStringWidget!
+      expect(find.byType(FingeringGuideStrip), findsOneWidget);
+      expect(find.byType(PitchMeterWidget), findsOneWidget);
+      expect(find.byType(MicStatusPill), findsOneWidget);
+      expect(find.byType(BowedStringWidget), findsNothing);
+      expect(tester.getRect(find.byKey(const Key('virtual_instrument_toggle_btn'))).bottom,
+          lessThanOrEqualTo(kMobile.height));
+
+      // Tapping Virtual Violin expands interactive BowedStringWidget cleanly within 360x740.
+      await tapKey(tester, 'virtual_instrument_toggle_btn');
       final board = tester.widget<BowedStringWidget>(find.byType(BowedStringWidget));
       expect(board.height, 188);
       final boardRect = tester.getRect(find.byType(BowedStringWidget));
@@ -848,8 +861,9 @@ void main() {
       await unmount(tester);
     });
 
-    testWidgets('Guided Flute/Dizi lessons use interactive fingering and Wind/Trumpet fit 360x740', (tester) async {
-      // Flute Guided mode: interactiveMode == true, showFingering == true, height == 184.
+    testWidgets('Flute/Dizi/Trumpet default to read-only FingeringGuideStrip and expand Virtual on demand within 360x740',
+        (tester) async {
+      // Flute Unit 1: default shows read-only FingeringGuideStrip + MicStatusPill, NO WindFingeringWidget/blow_check_btn.
       AppState.instance.setActiveInstrument(MusicTheory.instrumentFlute);
       final fExs = ExerciseGenerator.generateLesson('basics_notes', instrumentId: MusicTheory.instrumentFlute);
       final fNoTeach = Map<String, dynamic>.from(fExs.first)..remove('teach_card');
@@ -859,15 +873,25 @@ void main() {
         session(instrumentId: MusicTheory.instrumentFlute, exercises: [fNoTeach]),
         scaffold: false,
       );
+      expect(find.byType(FingeringGuideStrip), findsOneWidget);
+      expect(find.byType(WindFingeringWidget), findsNothing);
+      expect(find.byKey(const Key('blow_check_btn')), findsNothing);
+      expect(find.byType(PitchMeterWidget), findsNothing);
+      expect(tester.getRect(find.byKey(const Key('virtual_instrument_toggle_btn'))).bottom,
+          lessThanOrEqualTo(kMobile.height));
+      expect(tester.getRect(find.byKey(const Key('quiet_room_btn'))).bottom, lessThanOrEqualTo(kMobile.height));
+
+      // Tapping Virtual Flute expands interactive WindFingeringWidget + BLOW & CHECK within 360x740.
+      await tapKey(tester, 'virtual_instrument_toggle_btn');
       final wind = tester.widget<WindFingeringWidget>(find.byType(WindFingeringWidget));
       expect(wind.interactiveMode, isTrue);
       expect(wind.showFingering, isTrue);
-      expect(wind.height, 184);
       expect(find.byKey(const Key('blow_check_btn')), findsOneWidget);
+      expect(tester.getRect(find.byKey(const Key('blow_check_btn'))).bottom, lessThanOrEqualTo(kMobile.height));
       expect(tester.getRect(find.byKey(const Key('quiet_room_btn'))).bottom, lessThanOrEqualTo(kMobile.height));
       await unmount(tester);
 
-      // Dizi Guided mode: interactiveMode == true, showFingering == true, height == 184, fits 360x740.
+      // Dizi Unit 1: default shows read-only FingeringGuideStrip (6-hole vectors), NO WindFingeringWidget/blow_check_btn.
       AppState.instance.setActiveInstrument(MusicTheory.instrumentDizi);
       final dExs = ExerciseGenerator.generateLesson('basics_notes', instrumentId: MusicTheory.instrumentDizi);
       final dNoTeach = Map<String, dynamic>.from(dExs.first)..remove('teach_card');
@@ -877,15 +901,25 @@ void main() {
         session(instrumentId: MusicTheory.instrumentDizi, exercises: [dNoTeach]),
         scaffold: false,
       );
+      expect(find.byType(FingeringGuideStrip), findsOneWidget);
+      expect(find.byType(DiziHolesMiniWidget), findsWidgets);
+      expect(find.byType(WindFingeringWidget), findsNothing);
+      expect(find.byKey(const Key('blow_check_btn')), findsNothing);
+      expect(find.byType(PitchMeterWidget), findsNothing);
+      expect(tester.getRect(find.byKey(const Key('virtual_instrument_toggle_btn'))).bottom,
+          lessThanOrEqualTo(kMobile.height));
+
+      // Tapping Virtual Dizi expands interactive WindFingeringWidget + BLOW & CHECK cleanly within 360x740.
+      await tapKey(tester, 'virtual_instrument_toggle_btn');
       final diziWind = tester.widget<WindFingeringWidget>(find.byType(WindFingeringWidget));
       expect(diziWind.interactiveMode, isTrue);
       expect(diziWind.showFingering, isTrue);
-      expect(diziWind.height, 184);
       expect(find.byKey(const Key('blow_check_btn')), findsOneWidget);
+      expect(tester.getRect(find.byKey(const Key('blow_check_btn'))).bottom, lessThanOrEqualTo(kMobile.height));
       expect(tester.getRect(find.byKey(const Key('quiet_room_btn'))).bottom, lessThanOrEqualTo(kMobile.height));
       await unmount(tester);
 
-      // Trumpet interactive valves on 360x740: staff 104px, BLOW + Quiet Room above y=740.
+      // Trumpet Unit 1 on 360x740: default shows read-only FingeringGuideStrip + TrumpetValvesMiniWidget, NO TrumpetValveWidget.
       AppState.instance.setActiveInstrument(MusicTheory.instrumentTrumpet);
       final tExs = ExerciseGenerator.generateLesson('basics_notes', instrumentId: MusicTheory.instrumentTrumpet);
       await pumpAt(
@@ -896,6 +930,17 @@ void main() {
       );
       final tStaff = tester.widget<StaffWidget>(find.byKey(const Key('wb_staff')));
       expect(tStaff.height, 104);
+      expect(find.byType(FingeringGuideStrip), findsOneWidget);
+      expect(find.byType(TrumpetValvesMiniWidget), findsWidgets);
+      expect(find.byType(TrumpetValveWidget), findsNothing);
+      expect(find.byKey(const Key('blow_check_btn')), findsNothing);
+      expect(find.byType(PitchMeterWidget), findsNothing);
+      expect(tester.getRect(find.byKey(const Key('virtual_instrument_toggle_btn'))).bottom,
+          lessThanOrEqualTo(kMobile.height));
+
+      // Tapping Virtual Trumpet expands interactive TrumpetValveWidget + BLOW + Quiet Room above y=740.
+      await tapKey(tester, 'virtual_instrument_toggle_btn');
+      expect(find.byType(TrumpetValveWidget), findsOneWidget);
       expect(tester.getRect(find.byKey(const Key('blow_check_btn'))).bottom, lessThanOrEqualTo(kMobile.height));
       expect(tester.getRect(find.byKey(const Key('quiet_room_btn'))).bottom, lessThanOrEqualTo(kMobile.height));
       expect(tester.takeException(), isNull);

@@ -27,6 +27,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
+import '../core/fingering_guide.dart';
 import '../core/music_theory.dart';
 import '../core/ui_theme.dart';
 import '../data/pop_song_catalog.dart';
@@ -38,6 +39,7 @@ import '../services/mic_pitch_engine.dart';
 import '../services/midi_input_engine.dart';
 import '../state/app_state.dart';
 import '../widgets/bowed_string_widget.dart';
+import '../widgets/fingering_guide_strip.dart';
 import '../widgets/guitar_fretboard_widget.dart';
 import '../widgets/mascot_widget.dart';
 import '../widgets/mic_status_pill.dart';
@@ -97,6 +99,9 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
   bool _wasMobile = false;
   String _builtInst = '';
   String _lastVocalRangeSig = '';
+  String _lastPracticeMode = AppState.practiceModeTouch;
+  bool _showVirtualInst = false;
+  bool _bridgePeekFingering = false;
 
   List<Map<String, dynamic>> _bars = <Map<String, dynamic>>[];
   bool _isPlaying = false;
@@ -166,6 +171,18 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
 
   void setOptionsExpanded(bool expanded) => setState(() => _optionsExpanded = expanded);
 
+  bool get isVirtualInstrumentCollapsed => _isVirtualCollapsed();
+
+  void setVirtualInstrumentVisible(bool show) => setState(() => _showVirtualInst = show);
+
+  bool _isVirtualCollapsed() {
+    final app = AppState.instance;
+    final inst = app.activeInstrument;
+    if (_hideCues) return false;
+    if (MusicTheory.getNotationMode(inst) == MusicTheory.notationPitchBarOnly) return false;
+    return app.practiceInputMode != AppState.practiceModeTouch && !_showVirtualInst;
+  }
+
   /// Unique chord symbols of the active chart (the Smart Chord Pads).
   List<String> get songChords => _uniqueSongChords();
 
@@ -180,6 +197,7 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
     _cueStage = app.cueStage;
     _hideCues = _cueStage >= AppState.cueStageSightRead;
     _builtInst = app.activeInstrument;
+    _lastPracticeMode = app.practiceInputMode;
     _lastVocalRangeSig = _vocalRangeSig();
     _selectSong(widget.initialSongId, notify: false);
     app.addListener(_onAppStateChanged);
@@ -219,11 +237,24 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
     final app = AppState.instance;
     final inst = app.activeInstrument;
     final stage = app.cueStage;
+    final mode = app.practiceInputMode;
     final vrSig = _vocalRangeSig();
-    if (inst != _builtInst || stage != _cueStage || vrSig != _lastVocalRangeSig) {
+    if (inst != _builtInst ||
+        stage != _cueStage ||
+        mode != _lastPracticeMode ||
+        vrSig != _lastVocalRangeSig) {
       if (inst != _builtInst) {
         stopPopJam(notify: false);
         _tone.reset();
+        _showVirtualInst = false;
+        _bridgePeekFingering = false;
+      }
+      if (mode != _lastPracticeMode) {
+        _lastPracticeMode = mode;
+        if (mode != AppState.practiceModeTouch) _showVirtualInst = false;
+      }
+      if (stage != _cueStage) {
+        _bridgePeekFingering = false;
       }
       _builtInst = inst;
       _cueStage = stage;
@@ -1748,6 +1779,85 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
       return _split(stack, main, tapBtn, sideWidth: 210, gap: 12, sideExpands: false);
     }
 
+    // ON-DEMAND VIRTUAL INSTRUMENT COLLAPSE (Mic / MIDI mode): keep staff +
+    // Tier-2 thin meter (when applicable) + compact FingeringGuideStrip when
+    // Guided + 1-tap `Virtual <Instrument>` reveal toggle.
+    if (_isVirtualCollapsed()) {
+      final nmode = mod.notationMode;
+      final mobile = w < PopStageScreen.chordPadMobileWidth;
+      final keySig = '${b['transposed_key_signature'] ?? 'C'}';
+      final ksInfo = MusicTheory.getKeySignatureInfo(keySig);
+      final useFlats = const ['F', 'Bb', 'Eb'].contains(keySig) ||
+          ksInfo['prefer_flats'] == true ||
+          mod.preferFlats;
+      final bool isChordInst = inst == MusicTheory.instrumentPiano ||
+          inst == MusicTheory.instrumentTheory ||
+          inst == MusicTheory.instrumentGuitar ||
+          inst == MusicTheory.instrumentUkulele;
+      final List<int> guideMidis = isChordInst
+          ? MusicTheory.chordSymbolToMidis('${b['chord'] ?? 'C'}', 4)
+          : <int>[curMel];
+      final isMidi = AppState.instance.practiceInputMode == AppState.practiceModeMidi;
+      final collapsedChildren = <Widget>[
+        _buildStaff(
+          mod,
+          inst,
+          b,
+          colors: staffColors,
+          height: mod.supportsGrandStaff ? 156 : 134,
+          forceGrand: mod.supportsGrandStaff,
+        ),
+        if (nmode == MusicTheory.notationStaffAndThinPitch) ...[
+          const SizedBox(height: 6),
+          PitchMeterWidget(
+            key: const Key('pop_thin_meter'),
+            controller: _meter,
+            thinMode: true,
+            hideTargetName: !showFingering,
+          ),
+        ],
+        if (showFingering && guideMidis.isNotEmpty) ...[
+          const SizedBox(height: 6),
+          FingeringGuideStrip(
+            midis: guideMidis,
+            activeIndex: isChordInst ? -1 : 0,
+            instrumentId: inst,
+            preferFlats: useFlats,
+            compact: mobile,
+          ),
+        ],
+        const SizedBox(height: 8),
+        Row(
+          key: const Key('pop_virtual_collapsed_row'),
+          children: [
+            Expanded(
+              child: Text(
+                isMidi
+                    ? 'MIDI Keyboard · Play straight from the chart!'
+                    : 'Real Instrument Mic · Play straight from the chart!',
+                style: UITheme.bodyBoldStyle(size: mobile ? 13 : 13.5, color: UITheme.roseShadow),
+              ),
+            ),
+            const SizedBox(width: 8),
+            StorybookSoftButton(
+              key: const Key('virtual_instrument_toggle_btn'),
+              label: FingeringGuide.virtualToggleLabelFor(inst, showing: false, compact: mobile),
+              onPressed: () {
+                setVirtualInstrumentVisible(true);
+                AudioEngine.instance.playSfx('tap');
+              },
+              tintBg: UITheme.roseTint,
+              textColor: UITheme.roseShadow,
+              fontSize: mobile ? 13 : 13.5,
+              radius: 12,
+              height: mobile ? 40 : 38,
+            ),
+          ],
+        ),
+      ];
+      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: collapsedChildren);
+    }
+
     final children = <Widget>[];
     var pads = false;
 
@@ -1927,26 +2037,68 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
         inst == MusicTheory.instrumentDizi ||
         inst == MusicTheory.instrumentTrumpet) {
       // Set-pitch winds / brass: fingering diagram + normal staff (NO pitch bar!).
-      final Widget diagram = inst == MusicTheory.instrumentTrumpet
-          ? TrumpetValveWidget(
-              targetMidi: curMel,
-              mode: TrumpetValveWidget.modeDiagram,
-              showGuide: showFingering,
-              hideTargetName: !showFingering,
-              autoPlayAudio: false,
-              onNoteBlown: (_, __) => triggerPlayerGrooveHit('D'),
-              height: 156,
-            )
-          : WindFingeringWidget(
-              instrumentId: inst,
-              targetMidi: curMel,
-              showFingering: showFingering,
-              autoPlayAudio: false,
-              onNotePlayed: (_) => triggerPlayerGrooveHit('D'),
-              height: 152,
-            );
-      children.add(_split(stack, diagram, _buildStaff(mod, inst, b, colors: staffColors, height: 140),
-          sideWidth: 0, gap: 12, sideExpands: true));
+      // In Bridge mode (!showFingering && !_bridgePeekFingering), omit the blank
+      // diagram and surface a slim Show Fingering / Show Valves toggle pill.
+      final isTrumpet = inst == MusicTheory.instrumentTrumpet;
+      final windShow = showFingering || _bridgePeekFingering;
+      if (!windShow) {
+        children.add(_buildStaff(mod, inst, b, colors: staffColors, height: 140));
+        children.add(const SizedBox(height: 8));
+        children.add(Center(
+          child: StorybookSoftButton(
+            key: const Key('pop_bridge_fingering_toggle'),
+            label: isTrumpet ? 'Show Valves' : 'Show Fingering',
+            onPressed: () {
+              setState(() => _bridgePeekFingering = true);
+              AudioEngine.instance.playSfx('tap');
+            },
+            tintBg: UITheme.skyTint,
+            textColor: UITheme.blueShadow,
+            fontSize: 13,
+            radius: 12,
+            height: 38,
+          ),
+        ));
+      } else {
+        final Widget diagram = isTrumpet
+            ? TrumpetValveWidget(
+                targetMidi: curMel,
+                mode: TrumpetValveWidget.modeDiagram,
+                showGuide: windShow,
+                hideTargetName: !windShow,
+                autoPlayAudio: false,
+                onNoteBlown: (_, __) => triggerPlayerGrooveHit('D'),
+                height: 156,
+              )
+            : WindFingeringWidget(
+                instrumentId: inst,
+                targetMidi: curMel,
+                showFingering: windShow,
+                autoPlayAudio: false,
+                onNotePlayed: (_) => triggerPlayerGrooveHit('D'),
+                height: 152,
+              );
+        children.add(_split(stack, diagram, _buildStaff(mod, inst, b, colors: staffColors, height: 140),
+            sideWidth: 0, gap: 12, sideExpands: true));
+        if (!guided && !_isPreviewing && _bridgePeekFingering) {
+          children.add(const SizedBox(height: 6));
+          children.add(Center(
+            child: StorybookSoftButton(
+              key: const Key('pop_bridge_fingering_toggle'),
+              label: isTrumpet ? 'Hide Valves' : 'Hide Fingering',
+              onPressed: () {
+                setState(() => _bridgePeekFingering = false);
+                AudioEngine.instance.playSfx('tap');
+              },
+              tintBg: UITheme.bgSubtle,
+              textColor: UITheme.textMuted,
+              fontSize: 12.5,
+              radius: 12,
+              height: 34,
+            ),
+          ));
+        }
+      }
     } else if (mod.notationMode == MusicTheory.notationPitchBarOnly) {
       // Singing ONLY: live rising/falling vocal pitch lane + thin meter + Quiet Room button (NO staff!).
       children.add(_buildVocalStage(120, includeQuietButton: true));
@@ -1993,6 +2145,27 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
           key: const Key('pop_swipe_hint'),
           textAlign: TextAlign.center,
           style: UITheme.bodyStyle(size: 13, color: UITheme.textMuted),
+        ));
+    }
+    if (AppState.instance.practiceInputMode != AppState.practiceModeTouch &&
+        mod.notationMode != MusicTheory.notationPitchBarOnly &&
+        _showVirtualInst) {
+      children
+        ..add(const SizedBox(height: 8))
+        ..add(Center(
+          child: StorybookSoftButton(
+            key: const Key('virtual_instrument_toggle_btn'),
+            label: FingeringGuide.virtualToggleLabelFor(inst, showing: true, compact: mobile),
+            onPressed: () {
+              setVirtualInstrumentVisible(false);
+              AudioEngine.instance.playSfx('tap');
+            },
+            tintBg: UITheme.bgSubtle,
+            textColor: UITheme.textMuted,
+            fontSize: 13,
+            radius: 12,
+            height: 38,
+          ),
         ));
     }
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children);

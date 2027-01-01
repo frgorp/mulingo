@@ -77,7 +77,13 @@ class LearnPathScreen extends StatelessWidget {
       router.openKaraokeSong(lesson['karaoke_song_id'].toString());
       return;
     }
-    router.startLesson(deepCopyMap(lesson), instrumentId: instrumentId);
+    final copy = deepCopyMap(lesson);
+    if (copy['unit_idx'] is! num) {
+      final uIdx = Curriculum.findLessonUnitIndex(
+          (copy['id'] ?? '').toString(), instrumentId);
+      if (uIdx >= 0) copy['unit_idx'] = uIdx;
+    }
+    router.startLesson(copy, instrumentId: instrumentId);
   }
 
   void _openMilestone(String mode, String songId) {
@@ -146,7 +152,13 @@ class LearnPathScreen extends StatelessWidget {
           mastery: mastery,
           nextLesson: next,
           onStart: () {
-            if (next.isNotEmpty) _startLesson(next, inst);
+            if (next.isNotEmpty) {
+              final copy = deepCopyMap(next);
+              if (copy['unit_idx'] is! num && mastery['next_unit_index'] is num) {
+                copy['unit_idx'] = (mastery['next_unit_index'] as num).toInt();
+              }
+              _startLesson(copy, inst);
+            }
           },
           onDailyPitch: router.startDailyPitch,
           onSmartReview: () {
@@ -395,6 +407,7 @@ class LearnPathScreen extends StatelessWidget {
       final lessons = (unit['lessons'] as List? ?? const []);
       for (var lIdx = 0; lIdx < lessons.length; lIdx++) {
         final lesson = Map<String, dynamic>.from(lessons[lIdx] as Map);
+        lesson['unit_idx'] ??= uIdx;
         final lid = (lesson['id'] ?? '').toString();
         final stars = app.getLessonStars(lid, instrumentId: inst);
         final pstate = app.getLessonProgressionState(lid, inst);
