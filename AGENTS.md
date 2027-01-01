@@ -206,7 +206,7 @@ mulingo/
 │   ├── FIREBASE_SETUP.md                 # Unified .env (Gemini AI Scan + Pure Firebase) + Modular Firestore v2 Schema guide
 │   └── screenshots/                      # Up-to-date 1280x800 & 360x740 UI screenshots linked in README.md
 ├── tools/
-│   ├── build_apk.sh                      # One-command Flutter Android APK builder (auto-bootstraps Flutter 3.50.4 in ~/.cache/mulingo-toolchain)
+│   ├── build_apk.sh                      # One-command Flutter + mcj Android APK builder (auto-bootstraps Flutter 3.50.4 & upstream mcj into .mcj/)
 │   ├── distribute_firebase.sh            # Build & upload Android APK to Firebase App Distribution (`make distribute`)
 │   ├── generate_instrument_samples.py    # Deterministic MIT-licensed Python+NumPy+ffmpeg OGG multisample bank generator
 │   └── import_youtube_song.py            # Desktop CLI helper for YouTube -> Karaoke JSON
@@ -265,12 +265,15 @@ MULINGO_CAPTURE_GOLDENS=1 flutter test --update-goldens test/visual_parity_test.
 ```
 - Renders full-color real-font PNG screenshots headlessly (`test/goldens/`) without needing Xvfb, CMake, or an Android emulator. Visually inspect PNGs whenever changing UI layouts, refresh `docs/screenshots/`, and remove temporary `test/goldens/` before committing.
 
-### 3. One-Command Sideloadable Android APK (`make apk`) & Distribution
+### 3. One-Command Sideloadable Android APK (`make apk` + `mcj` Dependency) & Distribution
 ```bash
-make apk            # Auto-bootstraps Flutter 3.50.4 (if needed) & builds builds/android/Mulingo.apk
+make mcj                            # Checkout & build upstream mcj (https://github.com/frgorp/mcj.git) into .mcj/
+make apk                            # Debug APK via flutter assemble + mcj repack -> builds/android/Mulingo.apk
 adb install -r builds/android/Mulingo.apk
-make apk-release    # Release APK -> builds/android/Mulingo.apk
-make distribute     # Build & upload APK to Firebase App Distribution
+make apk-release                    # Release APK via flutter assemble + mcj repack (optional ABI=arm64-v8a)
+make apk-shell-rebuild              # Force Gradle rebuild of cached native Android plugin shell (.mcj-apk-cache/)
+make distribute                     # Build & upload APK to Firebase App Distribution
 ```
+- **External toolchain dependency (`mcj`):** Android APK packaging depends on upstream **[`frgorp/mcj`](https://github.com/frgorp/mcj)** (`MCJ_REPO=https://github.com/frgorp/mcj.git`, auto-checked out and built in gitignored `.mcj/` on first run; override with `MCJ_REPO`/`MCJ_REF`/`MCJ_DIR` or explicit `MCJ=/path/to/mcj`). `tools/build_apk.sh` compiles Dart via `flutter assemble` and repacks/aligns (16 KiB `zipalign -P 16 4`)/signs (native AOT `apksigner`) via `mcj repack` — bypassing Gradle on Dart/asset/`.env` edits while falling back to `flutter build apk` automatically when `pubspec.lock` or `android/app/src/` native files change.
 - `tools/build_apk.sh` forwards optional `.env` / `.env.android` keys via `--dart-define` (never logging secrets) and caches the Flutter SDK outside the repo in `~/.cache/mulingo-toolchain`.
 - **Keep `README.md` & `AGENTS.md` current:** Whenever you add features, change UI layouts, or grow the test suite, refresh affected screenshots in `docs/screenshots/` and update `AGENTS.md` and `README.md`.

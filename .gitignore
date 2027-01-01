@@ -39,6 +39,8 @@ google-services.json
 # Builds & exports
 android/build/
 android/.build_version
+.mcj/
+.mcj-apk-cache/
 builds/
 *.apk
 *.aab

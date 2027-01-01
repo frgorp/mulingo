@@ -6,19 +6,24 @@
 
 SHELL := /usr/bin/env bash
 .DEFAULT_GOAL := help
-.PHONY: help initenv env-init test analyze apk apk-release distribute distribution distribute-release distribute-debug firebase-login linux win64 windows web run clean
+.PHONY: help initenv env-init mcj test analyze apk apk-release apk-shell-rebuild distribute distribution distribute-release distribute-debug firebase-login linux win64 windows web run clean clean-all
 
+MCJ_REPO     ?= https://github.com/frgorp/mcj.git
+MCJ_REF      ?= main
+MCJ_DIR      ?= $(CURDIR)/.mcj
 BUILD_SCRIPT := ./tools/build_apk.sh
 DIST_SCRIPT  := ./tools/distribute_firebase.sh
 OUT_APK      ?= builds/android/Mulingo.apk
 
 help: ## Show available targets
-	@printf 'Mulingo Flutter Makefile Targets:\n\n'
+	@printf 'Mulingo Flutter + mcj Makefile Targets:\n\n'
 	@printf '  make initenv             Create gitignored .env from .env.example (if missing)\n'
+	@printf '  make mcj                 Checkout & build upstream mcj toolchain into .mcj/\n'
 	@printf '  make test                Run `flutter analyze` and the full automated Flutter test suite\n'
 	@printf '  make analyze             Run `flutter analyze` static checks\n'
-	@printf '  make apk                 Build signed debug Android APK (builds/android/Mulingo.apk)\n'
-	@printf '  make apk-release         Build release Android APK (builds/android/Mulingo.apk)\n'
+	@printf '  make apk                 Build signed debug Android APK via flutter assemble + mcj repack (optional ABI=arm64-v8a)\n'
+	@printf '  make apk-release         Build release Android APK via flutter assemble + mcj repack (optional ABI=arm64-v8a)\n'
+	@printf '  make apk-shell-rebuild   Force rebuild of cached Android native plugin shell via Gradle\n'
 	@printf '  make distribute          Build release (prod) APK & upload to Firebase App Distribution\n'
 	@printf '  make distribute-debug    Build debug APK & upload to Firebase App Distribution\n'
 	@printf '  make firebase-login      Sign into Firebase CLI (needed once before `make distribute`)\n'
@@ -26,8 +31,18 @@ help: ## Show available targets
 	@printf '  make win64               Build native Windows x64 bundle (run on Windows)\n'
 	@printf '  make web                 Build Flutter web bundle\n'
 	@printf '  make run                 Launch Mulingo locally via `flutter run`\n'
-	@printf '  make clean               Remove build/ and builds/ (preserves cached Flutter SDK)\n'
+	@printf '  make clean               Remove build/ and builds/ (preserves Flutter SDK, .mcj/, and cached APK shell)\n'
+	@printf '  make clean-all           Also remove .mcj-apk-cache/ and android/.gradle/\n'
 	@printf '  make help                Print this help summary\n'
+
+mcj: ## Checkout and build upstream mcj toolchain into .mcj/
+	@if [ ! -x "$(MCJ_DIR)/build/mcj" ]; then \
+		if [ ! -d "$(MCJ_DIR)/.git" ]; then \
+			printf '[mulingo] Checking out upstream mcj (%s @ %s) into %s...\n' "$(MCJ_REPO)" "$(MCJ_REF)" "$(MCJ_DIR)"; \
+			git clone --depth 1 --branch "$(MCJ_REF)" "$(MCJ_REPO)" "$(MCJ_DIR)"; \
+		fi; \
+		$(MAKE) -C "$(MCJ_DIR)" build; \
+	fi
 
 initenv: ## Create gitignored .env from .env.example (if missing)
 	@if [ ! -f .env ]; then \
@@ -50,13 +65,17 @@ test: ## Run static analysis and full Flutter unit + widget test suite
 	FLUTTER_BIN="$$($(BUILD_SCRIPT) --print-flutter)"; \
 	"$$FLUTTER_BIN" analyze && "$$FLUTTER_BIN" test
 
-apk: ## Build Android debug APK (builds/android/Mulingo.apk)
+apk: ## Build Android debug APK via flutter assemble + mcj repack (builds/android/Mulingo.apk)
 	@chmod +x $(BUILD_SCRIPT)
-	@OUT_APK="$(OUT_APK)" $(BUILD_SCRIPT)
+	@MCJ_REPO="$(MCJ_REPO)" MCJ_REF="$(MCJ_REF)" MCJ_DIR="$(MCJ_DIR)" ABI="$(ABI)" OUT_APK="$(OUT_APK)" $(BUILD_SCRIPT)
 
-apk-release: ## Build Android release APK (builds/android/Mulingo.apk)
+apk-release: ## Build Android release APK via flutter assemble + mcj repack (builds/android/Mulingo.apk)
 	@chmod +x $(BUILD_SCRIPT)
-	@RELEASE=1 OUT_APK="$(OUT_APK)" $(BUILD_SCRIPT)
+	@MCJ_REPO="$(MCJ_REPO)" MCJ_REF="$(MCJ_REF)" MCJ_DIR="$(MCJ_DIR)" ABI="$(ABI)" RELEASE=1 OUT_APK="$(OUT_APK)" $(BUILD_SCRIPT)
+
+apk-shell-rebuild: ## Force rebuild of cached Android native plugin shell via Gradle
+	@chmod +x $(BUILD_SCRIPT)
+	@MCJ_REPO="$(MCJ_REPO)" MCJ_REF="$(MCJ_REF)" MCJ_DIR="$(MCJ_DIR)" ABI="$(ABI)" RELEASE=1 FORCE_GRADLE=1 OUT_APK="$(OUT_APK)" $(BUILD_SCRIPT)
 
 firebase-login: ## Authenticate Firebase CLI for App Distribution
 	@chmod +x $(DIST_SCRIPT)
@@ -116,6 +135,10 @@ run: ## Run Mulingo interactively
 	FLUTTER_BIN="$$($(BUILD_SCRIPT) --print-flutter)"; \
 	"$$FLUTTER_BIN" run
 
-clean: ## Remove build artifacts (preserves cached toolchains)
+clean: ## Remove build artifacts (preserves cached toolchains and APK shell)
 	@rm -rf build builds
-	@printf '[mulingo] Cleaned build/ and builds/ (cached toolchains in %s preserved).\n' "$${MULINGO_TOOLCHAIN_DIR:-$$HOME/.cache/mulingo-toolchain}"
+	@printf '[mulingo] Cleaned build/ and builds/ (cached toolchains in %s, .mcj/, and .mcj-apk-cache/ preserved).\n' "$${MULINGO_TOOLCHAIN_DIR:-$$HOME/.cache/mulingo-toolchain}"
+
+clean-all: clean ## Remove build artifacts plus cached native APK shell and Gradle cache
+	@rm -rf .mcj-apk-cache android/.gradle
+	@printf '[mulingo] Cleaned .mcj-apk-cache/ and android/.gradle/.\n'

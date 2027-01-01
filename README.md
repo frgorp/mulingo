@@ -271,15 +271,20 @@ flutter analyze && flutter test
 
 ## Exporting & One-Command Android Sideload (`make apk`)
 
-### Instant Sideloadable Android APK (`make apk`)
-Build a signed, immediately sideloadable Android APK (`builds/android/Mulingo.apk`) with a single command (auto-bootstraps Flutter `3.50.4` into `~/.cache/mulingo-toolchain/flutter` if `flutter` is not already on `PATH`, and forwards gitignored `.env` / `.env.android` keys via `--dart-define`):
+### Instant Sideloadable Android APK (`make apk` & `make apk-release`, powered by `mcj`)
+Build a signed, immediately sideloadable Android APK (`builds/android/Mulingo.apk`) with a single command:
+- Auto-bootstraps **Flutter `3.50.4`** into `~/.cache/mulingo-toolchain/flutter` if `flutter` is not already on `PATH`.
+- Depends on upstream **[`mcj`](https://github.com/frgorp/mcj)** (auto-checked out and built in gitignored `.mcj/` on first build; requires `cmake`, `g++`/`clang++`, `zlib1g-dev`, and Android SDK `build-tools`).
+- **Fast zero-Gradle APK packaging:** Compiles Dart & Flutter assets via `flutter assemble` (forwarding `.env` / `.env.android` keys via `--dart-define`) and uses **`mcj repack`** to inject fresh `lib/<abi>/libapp.so` + `assets/flutter_assets/**` into the cached native plugin shell (`.mcj-apk-cache/`), stamp `versionCode`/`versionName`, 16 KiB page-align (`zipalign -P 16 4`), and sign via `mcj`'s native AOT `apksigner`. Gradle (`flutter build apk`) runs only once when native plugins (`pubspec.lock`) or `android/app/src/` change (or via `make apk-shell-rebuild`).
 
 ```bash
-make apk
+make apk                           # Debug APK via flutter assemble + mcj repack
+make apk-release                   # Universal release APK via flutter assemble + mcj repack
+make apk-release ABI=arm64-v8a     # Single-ABI arm64-v8a release APK (~26 MiB)
 adb install -r builds/android/Mulingo.apk
 ```
 
-- Also includes `make apk-release`, **`make distribute` / `make distribute-release`** (build & upload Android APK to **Firebase App Distribution**; run `make firebase-login` once — see [docs/FIREBASE_SETUP.md](docs/FIREBASE_SETUP.md)), `make linux`, `make win64`, `make web`, `make run`, `make test`, `make clean`, and `make help`.
+- Also includes `make mcj`, `make apk-shell-rebuild`, **`make distribute` / `make distribute-release`** (build & upload Android APK to **Firebase App Distribution**; run `make firebase-login` once — see [docs/FIREBASE_SETUP.md](docs/FIREBASE_SETUP.md)), `make linux`, `make win64`, `make web`, `make run`, `make test`, `make clean`, `make clean-all`, and `make help`.
 
 ## Project Layout
 
