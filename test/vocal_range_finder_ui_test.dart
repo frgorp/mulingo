@@ -480,5 +480,143 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets(
+        'vocal range presets in LearnPathScreen & ProfileScreen clear custom calibration cleanly',
+        (tester) async {
+      // 1. LearnPathScreen: cycling voice_range_btn clears calibrated Baritone range.
+      AppState.instance.setActiveInstrument(MusicTheory.instrumentVoice);
+      AppState.instance.setPersonalVocalRange(43, 64, comfortableHome: 50, voiceType: 'baritone');
+      await _pumpHost(tester, kTablet, const LearnPathScreen());
+      expect(AppState.instance.getPersonalVocalRange()['calibrated'], isTrue);
+      expect(find.text('My Range: Baritone · G2–E4 · Retest'), findsOneWidget);
+      expect(find.textContaining('Baritone · G2–E4'), findsWidgets);
+
+      await _tapKey(tester, 'voice_range_btn');
+      await tester.pumpAndSettle();
+      expect(AppState.instance.getPersonalVocalRange()['calibrated'], isFalse);
+      expect(AppState.instance.vocalRangeId, 'soprano');
+      expect(find.textContaining('Baritone · G2–E4'), findsNothing);
+      expect(find.text('Test My Range'), findsOneWidget);
+
+      // 2. ProfileScreen: tapping a preset clears calibrated range (both different & same coarse bucket).
+      AppState.instance.setPersonalVocalRange(43, 64, comfortableHome: 50, voiceType: 'baritone');
+      await _pumpHost(tester, kTablet, const ProfileScreen());
+      expect(find.byKey(const Key('profile_vocal_range_pill')), findsOneWidget);
+      expect(find.textContaining('Baritone · G2–E4'), findsWidgets);
+
+      await _tapKey(tester, 'vocal_range_btn_soprano');
+      await tester.pumpAndSettle();
+      expect(AppState.instance.getPersonalVocalRange()['calibrated'], isFalse);
+      expect(AppState.instance.vocalRangeId, 'soprano');
+      expect(find.byKey(const Key('profile_vocal_range_pill')), findsNothing);
+      expect(find.textContaining('Baritone · G2–E4'), findsNothing);
+      expect(
+        tester.widget<Text>(find.byKey(const Key('profile_vocal_range_summary'))).data,
+        contains('High / Soprano'),
+      );
+
+      // Also verify tapping the same coarse bucket ('low') clears custom Baritone calibration.
+      AppState.instance.setPersonalVocalRange(43, 64, comfortableHome: 50, voiceType: 'baritone');
+      await tester.pump();
+      expect(AppState.instance.vocalRangeId, 'low');
+      expect(find.byKey(const Key('profile_vocal_range_pill')), findsOneWidget);
+
+      await _tapKey(tester, 'vocal_range_btn_low');
+      await tester.pumpAndSettle();
+      expect(AppState.instance.getPersonalVocalRange()['calibrated'], isFalse);
+      expect(AppState.instance.vocalRangeId, 'low');
+      expect(find.byKey(const Key('profile_vocal_range_pill')), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
+        'DailyPitchScreen 3-Step Guided Warm-Up sets lane tonicMidi to warmupHome & clamps narrow ranges',
+        (tester) async {
+      // Pure helper clamping checks for narrow ranges (< 7 and < 4 semitones).
+      expect(
+        DailyPitchScreen.getWarmupStageTargets(1, 60, minMidi: 60, maxMidi: 65),
+        [60, 65, 60],
+      );
+      expect(
+        DailyPitchScreen.getWarmupStageTargets(2, 60, minMidi: 60, maxMidi: 65),
+        [60, 62, 64, 62, 60],
+      );
+      expect(
+        DailyPitchScreen.getWarmupStageTargets(3, 60, minMidi: 60, maxMidi: 65),
+        [65],
+      );
+      expect(
+        DailyPitchScreen.getWarmupStageTargets(1, 60, minMidi: 60, maxMidi: 63),
+        [60, 63, 60],
+      );
+      expect(
+        DailyPitchScreen.getWarmupStageTargets(2, 60, minMidi: 60, maxMidi: 63),
+        [60, 62, 63, 62, 60],
+      );
+      expect(
+        DailyPitchScreen.getWarmupStageTargets(3, 60, minMidi: 60, maxMidi: 63),
+        [63],
+      );
+
+      // Case A: Baritone (43..64, comfortableHome=50) -> warmupHome=48 (C3) sets lane tonicMidi=48.
+      AppState.instance.setActiveInstrument(MusicTheory.instrumentVoice);
+      AppState.instance.setPersonalVocalRange(43, 64, comfortableHome: 50, voiceType: 'baritone');
+      await _pumpHost(tester, kTablet, const DailyPitchScreen());
+      final state = tester.state<DailyPitchScreenState>(find.byType(DailyPitchScreen));
+
+      await _tapKey(tester, 'daily_guided_warmup');
+      expect(state.isGuidedWarmupActive, isTrue);
+      expect(state.warmupHome, 48);
+      expect(state.laneController.tonicMidi, 48);
+
+      await _tapKey(tester, 'daily_warmup_simulate');
+      expect(state.warmupStage, 2);
+      expect(state.laneController.tonicMidi, 48);
+
+      await _tapKey(tester, 'daily_warmup_simulate');
+      expect(state.warmupStage, 3);
+      expect(state.laneController.tonicMidi, 48);
+      expect(state.statusText, contains('Sol (G3)'));
+
+      state.stopMicTest();
+      await tester.pumpAndSettle();
+
+      // Case B: Narrow 5-semitone range (60..65) -> Stage 1/2/3 all stay strictly in [60, 65]
+      // and Stage 3 holds F4 (Fa) rather than out-of-range G4 (Sol).
+      AppState.instance.setPersonalVocalRange(60, 65, comfortableHome: 60);
+      await tester.pump();
+      AudioEngine.instance.clearEventLog();
+
+      await _tapKey(tester, 'daily_guided_warmup');
+      expect(state.warmupStage, 1);
+      expect(state.warmupHome, 60);
+      expect(state.laneController.tonicMidi, 60);
+
+      await _tapKey(tester, 'daily_warmup_simulate');
+      expect(state.warmupStage, 2);
+      expect(state.laneController.tonicMidi, 60);
+
+      AudioEngine.instance.clearEventLog();
+      await _tapKey(tester, 'daily_warmup_simulate');
+      expect(state.warmupStage, 3);
+      expect(state.laneController.tonicMidi, 60);
+      expect(state.statusText, contains('Fa (F4)'));
+      expect(state.statusText, isNot(contains('G4')));
+      expect(state.statusText, isNot(contains('Sol')));
+
+      final stage3Notes = AudioEngine.instance.eventLog
+          .where((e) => e['type'] == 'note')
+          .map((e) => (e['midi'] as num).toInt())
+          .toList();
+      expect(stage3Notes, [65]);
+      for (final m in state.laneController.targetMidis) {
+        expect(m, inInclusiveRange(60, 65));
+      }
+
+      state.stopMicTest();
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    });
   });
 }

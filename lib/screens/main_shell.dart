@@ -178,6 +178,16 @@ class MainShellState extends State<MainShell> {
       _showProfile = false;
       _activeLesson = null;
     });
+    if (subIndex == MulingoRouter.practiceSubCompose) {
+      final hub = practiceHubKey.currentState;
+      if (hub != null) {
+        hub.openCompose();
+      } else {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) practiceHubKey.currentState?.openCompose();
+        });
+      }
+    }
   }
 
   void openWorldScales() {

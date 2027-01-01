@@ -94,6 +94,12 @@ class PracticeHubScreenState extends State<PracticeHubScreen> {
     selectIndex(idx < 0 ? 0 : idx);
   }
 
+  /// Opens the Compose & Scales sub-tab directly on Melody Composer.
+  void openCompose() {
+    selectIndex(MulingoRouter.practiceSubCompose);
+    theoryKey.currentState?.selectSubtab(TheoryScreen.subtabCompose);
+  }
+
   /// Opens the Compose & Scales sub-tab directly on World Cultural Scales.
   void openWorldScales() {
     selectIndex(MulingoRouter.practiceSubCompose);

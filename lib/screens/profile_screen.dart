@@ -980,6 +980,9 @@ class ProfileScreenState extends State<ProfileScreen> {
               active: rid == curRange,
               accent: UITheme.rose,
               onTap: () {
+                if (app.getPersonalVocalRange()['calibrated'] == true) {
+                  app.clearPersonalVocalRange();
+                }
                 app.setVocalRangeId(rid);
                 _tap();
               },

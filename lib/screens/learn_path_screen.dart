@@ -50,6 +50,9 @@ class LearnPathScreen extends StatelessWidget {
     final app = AppState.instance;
     final idx = vocalRangeOrder.indexOf(app.vocalRangeId);
     final next = vocalRangeOrder[(idx + 1) % vocalRangeOrder.length];
+    if (app.getPersonalVocalRange()['calibrated'] == true) {
+      app.clearPersonalVocalRange();
+    }
     app.setVocalRangeId(next);
     final vr = MusicTheory.getVocalRange(next);
     AudioEngine.instance

@@ -514,6 +514,58 @@ void main() {
       final meter = tester.widget<PitchMeterWidget>(find.byType(PitchMeterWidget));
       expect(lane.controller.tonicMidi, 50);
       expect(meter.controller.tonicMidi, 50);
+
+      // Voice target banner uses Movable-Do relative to calibrated home (50 = D3 = Do),
+      // matching VocalPitchLaneWidget & PitchMeterWidget instead of Fixed-Do.
+      final targetBefore = st.currentTargetMidi;
+      final expectedBannerSolf = MusicTheory.midiToMovableSolfege(targetBefore, 50);
+      final fixedBannerSolf = MusicTheory.midiToSolfege(targetBefore);
+      expect(expectedBannerSolf, isNot(fixedBannerSolf));
+      final targetText = tester.widget<Text>(find.byKey(const Key('sprint_voice_target'))).data;
+      expect(
+        targetText,
+        'NOTE: ${MusicTheory.midiToFullName(targetBefore)} ($expectedBannerSolf)',
+      );
+
+      // Grading feedback (both hit and miss) also uses Movable-Do for Voice.
+      st.startSprint();
+      await tester.pump();
+      final hitTarget = st.currentTargetMidi;
+      final hitSolf = MusicTheory.midiToMovableSolfege(hitTarget, 50);
+      st.submitMidiAnswer(hitTarget);
+      await tester.pump();
+      expect(st.feedbackText, contains('${MusicTheory.midiToFullName(hitTarget)} ($hitSolf)'));
+      expect(
+        st.feedbackText,
+        isNot(contains('${MusicTheory.midiToFullName(hitTarget)} (${MusicTheory.midiToSolfege(hitTarget)})')),
+      );
+
+      final missTarget = st.currentTargetMidi;
+      final missSolf = MusicTheory.midiToMovableSolfege(missTarget, 50);
+      st.submitMidiAnswer(missTarget + 1);
+      await tester.pump();
+      expect(st.feedbackText, contains('${MusicTheory.midiToFullName(missTarget)} ($missSolf)'));
+      expect(
+        st.feedbackText,
+        isNot(contains('${MusicTheory.midiToFullName(missTarget)} (${MusicTheory.midiToSolfege(missTarget)})')),
+      );
+
+      st.stopSprint();
+      await tester.pump();
+
+      // Non-voice instrument (Piano) retains Fixed-Do solfege in grading feedback.
+      AppState.instance.setActiveInstrument(MusicTheory.instrumentPiano);
+      await tester.pump();
+      st.startSprint();
+      await tester.pump();
+      final pianoTarget = st.currentTargetMidi;
+      st.submitMidiAnswer(pianoTarget);
+      await tester.pump();
+      expect(
+        st.feedbackText,
+        contains('${MusicTheory.midiToFullName(pianoTarget)} (${MusicTheory.midiToSolfege(pianoTarget)})'),
+      );
+      st.stopSprint();
       await _unmount(tester);
     });
 

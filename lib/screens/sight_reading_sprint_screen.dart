@@ -820,7 +820,9 @@ class SightReadingSprintScreenState extends State<SightReadingSprintScreen> {
     final clef = (card['clef'] ?? mod.sprintClef).toString();
     final timbre = (card['timbre'] ?? mod.timbre).toString();
     final fullName = MusicTheory.midiToFullName(targetMidi, preferFlats: mod.preferFlats);
-    final solfege = MusicTheory.midiToSolfege(targetMidi);
+    final solfege = mod.notationMode == MusicTheory.notationPitchBarOnly
+        ? MusicTheory.midiToMovableSolfege(targetMidi, _vocalTonicMidi())
+        : MusicTheory.midiToSolfege(targetMidi);
 
     _attempts += 1;
     AppState.instance.recordNoteAttempt(targetMidi, hit, instrumentId: inst);
@@ -1680,7 +1682,7 @@ class SightReadingSprintScreenState extends State<SightReadingSprintScreen> {
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 Text(
-                  'NOTE: ${MusicTheory.midiToFullName(midi)} (${MusicTheory.midiToSolfege(midi)})',
+                  'NOTE: ${MusicTheory.midiToFullName(midi)} (${MusicTheory.midiToMovableSolfege(midi, _vocalTonicMidi())})',
                   key: const Key('sprint_voice_target'),
                   style: UITheme.displayStyle(size: 17, color: UITheme.roseShadow),
                 ),

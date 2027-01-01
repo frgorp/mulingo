@@ -121,10 +121,19 @@ class DailyPitchScreen extends StatefulWidget {
     return best.clamp(36, 89);
   }
 
-  static List<int> getWarmupStageTargets(int stage, int home) {
-    if (stage == 1) return [home, home + 5, home];
-    if (stage == 2) return [home, home + 2, home + 4, home + 2, home];
-    if (stage == 3) return [home + 7];
+  static List<int> getWarmupStageTargets(
+    int stage,
+    int home, {
+    int? minMidi,
+    int? maxMidi,
+  }) {
+    final lo = minMidi ?? home;
+    final hi = maxMidi != null ? math.max(lo, maxMidi) : home + 12;
+    final h = home.clamp(lo, hi);
+    int clampNote(int m) => m.clamp(lo, hi);
+    if (stage == 1) return [h, clampNote(h + 5), h];
+    if (stage == 2) return [h, clampNote(h + 2), clampNote(h + 4), clampNote(h + 2), h];
+    if (stage == 3) return [clampNote(h + 7)];
     return const [];
   }
 
@@ -686,33 +695,49 @@ class DailyPitchScreenState extends State<DailyPitchScreen> {
 
   void _configureWarmupStage() {
     if (_warmupStage <= 0) return;
-    final h = _warmupHome;
-    final targets = DailyPitchScreen.getWarmupStageTargets(_warmupStage, h);
+    final pr = AppState.instance.getPersonalVocalRange();
+    final lo = (pr['low'] as num?)?.toInt() ?? 60;
+    final hi = math.max(lo, (pr['high'] as num?)?.toInt() ?? 72);
+    final h = _warmupHome.clamp(lo, hi);
+    final targets = DailyPitchScreen.getWarmupStageTargets(
+      _warmupStage,
+      h,
+      minMidi: lo,
+      maxMidi: hi,
+    );
+    _lane.tonicMidi = h;
     final engine = AudioEngine.instance;
     if (_warmupStage == 1) {
-      _lane.configureSiren(h, h + 5, h);
+      final peak = targets[1];
+      _lane.configureSiren(h, peak, h);
       MicPitchEngine.instance.suppressForMs(950);
       engine.playMelody(targets, stepSec: 0.28, timbre: 'voice', noteDuration: 0.26);
       _setStatus(
         "1/3: Siren Glide — slide a smooth 'Woo' ${MusicTheory.midiToFullName(h)} → "
-        '${MusicTheory.midiToFullName(h + 5)} → ${MusicTheory.midiToFullName(h)}',
+        '${MusicTheory.midiToFullName(peak)} → ${MusicTheory.midiToFullName(h)}',
         UITheme.roseShadow,
       );
     } else if (_warmupStage == 2) {
+      final peak = targets[2];
+      final solfegeSeq = [
+        for (final m in targets) MusicTheory.midiToMovableSolfege(m, h),
+      ].join('–');
       _lane.configureTargets(targets, holdSec: 0.45);
       MicPitchEngine.instance.suppressForMs(1900);
       engine.playMelody(targets, stepSec: 0.36, timbre: 'voice', noteDuration: 0.32);
       _setStatus(
-        '2/3: 5-Note Solfège Wake-Up — sing Do–Re–Mi–Re–Do (${MusicTheory.midiToFullName(h)} → '
-        '${MusicTheory.midiToFullName(h + 4)} → ${MusicTheory.midiToFullName(h)})',
+        '2/3: 5-Note Solfège Wake-Up — sing $solfegeSeq (${MusicTheory.midiToFullName(h)} → '
+        '${MusicTheory.midiToFullName(peak)} → ${MusicTheory.midiToFullName(h)})',
         UITheme.purpleShadow,
       );
     } else {
+      final holdMidi = targets.first;
+      final holdSolf = MusicTheory.midiToMovableSolfege(holdMidi, h);
       _lane.configureTargets(targets, holdSec: DailyPitchScreen.warmupHoldSec);
       MicPitchEngine.instance.suppressForMs(1150);
-      engine.playNote(h + 7, duration: 1.1, timbre: 'voice', volume: 0.7);
+      engine.playNote(holdMidi, duration: 1.1, timbre: 'voice', volume: 0.7);
       _setStatus(
-        '3/3: Steady Resonance Hold — hold Sol (${MusicTheory.midiToFullName(h + 7)}) in the green zone for 1.5s',
+        '3/3: Steady Resonance Hold — hold $holdSolf (${MusicTheory.midiToFullName(holdMidi)}) in the green zone for 1.5s',
         UITheme.greenShadow,
       );
     }
@@ -726,9 +751,28 @@ class DailyPitchScreenState extends State<DailyPitchScreen> {
       return;
     }
     _warmupNextDelay = DailyPitchScreen.warmupStageGapSec;
-    const nextNames = ['', 'Siren Glide', 'Do–Re–Mi–Re–Do', 'Steady Sol Hold'];
+    final pr = AppState.instance.getPersonalVocalRange();
+    final lo = (pr['low'] as num?)?.toInt() ?? 60;
+    final hi = math.max(lo, (pr['high'] as num?)?.toInt() ?? 72);
+    final h = _warmupHome.clamp(lo, hi);
+    final nextStage = _warmupStage + 1;
+    final nextTargets = DailyPitchScreen.getWarmupStageTargets(
+      nextStage,
+      h,
+      minMidi: lo,
+      maxMidi: hi,
+    );
+    final String nextName;
+    if (nextStage == 2) {
+      nextName = [
+        for (final m in nextTargets) MusicTheory.midiToMovableSolfege(m, h),
+      ].join('–');
+    } else {
+      final holdSolf = MusicTheory.midiToMovableSolfege(nextTargets.first, h);
+      nextName = 'Steady $holdSolf Hold';
+    }
     setState(() => _setStatus(
-        'Step $_warmupStage/3 done — lovely! Next: ${nextNames[_warmupStage + 1]}...', UITheme.greenShadow));
+        'Step $_warmupStage/3 done — lovely! Next: $nextName...', UITheme.greenShadow));
   }
 
   void _finishGuidedWarmup() {

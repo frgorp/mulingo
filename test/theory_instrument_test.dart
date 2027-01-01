@@ -457,5 +457,71 @@ void main() {
       expect(hub.theoryKey.currentState!.subtab, TheoryScreen.subtabWorld);
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets(
+        'tapping Melody Composer after World Scales resets TheoryScreen back to Melody Composer',
+        (tester) async {
+      tester.view.physicalSize = _kTablet;
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      AppState.instance.setEnabledInstruments([MusicTheory.instrumentPiano, MusicTheory.instrumentTheory]);
+      AppState.instance.setActiveInstrument(MusicTheory.instrumentTheory);
+
+      final shellKey = GlobalKey<MainShellState>();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: UITheme.buildThemeData(),
+          home: MainShell(key: shellKey, initialTab: MulingoRouter.tabLearn, suppressAutoOnboarding: true),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 1. From Learn (Music Theory), tap World Scales -> lands on Practice -> World Scales.
+      final worldBtn = find.byKey(const Key('theory_open_world_btn'));
+      expect(worldBtn, findsOneWidget);
+      await tester.ensureVisible(worldBtn);
+      await tester.tap(worldBtn);
+      await tester.pumpAndSettle();
+
+      final hub = shellKey.currentState!.practiceHubKey.currentState!;
+      expect(shellKey.currentState!.currentTab, MulingoRouter.tabPractice);
+      expect(hub.activeIndex, MulingoRouter.practiceSubCompose);
+      expect(hub.theoryKey.currentState!.subtab, TheoryScreen.subtabWorld);
+      expect(find.byKey(const Key('world_staff')), findsOneWidget);
+
+      // 2. Return to Learn and tap Melody Composer -> MUST reset back to Melody Composer.
+      shellKey.currentState!.selectTab(MulingoRouter.tabLearn);
+      await tester.pumpAndSettle();
+      final composeBtn = find.byKey(const Key('theory_open_composer_btn'));
+      expect(composeBtn, findsOneWidget);
+      await tester.ensureVisible(composeBtn);
+      await tester.tap(composeBtn);
+      await tester.pumpAndSettle();
+
+      expect(shellKey.currentState!.currentTab, MulingoRouter.tabPractice);
+      expect(hub.activeIndex, MulingoRouter.practiceSubCompose);
+      expect(hub.theoryKey.currentState!.subtab, TheoryScreen.subtabCompose);
+      expect(find.byType(MelodyComposerWidget), findsOneWidget);
+
+      // 3. Also verify post-frame path when PracticeHub is temporarily unmounted (Profile overlay open).
+      shellKey.currentState!.openWorldScales();
+      await tester.pumpAndSettle();
+      expect(
+        shellKey.currentState!.practiceHubKey.currentState!.theoryKey.currentState!.subtab,
+        TheoryScreen.subtabWorld,
+      );
+      shellKey.currentState!.openProfile();
+      await tester.pumpAndSettle();
+      shellKey.currentState!.openPracticeSubtab(MulingoRouter.practiceSubCompose);
+      await tester.pumpAndSettle();
+
+      expect(shellKey.currentState!.currentTab, MulingoRouter.tabPractice);
+      expect(
+        shellKey.currentState!.practiceHubKey.currentState!.theoryKey.currentState!.subtab,
+        TheoryScreen.subtabCompose,
+      );
+      expect(tester.takeException(), isNull);
+    });
   });
 }
