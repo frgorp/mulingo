@@ -30,6 +30,7 @@ import '../state/app_state.dart';
 import '../widgets/bowed_string_widget.dart';
 import '../widgets/guitar_fretboard_widget.dart';
 import '../widgets/instrument_catalog_dialog.dart';
+import '../widgets/mic_status_pill.dart';
 import '../widgets/otamatone_widget.dart';
 import '../widgets/piano_widget.dart';
 import '../widgets/pitch_meter_widget.dart';
@@ -362,6 +363,7 @@ class PracticeStudioScreenState extends State<PracticeStudioScreen> {
         _paneKeys[_micActiveInst]?.currentState?.paneDeactivate();
       }
       _micActiveInst = instId;
+      MicPitchEngine.instance.clearSuppression();
       unawaited(MicPitchEngine.instance.startListening(instrumentId: instId));
     } else {
       if (_micActiveInst == instId) _micActiveInst = '';
@@ -1271,6 +1273,7 @@ class _FrettedPaneState extends _StudioPaneState<_FrettedPane> {
     );
     return paneCard([
       infoLabel(_info),
+      if (_micOn) MicStatusPill(instrumentId: instId, preferFlats: widget.module.preferFlats, compact: compact),
       if (_micOn) ToneCoachPill(controller: _tone, autoHideWhenGood: false, compact: compact),
       StaffWidget(
         key: ValueKey('studio_${instId}_staff'),
@@ -1496,6 +1499,7 @@ class _BowedPaneState extends _StudioPaneState<_BowedPane> {
     return paneCard([
       infoLabel(_info),
       tunerControls,
+      if (_micOn) MicStatusPill(instrumentId: instId, preferFlats: widget.module.preferFlats, compact: compact),
       if (_micOn) ToneCoachPill(controller: _tone, autoHideWhenGood: false, compact: compact),
       // Variable bowed string: classic staff + sleek THIN pitch bar.
       StaffWidget(
@@ -1646,6 +1650,13 @@ class _WindPaneState extends _StudioPaneState<_WindPane> {
           onPressed: _hearScale,
         ),
       ]),
+      if (_micOn)
+        MicStatusPill(
+          key: ValueKey('studio_${instId}_mic_status'),
+          instrumentId: instId,
+          preferFlats: _isTrumpet || mod.preferFlats,
+          compact: compact,
+        ),
       if (_micOn) ToneCoachPill(controller: _tone, autoHideWhenGood: false, compact: compact),
       StaffWidget(
         midis: _staffMidis,
@@ -2010,6 +2021,13 @@ class _GenericPaneState extends _StudioPaneState<_GenericPane> {
           },
         ),
       ]),
+      if (_micOn)
+        MicStatusPill(
+          instrumentId: instId,
+          preferFlats: mod.preferFlats,
+          compact: compact,
+          onlyWhenAttentionNeeded: _mode == MusicTheory.notationPitchBarOnly,
+        ),
       if (_mode == MusicTheory.notationPitchBarOnly) ...[
         VocalPitchLaneWidget(controller: _lane, height: 172),
         PitchMeterWidget(controller: _meter, thinMode: compact),
@@ -2125,6 +2143,7 @@ class _OtamatonePaneState extends _StudioPaneState<_OtamatonePane> {
           },
         ),
       ]),
+      if (_micOn) MicStatusPill(instrumentId: instId, compact: compact),
       staffPaperFrame(
         child: StaffWidget(
           midis: _staffMidis,

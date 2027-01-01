@@ -69,6 +69,7 @@ class VocalPitchLaneController extends ChangeNotifier {
   VoidCallback? onAllCompleted;
 
   static const int maxTrail = 84;
+  static const int _maxTargetTrail = 240;
   static const int _maxKaraokeTrail = 360;
   static const double _karaokePastFrac = 1.2 / 5.2;
 
@@ -192,6 +193,35 @@ class VocalPitchLaneController extends ChangeNotifier {
     final tonic = _tonicMidi;
     if (tonic == null) return names[MusicTheory.posMod(midi, 12)];
     return names[MusicTheory.posMod(midi - tonic, 12)];
+  }
+
+  /// Normalized horizontal cursor position in `[0, 1]` across the plot width.
+  /// - Siren mode: tracks [sirenProgress] (`0..1`).
+  /// - Karaoke mode: fixed at the scrolling `NOW` playhead (`_karaokePastFrac`).
+  /// - Target-bar mode (`!freeTunerMode && targetMidis.isNotEmpty`): sweeps
+  ///   left-to-right across the active target bar in sync with [holdProgress].
+  /// - Free-tuner oscilloscope mode: right-anchored (`narrow ? 0.74 : 0.78`).
+  double cursorNormalizedX({bool narrow = false}) {
+    if (_glide) return _gProgress.clamp(0.0, 1.0);
+    if (_karaoke) return _karaokePastFrac;
+    if (_freeTuner || _targetMidis.isEmpty) return narrow ? 0.74 : 0.78;
+    final win = visibleTargetWindow(maxVisible: 8);
+    final visCount = math.max(1, win.end - win.start);
+    final activeIdx = _completed ? win.end - 1 : _currentStep.clamp(win.start, win.end - 1);
+    final slot = activeIdx - win.start;
+    final holdFrac = _completed
+        ? 1.0
+        : (_holdRequired > 0.0 ? (_holdProgress / _holdRequired).clamp(0.0, 1.0) : 0.0);
+    final inBar = 0.06 + 0.88 * holdFrac;
+    return ((slot + inBar) / visCount).clamp(0.02, 0.98);
+  }
+
+  /// Current progress in continuous bar-index units (`currentStep + holdFrac`).
+  double get _targetStepProgress {
+    if (_targetMidis.isEmpty) return 0.0;
+    if (_completed) return _targetMidis.length.toDouble();
+    final holdFrac = _holdRequired > 0.0 ? (_holdProgress / _holdRequired).clamp(0.0, 1.0) : 0.0;
+    return _currentStep + holdFrac;
   }
 
   /// Visible slice `[start, end)` of target bars so long phrases (e.g. 15-note
@@ -659,9 +689,12 @@ class VocalPitchLaneController extends ChangeNotifier {
       'on_target': onTarget,
       'dir': dir,
       'glide_u': _gProgress,
+      'step_u': _targetStepProgress,
       't': _playTime,
     });
-    final cap = _karaoke ? _maxKaraokeTrail : maxTrail;
+    final cap = _karaoke
+        ? _maxKaraokeTrail
+        : ((!_glide && !_freeTuner && _targetMidis.isNotEmpty) ? _maxTargetTrail : maxTrail);
     while (_trail.length > cap) {
       _trail.removeAt(0);
     }
@@ -997,12 +1030,66 @@ class _VocalPitchLanePainter extends CustomPainter {
         ));
       }
       _paintSegments(canvas, segs, narrow ? 9.5 : 7.5, narrow ? 4.0 : 3.2, 0.30, 1.0);
+    } else if (!c._freeTuner && c._targetMidis.isNotEmpty) {
+      final r = _paintTargetBars(canvas, narrow);
+      activeMidi = r.$1;
+      activeY = r.$2;
+
+      // Align the cursor & live Voice Dot directly to the active target bar's
+      // left-to-right progress fill rather than pinning it to the far right.
+      final win = c.visibleTargetWindow(maxVisible: 8);
+      final visCount = math.max(1, win.end - win.start);
+      final segW = plot.width / visCount;
+      final barGap = narrow ? 3.0 : 5.0;
+      final bw = math.max(16.0, segW - barGap);
+      final inset = math.min(8.0, bw * 0.08);
+      double xForStepU(double u) {
+        final clamped = u.clamp(win.start.toDouble(), win.end.toDouble());
+        if (clamped >= win.end.toDouble()) {
+          final lastBx = plot.left + (visCount - 1) * segW + barGap * 0.5;
+          return lastBx + bw - inset;
+        }
+        final rel = clamped - win.start;
+        final slot = rel.floor().clamp(0, visCount - 1);
+        final frac = (rel - slot).clamp(0.0, 1.0);
+        final bx = plot.left + slot * segW + barGap * 0.5;
+        return bx + inset + (bw - inset * 2.0) * frac;
+      }
+
+      dotX = xForStepU(c._targetStepProgress);
+
+      // Vertical progress cursor line moving left-to-right across target bars
+      canvas.drawLine(
+        Offset(dotX, plot.top),
+        Offset(dotX, plot.bottom),
+        _stroke(UITheme.yellow.withValues(alpha: 0.42), 2.0)..strokeCap = StrokeCap.butt,
+      );
+
+      final n = c._trail.length;
+      final segs = <(Offset, Offset, Color, double)>[];
+      for (var i = 1; i < n; i++) {
+        final a = c._trail[i - 1], b = c._trail[i];
+        if (a['detected'] != true || b['detected'] != true) continue;
+        final ua = (a['step_u'] as num?)?.toDouble() ?? -1.0;
+        final ub = (b['step_u'] as num?)?.toDouble() ?? -1.0;
+        if (ua < win.start || ub < win.start || ua > win.end || ub > win.end) continue;
+        final x1 = xForStepU(ua);
+        final x2 = xForStepU(ub);
+        final fade = (0.35 + 0.65 * (i / n)).clamp(0.28, 1.0);
+        segs.add((
+          Offset(x1.clamp(plot.left, plot.right), _y(a['midi'] as double)),
+          Offset(x2.clamp(plot.left, plot.right), _y(b['midi'] as double)),
+          c._voiceColor(b['on_target'] == true, b['dir'] as int),
+          fade,
+        ));
+      }
+      _paintSegments(canvas, segs, glowW, lineW, 0.28, 0.96);
     } else {
       final r = _paintTargetBars(canvas, narrow);
       activeMidi = r.$1;
       activeY = r.$2;
 
-      // Subtle vertical "NOW" voice anchor line
+      // Free-tuner rolling oscilloscope: right-anchored vertical NOW line
       canvas.drawLine(Offset(dotX, plot.top), Offset(dotX, plot.bottom),
           _stroke(Colors.white.withValues(alpha: 0.16), 1.6)..strokeCap = StrokeCap.butt);
 

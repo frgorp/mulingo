@@ -40,6 +40,7 @@ import '../state/app_state.dart';
 import '../widgets/bowed_string_widget.dart';
 import '../widgets/guitar_fretboard_widget.dart';
 import '../widgets/mascot_widget.dart';
+import '../widgets/mic_status_pill.dart';
 import '../widgets/otamatone_widget.dart';
 import '../widgets/piano_widget.dart';
 import '../widgets/pitch_meter_widget.dart';
@@ -639,6 +640,7 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
     final inst = AppState.instance.activeInstrument;
     if (_hideCues || InstrumentRegistry.getModule(inst).usesMicByDefault) {
       _micStarted = true;
+      MicPitchEngine.instance.clearSuppression();
       MicPitchEngine.instance.startListening(instrumentId: inst);
     }
     if (mounted) setState(() {});
@@ -1170,6 +1172,17 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
                   hitFlashSerial: _hitFlashSerial,
                   height: mobile ? 160.0 : null,
                 ),
+                if (_micStarted && _isPlaying) ...[
+                  const SizedBox(height: 6),
+                  MicStatusPill(
+                    key: const Key('pop_mic_status_pill'),
+                    instrumentId: AppState.instance.activeInstrument,
+                    compact: mobile,
+                    onlyWhenAttentionNeeded:
+                        MusicTheory.getNotationMode(AppState.instance.activeInstrument) ==
+                            MusicTheory.notationPitchBarOnly,
+                  ),
+                ],
                 if (_supportsToneCoach(AppState.instance.activeInstrument)) ...[
                   const SizedBox(height: 6),
                   ToneCoachPill(controller: _tone, autoHideWhenGood: true, compact: mobile),

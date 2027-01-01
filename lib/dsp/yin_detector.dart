@@ -87,9 +87,11 @@ class YinDetector {
       return emptyResult();
     }
 
-    // Adaptive 2x box-filter decimation when sample_rate >= 32 kHz & buffer >= 1024
-    // (Nyquist remains >= 8 kHz while max_freq <= 12% of the rate, cutting work 4x).
-    final useDec2 = sampleRate >= 32000.0 && n >= 1024 && maxFreq <= sampleRate * 0.12;
+    // Adaptive 2x box-filter decimation for lower/mid-range instruments
+    // (sampleRate >= 32 kHz, buffer >= 1024, maxFreq <= 1650 Hz).
+    // High-register instruments (Flute / Dizi up to 2400 Hz, Violin up to 2200 Hz)
+    // keep full sample-rate lag precision so upper-octave notes (D6–A6) lock cleanly.
+    final useDec2 = sampleRate >= 32000.0 && n >= 1024 && maxFreq <= 1650.0;
     final workN = useDec2 ? n ~/ 2 : n;
     final workSr = useDec2 ? sampleRate * 0.5 : sampleRate;
     if (_work.length < workN) _work = Float64List(workN);

@@ -13,6 +13,7 @@ import '../services/audio_engine.dart';
 import '../services/mic_pitch_engine.dart';
 import '../state/app_state.dart';
 import '../widgets/mascot_widget.dart';
+import '../widgets/mic_status_pill.dart';
 import '../widgets/pitch_meter_widget.dart';
 import '../widgets/staff_widget.dart';
 import '../widgets/tone_coach_pill.dart';
@@ -47,8 +48,8 @@ class DailyPitchScreen extends StatefulWidget {
   static const int detectSampleCount = 6;
   static const double calibHoldSec = 1.5;
   static const double calibStepGapSec = 0.6;
-  static const double calibStep2TimeoutSec = 7.0;
-  static const double calibEarlyStopSilenceSec = 2.6;
+  static const double calibStep2TimeoutSec = 14.0;
+  static const double calibEarlyStopSilenceSec = 4.0;
   static const int calibEstSpan = 10;
   static const double narrowMobileBreakpoint = 560.0;
   static const int warmupStageCount = 3;
@@ -312,6 +313,7 @@ class DailyPitchScreenState extends State<DailyPitchScreen> {
   }
 
   void _startListening([String? instrumentId]) {
+    MicPitchEngine.instance.clearSuppression();
     MicPitchEngine.instance.startListening(instrumentId: instrumentId ?? MusicTheory.instrumentVoice);
   }
 
@@ -1186,6 +1188,12 @@ class DailyPitchScreenState extends State<DailyPitchScreen> {
         activeWidgets.add(detectBtn);
       }
       if (_laneVisible) {
+        activeWidgets.add(MicStatusPill(
+          key: const Key('daily_voice_mic_status'),
+          instrumentId: MusicTheory.instrumentVoice,
+          compact: narrow,
+          onlyWhenAttentionNeeded: true,
+        ));
         activeWidgets.add(VocalPitchLaneWidget(
           key: const Key('daily_tuner_lane'),
           controller: _lane,
@@ -1442,6 +1450,14 @@ class DailyPitchScreenState extends State<DailyPitchScreen> {
             ),
           ],
           if (tunerOn) ...[
+            const SizedBox(height: 8),
+            MicStatusPill(
+              key: const Key('daily_inst_mic_status'),
+              instrumentId: inst,
+              targetLabel: MusicTheory.midiToFullName(_instRefMidi, preferFlats: mod.preferFlats),
+              preferFlats: mod.preferFlats,
+              compact: narrow,
+            ),
             const SizedBox(height: 8),
             ToneCoachPill(
               key: const Key('daily_tone_coach'),

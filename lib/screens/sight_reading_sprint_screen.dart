@@ -38,6 +38,7 @@ import '../services/midi_input_engine.dart';
 import '../state/app_state.dart';
 import '../widgets/bowed_string_widget.dart';
 import '../widgets/guitar_fretboard_widget.dart';
+import '../widgets/mic_status_pill.dart';
 import '../widgets/otamatone_widget.dart';
 import '../widgets/piano_widget.dart';
 import '../widgets/pitch_meter_widget.dart';
@@ -981,6 +982,7 @@ class SightReadingSprintScreenState extends State<SightReadingSprintScreen> {
   void _toggleMicListen() {
     setState(() => _micEnabled = !_micEnabled);
     if (_micEnabled) {
+      MicPitchEngine.instance.clearSuppression();
       MicPitchEngine.instance.startListening(instrumentId: _inst);
     } else {
       MicPitchEngine.instance.stopListening();
@@ -1669,6 +1671,12 @@ class SightReadingSprintScreenState extends State<SightReadingSprintScreen> {
             ),
           ),
           const SizedBox(height: 8),
+          MicStatusPill(
+            key: const Key('sprint_voice_mic_status'),
+            instrumentId: MusicTheory.instrumentVoice,
+            compact: small,
+            onlyWhenAttentionNeeded: true,
+          ),
           VocalPitchLaneWidget(controller: _laneCtrl, height: _isCompactActive ? 148 : (small ? 200 : 168)),
           const SizedBox(height: 8),
           PitchMeterWidget(controller: _pitchCtrl, thinMode: true),
@@ -1713,6 +1721,14 @@ class SightReadingSprintScreenState extends State<SightReadingSprintScreen> {
           PitchMeterWidget(controller: _pitchCtrl, thinMode: true, hideTargetName: true),
         ],
         if (_micEnabled) ...[
+          SizedBox(height: compactActive ? 4 : 8),
+          MicStatusPill(
+            key: const Key('sprint_mic_status_pill'),
+            instrumentId: inst,
+            holdProgress: (_micHoldSec / 0.22).clamp(0.0, 1.0),
+            preferFlats: preferFlats,
+            compact: small,
+          ),
           // Tone Coach tip while the mic listens (for both set-pitch and bowed strings).
           SizedBox(height: compactActive ? 4 : 8),
           ToneCoachPill(controller: _toneCtrl, autoHideWhenGood: true, compact: small),

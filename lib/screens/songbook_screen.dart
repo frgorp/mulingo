@@ -17,6 +17,7 @@ import '../state/app_state.dart';
 import '../widgets/bowed_string_widget.dart';
 import '../widgets/guitar_fretboard_widget.dart';
 import '../widgets/mascot_widget.dart';
+import '../widgets/mic_status_pill.dart';
 import '../widgets/otamatone_widget.dart';
 import '../widgets/piano_widget.dart';
 import '../widgets/pitch_meter_widget.dart';
@@ -1120,6 +1121,7 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
     });
     final mod = InstrumentRegistry.getModule(_inst);
     if (_hideCues || mod.usesMicByDefault || isMicStandMode) {
+      MicPitchEngine.instance.clearSuppression();
       MicPitchEngine.instance.startListening(instrumentId: _inst);
     }
     _syncActiveNoteGuides();
@@ -1460,7 +1462,7 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
             _playEventSound(ev, duration: d, timbre: tim, volume: 0.4);
           }
         }
-        if (lhOnly && ev['hit'] != true && ev['missed'] != true && _currentBeat > lb + 0.65) {
+        if (lhOnly && ev['hit'] != true && ev['missed'] != true && _currentBeat > lb + 0.85) {
           ev['missed'] = true;
           _recordMistake(ev, NotationKit.eventMidi(ev, 48));
           if (j == _lhActiveIdx) {
@@ -1488,7 +1490,7 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
           audio.playNote(NotationKit.eventMidi(ev), duration: 0.35, timbre: tim, volume: lhOnly ? 0.36 : 0.32);
         }
       }
-      if (!lhOnly && ev['hit'] != true && ev['missed'] != true && _currentBeat > eb + 0.65) {
+      if (!lhOnly && ev['hit'] != true && ev['missed'] != true && _currentBeat > eb + 0.85) {
         ev['missed'] = true;
         _recordMistake(ev, NotationKit.eventMidi(ev));
         if (i == _activeIdx) {
@@ -1543,8 +1545,8 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
     _tone.feedAdvice(ToneCoachAdvice.fromMap(
         AcousticCoach.evaluate(_inst, tm, info, hist is List ? hist : const [])));
     if (!detected || _clock.elapsedMilliseconds < _micCooldownUntilMs) return;
-    if (MusicTheory.pitchMatchesTarget(mf, tm, toleranceCents: 38.0, allowOctaveEquiv: true)) {
-      _micCooldownUntilMs = _clock.elapsedMilliseconds + 240;
+    if (MusicTheory.pitchMatchesTarget(mf, tm, toleranceCents: 44.0, allowOctaveEquiv: true)) {
+      _micCooldownUntilMs = _clock.elapsedMilliseconds + 220;
       _hitFromMic = true;
       _handlePlayedMidi(tm);
       _hitFromMic = false;
@@ -1950,12 +1952,27 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
         }
       }
       final gap = narrow ? 5.0 : 10.0;
+      final mod = InstrumentRegistry.getModule(_inst);
+      final showMicPill = _isPlaying && (_hideCues || mod.usesMicByDefault || isMicStandMode);
+      final curTarget = _currentTargetMidi();
+      final showTargetHint = _cueStage == AppState.cueStageGuided && curTarget >= 0;
       final children = <Widget>[
         _buildHeader(w, narrow),
         if (!narrow || _optionsExpanded) _buildOptions(narrow),
         if (_preparingAudio) audioLoadingBanner(label: _prepLabel, compact: narrow),
         if (_stepByStepOn) _buildStepBanner(w, narrow),
         _buildNotation(w, narrow),
+        if (showMicPill)
+          MicStatusPill(
+            key: const Key('songbook_mic_status_pill'),
+            instrumentId: _inst,
+            targetLabel: showTargetHint
+                ? MusicTheory.midiToFullName(curTarget, preferFlats: _preferFlats)
+                : '',
+            preferFlats: _preferFlats,
+            compact: narrow,
+            onlyWhenAttentionNeeded: _isVoice,
+          ),
         ToneCoachPill(controller: _tone, autoHideWhenGood: true, compact: narrow),
         if (_result != null) _buildResultCard(w),
         if (isMicStandMode) _buildMicStandRow(narrow),
