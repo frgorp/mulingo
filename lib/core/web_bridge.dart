@@ -29,6 +29,9 @@ class WebBridge {
     required String authDomain,
   })? webRedirectOverrideForTesting;
 
+  /// Optional test hook to observe or override [setWakeLock] in tests.
+  static Future<void> Function(bool enabled)? webWakeLockOverrideForTesting;
+
   static bool get isKvAvailable => memoryStoreForTesting != null || impl.webKvSupported;
 
   static String? kvGet(String key) {
@@ -88,4 +91,10 @@ class WebBridge {
   }
 
   static Future<void> firebaseWebSignOut() => impl.webFirebaseSignOut();
+
+  static Future<void> setWakeLock(bool enabled) {
+    final ov = webWakeLockOverrideForTesting;
+    if (ov != null) return ov(enabled);
+    return impl.webSetWakeLock(enabled);
+  }
 }

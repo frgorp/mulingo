@@ -7,6 +7,7 @@ import '../services/audio_engine.dart';
 import '../services/cloud_sync.dart';
 import '../services/local_secrets.dart';
 import '../services/sheet_music_scanner.dart';
+import '../services/wake_lock_service.dart';
 import '../services/youtube_importer.dart';
 import '../state/app_state.dart';
 
@@ -48,6 +49,7 @@ class MulingoBootstrap {
 
     await AppState.instance.initialize();
     _attachSyncListener();
+    await WakeLockService.instance.setEnabled(AppState.instance.keepScreenAwake);
     AppState.onStateSavedHook = CloudSync.instance.scheduleDebouncedAutoSync;
     await AudioEngine.instance.init();
     AudioEngine.instance.preloadTimbre(

@@ -171,6 +171,103 @@
         return Promise.resolve();
       };
 
+      // Screen Wake Lock API helper with visibility re-acquire and gesture retry.
+      var wakeLockDesired = false;
+      var wakeLockSentinel = null;
+      var wakeLockRequesting = false;
+      var wakeLockGestureBound = false;
+
+      function unbindWakeLockGestureRetry() {
+        if (!wakeLockGestureBound) return;
+        wakeLockGestureBound = false;
+        window.removeEventListener('pointerdown', onWakeLockGestureRetry, true);
+        window.removeEventListener('keydown', onWakeLockGestureRetry, true);
+      }
+
+      function onWakeLockGestureRetry() {
+        unbindWakeLockGestureRetry();
+        if (wakeLockDesired && !wakeLockSentinel && document.visibilityState === 'visible') {
+          acquireWakeLock();
+        }
+      }
+
+      function bindWakeLockGestureRetry() {
+        if (wakeLockGestureBound) return;
+        wakeLockGestureBound = true;
+        window.addEventListener('pointerdown', onWakeLockGestureRetry, { passive: true, capture: true });
+        window.addEventListener('keydown', onWakeLockGestureRetry, { passive: true, capture: true });
+      }
+
+      function releaseWakeLock() {
+        unbindWakeLockGestureRetry();
+        var sentinel = wakeLockSentinel;
+        wakeLockSentinel = null;
+        if (sentinel && typeof sentinel.release === 'function') {
+          try {
+            return sentinel.release().catch(function () {});
+          } catch (_) {
+            return Promise.resolve();
+          }
+        }
+        return Promise.resolve();
+      }
+
+      function acquireWakeLock() {
+        if (!wakeLockDesired) return Promise.resolve();
+        if (!navigator || !('wakeLock' in navigator) || !navigator.wakeLock ||
+            typeof navigator.wakeLock.request !== 'function') {
+          return Promise.resolve();
+        }
+        if (document.visibilityState !== 'visible') return Promise.resolve();
+        if (wakeLockSentinel && !wakeLockSentinel.released) return Promise.resolve();
+        if (wakeLockRequesting) return Promise.resolve();
+
+        wakeLockRequesting = true;
+        try {
+          return navigator.wakeLock.request('screen').then(function (sentinel) {
+            wakeLockRequesting = false;
+            if (!wakeLockDesired) {
+              try { sentinel.release().catch(function () {}); } catch (_) {}
+              return;
+            }
+            wakeLockSentinel = sentinel;
+            unbindWakeLockGestureRetry();
+            if (sentinel && typeof sentinel.addEventListener === 'function') {
+              sentinel.addEventListener('release', function () {
+                if (wakeLockSentinel === sentinel) {
+                  wakeLockSentinel = null;
+                }
+              });
+            }
+          }).catch(function () {
+            wakeLockRequesting = false;
+            if (wakeLockDesired) {
+              bindWakeLockGestureRetry();
+            }
+          });
+        } catch (_) {
+          wakeLockRequesting = false;
+          if (wakeLockDesired) {
+            bindWakeLockGestureRetry();
+          }
+          return Promise.resolve();
+        }
+      }
+
+      document.addEventListener('visibilitychange', function () {
+        if (document.visibilityState === 'visible' && wakeLockDesired) {
+          acquireWakeLock();
+        }
+      });
+
+      window.mulingoSetWakeLock = function (enabled) {
+        wakeLockDesired = !!enabled;
+        if (wakeLockDesired) {
+          return acquireWakeLock();
+        }
+        return releaseWakeLock();
+      };
+
       window.addEventListener('flutter-first-frame', function () {
         var el = document.getElementById('mulingo-loader');
         if (el) {

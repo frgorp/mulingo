@@ -27,6 +27,9 @@ external JSPromise<JSString>? _jsFirebaseConsumeRedirect(
 @JS('window.mulingoFirebaseSignOut')
 external JSPromise<JSAny?>? _jsFirebaseSignOut();
 
+@JS('window.mulingoSetWakeLock')
+external JSPromise<JSAny?>? _jsSetWakeLock(JSBoolean enabled);
+
 bool get webKvSupported => true;
 
 String? webKvGet(String key) {
@@ -99,6 +102,13 @@ Future<Map<String, dynamic>?> webFirebaseConsumeRedirectResult({
 Future<void> webFirebaseSignOut() async {
   try {
     final promise = _jsFirebaseSignOut();
+    if (promise != null) await promise.toDart;
+  } catch (_) {}
+}
+
+Future<void> webSetWakeLock(bool enabled) async {
+  try {
+    final promise = _jsSetWakeLock(enabled.toJS);
     if (promise != null) await promise.toDart;
   } catch (_) {}
 }

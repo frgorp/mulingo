@@ -1,15 +1,78 @@
 #include "my_application.h"
 
+#include <cstring>
+
 #include <flutter_linux/flutter_linux.h>
 
 #include "flutter/generated_plugin_registrant.h"
 
+static constexpr char kWakeLockChannelName[] = "com.mulingo.app/wakelock";
+
 struct _MyApplication {
   GtkApplication parent_instance;
   char** dart_entrypoint_arguments;
+  GtkWindow* main_window;
+  FlMethodChannel* wakelock_channel;
+  guint wakelock_cookie;
 };
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
+
+void my_application_set_wakelock(MyApplication* self, gboolean enabled) {
+  if (self == nullptr) {
+    return;
+  }
+  if (enabled) {
+    if (self->wakelock_cookie == 0) {
+      self->wakelock_cookie = gtk_application_inhibit(
+          GTK_APPLICATION(self), self->main_window,
+          GTK_APPLICATION_INHIBIT_IDLE, "Practicing music in Mulingo");
+    }
+  } else {
+    if (self->wakelock_cookie != 0) {
+      gtk_application_uninhibit(GTK_APPLICATION(self), self->wakelock_cookie);
+      self->wakelock_cookie = 0;
+    }
+  }
+}
+
+static void window_destroy_cb(MyApplication* self, GtkWidget* widget) {
+  if (self->main_window == GTK_WINDOW(widget)) {
+    self->main_window = nullptr;
+  }
+  my_application_set_wakelock(self, FALSE);
+}
+
+static void wakelock_method_call_cb(FlMethodChannel* channel,
+                                    FlMethodCall* method_call,
+                                    gpointer user_data) {
+  MyApplication* self = MY_APPLICATION(user_data);
+  const gchar* method = fl_method_call_get_name(method_call);
+  g_autoptr(GError) error = nullptr;
+
+  if (strcmp(method, "setEnabled") == 0) {
+    gboolean enabled = TRUE;
+    FlValue* args = fl_method_call_get_args(method_call);
+    if (args != nullptr && fl_value_get_type(args) == FL_VALUE_TYPE_MAP) {
+      FlValue* val = fl_value_lookup_string(args, "enabled");
+      if (val != nullptr && fl_value_get_type(val) == FL_VALUE_TYPE_BOOL) {
+        enabled = fl_value_get_bool(val) ? TRUE : FALSE;
+      }
+    } else if (args != nullptr &&
+               fl_value_get_type(args) == FL_VALUE_TYPE_BOOL) {
+      enabled = fl_value_get_bool(args) ? TRUE : FALSE;
+    }
+    my_application_set_wakelock(self, enabled);
+    if (!fl_method_call_respond_success(method_call, nullptr, &error)) {
+      g_warning("Failed to respond to wakelock setEnabled: %s", error->message);
+    }
+  } else {
+    if (!fl_method_call_respond_not_implemented(method_call, &error)) {
+      g_warning("Failed to respond not_implemented on wakelock: %s",
+                error->message);
+    }
+  }
+}
 
 // Called when first Flutter frame received.
 static void first_frame_cb(MyApplication* self, FlView* view) {
@@ -22,6 +85,9 @@ static void my_application_activate(GApplication* application) {
 
   GtkWindow* window =
       GTK_WINDOW(gtk_application_window_new(GTK_APPLICATION(application)));
+  self->main_window = window;
+  g_signal_connect_swapped(window, "destroy", G_CALLBACK(window_destroy_cb),
+                           self);
   gtk_window_set_default_size(window, 1280, 720);
 
   // If you want to use a header bar, uncomment the following lines.
@@ -55,6 +121,20 @@ static void my_application_activate(GApplication* application) {
   gtk_widget_realize(GTK_WIDGET(view));
 
   fl_register_plugins(FL_PLUGIN_REGISTRY(view));
+
+  // Register native display-idle wake lock channel.
+  if (self->wakelock_channel != nullptr) {
+    fl_method_channel_set_method_call_handler(self->wakelock_channel, nullptr,
+                                              nullptr, nullptr);
+    g_clear_object(&self->wakelock_channel);
+  }
+  FlBinaryMessenger* messenger =
+      fl_engine_get_binary_messenger(fl_view_get_engine(view));
+  g_autoptr(FlStandardMethodCodec) codec = fl_standard_method_codec_new();
+  self->wakelock_channel = fl_method_channel_new(
+      messenger, kWakeLockChannelName, FL_METHOD_CODEC(codec));
+  fl_method_channel_set_method_call_handler(
+      self->wakelock_channel, wakelock_method_call_cb, self, nullptr);
 
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }
@@ -91,9 +171,15 @@ static void my_application_startup(GApplication* application) {
 
 // Implements GApplication::shutdown.
 static void my_application_shutdown(GApplication* application) {
-  // MyApplication* self = MY_APPLICATION(object);
+  MyApplication* self = MY_APPLICATION(application);
 
-  // Perform any actions required at application shutdown.
+  my_application_set_wakelock(self, FALSE);
+  if (self->wakelock_channel != nullptr) {
+    fl_method_channel_set_method_call_handler(self->wakelock_channel, nullptr,
+                                              nullptr, nullptr);
+    g_clear_object(&self->wakelock_channel);
+  }
+  self->main_window = nullptr;
 
   G_APPLICATION_CLASS(my_application_parent_class)->shutdown(application);
 }
@@ -101,6 +187,12 @@ static void my_application_shutdown(GApplication* application) {
 // Implements GObject::dispose.
 static void my_application_dispose(GObject* object) {
   MyApplication* self = MY_APPLICATION(object);
+  if (self->wakelock_channel != nullptr) {
+    fl_method_channel_set_method_call_handler(self->wakelock_channel, nullptr,
+                                              nullptr, nullptr);
+    g_clear_object(&self->wakelock_channel);
+  }
+  self->main_window = nullptr;
   g_clear_pointer(&self->dart_entrypoint_arguments, g_strfreev);
   G_OBJECT_CLASS(my_application_parent_class)->dispose(object);
 }
@@ -114,7 +206,11 @@ static void my_application_class_init(MyApplicationClass* klass) {
   G_OBJECT_CLASS(klass)->dispose = my_application_dispose;
 }
 
-static void my_application_init(MyApplication* self) {}
+static void my_application_init(MyApplication* self) {
+  self->main_window = nullptr;
+  self->wakelock_channel = nullptr;
+  self->wakelock_cookie = 0;
+}
 
 MyApplication* my_application_new() {
   // Set the program name to the application ID, which helps various systems

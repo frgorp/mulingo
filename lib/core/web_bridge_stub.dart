@@ -22,3 +22,5 @@ Future<Map<String, dynamic>?> webFirebaseConsumeRedirectResult({
     null;
 
 Future<void> webFirebaseSignOut() async {}
+
+Future<void> webSetWakeLock(bool enabled) async {}

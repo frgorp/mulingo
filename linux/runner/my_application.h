@@ -18,4 +18,13 @@ G_DECLARE_FINAL_TYPE(MyApplication,
  */
 MyApplication* my_application_new();
 
+/**
+ * my_application_set_wakelock:
+ * @self: a #MyApplication.
+ * @enabled: whether to inhibit display idle sleep.
+ *
+ * Acquires or releases the GTK idle inhibitor for this application.
+ */
+void my_application_set_wakelock(MyApplication* self, gboolean enabled);
+
 #endif  // FLUTTER_MY_APPLICATION_H_

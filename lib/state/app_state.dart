@@ -475,6 +475,7 @@ class AppState extends ChangeNotifier {
           ? Map<String, dynamic>.from(p['daily_xp_by_date'] as Map)
           : <String, dynamic>{};
       p['free_explore_mode'] = p['free_explore_mode'] == true;
+      p['keep_screen_awake'] = p['keep_screen_awake'] != false;
       final sm = (p['ui_scale_mode'] ?? 'auto').toString().trim().toLowerCase();
       p['ui_scale_mode'] = uiScaleModes.containsKey(sm) ? sm : 'auto';
       final rawSync = (p['audio_sync_offset_ms'] as num?)?.toInt();
@@ -646,6 +647,7 @@ class AppState extends ChangeNotifier {
       'daily_xp_goal': defaultDailyXpGoal,
       'daily_xp_by_date': <String, dynamic>{},
       'free_explore_mode': false,
+      'keep_screen_awake': true,
       'ui_scale_mode': 'auto',
       'audio_sync_offset_ms': audioSyncAuto,
       'practice_input_mode': practiceModeTouch,
@@ -1442,6 +1444,20 @@ class AppState extends ChangeNotifier {
     final p = getActiveProfile();
     if (p.isEmpty) return;
     p['free_explore_mode'] = enabled;
+    saveState();
+    notifyListeners();
+  }
+
+  bool get keepScreenAwake => getActiveProfile()['keep_screen_awake'] != false;
+
+  void setKeepScreenAwake(bool enabled) {
+    final p = getActiveProfile();
+    if (p.isEmpty) return;
+    if ((p['keep_screen_awake'] != false) == enabled &&
+        p.containsKey('keep_screen_awake')) {
+      return;
+    }
+    p['keep_screen_awake'] = enabled;
     saveState();
     notifyListeners();
   }

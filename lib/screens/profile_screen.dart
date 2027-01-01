@@ -901,6 +901,14 @@ class ProfileScreenState extends State<ProfileScreen> {
         _tap();
       }),
     );
+    final awakeRow = _toggleRow(
+      'Keep Screen Awake',
+      'Keeps your screen lit hands-free while reading sheet music or playing your instrument.',
+      _togglePill(const Key('keep_screen_awake_toggle'), app.keepScreenAwake, (on) {
+        app.setKeepScreenAwake(on);
+        _tap();
+      }),
+    );
 
     // Vocal Range
     final curRange = app.vocalRangeId;
@@ -1012,6 +1020,8 @@ class ProfileScreenState extends State<ProfileScreen> {
           colorRow,
           _vgap(12),
           exploreRow,
+          _vgap(12),
+          awakeRow,
           _vgap(12),
           rangePanel,
           _vgap(12),

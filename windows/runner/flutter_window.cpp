@@ -1,6 +1,9 @@
 #include "flutter_window.h"
 
+#include <flutter/standard_method_codec.h>
+
 #include <optional>
+#include <variant>
 
 #include "flutter/generated_plugin_registrant.h"
 
@@ -25,6 +28,38 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
   RegisterPlugins(flutter_controller_->engine());
+
+  wakelock_channel_ =
+      std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+          flutter_controller_->engine()->messenger(),
+          "com.mulingo.app/wakelock",
+          &flutter::StandardMethodCodec::GetInstance());
+  wakelock_channel_->SetMethodCallHandler(
+      [this](const flutter::MethodCall<flutter::EncodableValue>& call,
+             std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>>
+                 result) {
+        if (call.method_name() == "setEnabled") {
+          bool enabled = true;
+          const auto* args = call.arguments();
+          if (args != nullptr) {
+            if (const auto* map = std::get_if<flutter::EncodableMap>(args)) {
+              auto it = map->find(flutter::EncodableValue("enabled"));
+              if (it != map->end()) {
+                if (const auto* val = std::get_if<bool>(&it->second)) {
+                  enabled = *val;
+                }
+              }
+            } else if (const auto* val = std::get_if<bool>(args)) {
+              enabled = *val;
+            }
+          }
+          SetWakeLockEnabled(enabled);
+          result->Success();
+        } else {
+          result->NotImplemented();
+        }
+      });
+
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
@@ -39,7 +74,19 @@ bool FlutterWindow::OnCreate() {
   return true;
 }
 
+void FlutterWindow::SetWakeLockEnabled(bool enabled) {
+  if (enabled) {
+    SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED);
+    wakelock_active_ = true;
+  } else if (wakelock_active_) {
+    SetThreadExecutionState(ES_CONTINUOUS);
+    wakelock_active_ = false;
+  }
+}
+
 void FlutterWindow::OnDestroy() {
+  SetWakeLockEnabled(false);
+  wakelock_channel_.reset();
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }
