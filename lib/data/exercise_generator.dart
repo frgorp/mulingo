@@ -2900,7 +2900,7 @@ class ExerciseGenerator {
     };
   }
 
-  static _Ex _makeGuitarChordEx(String chordSymbol, bool showGuide) {
+  static _Ex _makeGuitarChordEx(String chordSymbol, [bool? showGuide]) {
     final chord = MusicTheory.guitarChords[chordSymbol] ?? const <String, dynamic>{};
     return <String, dynamic>{
       'type': 'guitar_chord_build',
@@ -2908,19 +2908,19 @@ class ExerciseGenerator {
           'Build & Strum ${_str(chord['name'] ?? chordSymbol)} ($chordSymbol) on the Guitar Fretboard!',
       'hint': _str(chord['hint']),
       'chord_symbol': chordSymbol,
-      'show_guide': showGuide,
+      if (showGuide != null) 'show_guide': showGuide,
       'timbre': 'guitar',
     };
   }
 
-  static _Ex _makeUkuleleChordEx(String chordSymbol, bool showGuide) {
+  static _Ex _makeUkuleleChordEx(String chordSymbol, [bool? showGuide]) {
     final chord = MusicTheory.ukuleleChords[chordSymbol] ?? const <String, dynamic>{};
     return <String, dynamic>{
       'type': 'ukulele_chord_build',
       'prompt': 'Build & Strum ${_str(chord['name'] ?? chordSymbol)} ($chordSymbol) on the Ukulele!',
       'hint': _str(chord['hint']),
       'chord_symbol': chordSymbol,
-      'show_guide': showGuide,
+      if (showGuide != null) 'show_guide': showGuide,
       'timbre': 'ukulele',
     };
   }
@@ -4211,19 +4211,19 @@ class ExerciseGenerator {
       colorTeachCard['body'] =
           'Adding one extra sparkle note transforms plain triads into effortless guitar pop shapes: Fmaj7, Cadd9, Em7, and floating Dsus4!';
       exs = [
-        _makeGuitarChordEx('Fmaj7', true),
-        _makeGuitarChordEx('Cadd9', true),
-        _makeGuitarChordEx('Em7', true),
-        _makeGuitarChordEx('Dsus4', true),
+        _makeGuitarChordEx('Fmaj7'),
+        _makeGuitarChordEx('Cadd9'),
+        _makeGuitarChordEx('Em7'),
+        _makeGuitarChordEx('Dsus4'),
       ];
     } else if (instrumentId == MusicTheory.instrumentUkulele) {
       colorTeachCard['body'] =
           'Unlock dreamy modern pop ukulele color chords: Am7 (0 fingers!), easy 2-finger Em7, sparkly Cadd9, and lush Fmaj7!';
       exs = [
-        _makeUkuleleChordEx('Am7', true),
-        _makeUkuleleChordEx('Em7', true),
-        _makeUkuleleChordEx('Cadd9', true),
-        _makeUkuleleChordEx('Fmaj7', true),
+        _makeUkuleleChordEx('Am7'),
+        _makeUkuleleChordEx('Em7'),
+        _makeUkuleleChordEx('Cadd9'),
+        _makeUkuleleChordEx('Fmaj7'),
       ];
     } else if (instrumentId == MusicTheory.instrumentPiano) {
       colorTeachCard['title'] = 'Pop Piano Color Chords & Smooth Inversions';
@@ -4241,7 +4241,6 @@ class ExerciseGenerator {
           'hint': _str(ch['hint']),
           'chord_symbol': dispSym,
           'target_midis': List<int>.from((ch['midis'] as List?) ?? const []),
-          'show_guide': true,
           'timbre': 'piano',
         });
       }

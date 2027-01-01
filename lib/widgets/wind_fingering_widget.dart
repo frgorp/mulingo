@@ -770,14 +770,66 @@ class _WindPainter extends CustomPainter {
       final c = lay.holeCenters[i];
       final r = lay.holeR;
       final state = interactive ? userHoles[i] : (showFingering ? target[i] : 0);
-      if (interactive && showFingering && target[i] > 0 && state == 0) {
-        _stroke(canvas, c, r + 3, UITheme.yellow, 2);
+      final targetState = target[i];
+      final needsGuide = interactive && showFingering && targetState > 0 && state != targetState;
+      if (needsGuide) {
+        if (targetState == 2) {
+          // Unmistakable full-closed target cue: solid golden outer halo.
+          _stroke(canvas, c, r + 3.0, UITheme.yellow, 2.4);
+        } else if (targetState == 1) {
+          // Unmistakable half-hole target cue: solid orange-gold left semicircle
+          // + dashed right semicircle so half-hole never looks like full-closed.
+          final arcRect = Rect.fromCircle(center: c, radius: r + 3.0);
+          canvas.drawArc(
+            arcRect,
+            math.pi * 0.5,
+            math.pi,
+            false,
+            Paint()
+              ..color = UITheme.orange
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 2.4
+              ..strokeCap = StrokeCap.round,
+          );
+          for (var d = 0; d < 3; d++) {
+            final startA = -math.pi * 0.42 + d * (math.pi * 0.32);
+            canvas.drawArc(
+              arcRect,
+              startA,
+              math.pi * 0.16,
+              false,
+              Paint()
+                ..color = UITheme.yellow.withValues(alpha: 0.78)
+                ..style = PaintingStyle.stroke
+                ..strokeWidth = 1.6
+                ..strokeCap = StrokeCap.round,
+            );
+          }
+        }
       }
       if (state == 2) {
         canvas.drawCircle(c, r, Paint()..color = ink);
         _stroke(canvas, c, r, paper, 2.2);
+        if (needsGuide && targetState == 1) {
+          // User over-closed a half-hole target: show crisp vertical split cue.
+          canvas.drawLine(
+            Offset(c.dx, c.dy - r + 2.0),
+            Offset(c.dx, c.dy + r - 2.0),
+            Paint()
+              ..color = UITheme.yellow.withValues(alpha: 0.85)
+              ..strokeWidth = 1.6
+              ..strokeCap = StrokeCap.round,
+          );
+        }
       } else if (state == 1) {
         canvas.drawCircle(c, r, Paint()..color = paper);
+        if (needsGuide && targetState == 2) {
+          // User half-covered a full-closed target: tint remaining right half honey.
+          canvas.save();
+          canvas.clipRect(Rect.fromLTWH(c.dx, c.dy - r, r, r * 2));
+          canvas.drawCircle(c, r, Paint()..color = UITheme.yellow.withValues(alpha: 0.55));
+          canvas.restore();
+        }
         canvas.save();
         canvas.clipRect(Rect.fromLTWH(c.dx - r, c.dy - r, r, r * 2));
         canvas.drawCircle(c, r, Paint()..color = ink);
@@ -785,6 +837,25 @@ class _WindPainter extends CustomPainter {
         _stroke(canvas, c, r, ink, 2.2);
       } else {
         canvas.drawCircle(c, r, Paint()..color = paper);
+        if (needsGuide && targetState == 2) {
+          // Full-closed target preview inside open hole: soft honey fill + inner target dot.
+          canvas.drawCircle(c, r - 1.0, Paint()..color = UITheme.yellow.withValues(alpha: 0.42));
+          canvas.drawCircle(c, r * 0.44, Paint()..color = ink.withValues(alpha: 0.36));
+        } else if (needsGuide && targetState == 1) {
+          // Half-hole target preview inside open hole: left half filled warm honey + center divider.
+          canvas.save();
+          canvas.clipRect(Rect.fromLTWH(c.dx - r, c.dy - r, r, r * 2));
+          canvas.drawCircle(c, r - 0.8, Paint()..color = UITheme.orange.withValues(alpha: 0.52));
+          canvas.restore();
+          canvas.drawLine(
+            Offset(c.dx, c.dy - r + 1.5),
+            Offset(c.dx, c.dy + r - 1.5),
+            Paint()
+              ..color = UITheme.orangeShadow
+              ..strokeWidth = 1.6
+              ..strokeCap = StrokeCap.round,
+          );
+        }
         _stroke(canvas, c, r, const Color(0xFF6E4816), 2);
       }
       _text(canvas, '${i + 1}', Rect.fromCenter(center: Offset(c.dx, tube.bottom + 13), width: 20, height: 14), 12,

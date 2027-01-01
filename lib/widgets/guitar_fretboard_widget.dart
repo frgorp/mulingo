@@ -959,8 +959,11 @@ class _FretboardPainter extends CustomPainter {
       }
     }
 
-    // Multi-note scale guide dots (free-play mode: e.g. World Scales).
-    if (mode == FretboardMode.freePlay && guideMidis.isNotEmpty) {
+    final bool showMidiGuides = mode == FretboardMode.freePlay || mode == FretboardMode.diagramView;
+    final bool isDiagram = mode == FretboardMode.diagramView;
+
+    // Multi-note scale guide dots (free-play & read-only diagram view).
+    if (showMidiGuides && guideMidis.isNotEmpty) {
       final seen = <(int, int)>{};
       for (final gm in guideMidis) {
         if (gm < 0 || gm == guideMidi) continue;
@@ -976,7 +979,7 @@ class _FretboardPainter extends CustomPainter {
         final gLbl = MusicTheory.midiToNoteName(gm);
         if (pos.fret == 0) {
           final c = Offset(board.left + pos.stringIdx * spacing, board.top - 16.0);
-          canvas.drawCircle(c, 8.5, Paint()..color = gCol.withValues(alpha: 0.25));
+          canvas.drawCircle(c, 8.5, Paint()..color = gCol.withValues(alpha: isDiagram ? 0.38 : 0.25));
           canvas.drawCircle(c, 8.5, _stroke(gCol, 1.8));
         } else if (placed[pos.stringIdx] != pos.fret) {
           final c = Offset(
@@ -984,22 +987,22 @@ class _FretboardPainter extends CustomPainter {
             board.top + (pos.fret - startFret + 0.5) * fretH,
           );
           final r = math.min(dotR * 0.86, 10.5);
-          canvas.drawCircle(c, r, Paint()..color = gCol.withValues(alpha: 0.34));
-          canvas.drawCircle(c, r, _stroke(gCol.withValues(alpha: 0.9), 1.8));
+          canvas.drawCircle(c, r, Paint()..color = gCol.withValues(alpha: isDiagram ? 0.65 : 0.34));
+          canvas.drawCircle(c, r, _stroke(isDiagram ? Colors.white : gCol.withValues(alpha: 0.9), 1.8));
           CanvasText.paintInRect(
             canvas,
             gLbl,
             Rect.fromCenter(center: c, width: r * 2 + 2, height: r * 2),
             size: gLbl.length > 1 ? 8.5 : 9.5,
-            color: Colors.white.withValues(alpha: 0.92),
+            color: Colors.white.withValues(alpha: 0.95),
             display: true,
           );
         }
       }
     }
 
-    // Single-note guide circle (free-play mode: scale drills & "Show 1st Note").
-    final guidePos = (mode == FretboardMode.freePlay && guideMidi != null && guideMidi! >= 0)
+    // Single-note guide circle (free-play & read-only diagram view).
+    final guidePos = (showMidiGuides && guideMidi != null && guideMidi! >= 0)
         ? FrettedBoardWidget.findBestGuidePosition(
             cfg,
             guideMidi!,
@@ -1013,15 +1016,15 @@ class _FretboardPainter extends CustomPainter {
       final gLbl = MusicTheory.midiToNoteName(guideMidi!);
       if (guidePos.fret == 0) {
         final c = Offset(board.left + guidePos.stringIdx * spacing, board.top - 16.0);
-        canvas.drawCircle(c, 13.5, Paint()..color = UITheme.yellow.withValues(alpha: 0.38));
-        canvas.drawCircle(c, 10.0, Paint()..color = gCol.withValues(alpha: 0.28));
-        canvas.drawCircle(c, 10.0, _stroke(gCol, 2.2));
+        canvas.drawCircle(c, 13.5, Paint()..color = UITheme.yellow.withValues(alpha: 0.42));
+        canvas.drawCircle(c, 10.0, Paint()..color = gCol.withValues(alpha: isDiagram ? 0.88 : 0.28));
+        canvas.drawCircle(c, 10.0, _stroke(isDiagram ? Colors.white : gCol, 2.2));
         CanvasText.paintInRect(
           canvas,
           gLbl,
           Rect.fromCenter(center: c, width: 22, height: 18),
           size: gLbl.length > 1 ? 9.5 : 10.5,
-          color: UITheme.textDark,
+          color: isDiagram ? Colors.white : UITheme.textDark,
           display: true,
         );
       } else {
@@ -1029,16 +1032,16 @@ class _FretboardPainter extends CustomPainter {
           board.left + guidePos.stringIdx * spacing,
           board.top + (guidePos.fret - startFret + 0.5) * fretH,
         );
-        canvas.drawCircle(c, dotR + 4.5, Paint()..color = UITheme.yellow.withValues(alpha: 0.36));
+        canvas.drawCircle(c, dotR + 4.5, Paint()..color = UITheme.yellow.withValues(alpha: 0.42));
         if (placed[guidePos.stringIdx] != guidePos.fret) {
-          canvas.drawCircle(c, dotR, Paint()..color = gCol.withValues(alpha: 0.52));
-          canvas.drawCircle(c, dotR, _stroke(const Color(0xFFFFF1C1), 2.2));
+          canvas.drawCircle(c, dotR, Paint()..color = gCol.withValues(alpha: isDiagram ? 0.92 : 0.52));
+          canvas.drawCircle(c, dotR, _stroke(isDiagram ? Colors.white : const Color(0xFFFFF1C1), 2.2));
           CanvasText.paintInRect(
             canvas,
             gLbl,
             Rect.fromCenter(center: c, width: dotR * 2 + 4, height: dotR * 2),
             size: dotR < 10.5 ? (gLbl.length > 1 ? 9 : 10.5) : (gLbl.length > 1 ? 10.5 : 12),
-            color: Colors.white.withValues(alpha: 0.95),
+            color: Colors.white.withValues(alpha: 0.98),
             display: true,
           );
         }

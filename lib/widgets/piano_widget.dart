@@ -57,6 +57,7 @@ class PianoWidget extends StatefulWidget {
     this.keyboardInputEnabled = false,
     this.autoMobileOneOctave = true,
     this.harmonyRollEnabled = true,
+    this.compactGuide = false,
     this.height,
   });
 
@@ -104,6 +105,10 @@ class PianoWidget extends StatefulWidget {
   final bool keyboardInputEnabled;
   final bool autoMobileOneOctave;
   final bool harmonyRollEnabled;
+
+  /// Relaxes the minimum height floor so compact key-position guides fit snugly
+  /// on small phones without stretching to full playable-keyboard height.
+  final bool compactGuide;
 
   /// Fixed canvas height (otherwise fills a bounded parent or uses a default).
   final double? height;
@@ -702,14 +707,18 @@ class PianoWidgetState extends State<PianoWidget> {
       final oneOct = _isMobileOneOctave(width);
       final eff = _effectiveRange(width);
       final showOctBar = oneOct && (eff.$1 > _minMobileStart() || eff.$2 < _end);
-      final minH = showOctBar ? 172.0 : (narrow ? 156.0 : 140.0);
+      final minH = widget.compactGuide
+          ? (showOctBar ? 116.0 : 88.0)
+          : (showOctBar ? 172.0 : (narrow ? 156.0 : 140.0));
       double height;
       if (widget.height != null) {
         height = widget.height!;
       } else if (constraints.hasTightHeight) {
         height = constraints.maxHeight;
       } else {
-        height = showOctBar ? 196.0 : (narrow ? 176.0 : 200.0);
+        height = widget.compactGuide
+            ? (showOctBar ? 132.0 : 108.0)
+            : (showOctBar ? 196.0 : (narrow ? 176.0 : 200.0));
       }
       height = math.max(height, math.min(minH, constraints.maxHeight));
       height = constraints.constrainHeight(height);
@@ -983,12 +992,22 @@ class _PianoPainter extends CustomPainter {
     final dotPos = Offset(r.center.dx, dotY);
     if (guided) {
       var dotR = (w * 0.24).clamp(3.6, 8.0);
-      if (finger != null) dotR = (w * 0.27).clamp(6.5, 10.0);
+      if (finger != null) {
+        dotR = (w * (drawLbl ? 0.27 : 0.30)).clamp(6.5, drawLbl ? 10.0 : 11.0);
+      }
       dotR = math.min(dotR, math.max(5.5, corridorH * 0.44));
       final haloR = dotR + 2.0 + (w * 0.08).clamp(0.8, 3.2);
       canvas.drawCircle(dotPos, haloR, Paint()..color = noteCol.withValues(alpha: 0.35));
-      canvas.drawCircle(dotPos, dotR, Paint()..color = noteCol);
-      if (finger != null) _paintFingerBadge(canvas, dotPos, dotR, finger, null, Colors.white, null);
+      // Deepen bright warm notes slightly when carrying white finger text so
+      // finger numbers stay high-contrast whether showLabels is true or false.
+      final badgeFill = finger != null && noteCol.computeLuminance() > 0.38
+          ? UITheme.darken(noteCol, 0.16)
+          : noteCol;
+      canvas.drawCircle(dotPos, dotR, Paint()..color = badgeFill);
+      if (finger != null) {
+        _paintFingerBadge(canvas, dotPos, dotR, finger, null, Colors.white,
+            Colors.white.withValues(alpha: 0.85));
+      }
     } else if (finger != null) {
       final dotR = math.min((w * 0.25).clamp(6.5, 9.5), math.max(5.5, corridorH * 0.44));
       _paintFingerBadge(canvas, dotPos, dotR, finger, const Color(0xFFFFF7E8),
@@ -1033,16 +1052,19 @@ class _PianoPainter extends CustomPainter {
       var dotR = (r.width * 0.28).clamp(2.8, 6.0);
       var pos = Offset(r.center.dx, r.bottom - math.max(10.0, dotR * 2.4));
       if (finger != null) {
-        dotR = (r.width * 0.34).clamp(6.0, 8.5);
-        pos = Offset(r.center.dx, r.bottom - dotR - 6.0);
+        dotR = math.min((r.width * 0.40).clamp(5.5, 8.8), math.max(5.5, r.height * 0.26));
+        pos = Offset(r.center.dx, r.bottom - dotR - 5.5);
       }
-      final haloR = dotR + 1.6 + (r.width * 0.10).clamp(0.8, 2.4);
-      canvas.drawCircle(pos, haloR, Paint()..color = noteCol.withValues(alpha: 0.5));
+      final haloR = math.min(dotR + 1.6 + (r.width * 0.10).clamp(0.8, 2.4), r.width * 0.56);
+      canvas.drawCircle(pos, haloR, Paint()..color = noteCol.withValues(alpha: 0.52));
       canvas.drawCircle(pos, dotR, Paint()..color = Colors.white);
-      if (finger != null) _paintFingerBadge(canvas, pos, dotR, finger, null, slateInk, null);
+      if (finger != null) {
+        _paintFingerBadge(canvas, pos, dotR, finger, null, slateInk,
+            slateInk.withValues(alpha: 0.45));
+      }
     } else if (finger != null) {
-      final fr = (r.width * 0.34).clamp(6.0, 8.5);
-      _paintFingerBadge(canvas, Offset(r.center.dx, r.bottom - fr - 6.0), fr, finger, const Color(0xFFFFF7E8),
+      final fr = math.min((r.width * 0.40).clamp(5.5, 8.8), math.max(5.5, r.height * 0.26));
+      _paintFingerBadge(canvas, Offset(r.center.dx, r.bottom - fr - 5.5), fr, finger, const Color(0xFFFFF7E8),
           UITheme.textDark, const Color(0xFF8C7462));
     }
   }

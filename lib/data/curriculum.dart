@@ -47,16 +47,35 @@ class Curriculum {
     ];
   }
 
+  static List<Map<String, dynamic>> _annotateUnitIndices(
+      List<Map<String, dynamic>> units) {
+    for (var uIdx = 0; uIdx < units.length; uIdx++) {
+      final unit = units[uIdx];
+      final rawLessons = unit['lessons'];
+      if (rawLessons is List) {
+        unit['lessons'] = <Map<String, dynamic>>[
+          for (final l in rawLessons)
+            if (l is Map)
+              <String, dynamic>{
+                ...Map<String, dynamic>.from(l),
+                'unit_idx': uIdx,
+              },
+        ];
+      }
+    }
+    return units;
+  }
+
   // ===========================================================================
   // PUBLIC API
   // ===========================================================================
 
   static List<Map<String, dynamic>> getUnitsForInstrument(String instrumentId) {
     if (instrumentId == MusicTheory.instrumentVoice) {
-      return _getVoiceUnits();
+      return _annotateUnitIndices(_getVoiceUnits());
     }
     if (instrumentId == MusicTheory.instrumentOtamatone) {
-      return _getOtamatoneUnits();
+      return _annotateUnitIndices(_getOtamatoneUnits());
     }
     if (instrumentId == MusicTheory.instrumentTheory) {
       return getTheoryAndCompositionUnits();
@@ -94,7 +113,7 @@ class Curriculum {
     // 6. Multi-Octave Mastery & Extended Range
     units.add(_unitMultiOctaveMastery(instrumentId));
 
-    return units;
+    return _annotateUnitIndices(units);
   }
 
   static List<Map<String, dynamic>> _getOtamatoneUnits() {
@@ -337,13 +356,40 @@ class Curriculum {
     return [unit1, unit2, unit3, unit4, unit5, unit6];
   }
 
+  /// Returns the `0`-based unit index (`0` = Unit 1, `1` = Unit 2, ..., `-1` if
+  /// not found / Daily Pitch / Smart Review) for [lessonId] on [instrumentId].
+  static int findLessonUnitIndex(String lessonId, String instrumentId) {
+    if (lessonId.isEmpty) return -1;
+    int scan(List<Map<String, dynamic>> units) {
+      for (var uIdx = 0; uIdx < units.length; uIdx++) {
+        for (final l in _lessonsOf(units[uIdx])) {
+          if (l['id'] == lessonId) return uIdx;
+        }
+      }
+      return -1;
+    }
+
+    final a = scan(getUnitsForInstrument(instrumentId));
+    if (a >= 0) return a;
+    final b = scan(getTheoryAndCompositionUnits());
+    if (b >= 0) return b;
+    for (final inst in InstrumentRegistry.getAllIds()) {
+      final c = scan(getUnitsForInstrument(inst));
+      if (c >= 0) return c;
+    }
+    return -1;
+  }
+
   /// Finds a lesson by id: first in [instrumentId]'s path, then the Theory path,
   /// then any registered instrument path. Returns `{}` if not found.
   static Map<String, dynamic> findLesson(String lessonId, String instrumentId) {
+    if (lessonId.isEmpty) return <String, dynamic>{};
     Map<String, dynamic>? scan(List<Map<String, dynamic>> units) {
-      for (final unit in units) {
-        for (final l in _lessonsOf(unit)) {
-          if (l['id'] == lessonId) return l;
+      for (var uIdx = 0; uIdx < units.length; uIdx++) {
+        for (final l in _lessonsOf(units[uIdx])) {
+          if (l['id'] == lessonId) {
+            return <String, dynamic>{...l, 'unit_idx': uIdx};
+          }
         }
       }
       return null;
@@ -361,7 +407,7 @@ class Curriculum {
   }
 
   static List<Map<String, dynamic>> getTheoryAndCompositionUnits() {
-    return [
+    return _annotateUnitIndices([
       {
         'id': 'unit_theory_ear_intervals',
         'title': 'Theory Lab 1: Ear Training & Intervals',
@@ -491,7 +537,7 @@ class Curriculum {
               'FAN'),
         ],
       },
-    ];
+    ]);
   }
 
   // ===========================================================================

@@ -2,11 +2,13 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../core/fingering_guide.dart';
 import '../core/music_theory.dart';
 import '../core/ui_theme.dart';
 import '../instruments/instrument_registry.dart';
 import '../services/audio_engine.dart';
 import '../state/app_state.dart';
+import 'fingering_guide_strip.dart';
 import 'mascot_widget.dart';
 import 'nav_icon_widget.dart';
 import 'staff_widget.dart';
@@ -33,6 +35,8 @@ class LessonTeachCard extends StatefulWidget {
     this.colorStaff = true,
     this.showMascot = true,
     this.wrapInCard = true,
+    this.initialShowFingering = true,
+    this.showFingeringToggle = false,
     this.onContinue,
   });
 
@@ -44,6 +48,14 @@ class LessonTeachCard extends StatefulWidget {
   final bool colorStaff;
   final bool showMascot;
   final bool wrapInCard;
+
+  /// Whether per-note fingering / key-position cues start visible (Units 1–2
+  /// pass `true`; Units 3+ pass `false` with [showFingeringToggle] enabled).
+  final bool initialShowFingering;
+
+  /// When true on non-Voice pitched cards, shows a header toggle pill
+  /// (`Key('teach_fingering_toggle_btn')`) to show/hide fingering cues.
+  final bool showFingeringToggle;
   final VoidCallback? onContinue;
 
   static const Duration noteFlashDuration = Duration(milliseconds: 380);
@@ -100,6 +112,7 @@ class _NotePillData {
   final int midi;
   final String label;
   final int staffIndex;
+  NoteFingeringSpec? spec;
   bool lit = false;
   int serial = 0;
 }
@@ -108,6 +121,8 @@ class LessonTeachCardState extends State<LessonTeachCard> {
   final List<_NotePillData> _pills = [];
   final List<Timer> _timers = [];
   int _staffHighlight = -1;
+  int _selectedPillIndex = -1;
+  late bool _showFingering;
 
   late String _instrumentId;
   late String _timbre;
@@ -120,6 +135,7 @@ class LessonTeachCardState extends State<LessonTeachCard> {
   /// Note pill MIDIs in display order (tests / screens).
   List<int> get notePillMidis => [for (final p in _pills) p.midi];
   bool get isVoiceOnly => _voiceOnly;
+  bool get showFingering => _showFingering;
   int get staffHighlightIndex => _staffHighlight;
   bool isNotePillLit(int index) =>
       index >= 0 && index < _pills.length && _pills[index].lit;
@@ -127,6 +143,7 @@ class LessonTeachCardState extends State<LessonTeachCard> {
   @override
   void initState() {
     super.initState();
+    _showFingering = widget.initialShowFingering;
     _configure();
   }
 
@@ -135,8 +152,10 @@ class LessonTeachCardState extends State<LessonTeachCard> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.teachCard != widget.teachCard ||
         oldWidget.exercise != widget.exercise ||
-        oldWidget.instrumentId != widget.instrumentId) {
+        oldWidget.instrumentId != widget.instrumentId ||
+        oldWidget.initialShowFingering != widget.initialShowFingering) {
       _cancelTimers();
+      _showFingering = widget.initialShowFingering;
       _configure();
     }
   }
@@ -180,6 +199,7 @@ class LessonTeachCardState extends State<LessonTeachCard> {
 
     _pills.clear();
     _staffHighlight = -1;
+    _selectedPillIndex = -1;
     if (_voiceOnly) {
       _accent = UITheme.rose;
       _accentShadow = UITheme.roseShadow;
@@ -231,6 +251,16 @@ class LessonTeachCardState extends State<LessonTeachCard> {
           }
           _pills.add(_NotePillData(m, label, i));
         }
+        if (_pills.isNotEmpty) {
+          final specs = FingeringGuide.resolveSequence(
+            [for (final p in _pills) p.midi],
+            _instrumentId,
+            preferFlats: _preferFlats,
+          );
+          for (var i = 0; i < _pills.length && i < specs.length; i++) {
+            _pills[i].spec = specs[i];
+          }
+        }
       }
     }
   }
@@ -257,6 +287,7 @@ class LessonTeachCardState extends State<LessonTeachCard> {
     final serial = pill.serial;
     setState(() {
       pill.lit = true;
+      _selectedPillIndex = index;
       if (pill.staffIndex >= 0) _staffHighlight = pill.staffIndex;
     });
     _timers.add(Timer(LessonTeachCard.noteFlashDuration, () {
@@ -313,11 +344,14 @@ class LessonTeachCardState extends State<LessonTeachCard> {
         for (final b in rawBullets)
           if ('$b'.trim().isNotEmpty) '$b'.trim(),
     ];
-    final gap = smallMob ? 7.0 : 12.0;
+    final gap = smallMob ? 6.0 : 12.0;
+    final canShowFingering = !_voiceOnly && _pills.isNotEmpty;
+    final showGuidesNow = _showFingering && canShowFingering;
 
     final pills = Wrap(
       spacing: 8,
       runSpacing: 6,
+      crossAxisAlignment: WrapCrossAlignment.center,
       children: [
         const StorybookPill(
           text: 'LEARN FIRST',
@@ -342,6 +376,8 @@ class LessonTeachCardState extends State<LessonTeachCard> {
             backgroundColor: UITheme.bgSubtle,
             textColor: UITheme.textMuted,
           ),
+        if (widget.showFingeringToggle && canShowFingering)
+          _buildFingeringTogglePill(smallMob),
       ],
     );
 
@@ -416,16 +452,29 @@ class LessonTeachCardState extends State<LessonTeachCard> {
     if (_voiceOnly) {
       children.add(_buildVocalStrip(smallMob));
     } else {
-      children.add(_buildStaff(smallMob, isMob));
+      children.add(_buildStaff(smallMob, isMob, showGuidesNow: showGuidesNow));
       if (_pills.isNotEmpty) {
         children
-          ..add(SizedBox(height: smallMob ? 7 : 10))
-          ..add(_buildInstrumentPills(smallMob));
+          ..add(SizedBox(height: smallMob ? 6 : 10))
+          ..add(_buildInstrumentPills(smallMob, showGuidesNow: showGuidesNow));
+        if (showGuidesNow) {
+          children
+            ..add(SizedBox(height: smallMob ? 6 : 8))
+            ..add(FingeringGuideStrip(
+              midis: notePillMidis,
+              activeIndex: _selectedPillIndex,
+              instrumentId: _instrumentId,
+              preferFlats: _preferFlats,
+              compact: true,
+              showNoteNames: false,
+              accentColor: _accent,
+            ));
+        }
       }
     }
 
     children
-      ..add(SizedBox(height: smallMob ? 9 : gap + 2))
+      ..add(SizedBox(height: smallMob ? 8 : gap + 2))
       ..add(_buildActions(smallMob));
 
     return Column(
@@ -478,12 +527,52 @@ class LessonTeachCardState extends State<LessonTeachCard> {
     );
   }
 
-  Widget _buildStaff(bool smallMob, bool isMob) {
+  Widget _buildFingeringTogglePill(bool smallMob) {
+    final active = _showFingering;
+    final label = FingeringGuide.toggleLabelFor(
+      _instrumentId,
+      showing: active,
+      compact: smallMob,
+    );
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        key: const Key('teach_fingering_toggle_btn'),
+        borderRadius: BorderRadius.circular(999),
+        onTap: () => setState(() => _showFingering = !_showFingering),
+        child: Container(
+          padding: EdgeInsets.symmetric(
+            horizontal: smallMob ? 9 : 11,
+            vertical: smallMob ? 4 : 5,
+          ),
+          decoration: BoxDecoration(
+            color: active ? UITheme.tintSurface(_accent, 0.82) : UITheme.bgCard,
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(
+              color: active ? _accent : UITheme.borderSoft,
+              width: active ? 1.4 : 1.1,
+            ),
+          ),
+          child: Text(
+            label,
+            maxLines: 1,
+            style: UITheme.displayStyle(
+              size: smallMob ? 11.5 : 12.5,
+              color: active ? _accentShadow : UITheme.textMuted,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildStaff(bool smallMob, bool isMob, {bool showGuidesNow = false}) {
     final tc = widget.teachCard;
     final clef = '${tc['clef'] ?? 'treble'}';
+    final rhythm = '${tc['rhythm_symbol'] ?? ''}';
     final h = clef == 'grand'
-        ? (smallMob ? 158.0 : 178.0)
-        : (smallMob ? 120.0 : (isMob ? 146.0 : 166.0));
+        ? (smallMob ? (showGuidesNow ? 148.0 : 158.0) : 178.0)
+        : (smallMob ? (showGuidesNow ? 104.0 : 120.0) : (isMob ? 146.0 : 166.0));
     final staffOffset = InstrumentRegistry.getModuleOrNull(_instrumentId)?.writtenStaffMidiOffset ??
         (_instrumentId == MusicTheory.instrumentGuitar ? 12 : 0);
     return Container(
@@ -501,7 +590,8 @@ class LessonTeachCardState extends State<LessonTeachCard> {
         timeSignature: '${tc['time_signature'] ?? ''}',
         preferFlats: _preferFlats,
         colorNotes: widget.colorStaff,
-        rhythmSymbol: '${tc['rhythm_symbol'] ?? ''}',
+        showNoteNames: showGuidesNow && rhythm.isEmpty,
+        rhythmSymbol: rhythm,
         highlightIndex: _staffHighlight,
         displayOctaveShift: staffOffset,
         tappable: _pills.isNotEmpty,
@@ -511,23 +601,23 @@ class LessonTeachCardState extends State<LessonTeachCard> {
     );
   }
 
-  Widget _buildInstrumentPills(bool smallMob) {
+  Widget _buildInstrumentPills(bool smallMob, {bool showGuidesNow = false}) {
     return Wrap(
       key: const Key('teach_note_pills'),
       alignment: WrapAlignment.center,
       crossAxisAlignment: WrapCrossAlignment.center,
-      spacing: smallMob ? 6 : 8,
+      spacing: smallMob ? 5 : 8,
       runSpacing: 6,
       children: [
         if (smallMob)
           Tooltip(
             message: 'Tap a note to hear it',
             child: SizedBox(
-              width: 22,
+              width: 20,
               height: 38,
               child: Center(
                 widthFactor: 1,
-                child: NavIconWidget('sound_on', size: 18, color: _accentShadow),
+                child: NavIconWidget('sound_on', size: 17, color: _accentShadow),
               ),
             ),
           )
@@ -540,29 +630,71 @@ class LessonTeachCardState extends State<LessonTeachCard> {
                   style: UITheme.bodyStyle(size: 14, color: UITheme.textMuted)),
             ),
           ),
-        for (int i = 0; i < _pills.length; i++) _notePill(i, smallMob: smallMob),
+        for (int i = 0; i < _pills.length; i++)
+          _notePill(i, smallMob: smallMob, showFingeringBadge: showGuidesNow),
       ],
     );
   }
 
-  Widget _notePill(int i, {bool smallMob = false}) {
+  Widget _notePill(int i, {bool smallMob = false, bool showFingeringBadge = false}) {
     final p = _pills[i];
     final lit = p.lit;
+    final spec = showFingeringBadge ? p.spec : null;
+    final hasSub = spec != null && !_voiceOnly;
+    final radius = hasSub ? 14.0 : 999.0;
+
+    Widget? subBadge;
+    if (spec != null && !_voiceOnly) {
+      if (spec.diziHoles != null) {
+        subBadge = DiziHolesMiniWidget(
+          holes: spec.diziHoles!,
+          overblow: spec.diziOverblow,
+          height: smallMob ? 11.0 : 12.5,
+          inkColor: lit ? Colors.white : UITheme.textDark,
+          paperColor: lit ? _accent : UITheme.bgCard,
+          overblowColor: lit ? UITheme.yellow : UITheme.red,
+        );
+      } else if (spec.trumpetValves != null) {
+        subBadge = TrumpetValvesMiniWidget(
+          pressedValves: spec.trumpetValves!,
+          height: smallMob ? 13.0 : 14.5,
+          inverted: lit,
+        );
+      } else if (spec.shortBadge.isNotEmpty) {
+        subBadge = Text(
+          spec.shortBadge,
+          maxLines: 1,
+          style: UITheme.bodyBoldStyle(
+            size: smallMob ? 9.5 : 10.5,
+            color: lit ? Colors.white.withValues(alpha: 0.92) : UITheme.textMuted,
+          ),
+        );
+      }
+    }
+
     return Tooltip(
-      message: 'Tap to hear ${MusicTheory.midiToFullName(p.midi)}',
+      message: spec != null
+          ? 'Tap to hear ${MusicTheory.midiToFullName(p.midi)} — ${spec.detail}'
+          : 'Tap to hear ${MusicTheory.midiToFullName(p.midi)}',
       child: Material(
         color: Colors.transparent,
         child: InkWell(
           key: Key('teach_note_pill_$i'),
-          borderRadius: BorderRadius.circular(999),
+          borderRadius: BorderRadius.circular(radius),
           onTap: () => pressNotePill(i),
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 90),
-            constraints: BoxConstraints(minWidth: smallMob ? 44 : 48, minHeight: smallMob ? 38 : 44),
-            padding: EdgeInsets.symmetric(horizontal: smallMob ? 10 : 12, vertical: smallMob ? 6 : 8),
+            constraints: BoxConstraints(
+              minWidth: smallMob ? 44 : 48,
+              minHeight: smallMob ? 38 : 44,
+            ),
+            padding: EdgeInsets.symmetric(
+              horizontal: smallMob ? (hasSub ? 7 : 10) : 12,
+              vertical: smallMob ? (hasSub ? 4 : 6) : (hasSub ? 5 : 8),
+            ),
             decoration: BoxDecoration(
               color: lit ? _accent : UITheme.bgSurface,
-              borderRadius: BorderRadius.circular(999),
+              borderRadius: BorderRadius.circular(radius),
               border: Border(
                 top: BorderSide(color: lit ? _accentShadow : _accentShadow.withValues(alpha: 0.28), width: 1.1),
                 left: BorderSide(color: lit ? _accentShadow : _accentShadow.withValues(alpha: 0.28), width: 1.1),
@@ -577,14 +709,30 @@ class LessonTeachCardState extends State<LessonTeachCard> {
             ),
             child: Center(
               widthFactor: 1,
-              child: Text(
-                p.label,
-                maxLines: 1,
-                style: UITheme.displayStyle(
-                  size: smallMob ? 14 : 15,
-                  color: lit ? Colors.white : _accentShadow,
-                ),
-              ),
+              child: subBadge == null
+                  ? Text(
+                      p.label,
+                      maxLines: 1,
+                      style: UITheme.displayStyle(
+                        size: smallMob ? 14 : 15,
+                        color: lit ? Colors.white : _accentShadow,
+                      ),
+                    )
+                  : Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          p.label,
+                          maxLines: 1,
+                          style: UITheme.displayStyle(
+                            size: smallMob ? 13 : 14.5,
+                            color: lit ? Colors.white : _accentShadow,
+                          ),
+                        ),
+                        const SizedBox(height: 1.5),
+                        subBadge,
+                      ],
+                    ),
             ),
           ),
         ),
