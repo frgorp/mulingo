@@ -1009,9 +1009,10 @@ class _VocalPitchLanePainter extends CustomPainter {
       // Honey-gold NOW playhead (behind the voice dot)
       canvas.drawLine(Offset(nowX, plot.top), Offset(nowX, plot.bottom),
           _stroke(UITheme.yellow, narrow ? 2.8 : 2.4)..strokeCap = StrokeCap.butt);
+      final double footerCy = plot.bottom + (h - plot.bottom) * 0.5;
       if (!compact) {
         _text(canvas, 'NOW',
-            x: nowX - 24, cy: h - 13.0, maxW: 48, size: narrow ? 13 : 11, color: UITheme.yellow, align: TextAlign.center);
+            x: nowX - 24, cy: footerCy, maxW: 48, size: narrow ? 12 : 11, color: UITheme.yellow, align: TextAlign.center);
       }
       final segs = <(Offset, Offset, Color, double)>[];
       for (var i = 1; i < c._trail.length; i++) {
@@ -1262,10 +1263,12 @@ class _VocalPitchLanePainter extends CustomPainter {
           _ => c.formatShortNoteName(tm),
         };
       }
+      final double labelLeft = center ? bx + 2 : bx + 14.0;
+      final double labelMaxW = math.max(12.0, center ? bw - 4.0 : bw - 18.0);
       _text(canvas, label,
-          x: center ? bx + 2 : bx + 7.0,
+          x: labelLeft,
           cy: ty,
-          maxW: maxW,
+          maxW: labelMaxW,
           size: fs,
           color: Colors.white,
           align: center ? TextAlign.center : TextAlign.left);
@@ -1374,11 +1377,33 @@ class _VocalPitchLanePainter extends CustomPainter {
       final fs = compact ? 12.0 : 14.0;
       final tagW = (CanvasText.measure(tag, size: fs).width + 16.0).clamp(44.0, 98.0).toDouble();
       final tagH = compact ? 22.0 : 26.0;
-      var tagX = dotX + dotR + 8.0;
-      if (tagX + tagW > plot.right - 3.0) {
-        tagX = math.max(plot.left + 3.0, dotX - dotR - tagW - 8.0);
+      double tagX;
+      double tagY;
+      // In target-bar mode, float the pill cleanly ABOVE (or below) the active bar so
+      // it never covers the bar's note/solfège text!
+      final avoidTargetBar = !c._freeTuner &&
+          !c._glide &&
+          !c._karaoke &&
+          activeMidi != null &&
+          !activeHidden &&
+          activeY >= 0.0 &&
+          (vy - activeY).abs() < 26.0;
+      if (avoidTargetBar) {
+        tagX = (dotX - tagW * 0.5).clamp(plot.left + 4.0, math.max(plot.left + 4.0, plot.right - tagW - 4.0)).toDouble();
+        final aboveY = activeY - (compact ? 14.0 : 18.0) - tagH - 4.0;
+        final belowY = activeY + (compact ? 14.0 : 18.0) + 4.0;
+        tagY = aboveY >= plot.top + 3.0
+            ? aboveY
+            : math.min(plot.bottom - tagH - 3.0, belowY);
+      } else {
+        tagX = dotX + dotR + 8.0;
+        if (tagX + tagW > plot.right - 3.0) {
+          tagX = math.max(plot.left + 3.0, dotX - dotR - tagW - 8.0);
+        }
+        tagY = (vy - tagH * 0.5)
+            .clamp(plot.top + 3.0, math.max(plot.top + 3.0, plot.bottom - tagH - 3.0))
+            .toDouble();
       }
-      final tagY = (vy - tagH * 0.5).clamp(plot.top + 3.0, math.max(plot.top + 3.0, plot.bottom - tagH - 3.0)).toDouble();
       final r = Rect.fromLTWH(tagX, tagY, tagW, tagH);
       _pill(canvas, r, _darkPill.withValues(alpha: 0.92 * a),
           border: vCol.withValues(alpha: 0.90 * a), borderW: 1.8);
@@ -1557,14 +1582,15 @@ class _VocalPitchLanePainter extends CustomPainter {
         x: 12.0, cy: headerCy, maxW: math.max(40.0, rightEdge - 12.0), size: headerFs, color: statusCol);
 
     if (!compact) {
-      final my = h - 14.0;
+      final footerCy = _plot.bottom + (h - _plot.bottom) * 0.5;
+      final my = footerCy - 3.5;
       final mr = Rect.fromLTWH(meterX, my, meterW, 7.0);
       canvas.drawRect(mr, Paint()..color = const Color(0xFF303A58));
       final level = (c._rms * 6.5).clamp(0.0, 1.0);
       canvas.drawRect(Rect.fromLTWH(meterX, my, meterW * level, 7.0),
           Paint()..color = level > 0.08 ? UITheme.green : UITheme.blue);
       final micX = c._karaoke ? meterX - 36.0 : (narrow ? 8.0 : 12.0);
-      _text(canvas, 'MIC', x: micX, cy: my + 3.5, maxW: 32.0, size: 11, color: const Color(0xFF9AA8C7));
+      _text(canvas, 'MIC', x: micX, cy: footerCy, maxW: 32.0, size: 11, color: const Color(0xFF9AA8C7));
     }
   }
 

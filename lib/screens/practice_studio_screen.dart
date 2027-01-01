@@ -464,7 +464,7 @@ class PracticeStudioScreenState extends State<PracticeStudioScreen> {
       children: [
         Expanded(child: titleCol),
         const SizedBox(width: 12),
-        dropdown(188),
+        dropdown(224),
       ],
     );
   }

@@ -322,31 +322,36 @@ class _PopBandPainter extends CustomPainter {
       final bannerRect = Rect.fromLTWH(padX, bannerY, size.width - padX * 2, bannerH);
       _roundBox(canvas, bannerRect, _ribbon, UITheme.borderSoft, 8, 1.2);
       canvas.drawRect(Rect.fromLTWH(padX + 2, bannerY + 5, 4, bannerH - 10), Paint()..color = secCol);
-      final double half = (bannerRect.width - 20) * 0.55;
-      CanvasText.paintBaseline(canvas, '$secName · Bar ${active + 1}/${bars.length}', padX + 12, bannerY + 18,
-          size: 13, color: UITheme.darken(secCol, 0.1), maxWidth: half, display: true);
-      CanvasText.paintBaseline(canvas, '$grooveTitle · Hits: ${widget.grooveHits}', padX + 12 + half, bannerY + 18,
-          size: 11, color: UITheme.greenShadow, maxWidth: bannerRect.width - half - 20, align: TextAlign.right);
+      final double half = (bannerRect.width - 20) * 0.54;
+      CanvasText.paintInRect(canvas, '$secName · Bar ${active + 1}/${bars.length}',
+          Rect.fromLTWH(padX + 12, bannerY, half, bannerH),
+          size: 12.5, color: UITheme.darken(secCol, 0.1), align: TextAlign.left, display: true);
+      final String rightTxt = size.width < 410.0 ? 'Hits: ${widget.grooveHits}' : '$grooveTitle · Hits: ${widget.grooveHits}';
+      CanvasText.paintInRect(canvas, rightTxt,
+          Rect.fromLTWH(padX + 12 + half, bannerY, bannerRect.width - half - 20, bannerH),
+          size: 11.5, color: UITheme.greenShadow, align: TextAlign.right);
     } else {
       final double secW = lay.secW;
       // Left Section Storybook Ribbon (VERSE / PRE-CHORUS / CHORUS + Bar Count)
       final secRect = Rect.fromLTWH(padX, topY, secW, topH);
       _roundBox(canvas, secRect, _ribbon, UITheme.borderSoft, 10, 1.5);
       canvas.drawRect(Rect.fromLTWH(padX + 2, topY + 8, 5, topH - 16), Paint()..color = secCol);
-      CanvasText.paintBaseline(canvas, secName, padX + 14, topY + 28,
-          size: 14, color: UITheme.darken(secCol, 0.1), maxWidth: secW - 18, display: true);
-      CanvasText.paintBaseline(canvas, 'Bar ${active + 1} of ${bars.length}', padX + 14, topY + 47,
-          size: 12, color: UITheme.textDark, maxWidth: secW - 18, weight: FontWeight.w400);
-      CanvasText.paintBaseline(canvas, 'LEAD SHEET', padX + 14, topY + 64,
-          size: 10, color: UITheme.textMuted, maxWidth: secW - 18, weight: FontWeight.w400);
+      CanvasText.paintInRect(canvas, secName, Rect.fromLTWH(padX + 14, topY + 7, secW - 18, 20),
+          size: 14, color: UITheme.darken(secCol, 0.1), align: TextAlign.left, display: true);
+      CanvasText.paintInRect(canvas, 'Bar ${active + 1} of ${bars.length}',
+          Rect.fromLTWH(padX + 14, topY + 29, secW - 18, 17),
+          size: 12, color: UITheme.textDark, align: TextAlign.left, weight: FontWeight.w400);
+      CanvasText.paintInRect(canvas, 'LEAD SHEET', Rect.fromLTWH(padX + 14, topY + 47, secW - 18, 15),
+          size: 10, color: UITheme.textMuted, align: TextAlign.left, weight: FontWeight.w400);
 
       // Left Groove Summary Card
       final gRect = Rect.fromLTWH(padX, botY, secW, botH);
       _roundBox(canvas, gRect, _ribbon, UITheme.borderSoft, 10, 1.5);
-      CanvasText.paintBaseline(canvas, grooveTitle, padX + 6, botY + botH * 0.5 - 4,
-          size: 11, color: UITheme.orangeShadow, maxWidth: secW - 12, align: TextAlign.center);
-      CanvasText.paintBaseline(canvas, 'Hits: ${widget.grooveHits}', padX + 6, botY + botH * 0.5 + 15,
-          size: 13, color: UITheme.greenShadow, maxWidth: secW - 12, align: TextAlign.center);
+      CanvasText.paintInRect(canvas, grooveTitle, Rect.fromLTWH(padX + 6, botY + 6, secW - 12, botH * 0.44),
+          size: 11, color: UITheme.orangeShadow, align: TextAlign.center);
+      CanvasText.paintInRect(canvas, 'Hits: ${widget.grooveHits}',
+          Rect.fromLTWH(padX + 6, botY + botH * 0.48, secW - 12, botH * 0.44),
+          size: 13, color: UITheme.greenShadow, align: TextAlign.center);
     }
 
     _paintLeadSheet(canvas, lay, bars, active, pageStart, hitFlash);
@@ -357,8 +362,8 @@ class _PopBandPainter extends CustomPainter {
       final double cw = (size.width - 24).clamp(80.0, 240.0);
       final cr = Rect.fromLTWH(size.width * 0.5 - cw / 2, size.height * 0.5 - 24, cw, 48);
       _roundBox(canvas, cr, UITheme.yellow.withValues(alpha: 0.96), Colors.white, 12, 2.5);
-      CanvasText.paintBaseline(canvas, 'BAND COUNT-IN: ${widget.countInNum}', cr.left + 6, cr.top + 31,
-          size: compact ? 16 : 18, maxWidth: cr.width - 12, align: TextAlign.center, display: true);
+      CanvasText.paintInRect(canvas, 'BAND COUNT-IN: ${widget.countInNum}', cr.deflate(4),
+          size: compact ? 16 : 18, align: TextAlign.center, display: true);
     }
   }
 
@@ -423,8 +428,8 @@ class _PopBandPainter extends CustomPainter {
         final tagR = Rect.fromLTWH(bx + (barW - hdr.tagW) * 0.5, topY + 25.5, hdr.tagW, tagH);
         _roundBox(canvas, tagR, isCur ? const Color(0xFFF7DFAC) : const Color(0xFFEFE6D5),
             const Color(0xFFD6C8AF), 5, 1);
-        CanvasText.paintBaseline(canvas, romanTxt, tagR.left + 2, tagR.top + tagH * 0.5 + 3.2,
-            size: tagFs, color: UITheme.textDark, maxWidth: tagR.width - 4, align: TextAlign.center);
+        CanvasText.paintInRect(canvas, romanTxt, tagR.deflate(1),
+            size: tagFs, color: UITheme.textDark, align: TextAlign.center);
       } else {
         // Big bold chord symbol + Nashville numeral tag on the top half of the measure
         final double tagLeft = bx + barW - hdr.tagW - (compact ? 6.0 : 10.0);
@@ -436,8 +441,8 @@ class _PopBandPainter extends CustomPainter {
           final tagR = Rect.fromLTWH(tagLeft, topY + (compact ? 8.0 : 12.0), hdr.tagW, tagH);
           _roundBox(canvas, tagR, isCur ? const Color(0xFFF7DFAC) : const Color(0xFFEFE6D5),
               const Color(0xFFD6C8AF), 6, 1);
-          CanvasText.paintBaseline(canvas, romanTxt, tagR.left + 2, tagR.top + tagH * 0.5 + 4,
-              size: tagFs, color: UITheme.textDark, maxWidth: tagR.width - 4, align: TextAlign.center);
+          CanvasText.paintInRect(canvas, romanTxt, tagR.deflate(1),
+              size: tagFs, color: UITheme.textDark, align: TextAlign.center);
         }
       }
 

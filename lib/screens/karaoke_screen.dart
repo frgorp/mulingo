@@ -1684,7 +1684,7 @@ class KaraokeScreenState extends State<KaraokeScreen> with SingleTickerProviderS
         tintBg: tint,
         textColor: fg,
         fontSize: fs,
-        height: 46,
+        height: smallMob ? 46 : 48,
         padding: pillPad,
         expand: smallMob,
       );
@@ -1771,7 +1771,7 @@ class KaraokeScreenState extends State<KaraokeScreen> with SingleTickerProviderS
               tintBg: UITheme.goldTint,
               textColor: UITheme.yellowShadow,
               fontSize: fs,
-              height: 46,
+              height: smallMob ? 46 : 48,
               padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
               expand: true,
             ),

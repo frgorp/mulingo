@@ -4737,7 +4737,7 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
             ),
             const SizedBox(width: 5),
             Expanded(
-              child: _quietRoomButton('Quiet Room', () {
+              child: _quietRoomButton('Quiet', () {
                 if (_answered || !_wbActive) return;
                 AudioEngine.instance.playNote(cur, duration: 0.7, timbre: _wbInst);
                 _advanceWbNote();

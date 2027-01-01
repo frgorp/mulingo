@@ -438,7 +438,7 @@ class _BadgesBody extends StatelessWidget {
       );
     }
 
-    final xpText = dayXp > 0 ? '$dayXp XP' : (isToday ? 'Today' : '·');
+    final xpText = dayXp > 0 ? '$dayXp XP' : (isToday ? 'Today' : '—');
     final xpColor = met
         ? UITheme.greenShadow
         : (practiced ? UITheme.orangeShadow : UITheme.textMuted);

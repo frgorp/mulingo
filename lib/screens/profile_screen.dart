@@ -689,18 +689,23 @@ class ProfileScreenState extends State<ProfileScreen> {
     }
 
     final rename = Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
       children: [
         Expanded(
-          child: TextField(
-            key: const Key('rename_profile_input'),
-            controller: _renameCtrl,
-            style: UITheme.bodyStyle(size: _isMobile ? 16 : 14),
-            textInputAction: TextInputAction.done,
-            onSubmitted: (_) => _onRename(),
-            decoration: InputDecoration(
-              isDense: true,
-              hintText: 'Rename $activeName...',
-              constraints: BoxConstraints(minHeight: _btnH),
+          child: SizedBox(
+            height: _btnH,
+            child: TextField(
+              key: const Key('rename_profile_input'),
+              controller: _renameCtrl,
+              style: UITheme.bodyStyle(size: _isMobile ? 16 : 14),
+              textAlignVertical: TextAlignVertical.center,
+              textInputAction: TextInputAction.done,
+              onSubmitted: (_) => _onRename(),
+              decoration: InputDecoration(
+                isDense: true,
+                hintText: 'Rename $activeName...',
+                contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              ),
             ),
           ),
         ),

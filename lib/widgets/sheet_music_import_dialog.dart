@@ -1142,7 +1142,7 @@ class SheetMusicImportDialogState extends State<SheetMusicImportDialog> {
       ),
       child: Row(
         children: [
-          tab(SheetMusicImportDialog.tabPhoto, 'Photo Scanner (OMR)', 'Photo Scan', UITheme.purple),
+          tab(SheetMusicImportDialog.tabPhoto, 'Photo Scanner (OMR)', 'Photo', UITheme.purple),
           const SizedBox(width: 4),
           tab(SheetMusicImportDialog.tabFile, 'MusicXML / MIDI File', 'File / MIDI', UITheme.teal),
           const SizedBox(width: 4),
@@ -1916,12 +1916,15 @@ class SheetMusicImportDialogState extends State<SheetMusicImportDialog> {
           key: const Key('import_rec_staff'),
           child: _recRh.isEmpty
               ? SizedBox(
-                  height: smallMob ? 110 : 134,
+                  height: smallMob ? 84 : 134,
                   child: Center(
-                    child: Text(
-                      'Your quantized sheet music (with auto chords) appears here.',
-                      textAlign: TextAlign.center,
-                      style: UITheme.bodyStyle(size: 13, color: UITheme.textMuted),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      child: Text(
+                        'Your quantized sheet music (with auto chords) appears here.',
+                        textAlign: TextAlign.center,
+                        style: UITheme.bodyStyle(size: 13, color: UITheme.textMuted),
+                      ),
                     ),
                   ),
                 )

@@ -972,10 +972,11 @@ class TheoryScreenState extends State<TheoryScreen> {
           );
 
     final titleField = SizedBox(
-      height: 46,
+      height: 44,
       child: TextField(
         key: const Key('composer_title_input'),
         controller: _titleCtrl,
+        textAlignVertical: TextAlignVertical.center,
         style: UITheme.bodyStyle(size: 14),
         cursorColor: UITheme.textDark,
         decoration: InputDecoration(
@@ -984,7 +985,7 @@ class TheoryScreenState extends State<TheoryScreen> {
           filled: true,
           fillColor: UITheme.bgSubtle,
           isDense: true,
-          contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+          contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
           enabledBorder: OutlineInputBorder(
             borderRadius: BorderRadius.circular(12),
             borderSide: const BorderSide(color: UITheme.borderSoft),
@@ -1538,13 +1539,16 @@ class TheoryScreenState extends State<TheoryScreen> {
             mainAxisSize: MainAxisSize.min,
             children: [
               Row(
-                crossAxisAlignment: CrossAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Flexible(child: Text('${lesson['title']}', style: UITheme.displayStyle(size: 16))),
                   const SizedBox(width: 8),
-                  Text(starStr,
-                      style: UITheme.bodyStyle(
-                          size: 14, color: stars > 0 ? UITheme.yellowShadow : const Color(0xFFCBD5E4))),
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Text(starStr,
+                        style: UITheme.bodyStyle(
+                            size: 14, color: stars > 0 ? UITheme.yellowShadow : const Color(0xFFCBD5E4))),
+                  ),
                 ],
               ),
               const SizedBox(height: 2),

@@ -311,7 +311,7 @@ class StorybookButton extends StatefulWidget {
     this.fontSize = 16,
     this.radius = 16,
     this.height,
-    this.padding = const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
+    this.padding = const EdgeInsets.symmetric(horizontal: 18, vertical: 6),
     this.leading,
     this.trailing,
     this.expand = false,
@@ -354,13 +354,25 @@ class _StorybookButtonState extends State<StorybookButton> {
     final fg = enabled ? widget.textColor : UITheme.textMuted;
     final bottomLip = enabled ? (_pressed ? 1.5 : 4.0) : 2.0;
 
+    final resolvedPad = widget.padding.resolve(Directionality.of(context));
+    // Compensate the thicker 3D bottom lip so label text sits dead-center vertically
+    // alongside adjacent StorybookSoftButton / StorybookOutlineButton siblings.
+    final lipComp = enabled && !_pressed ? 1.5 : 0.0;
+    final balancedPad = EdgeInsets.fromLTRB(
+      resolvedPad.left,
+      resolvedPad.top + lipComp,
+      resolvedPad.right,
+      (resolvedPad.bottom - lipComp).clamp(0.0, resolvedPad.bottom),
+    );
+    final hasLabel = widget.label.isNotEmpty;
+
     final inner = AnimatedContainer(
       duration: const Duration(milliseconds: 70),
-      constraints: widget.height != null
-          ? BoxConstraints(minHeight: widget.height!)
-          : const BoxConstraints(minHeight: 44),
-      width: widget.expand ? double.infinity : null,
-      padding: widget.padding,
+      constraints: BoxConstraints(
+        minHeight: widget.height ?? 44,
+        minWidth: widget.expand ? double.infinity : 0,
+      ),
+      padding: balancedPad,
       transform: Matrix4.translationValues(0, _pressed && enabled ? 2.0 : 0.0, 0),
       decoration: BoxDecoration(
         color: bg,
@@ -381,32 +393,38 @@ class _StorybookButtonState extends State<StorybookButton> {
               ]
             : null,
       ),
-      child: Row(
-        mainAxisSize: widget.expand ? MainAxisSize.max : MainAxisSize.min,
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          if (widget.leading != null) ...[
-            widget.leading!,
-            const SizedBox(width: 8),
-          ],
-          Flexible(
-            child: Text(
-              widget.label,
-              textAlign: TextAlign.center,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: UITheme.displayStyle(
-                size: widget.fontSize,
-                color: fg,
-                weight: FontWeight.w700,
+      child: Center(
+        widthFactor: widget.expand ? null : 1.0,
+        heightFactor: 1.0,
+        child: Row(
+          mainAxisSize: widget.expand ? MainAxisSize.max : MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.center,
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            if (widget.leading != null) ...[
+              widget.leading!,
+              if (hasLabel) const SizedBox(width: 8),
+            ],
+            if (hasLabel)
+              Flexible(
+                child: Text(
+                  widget.label,
+                  textAlign: TextAlign.center,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: UITheme.displayStyle(
+                    size: widget.fontSize,
+                    color: fg,
+                    weight: FontWeight.w700,
+                  ),
+                ),
               ),
-            ),
-          ),
-          if (widget.trailing != null) ...[
-            const SizedBox(width: 8),
-            widget.trailing!,
+            if (widget.trailing != null) ...[
+              if (hasLabel) const SizedBox(width: 8),
+              widget.trailing!,
+            ],
           ],
-        ],
+        ),
       ),
     );
 
@@ -440,7 +458,7 @@ class StorybookOutlineButton extends StatelessWidget {
     this.fontSize = 15,
     this.radius = 14,
     this.height = 44,
-    this.padding = const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+    this.padding = const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
     this.leading,
     this.trailing,
     this.expand = false,
@@ -462,61 +480,78 @@ class StorybookOutlineButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final enabled = onPressed != null;
+    final resolvedPad = padding.resolve(Directionality.of(context));
+    final balancedPad = EdgeInsets.fromLTRB(
+      resolvedPad.left,
+      resolvedPad.top + 0.5,
+      resolvedPad.right,
+      (resolvedPad.bottom - 0.5).clamp(0.0, resolvedPad.bottom),
+    );
     return Material(
       color: Colors.transparent,
-      child: Ink(
-        width: expand ? double.infinity : null,
-        decoration: BoxDecoration(
-          color: enabled ? fillColor : UITheme.bgSubtle,
-          borderRadius: BorderRadius.circular(radius),
-          border: Border(
-            top: BorderSide(color: borderColor, width: 1.2),
-            left: BorderSide(color: borderColor, width: 1.2),
-            right: BorderSide(color: borderColor, width: 1.2),
-            bottom: BorderSide(color: borderColor, width: 2.2),
-          ),
-          boxShadow: enabled
-              ? const [
-                  BoxShadow(
-                    color: UITheme.shadowWarm,
-                    blurRadius: 3,
-                    offset: Offset(0, 1),
-                  ),
-                ]
-              : null,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          minHeight: height,
+          minWidth: expand ? double.infinity : 0,
         ),
-        child: InkWell(
-          onTap: onPressed,
-          borderRadius: BorderRadius.circular(radius),
-          child: Container(
-            constraints: BoxConstraints(minHeight: height),
-            padding: padding,
-            child: Row(
-              mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                if (leading != null) ...[
-                  leading!,
-                  const SizedBox(width: 7),
-                ],
-                Flexible(
-                  child: Text(
-                    label,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    textAlign: TextAlign.center,
-                    style: UITheme.displayStyle(
-                      size: fontSize,
-                      color: enabled ? textColor : UITheme.textMuted,
-                      weight: fontSize >= 16 ? FontWeight.w700 : FontWeight.w600,
+        child: Ink(
+          decoration: BoxDecoration(
+            color: enabled ? fillColor : UITheme.bgSubtle,
+            borderRadius: BorderRadius.circular(radius),
+            border: Border(
+              top: BorderSide(color: borderColor, width: 1.2),
+              left: BorderSide(color: borderColor, width: 1.2),
+              right: BorderSide(color: borderColor, width: 1.2),
+              bottom: BorderSide(color: borderColor, width: 2.2),
+            ),
+            boxShadow: enabled
+                ? const [
+                    BoxShadow(
+                      color: UITheme.shadowWarm,
+                      blurRadius: 3,
+                      offset: Offset(0, 1),
                     ),
-                  ),
+                  ]
+                : null,
+          ),
+          child: InkWell(
+            onTap: onPressed,
+            borderRadius: BorderRadius.circular(radius),
+            child: Padding(
+              padding: balancedPad,
+              child: Center(
+                widthFactor: expand ? null : 1.0,
+                heightFactor: 1.0,
+                child: Row(
+                  mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    if (leading != null) ...[
+                      leading!,
+                      if (label.isNotEmpty) const SizedBox(width: 7),
+                    ],
+                    if (label.isNotEmpty)
+                      Flexible(
+                        child: Text(
+                          label,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          textAlign: TextAlign.center,
+                          style: UITheme.displayStyle(
+                            size: fontSize,
+                            color: enabled ? textColor : UITheme.textMuted,
+                            weight: fontSize >= 16 ? FontWeight.w700 : FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    if (trailing != null) ...[
+                      if (label.isNotEmpty) const SizedBox(width: 6),
+                      trailing!,
+                    ],
+                  ],
                 ),
-                if (trailing != null) ...[
-                  const SizedBox(width: 6),
-                  trailing!,
-                ],
-              ],
+              ),
             ),
           ),
         ),
@@ -536,7 +571,7 @@ class StorybookSoftButton extends StatelessWidget {
     this.fontSize = 14,
     this.radius = 14,
     this.height = 42,
-    this.padding = const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+    this.padding = const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
     this.leading,
     this.trailing,
     this.expand = false,
@@ -562,44 +597,55 @@ class StorybookSoftButton extends StatelessWidget {
         : UITheme.borderHairline;
     return Material(
       color: Colors.transparent,
-      child: Ink(
-        width: expand ? double.infinity : null,
-        decoration: BoxDecoration(
-          color: enabled ? tintBg : UITheme.bgSubtle,
-          borderRadius: BorderRadius.circular(radius),
-          border: Border.all(color: border, width: 1.1),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          minHeight: height,
+          minWidth: expand ? double.infinity : 0,
         ),
-        child: InkWell(
-          onTap: onPressed,
-          borderRadius: BorderRadius.circular(radius),
-          child: Container(
-            constraints: BoxConstraints(minHeight: height),
-            padding: padding,
-            child: Row(
-              mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                if (leading != null) ...[
-                  leading!,
-                  const SizedBox(width: 7),
-                ],
-                Flexible(
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: UITheme.displayStyle(
-                      size: fontSize,
-                      color: enabled ? textColor : UITheme.textMuted,
-                      weight: FontWeight.w700,
-                    ),
-                  ),
+        child: Ink(
+          decoration: BoxDecoration(
+            color: enabled ? tintBg : UITheme.bgSubtle,
+            borderRadius: BorderRadius.circular(radius),
+            border: Border.all(color: border, width: 1.1),
+          ),
+          child: InkWell(
+            onTap: onPressed,
+            borderRadius: BorderRadius.circular(radius),
+            child: Padding(
+              padding: padding,
+              child: Center(
+                widthFactor: expand ? null : 1.0,
+                heightFactor: 1.0,
+                child: Row(
+                  mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    if (leading != null) ...[
+                      leading!,
+                      if (label.isNotEmpty) const SizedBox(width: 7),
+                    ],
+                    if (label.isNotEmpty)
+                      Flexible(
+                        child: Text(
+                          label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          textAlign: TextAlign.center,
+                          style: UITheme.displayStyle(
+                            size: fontSize,
+                            color: enabled ? textColor : UITheme.textMuted,
+                            weight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    if (trailing != null) ...[
+                      if (label.isNotEmpty) const SizedBox(width: 6),
+                      trailing!,
+                    ],
+                  ],
                 ),
-                if (trailing != null) ...[
-                  const SizedBox(width: 6),
-                  trailing!,
-                ],
-              ],
+              ),
             ),
           ),
         ),
@@ -638,56 +684,72 @@ class StorybookSegmentedButton extends StatelessWidget {
         : UITheme.textMuted;
     return Material(
       color: Colors.transparent,
-      child: Ink(
-        width: expand ? double.infinity : null,
-        decoration: BoxDecoration(
-          color: active ? accent : UITheme.bgSubtle,
-          borderRadius: BorderRadius.circular(12),
-          border: active
-              ? Border(
-                  bottom: BorderSide(
-                    color: UITheme.darken(accent, 0.2),
-                    width: 2.2,
-                  ),
-                )
-              : Border.all(color: Colors.transparent, width: 1),
-          boxShadow: active
-              ? const [
-                  BoxShadow(
-                    color: UITheme.shadowWarm,
-                    blurRadius: 3,
-                    offset: Offset(0, 1),
-                  ),
-                ]
-              : null,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          minHeight: height,
+          minWidth: expand ? double.infinity : 0,
         ),
-        child: InkWell(
-          onTap: onPressed,
-          borderRadius: BorderRadius.circular(12),
-          child: Container(
-            constraints: BoxConstraints(minHeight: height),
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-            child: Row(
-              mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                if (leading != null) ...[
-                  leading!,
-                  const SizedBox(width: 6),
-                ],
-                Flexible(
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: UITheme.displayStyle(
-                      size: fontSize,
-                      color: textColor,
-                      weight: active ? FontWeight.w700 : FontWeight.w600,
+        child: Ink(
+          decoration: BoxDecoration(
+            color: active ? accent : UITheme.bgSubtle,
+            borderRadius: BorderRadius.circular(12),
+            border: active
+                ? Border(
+                    bottom: BorderSide(
+                      color: UITheme.darken(accent, 0.2),
+                      width: 2.2,
                     ),
-                  ),
+                  )
+                : Border.all(color: Colors.transparent, width: 1),
+            boxShadow: active
+                ? const [
+                    BoxShadow(
+                      color: UITheme.shadowWarm,
+                      blurRadius: 3,
+                      offset: Offset(0, 1),
+                    ),
+                  ]
+                : null,
+          ),
+          child: InkWell(
+            onTap: onPressed,
+            borderRadius: BorderRadius.circular(12),
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(
+                14,
+                active ? 7 : 6,
+                14,
+                active ? 5 : 6,
+              ),
+              child: Center(
+                widthFactor: expand ? null : 1.0,
+                heightFactor: 1.0,
+                child: Row(
+                  mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    if (leading != null) ...[
+                      leading!,
+                      if (label.isNotEmpty) const SizedBox(width: 6),
+                    ],
+                    if (label.isNotEmpty)
+                      Flexible(
+                        child: Text(
+                          label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          textAlign: TextAlign.center,
+                          style: UITheme.displayStyle(
+                            size: fontSize,
+                            color: textColor,
+                            weight: active ? FontWeight.w700 : FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                  ],
                 ),
-              ],
+              ),
             ),
           ),
         ),
@@ -728,20 +790,28 @@ class StorybookPill extends StatelessWidget {
             ? Border.all(color: borderColor!, width: 1)
             : null,
       ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (leading != null) ...[
-            leading!,
-            const SizedBox(width: 5),
+      child: Center(
+        widthFactor: 1.0,
+        heightFactor: 1.0,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.center,
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            if (leading != null) ...[
+              leading!,
+              if (text.isNotEmpty) const SizedBox(width: 5),
+            ],
+            if (text.isNotEmpty)
+              Text(
+                text,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: UITheme.bodyBoldStyle(size: fontSize, color: textColor),
+              ),
           ],
-          Text(
-            text,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: UITheme.bodyBoldStyle(size: fontSize, color: textColor),
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -836,18 +906,23 @@ class StorybookDropdown<T> extends StatelessWidget {
           bottom: BorderSide(color: borderColor, width: 2.0),
         ),
       ),
-      child: DropdownButtonHideUnderline(
-        child: DropdownButton<T>(
-          value: value,
-          items: items,
-          onChanged: onChanged,
-          isExpanded: isExpanded,
-          dropdownColor: UITheme.bgSurface,
-          borderRadius: BorderRadius.circular(14),
-          style: UITheme.bodyBoldStyle(size: fontSize, color: UITheme.textDark),
-          icon: const Icon(
-            Icons.arrow_drop_down_rounded,
-            color: UITheme.textMuted,
+      child: Align(
+        alignment: Alignment.centerLeft,
+        widthFactor: isExpanded ? null : 1.0,
+        child: DropdownButtonHideUnderline(
+          child: DropdownButton<T>(
+            value: value,
+            items: items,
+            onChanged: onChanged,
+            isExpanded: isExpanded,
+            isDense: height < 44,
+            dropdownColor: UITheme.bgSurface,
+            borderRadius: BorderRadius.circular(14),
+            style: UITheme.bodyBoldStyle(size: fontSize, color: UITheme.textDark),
+            icon: const Icon(
+              Icons.arrow_drop_down_rounded,
+              color: UITheme.textMuted,
+            ),
           ),
         ),
       ),

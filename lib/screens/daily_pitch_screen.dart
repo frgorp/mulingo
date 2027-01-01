@@ -1148,7 +1148,7 @@ class DailyPitchScreenState extends State<DailyPitchScreen> {
             tintBg: UITheme.skyTint,
             textColor: UITheme.blueShadow,
             fontSize: fs,
-            height: btnH,
+            height: (!detecting && w >= 960.0) ? 50.0 : btnH,
             expand: true,
             onPressed: toggleDetectRange,
           );

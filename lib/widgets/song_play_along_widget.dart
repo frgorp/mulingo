@@ -1545,8 +1545,9 @@ class _PlayAlongPainter extends CustomPainter {
         }
       }
 
-      // Glowing honey-gold playhead
-      final double pad = narrow ? 9.0 : 12.0;
+      // Glowing honey-gold playhead (clamped tightly to the staff span so it never
+      // slices through chord symbols above or note-name labels below on mobile Grand Staff).
+      final double pad = grand ? (narrow ? 2.0 : 5.0) : (narrow ? 6.0 : 10.0);
       final double hf = c.hitFlash;
       canvas.drawLine(
           Offset(hitX, barTop - pad),
@@ -1558,7 +1559,7 @@ class _PlayAlongPainter extends CustomPainter {
           UITheme.orange.withValues(alpha: 0.85), 2.2);
 
       final bool hasLh = grand && c.lhEvents.isNotEmpty;
-      final double labelY = grand ? h - 5.0 : math.min(h - 5.0, math.max(botS + 26.0, h - 7.0));
+      final double labelY = grand ? h - 6.0 : math.min(h - 6.0, math.max(botS + 26.0, h - 7.0));
       final geom = _StaffGeom(
         clef: clef,
         isGrand: grand,
@@ -1805,17 +1806,20 @@ class _PlayAlongPainter extends CustomPainter {
 
     Rect lane = Rect.fromLTWH(trackX, 8, trackW, h - 16);
     if (narrow) {
-      canvas.drawRect(Rect.fromLTWH(4, 4, w - 8, topStripH), Paint()..color = _vStrip);
+      final stripRect = Rect.fromLTWH(4, 4, w - 8, topStripH);
+      canvas.drawRect(stripRect, Paint()..color = _vStrip);
       canvas.drawRect(Rect.fromLTWH(4, 4, 5, topStripH), Paint()..color = lvl);
-      final double fs = mob ? 15 : 13;
-      final double hy = 4 + topStripH * 0.5 + 5.5;
-      NotationKit.drawText(canvas, noteTxt, 13, hy, fs, _vGold, maxW: w * 0.48 - 13);
-      NotationKit.drawText(canvas, 'HEARD: $heard', w * 0.48, hy, fs, _vHeard, maxW: w * 0.34, align: TextAlign.center);
+      final double fs = mob ? 14.5 : 13.0;
+      CanvasText.paintInRect(canvas, noteTxt, Rect.fromLTWH(13, stripRect.top, w * 0.47 - 13, topStripH),
+          size: fs, color: _vGold, align: TextAlign.left);
+      CanvasText.paintInRect(canvas, 'HEARD: $heard', Rect.fromLTWH(w * 0.47, stripRect.top, w * 0.34, topStripH),
+          size: fs, color: _vHeard, align: TextAlign.center);
       if (c.timingFeedbackLabel.isNotEmpty) {
-        _drawTimingPill(canvas, w - 8, 4 + topStripH * 0.5, mob ? 12 : 11, math.min(80.0, w * 0.2));
+        _drawTimingPill(canvas, w - 8, stripRect.center.dy, mob ? 12 : 11, math.min(80.0, w * 0.2));
       } else {
-        NotationKit.drawText(canvas, '${c.hits}/${evs.length}', w - 58, hy, mob ? 13 : 12, _vCream,
-            maxW: 48, align: TextAlign.right);
+        CanvasText.paintInRect(canvas, '${c.hits}/${evs.length}',
+            Rect.fromLTWH(w - 64, stripRect.top, 52, topStripH),
+            size: mob ? 13 : 12, color: _vCream, align: TextAlign.right);
       }
       lane = Rect.fromLTWH(trackX, 4 + topStripH + 4, trackW, math.max(84.0, h - topStripH - 14));
     } else {
@@ -1823,13 +1827,16 @@ class _PlayAlongPainter extends CustomPainter {
       canvas.drawRect(Rect.fromLTWH(6, 6, 6, h - 12), Paint()..color = lvl);
       final String lvlTxt = c.cultureText.isEmpty ? 'LEVEL ${c.levelNum}' : 'LEVEL ${c.levelNum} · ${c.cultureText}';
       NotationKit.drawText(canvas, lvlTxt, 18, 24, 12, UITheme.lighten(lvl, 0.25), maxW: leftW - 26);
-      // Prominent Target Note card
-      final badge = Rect.fromLTWH(16, 34, leftW - 28, 44);
+      // Prominent Target Note card (both lines cleanly centered in upper/lower halves)
+      final badge = Rect.fromLTWH(16, 33, leftW - 28, 46);
       canvas.drawRRect(RRect.fromRectAndRadius(badge, const Radius.circular(4)), Paint()..color = UITheme.twilightDeep);
       canvas.drawRRect(
           RRect.fromRectAndRadius(badge, const Radius.circular(4)), NotationKit.stroke(UITheme.yellow, 2.0));
-      NotationKit.drawText(canvas, noteTxt, 22, 52, 14, _vGold, maxW: badge.width - 10);
-      NotationKit.drawText(canvas, 'HEARD: $heard', 22, 70, 12, _vHeard, maxW: badge.width - 10);
+      CanvasText.paintInRect(canvas, noteTxt, Rect.fromLTWH(badge.left + 7, badge.top + 3, badge.width - 14, 20),
+          size: 13.5, color: _vGold, align: TextAlign.left);
+      CanvasText.paintInRect(canvas, 'HEARD: $heard',
+          Rect.fromLTWH(badge.left + 7, badge.top + 23, badge.width - 14, 19),
+          size: 12, color: _vHeard, align: TextAlign.left);
       NotationKit.drawText(canvas, 'Hits: ${c.hits} / ${evs.length}', 18, 102, 13, _vCream, maxW: leftW - 26);
       if (c.combo >= 2) {
         NotationKit.drawText(canvas, 'Combo x${c.combo}!', 18, 122, 13, UITheme.yellow, maxW: leftW - 26);
@@ -1966,8 +1973,14 @@ class _PlayAlongPainter extends CustomPainter {
             final double cleared = hitX + (mob ? 15.0 : 11.0);
             if (cleared + 22.0 < br.right) lx = cleared;
           }
-          NotationKit.drawText(canvas, txt, lx, br.top + (mob ? 20.5 : 17.0), barFs, Colors.white,
-              maxW: math.max(16.0, br.right - lx - 3.0));
+          CanvasText.paintInRect(
+            canvas,
+            txt,
+            Rect.fromLTRB(lx, br.top, math.max(lx + 16.0, br.right - 3.0), br.bottom),
+            size: barFs,
+            color: Colors.white,
+            align: TextAlign.left,
+          );
         }
         // Lyric syllable under the target bar
         final String lyric = (ev['lyric'] ?? '').toString();

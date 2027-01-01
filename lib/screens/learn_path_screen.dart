@@ -576,7 +576,9 @@ class _HeroCard extends StatelessWidget {
         const SizedBox(width: 5),
         Flexible(
           child: Text(
-            goalDone ? 'Today: $todayXp / $goal XP · Goal Met!' : 'Today: $todayXp / $goal XP',
+            goalDone
+                ? (smallMob ? '$todayXp / $goal XP · Met!' : 'Today: $todayXp / $goal XP · Goal Met!')
+                : 'Today: $todayXp / $goal XP',
             key: const Key('hero_goal_label'),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,

@@ -531,11 +531,11 @@ class _WindLayout {
     // Keep narrow/compact headers concise (1 line) so Flute thumb T and Dizi Jianpu never collide.
     final headerH = (compactV || narrow) ? 18.0 : 22.0;
     final headerRect = Rect.fromLTWH(10, headerTop, size.width - 20, headerH);
-    final footerH = compactV ? (narrow ? 22.0 : 15.0) : (narrow ? 28.0 : 18.0);
-    final footerRect = Rect.fromLTWH(10, size.height - footerH - (compactV ? 2.0 : 4.0), size.width - 20, footerH);
+    final footerH = compactV ? (narrow ? 28.0 : 16.0) : (narrow ? 30.0 : 20.0);
+    final footerRect = Rect.fromLTWH(10, size.height - footerH - (compactV ? 3.0 : 4.0), size.width - 20, footerH);
     final tubeW = math.max(120.0, size.width - padX * 2);
-    final midTop = headerRect.bottom + (compactV ? 4.0 : 8.0);
-    final midBottom = footerRect.top - (compactV ? 2.0 : 4.0);
+    final midTop = headerRect.bottom + (compactV ? 5.0 : 8.0);
+    final midBottom = footerRect.top - (compactV ? 4.0 : 5.0);
     final tubeY = midTop + (midBottom - midTop) * (dizi ? 0.50 : (compactV ? 0.54 : 0.48));
     final tubeH = compactV
         ? (dizi ? 21.0 : 18.0)
@@ -676,7 +676,8 @@ class _WindPainter extends CustomPainter {
     final target = (info['holes'] as List).cast<int>();
     final over = info['overblow'] as bool;
     final tube = lay.tube;
-    final bool jianpuInHeader = showFingering && (tube.top - 22.0 <= lay.headerRect.bottom + 1.0);
+    final bool jianpuInHeader = showFingering && (tube.top - 25.0 <= lay.headerRect.bottom + 1.0);
+    final bool medium = !lay.narrow && size.width < 640.0;
     final String hdr;
     if (interactive && !showFingering) {
       hdr = lay.narrow
@@ -684,9 +685,12 @@ class _WindPainter extends CustomPainter {
           : 'Bamboo Dizi (Key of D)  —  Click Holes 1–6  |  Breath: '
               '${userOverblow ? 'Overblow (High)' : 'Gentle Breath (Mid)'}';
     } else if (showFingering) {
+      final noteName = MusicTheory.midiToFullName(targetMidi.clamp(69, 93));
       hdr = lay.narrow
-          ? 'Dizi (D) · ${MusicTheory.midiToFullName(targetMidi.clamp(69, 93))} · ${over ? 'Overblow' : 'Gentle'}'
-          : 'Chinese Bamboo Dizi (Key of D)  —  ${info['label']}';
+          ? 'Dizi (D) · $noteName · ${over ? 'Overblow' : 'Gentle'}'
+          : (medium
+              ? 'Bamboo Dizi (D) — $noteName (Jianpu ${info['jianpu']}) · ${over ? 'Overblow' : 'Gentle Breath'}'
+              : 'Chinese Bamboo Dizi (Key of D)  —  ${info['label']}');
     } else {
       hdr = lay.narrow
           ? 'Dizi (Key of D) — Sight-Reading'
@@ -752,13 +756,13 @@ class _WindPainter extends CustomPainter {
     _text(canvas, 'Dimo', Rect.fromCenter(center: Offset(lay.dimoCenter.dx, labelAboveY), width: 44, height: 14), 10.5,
         UITheme.orangeShadow);
 
-    // Jianpu badge — always visible (above tube when roomy, or docked on header right when compact).
+    // Jianpu badge — always visible with clean clearance above the bamboo tube.
     if (showFingering) {
       final Rect badge = jianpuInHeader
           ? Rect.fromLTWH(size.width - 84, lay.headerRect.top, 74, math.max(18.0, lay.headerRect.height))
-          : Rect.fromLTWH(tube.right - 78, tube.top - 22, 78, 19);
-      canvas.drawRRect(RRect.fromRectAndRadius(badge, const Radius.circular(10)), Paint()..color = UITheme.red);
-      _text(canvas, 'Jianpu ${info['jianpu']}', badge, 11.0, Colors.white);
+          : Rect.fromLTWH(tube.right - 78, math.max(lay.headerRect.bottom + 2.0, tube.top - 23.0), 78, 18);
+      canvas.drawRRect(RRect.fromRectAndRadius(badge, const Radius.circular(9)), Paint()..color = UITheme.red);
+      _text(canvas, 'Jianpu ${info['jianpu']}', badge, 10.5, Colors.white);
     }
 
     // 6 finger holes.
@@ -811,7 +815,8 @@ class _WindPainter extends CustomPainter {
     final legendW = widths.fold<double>(0, (a, b) => a + b) + gapItem * (items.length - 1);
     final tailW = CanvasText.measure(tail, size: fs, display: true).width;
     final oneLine = legendW + 20 + tailW <= box.width;
-    final legendY = oneLine ? box.center.dy : box.top + box.height * 0.27;
+    final legendRowH = math.max(13.0, box.height * 0.48);
+    final legendY = oneLine ? box.center.dy : box.top + legendRowH * 0.5;
     var x = oneLine ? box.center.dx - (legendW + 20 + tailW) / 2 : box.center.dx - legendW / 2;
     for (var i = 0; i < items.length; i++) {
       final c = Offset(x + iconR, legendY);
@@ -827,7 +832,7 @@ class _WindPainter extends CustomPainter {
       CanvasText.paintInRect(
         canvas,
         items[i].$2,
-        Rect.fromLTWH(x + iconR * 2 + gapIcon, legendY, labelWs[i] + 2, 0),
+        Rect.fromLTWH(x + iconR * 2 + gapIcon, legendY - legendRowH * 0.5, labelWs[i] + 2, legendRowH),
         size: fs,
         color: UITheme.textMuted,
         align: TextAlign.left,
@@ -839,14 +844,16 @@ class _WindPainter extends CustomPainter {
       CanvasText.paintInRect(
         canvas,
         tail,
-        Rect.fromLTWH(x - gapItem + 20, legendY, tailW + 2, 0),
+        Rect.fromLTWH(x - gapItem + 20, box.top, tailW + 2, box.height),
         size: fs,
         color: tailColor,
         align: TextAlign.left,
         display: true,
       );
     } else {
-      _text(canvas, tail, Rect.fromLTWH(box.left, box.top + box.height * 0.54, box.width, box.height * 0.46), fs, tailColor);
+      final tailTop = math.max(box.top + legendRowH + 1.0, box.bottom - legendRowH);
+      _text(canvas, tail, Rect.fromLTWH(box.left, tailTop, box.width, math.max(12.0, box.bottom - tailTop)),
+          math.min(fs, 10.5), tailColor);
     }
   }
 

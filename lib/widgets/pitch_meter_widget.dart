@@ -585,9 +585,9 @@ class _PitchMeterPainter extends CustomPainter {
     } else {
       _text(canvas, c._tip,
           x: padX,
-          cy: size.height - 15.0,
+          cy: size.height - 17.0,
           maxW: meterW,
-          size: compact ? 12.0 : 14.0,
+          size: compact ? 12.0 : 13.5,
           color: const Color(0xFFDDE6F7),
           align: TextAlign.center);
     }

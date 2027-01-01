@@ -110,8 +110,8 @@ class OtamatoneWidgetState extends State<OtamatoneWidget> {
 
   Rect _ribbonRectFor(Size size) {
     final headW = (size.width * 0.24).clamp(64.0, 96.0);
-    final left = headW + 10.0;
-    final right = math.max(left + 80.0, size.width - 14.0);
+    final left = headW + 15.0;
+    final right = math.max(left + 80.0, size.width - 16.0);
     final top = size.height * 0.24;
     final bottom = size.height * 0.78;
     return Rect.fromLTRB(left, top, right, bottom);

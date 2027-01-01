@@ -358,8 +358,8 @@ class _DuetPainter extends CustomPainter {
       final pill = Rect.fromLTWH(math.min(hitX + 40, size.width - pw - 8), midY - 24, pw, 48);
       canvas.drawRect(pill, _fill(UITheme.yellow.withValues(alpha: 0.94)));
       canvas.drawRect(pill, _stroke(const Color(0xFFFFFDF7), 2.5));
-      CanvasText.paintBaseline(canvas, 'GET READY: $countNum', pill.left + 4, midY + 8,
-          size: compact ? 17 : 22, maxWidth: pill.width - 8, align: TextAlign.center, display: true);
+      CanvasText.paintInRect(canvas, 'GET READY: $countNum', pill.deflate(4),
+          size: compact ? 17 : 22, align: TextAlign.center, display: true);
     } else if (harmony > 0.15) {
       final double hw = math.min(150.0, trackW - 8);
       final hr = Rect.fromLTWH(size.width - hw - 18, midY - 18, hw, 36);
@@ -367,8 +367,8 @@ class _DuetPainter extends CustomPainter {
       canvas.drawRect(hr, _stroke(Colors.white, 2));
       final double maxW = math.max(1.0, hr.width - 40);
       final double tw = CanvasText.measure('HARMONY!', size: 15, maxWidth: maxW, display: true).width;
-      CanvasText.paintBaseline(canvas, 'HARMONY!', hr.left + 20, midY + 6,
-          size: 15, color: Colors.white, maxWidth: maxW, align: TextAlign.center, display: true);
+      CanvasText.paintInRect(canvas, 'HARMONY!', Rect.fromLTWH(hr.left + 20, hr.top, maxW, hr.height),
+          size: 15, color: Colors.white, align: TextAlign.center, display: true);
       _star(canvas, Offset(hr.center.dx - tw / 2 - 10, midY), 6, Colors.white);
       _star(canvas, Offset(hr.center.dx + tw / 2 + 10, midY), 6, Colors.white);
     }
@@ -402,8 +402,16 @@ class _DuetPainter extends CustomPainter {
         if (hideLabels) {
           _eighthNote(canvas, Offset(br.left + 10, br.center.dy + fs * 0.3), fs * 0.3, Colors.white);
         } else {
-          CanvasText.paintBaseline(canvas, '${ev['label'] ?? ''}', br.left + 5, br.center.dy + fs * 0.36,
-              size: fs, color: Colors.white, maxWidth: cw - 8, display: true, weight: FontWeight.w600);
+          CanvasText.paintInRect(
+            canvas,
+            '${ev['label'] ?? ''}',
+            Rect.fromLTRB(br.left + 6, br.top, math.max(br.left + 10, br.right - 4), br.bottom),
+            size: fs,
+            color: Colors.white,
+            align: TextAlign.left,
+            display: true,
+            weight: FontWeight.w600,
+          );
         }
       }
     }
@@ -426,10 +434,9 @@ class _DuetPainter extends CustomPainter {
       canvas.drawRect(cr, _stroke(isCur ? Colors.white : pal.jamIdleBorder, 2));
       final String label = cellW >= 96 ? 'Chord: ${chords[i]}' : chords[i];
       final double fs = math.min(compact ? 14.0 : 17.0, cr.height * 0.6);
-      CanvasText.paintBaseline(canvas, label, cr.left + 2, cr.center.dy + fs * 0.36,
+      CanvasText.paintInRect(canvas, label, cr.deflate(2),
           size: fs,
           color: isCur ? UITheme.textDark : pal.jamIdleText,
-          maxWidth: cr.width - 4,
           align: TextAlign.center,
           display: true);
     }
@@ -444,10 +451,9 @@ class _DuetPainter extends CustomPainter {
       canvas.drawCircle(c, rad,
           _fill(lit && bi == 0 ? UITheme.green : (lit ? UITheme.blue : pal.dotIdle)));
       canvas.drawCircle(c, rad, _stroke(pal.dotRing, 2));
-      CanvasText.paintBaseline(canvas, '${bi + 1}', c.dx - rad, c.dy + 5.5,
+      CanvasText.paintInRect(canvas, '${bi + 1}', Rect.fromCircle(center: c, radius: rad),
           size: math.min(16.0, rad * 1.1),
           color: lit ? Colors.white : pal.jamIdleText,
-          maxWidth: rad * 2,
           align: TextAlign.center,
           display: true);
     }

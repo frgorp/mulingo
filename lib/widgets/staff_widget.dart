@@ -430,18 +430,29 @@ class StaffEngraving {
 
   // --- Clefs & Grand Staff brace ------------------------------------------------
 
-  /// Stylized clef with a compact `TREBLE` / `BASS` caption above the staff.
+  /// Stylized clef with a compact `TREBLE` / `BASS` caption cleanly centered above the clef.
   static void drawClef(Canvas c, double cx, double topY, double gap, String clef, {bool octaveDown = false}) {
     final bool treble = clef != 'bass';
     final Color badge = treble ? UITheme.blue : UITheme.purple;
     final double centerY = topY + gap * 2.0;
-    final double captionBaseline = math.max(13.0, topY - 10.0);
+    final double captionFs = gap < 10.5 ? 8.5 : 9.5;
+    final double captionH = captionFs + 3.0;
     if (treble) {
       final double gY = topY + gap * 3.0;
-      line(c, Offset(cx, topY - gap * 0.6), Offset(cx, topY + gap * 4.5), badge, 2.8);
+      final double spineTop = topY - gap * 0.42;
+      line(c, Offset(cx, spineTop), Offset(cx, topY + gap * 4.45), badge, 2.8);
       c.drawCircle(Offset(cx, gY), gap * 0.72, stroke(badge, 2.8, cap: StrokeCap.butt));
       _arc(c, Offset(cx + 3.0, topY + gap * 0.8), gap * 0.75, -math.pi * 0.6, math.pi * 0.65, badge, 2.8);
-      CanvasText.paintBaseline(c, 'TREBLE', cx - 16.0, captionBaseline, size: 10, color: badge, display: true);
+      final double capTop = math.max(1.5, spineTop - captionH - 1.5);
+      CanvasText.paintInRect(
+        c,
+        'TREBLE',
+        Rect.fromLTWH(cx - 22.0, capTop, 44.0, captionH),
+        size: captionFs,
+        color: badge,
+        align: TextAlign.center,
+        display: true,
+      );
       if (octaveDown) {
         final double fs = (gap * 0.72).clamp(8.5, 11.0).toDouble();
         CanvasText.paintInRect(
@@ -460,7 +471,16 @@ class StaffEngraving {
       _arc(c, Offset(cx - 2.0, centerY), gap * 1.15, -math.pi * 0.6, math.pi * 0.45, badge, 3.0);
       c.drawCircle(Offset(cx + 13.0, fY - gap * 0.45), 2.8, dotFill);
       c.drawCircle(Offset(cx + 13.0, fY + gap * 0.45), 2.8, dotFill);
-      CanvasText.paintBaseline(c, 'BASS', cx - 12.0, captionBaseline, size: 10, color: badge, display: true);
+      final double capTop = math.max(1.5, topY - captionH - 3.0);
+      CanvasText.paintInRect(
+        c,
+        'BASS',
+        Rect.fromLTWH(cx - 20.0, capTop, 40.0, captionH),
+        size: captionFs,
+        color: badge,
+        align: TextAlign.center,
+        display: true,
+      );
     }
   }
 
@@ -678,12 +698,29 @@ class _StaffLayout {
         final double maxSafeGap = (perSlot / 2.45).clamp(9.5, 17.0);
         if (maxSafeGap < lineGap) lineGap = maxSafeGap;
       }
-      final double staffH = lineGap * 4.0;
-      topT = (size.height - staffH) * 0.5;
-      botT = topT + staffH;
+      // Keep upper/lower ledger-line notes (e.g. D6/E6 on Dizi/World Scales) and active
+      // halos comfortably inside the vertical staff box without clipping at top or bottom.
+      int maxStep = 8;
+      int minStep = 0;
+      for (int i = 0; i < count; i++) {
+        if (preRests[i]) continue;
+        if (preSteps[i] > maxStep) maxStep = preSteps[i];
+        if (preSteps[i] < minStep) minStep = preSteps[i];
+      }
+      final double aboveStaff = math.max(1.5, (maxStep - 8) * 0.5 + 0.85);
+      final double belowStaff = math.max(1.4, -minStep * 0.5 + (w.showNoteNames ? 2.1 : 1.1));
+      final double neededUnits = 4.0 + aboveStaff + belowStaff;
+      final double maxFitGap = ((size.height - 8.0) / neededUnits).clamp(8.5, 17.0);
+      if (maxFitGap < lineGap) lineGap = maxFitGap;
+      final double fittedStaffH = lineGap * 4.0;
+      final double minTop = math.max(15.0, aboveStaff * lineGap + 4.0);
+      final double maxTop = math.max(minTop, size.height - fittedStaffH - belowStaff * lineGap - 4.0);
+      topT = ((size.height - fittedStaffH) * 0.5).clamp(minTop, maxTop);
+      botT = topT + fittedStaffH;
       topB = topT;
       botB = botT;
-      ksStart = padX + (compactAccW ? 48.0 : 56.0);
+      // Reserve horizontal room right of the centered TREBLE caption before key signatures.
+      ksStart = padX + (compactAccW ? 50.0 : 58.0);
       cursorX = StaffEngraving._keySignature(null, w.clef, w.keySignature, ksStart, botT, lineGap, StaffEngraving.ink, -1);
       if (hasTs) {
         tsCenter = cursorX + (lineGap * 0.65).clamp(9.0, 14.0);

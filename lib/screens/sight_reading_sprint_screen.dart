@@ -1429,31 +1429,36 @@ class SightReadingSprintScreenState extends State<SightReadingSprintScreen> {
         key: subtreeKey,
         child: Material(
           color: Colors.transparent,
-          child: Ink(
-            decoration: BoxDecoration(
-              color: active ? UITheme.purple : Colors.transparent,
-              borderRadius: BorderRadius.circular(10),
-              border: active
-                  ? const Border(bottom: BorderSide(color: UITheme.purpleShadow, width: 2))
-                  : null,
-            ),
-            child: InkWell(
-              key: toggleKey,
-              onTap: onTap,
-              borderRadius: BorderRadius.circular(10),
-              child: Container(
-                constraints: BoxConstraints(minHeight: math.max(28.0, height - 6)),
-                padding: EdgeInsets.symmetric(horizontal: compact ? 8 : 11, vertical: 4),
-                alignment: Alignment.center,
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    style: UITheme.displayStyle(
-                      size: fontSize,
-                      color: fg,
-                      weight: active ? FontWeight.w700 : FontWeight.w600,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: math.max(26.0, height - 8)),
+            child: Ink(
+              decoration: BoxDecoration(
+                color: active ? UITheme.purple : Colors.transparent,
+                borderRadius: BorderRadius.circular(10),
+                border: active
+                    ? const Border(bottom: BorderSide(color: UITheme.purpleShadow, width: 2))
+                    : null,
+              ),
+              child: InkWell(
+                key: toggleKey,
+                onTap: onTap,
+                borderRadius: BorderRadius.circular(10),
+                child: Padding(
+                  padding: EdgeInsets.symmetric(horizontal: compact ? 8 : 11, vertical: 2),
+                  child: Center(
+                    widthFactor: compact ? null : 1.0,
+                    heightFactor: 1.0,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        label,
+                        maxLines: 1,
+                        style: UITheme.displayStyle(
+                          size: fontSize,
+                          color: fg,
+                          weight: active ? FontWeight.w700 : FontWeight.w600,
+                        ),
+                      ),
                     ),
                   ),
                 ),
