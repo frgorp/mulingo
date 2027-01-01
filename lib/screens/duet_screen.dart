@@ -157,7 +157,12 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
   bool _isPreviewing = false;
   bool _preparingAudio = false;
   int _prepToken = 0;
-  String _prepLabel = 'Loading duet audio…';
+  String _prepLabel = 'Caching duet audio…';
+  double? _prepProgress;
+  String? _prepDetail;
+  bool _usesTrackAudio = false;
+  double _trackOriginBeat = 0.0;
+  double _trackBps = 1.6;
   final Set<int> _p1PreviewTriggered = {};
   final Set<int> _p2PreviewTriggered = {};
   double _audioBeat = -4.0;
@@ -249,22 +254,171 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
     if (wasActive && mounted) setState(() {});
   }
 
-  void _prepareAndLaunch({required String label, required VoidCallback onReady}) {
-    final timbres = <String>{_p1.module.timbre, _p2.module.timbre}.toList();
+  void _onPrepProgress(int token, double progress, String stage) {
+    if (!mounted || token != _prepToken) return;
+    final prev = _prepProgress;
+    if (prev != null && (progress - prev).abs() < 0.01 && stage == _prepDetail) return;
+    safeSetState(this, () {
+      _prepProgress = progress;
+      _prepDetail = stage;
+    });
+  }
+
+  void _startMicIfNeeded() {
+    if (!_p1.usesMic && !_p2.usesMic) return;
+    final micInst = _p1.usesMic ? _p1.inst : _p2.inst;
+    _micStarted = true;
+    MicPitchEngine.instance.clearSuppression();
+    unawaited(MicPitchEngine.instance.startListening(instrumentId: micInst).catchError((_) => false));
+  }
+
+  void _appendDuetPlayerEvents(
+    List<AudioTrackEvent> out,
+    _DuetPlayer p,
+    double secPerBeat, {
+    required double melodyVolume,
+  }) {
+    final mod = p.module;
+    final timbre = mod.timbre;
+    for (final ev in p.events) {
+      final eb = (ev['beat'] as num).toDouble();
+      final startSec = math.max(0.0, eb * secPerBeat);
+      final dur = (((ev['dur'] as num?)?.toDouble() ?? 1.0) * secPerBeat * 0.92).clamp(0.18, 2.2);
+      if (mod.isChordInstrument) {
+        final sym = '${ev['chord']}';
+        final mids = p.inst == MusicTheory.instrumentUkulele
+            ? MusicTheory.ukuleleChordMidis(sym)
+            : (p.inst == MusicTheory.instrumentGuitar
+                ? MusicTheory.guitarChordMidis(sym)
+                : MusicTheory.chordSymbolToMidis(sym, 4));
+        final playMids = mids.isNotEmpty ? mids : MusicTheory.chordSymbolToMidis(sym, 4);
+        final vel = 0.72 / math.max(1.0, math.sqrt(playMids.length) * 0.65);
+        for (var i = 0; i < playMids.length; i++) {
+          out.add(AudioTrackEvent(
+            startSec: startSec + i * 0.018,
+            durationSec: dur,
+            midi: playMids[i],
+            timbre: timbre,
+            volume: vel,
+            kind: 'note',
+          ));
+        }
+      } else {
+        out.add(AudioTrackEvent(
+          startSec: startSec,
+          durationSec: dur,
+          midi: (ev['midi'] as num).toInt(),
+          timbre: timbre,
+          volume: melodyVolume,
+          kind: 'note',
+        ));
+      }
+    }
+  }
+
+  AudioTrackSpec _buildPreviewTrackSpec() {
+    final secPerBeat = 60.0 / math.max(45.0, _bpm);
+    final bpb = math.max(1, _beatsPerBar);
+    final out = <AudioTrackEvent>[];
+    if (_metronomeOn) {
+      final maxTicks = (_totalBeats + 0.6).ceil();
+      for (var tick = 0; tick < maxTicks; tick++) {
+        final accent = MusicTheory.posMod(tick, bpb) == 0;
+        out.add(AudioTrackEvent(
+          startSec: tick * secPerBeat,
+          durationSec: 0.055,
+          timbre: 'click',
+          volume: accent ? 0.75 : 0.50,
+          kind: 'click',
+          accent: accent,
+        ));
+      }
+    }
+    _appendDuetPlayerEvents(out, _p1, secPerBeat, melodyVolume: 0.78);
+    _appendDuetPlayerEvents(out, _p2, secPerBeat, melodyVolume: 0.62);
+    return AudioTrackSpec(
+      events: out,
+      durationSec: math.max(0.25, (_totalBeats + 0.6) * secPerBeat),
+      mixVolumes: AudioEngine.instance.mixLevels,
+    );
+  }
+
+  AudioTrackSpec _buildDuetMetronomeTrackSpec() {
+    final secPerBeat = 60.0 / math.max(45.0, _bpm);
+    final bpb = math.max(1, _beatsPerBar);
+    final startB = _isFreeJam ? 0.0 : -bpb.toDouble();
+    final endB = _isFreeJam ? (bpb * 8.0) : (_totalBeats + 1.0);
+    final out = <AudioTrackEvent>[];
+    for (var tick = startB.round(); tick < endB.ceil(); tick++) {
+      if (_metronomeOn || tick < 0) {
+        final accent = MusicTheory.posMod(tick, bpb) == 0;
+        out.add(AudioTrackEvent(
+          startSec: (tick - startB) * secPerBeat,
+          durationSec: 0.055,
+          timbre: 'click',
+          volume: accent ? 0.75 : 0.50,
+          kind: 'click',
+          accent: accent,
+        ));
+      }
+    }
+    return AudioTrackSpec(
+      events: out,
+      durationSec: math.max(0.25, (endB - startB) * secPerBeat),
+      loopable: _isFreeJam,
+      mixVolumes: AudioEngine.instance.mixLevels,
+    );
+  }
+
+  void _prepareTrackAndLaunch({
+    required AudioTrackSpec spec,
+    List<String> interactiveTimbres = const [],
+    bool includeClick = false,
+    bool startMicDuringLoad = false,
+    required String label,
+    required VoidCallback onReady,
+  }) {
     final token = ++_prepToken;
-    if (AudioEngine.instance.isPlaybackPrepared(timbres: timbres, includeClick: true)) {
+    if (startMicDuringLoad) _startMicIfNeeded();
+    final trackReady = AudioEngine.instance.isTrackPrepared(spec);
+    final interactiveReady = (interactiveTimbres.isEmpty && !includeClick) ||
+        AudioEngine.instance.isPlaybackPrepared(
+          timbres: interactiveTimbres,
+          includeClick: includeClick,
+        );
+    if (trackReady && interactiveReady) {
       _preparingAudio = false;
+      _prepProgress = null;
+      _prepDetail = null;
       onReady();
       return;
     }
     _preparingAudio = true;
     _prepLabel = label;
+    _prepProgress = 0.0;
+    _prepDetail = 'Preparing audio';
     if (mounted) setState(() {});
     unawaited(AudioEngine.instance
-        .preparePlayback(timbres: timbres, includeClick: true)
-        .then((_) {
+        .prepareTrack(
+          spec,
+          interactiveTimbres: interactiveTimbres,
+          includeClick: includeClick,
+          onProgress: (p, st) => _onPrepProgress(token, p, st),
+          isCancelled: () => !mounted || token != _prepToken,
+        )
+        .then((ok) {
       if (!mounted || token != _prepToken) return;
       _preparingAudio = false;
+      _prepProgress = null;
+      _prepDetail = null;
+      if (!ok) {
+        if (startMicDuringLoad && _micStarted) {
+          _micStarted = false;
+          teardownLiveAudio(stopMic: true, notifyAudio: false);
+        }
+        setState(() {});
+        return;
+      }
       onReady();
     }));
   }
@@ -272,7 +426,16 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
   void startDuet() {
     if (!mounted) return;
     _stopDuetInternal();
-    _prepareAndLaunch(label: 'Loading duet audio…', onReady: () => setState(_startDuetInternal));
+    final spec = _buildDuetMetronomeTrackSpec();
+    final timbres = <String>{_p1.module.timbre, _p2.module.timbre}.toList();
+    _prepareTrackAndLaunch(
+      spec: spec,
+      interactiveTimbres: timbres,
+      includeClick: true,
+      startMicDuringLoad: true,
+      label: 'Caching duet audio…',
+      onReady: () => setState(() => _startDuetInternal(spec)),
+    );
   }
 
   void toggleDuet() => (_isPlaying || _preparingAudio) ? stopDuet() : startDuet();
@@ -280,7 +443,12 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
   void startPreview() {
     if (!mounted || _isFreeJam) return;
     _stopDuetInternal();
-    _prepareAndLaunch(label: 'Loading duet preview…', onReady: () => setState(_startPreviewInternal));
+    final spec = _buildPreviewTrackSpec();
+    _prepareTrackAndLaunch(
+      spec: spec,
+      label: 'Caching duet preview…',
+      onReady: () => setState(() => _startPreviewInternal(spec)),
+    );
   }
 
   void togglePreview() => (_isPreviewing || _preparingAudio) ? stopDuet() : startPreview();
@@ -373,16 +541,19 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
 
   @override
   void dispose() {
+    _prepToken++;
     AppState.instance.removeListener(_onAppStateChanged);
     _ticker.dispose();
     _micSub?.cancel();
     _midiSub?.cancel();
-    if (_micStarted || _isPlaying || _isPreviewing) {
-      final wasActive = _isPlaying || _isPreviewing;
-      final stopMic = _micStarted;
-      _micStarted = false;
-      _isPlaying = false;
-      _isPreviewing = false;
+    final wasActive = _isPlaying || _isPreviewing || AudioEngine.instance.isTrackPlaying;
+    final stopMic = _micStarted;
+    _micStarted = false;
+    _isPlaying = false;
+    _isPreviewing = false;
+    _preparingAudio = false;
+    _usesTrackAudio = false;
+    if (stopMic || wasActive) {
       teardownLiveAudio(stopMic: stopMic, stopAudio: wasActive, notifyAudio: false);
     }
     _p1.dispose();
@@ -540,12 +711,15 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
     _syncPlayerGuides(_p2);
   }
 
-  void _startDuetInternal() {
-    _stopDuetInternal();
+  void _startDuetInternal(AudioTrackSpec spec) {
     _showResult = false;
     _rebuildCharts();
     final startB = _isFreeJam ? 0.0 : -_beatsPerBar.toDouble();
-    final lagBeats = AudioEngine.instance.outputLatencySec * (_bpm / 60.0);
+    final bps = math.max(45.0, _bpm) / 60.0;
+    final lagBeats = AudioEngine.instance.outputLatencySec * bps;
+    _usesTrackAudio = true;
+    _trackOriginBeat = startB;
+    _trackBps = bps;
     _audioBeat = startB;
     _currentBeat = startB - lagBeats;
     _beat.value = _currentBeat;
@@ -556,23 +730,23 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
     _p1.mood = 'singing';
     _p2.mood = 'singing';
     _lastElapsed = Duration.zero;
+    unawaited(AudioEngine.instance.playPreparedTrack(spec, loop: _isFreeJam));
     if (!_ticker.isActive) _ticker.start();
-    if (_p1.usesMic || _p2.usesMic) {
-      final micInst = _p1.usesMic ? _p1.inst : _p2.inst;
-      _micStarted = true;
-      MicPitchEngine.instance.startListening(instrumentId: micInst);
-    }
+    if (!_micStarted) _startMicIfNeeded();
   }
 
-  void _startPreviewInternal() {
-    _stopDuetInternal();
+  void _startPreviewInternal(AudioTrackSpec spec) {
     _showResult = false;
     _rebuildCharts();
     _p1PreviewTriggered.clear();
     _p2PreviewTriggered.clear();
     _p1.previewIdx = 0;
     _p2.previewIdx = 0;
-    final lagBeats = AudioEngine.instance.outputLatencySec * (_bpm / 60.0);
+    final bps = math.max(45.0, _bpm) / 60.0;
+    final lagBeats = AudioEngine.instance.outputLatencySec * bps;
+    _usesTrackAudio = true;
+    _trackOriginBeat = 0.0;
+    _trackBps = bps;
     _audioBeat = 0.0;
     _currentBeat = -lagBeats;
     _beat.value = _currentBeat;
@@ -581,24 +755,27 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
     _lastElapsed = Duration.zero;
     _syncPlayerGuides(_p1);
     _syncPlayerGuides(_p2);
+    unawaited(AudioEngine.instance.playPreparedTrack(spec));
     if (!_ticker.isActive) _ticker.start();
-    _firePreviewEvents(_p1, _p1PreviewTriggered);
-    _firePreviewEvents(_p2, _p2PreviewTriggered);
   }
 
   void _stopDuetInternal() {
     _prepToken++;
-    final wasActive = _isPlaying || _isPreviewing;
+    final wasActive = _isPlaying || _isPreviewing || AudioEngine.instance.isTrackPlaying;
     final stopMic = _micStarted;
     _isPlaying = false;
     _isPreviewing = false;
     _preparingAudio = false;
+    _prepProgress = null;
+    _prepDetail = null;
+    _usesTrackAudio = false;
     _micStarted = false;
     _p1PreviewTriggered.clear();
     _p2PreviewTriggered.clear();
     _p1.previewIdx = 0;
     _p2.previewIdx = 0;
     if (_ticker.isActive) _ticker.stop();
+    AudioEngine.instance.stopTrack();
     teardownLiveAudio(stopMic: stopMic, stopAudio: wasActive);
     if (wasActive) {
       if (_p1.mood == 'singing') _p1.mood = 'idle';
@@ -639,22 +816,30 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
     _lastElapsed = elapsed;
     if ((!_isPlaying && !_isPreviewing) || !mounted) return;
 
-    final bps = _bpm / 60.0;
-    final lagBeats = AudioEngine.instance.outputLatencySec * bps;
+    final audio = AudioEngine.instance;
+    final bps = _usesTrackAudio ? _trackBps : (math.max(45.0, _bpm) / 60.0);
+    final lagBeats = audio.outputLatencySec * bps;
+    final hwPos = _usesTrackAudio ? audio.activeTrackPositionSec : null;
 
     if (_isPreviewing) {
-      _audioBeat += dt * bps;
+      if (hwPos != null) {
+        _audioBeat = _trackOriginBeat + hwPos * bps;
+      } else {
+        _audioBeat += dt * bps;
+      }
       _currentBeat = _audioBeat - lagBeats;
       _beat.value = _currentBeat;
-      final tick = _audioBeat.floor();
-      if (tick > _lastTickBeat) {
-        _lastTickBeat = tick;
-        if (_metronomeOn) {
-          AudioEngine.instance.playClick(accent: MusicTheory.posMod(tick, math.max(1, _beatsPerBar)) == 0);
+      if (!_usesTrackAudio) {
+        final tick = _audioBeat.floor();
+        if (tick > _lastTickBeat) {
+          _lastTickBeat = tick;
+          if (_metronomeOn) {
+            audio.playClick(accent: MusicTheory.posMod(tick, math.max(1, _beatsPerBar)) == 0);
+          }
         }
+        _firePreviewEvents(_p1, _p1PreviewTriggered);
+        _firePreviewEvents(_p2, _p2PreviewTriggered);
       }
-      _firePreviewEvents(_p1, _p1PreviewTriggered);
-      _firePreviewEvents(_p2, _p2PreviewTriggered);
       bool advancePreview(_DuetPlayer p) {
         var nextIdx = p.previewIdx;
         for (var i = 0; i < p.events.length; i++) {
@@ -692,15 +877,20 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
     _p1.micCooldown = math.max(0.0, _p1.micCooldown - dt);
     _p2.micCooldown = math.max(0.0, _p2.micCooldown - dt);
 
-    _audioBeat += dt * bps;
+    if (hwPos != null && !_isFreeJam) {
+      _audioBeat = _trackOriginBeat + hwPos * bps;
+    } else {
+      _audioBeat += dt * bps;
+    }
     _currentBeat = _audioBeat - lagBeats;
     _beat.value = _currentBeat;
 
+    final trackAudioActive = _usesTrackAudio && audio.isTrackPlaying;
     final tick = _audioBeat.floor();
     if (tick > _lastTickBeat) {
       _lastTickBeat = tick;
-      if (_metronomeOn || _audioBeat < 0.0) {
-        AudioEngine.instance.playClick(accent: MusicTheory.posMod(tick, math.max(1, _beatsPerBar)) == 0);
+      if (!trackAudioActive && (_metronomeOn || _audioBeat < 0.0)) {
+        audio.playClick(accent: MusicTheory.posMod(tick, math.max(1, _beatsPerBar)) == 0);
       }
     }
 
@@ -967,7 +1157,15 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
                 _buildHeader(w),
                 if (_preparingAudio) ...[
                   const SizedBox(height: 8),
-                  audioLoadingBanner(label: _prepLabel, compact: w < 560.0),
+                  Center(
+                    child: audioLoadingBanner(
+                      label: _prepLabel,
+                      progress: _prepProgress,
+                      detail: _prepDetail,
+                      onCancel: stopDuet,
+                      compact: w < 560.0,
+                    ),
+                  ),
                 ],
                 const SizedBox(height: 8),
                 DuetTimelineWidget(

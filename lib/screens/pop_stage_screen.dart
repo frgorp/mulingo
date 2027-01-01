@@ -108,7 +108,16 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
   bool _isPreviewing = false;
   bool _preparingAudio = false;
   int _prepToken = 0;
-  String _prepLabel = 'Loading band audio…';
+  String _prepLabel = 'Caching band audio…';
+  double? _prepProgress;
+  String? _prepDetail;
+  AudioTrackSpec? _activeTrackSpec;
+  bool _usesTrackAudio = false;
+  double _trackElapsedSec = 0.0;
+  double _trackCountInSec = 0.0;
+  double _trackSectionDurSec = 0.0;
+  double _loopOffsetSec = 0.0;
+  bool _awaitingLoopReset = false;
   double _countInBeats = 0.0;
   int _lastCountTick = -1;
   int _countInNum = 0;
@@ -209,15 +218,18 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
 
   @override
   void dispose() {
+    _prepToken++;
     AppState.instance.removeListener(_onAppStateChanged);
     _micSub?.cancel();
     _midiSub?.cancel();
     if (_ticker.isActive) _ticker.stop();
     _ticker.dispose();
-    final wasPlaying = _isPlaying || _isPreviewing;
+    final wasPlaying = _isPlaying || _isPreviewing || AudioEngine.instance.isTrackPlaying;
     final stopMic = _micStarted;
     _isPlaying = false;
     _isPreviewing = false;
+    _preparingAudio = false;
+    _activeTrackSpec = null;
     _micStarted = false;
     teardownLiveAudio(stopMic: stopMic, stopAudio: wasPlaying, notifyAudio: false);
     _meter.dispose();
@@ -580,7 +592,7 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
   }
 
   // ===========================================================================
-  // Transport
+  // Transport & Full-Track Audio Pre-Caching
   // ===========================================================================
 
   void togglePlay() {
@@ -605,57 +617,451 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
     return <String>{mod.timbre, 'piano'}.toList();
   }
 
-  void _prepareAndLaunch({
-    required bool includeDrums,
-    required bool includeClick,
-    required bool includeBass,
+  bool _shouldUseMicForJam() {
+    final inst = AppState.instance.activeInstrument;
+    return _hideCues || InstrumentRegistry.getModule(inst).usesMicByDefault;
+  }
+
+  void _startMicIfNeeded() {
+    if (!_shouldUseMicForJam()) return;
+    final inst = AppState.instance.activeInstrument;
+    _micStarted = true;
+    MicPitchEngine.instance.clearSuppression();
+    unawaited(MicPitchEngine.instance.startListening(instrumentId: inst).catchError((_) => false));
+  }
+
+  void _onPrepProgress(int token, double progress, String stage) {
+    if (!mounted || token != _prepToken) return;
+    final prev = _prepProgress;
+    if (prev != null && (progress - prev).abs() < 0.01 && stage == _prepDetail) return;
+    safeSetState(this, () {
+      _prepProgress = progress;
+      _prepDetail = stage;
+    });
+  }
+
+  static void _appendChordTrackEvents(
+    List<AudioTrackEvent> out,
+    List<int> midis, {
+    required double startSec,
+    required double durationSec,
+    required String timbre,
+    double volume = 0.72,
+    double strumStep = 0.018,
+  }) {
+    if (midis.isEmpty) return;
+    final vel = volume / math.max(1.0, math.sqrt(midis.length) * 0.65);
+    for (var i = 0; i < midis.length; i++) {
+      out.add(AudioTrackEvent(
+        startSec: startSec + i * strumStep,
+        durationSec: durationSec,
+        midi: midis[i],
+        timbre: timbre,
+        volume: vel,
+        kind: 'note',
+      ));
+    }
+  }
+
+  void _appendBackingBandSlotEvents(
+    List<AudioTrackEvent> out,
+    int bIdx,
+    int slot,
+    double tSec,
+    double eighthSec, {
+    required bool playMelodyGuide,
+    required bool includeCompingGroove,
+  }) {
+    if (_bars.isEmpty) return;
+    final song = PopSongCatalog.getSong(_songId);
+    final grooveId = '${song['groove_id']}';
+    final groove = MusicTheory.popGrooves[grooveId] ?? MusicTheory.popGrooves['island_strum']!;
+    final b = _bars[bIdx.clamp(0, _bars.length - 1)];
+    final chordSym = '${b['chord'] ?? 'C'}';
+    final ch = MusicTheory.chordSymbolToMidis(chordSym, 4);
+    var bassRoot = ch[0] - 24; // Deep pop bass register (C2..B2)
+    while (bassRoot < 36) {
+      bassRoot += 12;
+    }
+
+    // Procedural Pop Drums (Kick / Snare / Hi-Hat)
+    if (grooveId == 'ballad_pulse') {
+      if (slot == 0 || slot == 4) {
+        out.add(AudioTrackEvent(startSec: tSec, durationSec: 0.16, timbre: 'kick', volume: 0.75, kind: 'drum'));
+      }
+      if (slot == 2 || slot == 6) {
+        out.add(AudioTrackEvent(startSec: tSec, durationSec: 0.14, timbre: 'snare', volume: 0.55, kind: 'drum'));
+      }
+      if (slot.isEven) {
+        out.add(AudioTrackEvent(startSec: tSec, durationSec: 0.05, timbre: 'hihat', volume: 0.45 * 0.55, kind: 'drum'));
+      }
+    } else if (grooveId == 'island_strum') {
+      if (slot == 0 || slot == 5) {
+        out.add(AudioTrackEvent(startSec: tSec, durationSec: 0.16, timbre: 'kick', volume: 0.78, kind: 'drum'));
+      }
+      if (slot == 2 || slot == 6) {
+        out.add(AudioTrackEvent(startSec: tSec, durationSec: 0.14, timbre: 'snare', volume: 0.60, kind: 'drum'));
+      }
+      out.add(AudioTrackEvent(
+        startSec: tSec,
+        durationSec: 0.05,
+        timbre: 'hihat',
+        volume: (slot.isEven ? 0.50 : 0.30) * 0.55,
+        kind: 'drum',
+      ));
+    } else {
+      if (slot == 0 || slot == 4 || (grooveId == 'upbeat_bounce' && slot == 5)) {
+        out.add(AudioTrackEvent(startSec: tSec, durationSec: 0.16, timbre: 'kick', volume: 0.85, kind: 'drum'));
+      }
+      if (slot == 2 || slot == 6) {
+        out.add(AudioTrackEvent(startSec: tSec, durationSec: 0.14, timbre: 'snare', volume: 0.72, kind: 'drum'));
+      }
+      out.add(AudioTrackEvent(
+        startSec: tSec,
+        durationSec: 0.05,
+        timbre: 'hihat',
+        volume: (slot.isEven ? 0.55 : 0.32) * 0.55,
+        kind: 'drum',
+      ));
+    }
+
+    // Warm Pop Bassline on beat 1 & beat 3 (and 5th bounce on slot 6)
+    if (slot == 0) {
+      out.add(AudioTrackEvent(startSec: tSec, durationSec: eighthSec * 3.8, midi: bassRoot, timbre: 'bass', volume: 0.78, kind: 'note'));
+    } else if (slot == 4) {
+      out.add(AudioTrackEvent(startSec: tSec, durationSec: eighthSec * 2.2, midi: bassRoot, timbre: 'bass', volume: 0.65, kind: 'note'));
+    } else if (slot == 6) {
+      out.add(AudioTrackEvent(startSec: tSec, durationSec: eighthSec * 1.8, midi: bassRoot + 7, timbre: 'bass', volume: 0.55, kind: 'note'));
+    }
+
+    final inst = AppState.instance.activeInstrument;
+    final mod = InstrumentRegistry.getModule(inst);
+
+    // Subtle backing comping groove for melody instruments (or light bar-1 pad for chord players).
+    if (includeCompingGroove) {
+      final pSlots = groove['piano_slots'] as List?;
+      final mark = (pSlots != null && slot < pSlots.length) ? '${pSlots[slot]}' : '';
+      if (!mod.isChordInstrument && !mod.supportsTwoHand) {
+        if (mark.isNotEmpty) {
+          _appendChordTrackEvents(
+            out,
+            ch,
+            startSec: tSec,
+            durationSec: eighthSec * 1.9,
+            timbre: 'piano',
+            volume: 0.36,
+            strumStep: 0.012,
+          );
+        }
+      } else if (slot == 0) {
+        _appendChordTrackEvents(
+          out,
+          ch,
+          startSec: tSec,
+          durationSec: eighthSec * 3.2,
+          timbre: 'piano',
+          volume: 0.22,
+          strumStep: 0.012,
+        );
+      }
+    }
+
+    // Soft syncopated melody guide note for mic-driven melody instruments.
+    if (!playMelodyGuide || !mod.usesMicByDefault) return;
+    final shift = _chartMelodyShift(inst);
+    final melEvents = (b['melody_events'] as List?) ?? const <dynamic>[];
+    final slotBeat = slot * 0.5;
+    if (melEvents.isNotEmpty) {
+      for (final raw in melEvents) {
+        final ev = raw as Map;
+        final midi = (ev['midi'] as num?)?.toInt() ?? -1;
+        if (ev['is_rest'] == true || midi < 0) continue;
+        if ((((ev['beat'] as num?)?.toDouble() ?? -1.0) - slotBeat).abs() < 0.05) {
+          final durSlots = math.max(1.0, ((ev['beats'] as num?)?.toDouble() ?? 1.0) * 2.0);
+          out.add(AudioTrackEvent(
+            startSec: tSec,
+            durationSec: eighthSec * durSlots * 0.9,
+            midi: _adaptMelodyMidi(midi, inst, shift),
+            timbre: 'piano',
+            volume: 0.32,
+            kind: 'note',
+          ));
+          break;
+        }
+      }
+    } else if (slot.isEven) {
+      final mel = (b['melody'] as List?) ?? const <dynamic>[];
+      final mIdx = slot ~/ 2;
+      if (mIdx < mel.length) {
+        out.add(AudioTrackEvent(
+          startSec: tSec,
+          durationSec: eighthSec * 1.7,
+          midi: _adaptMelodyMidi((mel[mIdx] as num).toInt(), inst, shift),
+          timbre: 'piano',
+          volume: 0.32,
+          kind: 'note',
+        ));
+      }
+    }
+  }
+
+  AudioTrackSpec _buildPreviewTrackSpec() {
+    final eighthSec = (60.0 / math.max(45.0, _bpm)) * 0.5;
+    final totalSlots = _bars.length * 8;
+    final out = <AudioTrackEvent>[];
+    final song = PopSongCatalog.getSong(_songId);
+    final grooveId = '${song['groove_id']}';
+    final groove = MusicTheory.popGrooves[grooveId] ?? MusicTheory.popGrooves['island_strum']!;
+    final inst = AppState.instance.activeInstrument;
+    final mod = InstrumentRegistry.getModule(inst);
+    final shift = _chartMelodyShift(inst);
+    final melTimbre = mod.isChordInstrument ? 'piano' : mod.timbre;
+
+    for (var bIdx = 0; bIdx < _bars.length; bIdx++) {
+      final b = _bars[bIdx];
+      final chordSym = '${b['chord'] ?? 'C'}';
+      final melEvents = (b['melody_events'] as List?) ?? const <dynamic>[];
+      final mel = (b['melody'] as List?) ?? const <dynamic>[];
+      final slots = (mod.supportsTwoHand ? groove['piano_slots'] : groove['slots']) as List?;
+
+      for (var slot = 0; slot < 8; slot++) {
+        final tSec = (bIdx * 8 + slot) * eighthSec;
+        if (_bandOn) {
+          _appendBackingBandSlotEvents(
+            out,
+            bIdx,
+            slot,
+            tSec,
+            eighthSec,
+            playMelodyGuide: false,
+            includeCompingGroove: false,
+          );
+        }
+
+        // Chord accompaniment on groove beats
+        final mark = (slots != null && slot < slots.length) ? '${slots[slot]}' : '';
+        if (mark.isNotEmpty) {
+          if (inst == MusicTheory.instrumentGuitar) {
+            final gm = MusicTheory.guitarChordMidis(chordSym);
+            final midis = gm.isNotEmpty ? gm : MusicTheory.chordSymbolToMidis(chordSym, 4);
+            _appendChordTrackEvents(
+              out,
+              mark == 'U' ? midis.reversed.toList() : midis,
+              startSec: tSec,
+              durationSec: eighthSec * 2.2,
+              timbre: 'guitar',
+              strumStep: 0.018,
+            );
+          } else if (inst == MusicTheory.instrumentUkulele) {
+            final um = MusicTheory.ukuleleChordMidis(chordSym);
+            final midis = um.isNotEmpty ? um : MusicTheory.chordSymbolToMidis(chordSym, 4);
+            _appendChordTrackEvents(
+              out,
+              mark == 'U' ? midis.reversed.toList() : midis,
+              startSec: tSec,
+              durationSec: eighthSec * 2.0,
+              timbre: 'ukulele',
+              strumStep: 0.016,
+            );
+          } else {
+            final midis = MusicTheory.chordSymbolToMidis(chordSym, 4);
+            if (mark == 'B' && midis.isNotEmpty) {
+              out.add(AudioTrackEvent(
+                startSec: tSec,
+                durationSec: eighthSec * 2.4,
+                midi: midis[0] - 12,
+                timbre: 'piano',
+                volume: 0.55,
+                kind: 'note',
+              ));
+            }
+            _appendChordTrackEvents(
+              out,
+              midis,
+              startSec: tSec,
+              durationSec: eighthSec * 2.1,
+              timbre: 'piano',
+              strumStep: 0.012,
+            );
+          }
+        }
+
+        // Melody sweep
+        final slotBeat = slot * 0.5;
+        if (melEvents.isNotEmpty) {
+          for (final raw in melEvents) {
+            final ev = raw as Map;
+            final midi = (ev['midi'] as num?)?.toInt() ?? -1;
+            if (ev['is_rest'] == true || midi < 0) continue;
+            if ((((ev['beat'] as num?)?.toDouble() ?? -1.0) - slotBeat).abs() < 0.05) {
+              final durSlots = math.max(1.0, ((ev['beats'] as num?)?.toDouble() ?? 1.0) * 2.0);
+              out.add(AudioTrackEvent(
+                startSec: tSec,
+                durationSec: eighthSec * durSlots * 0.9,
+                midi: _adaptMelodyMidi(midi, inst, shift),
+                timbre: melTimbre,
+                volume: 0.72,
+                kind: 'note',
+              ));
+              break;
+            }
+          }
+        } else if (slot.isEven) {
+          final mIdx = slot ~/ 2;
+          if (mIdx < mel.length) {
+            out.add(AudioTrackEvent(
+              startSec: tSec,
+              durationSec: eighthSec * 1.7,
+              midi: _adaptMelodyMidi((mel[mIdx] as num).toInt(), inst, shift),
+              timbre: melTimbre,
+              volume: 0.72,
+              kind: 'note',
+            ));
+          }
+        }
+      }
+    }
+
+    return AudioTrackSpec(
+      events: out,
+      durationSec: math.max(0.25, totalSlots * eighthSec),
+      mixVolumes: AudioEngine.instance.mixLevels,
+    );
+  }
+
+  AudioTrackSpec _buildJamBackingTrackSpec() {
+    final beatSec = 60.0 / math.max(45.0, _bpm);
+    final eighthSec = beatSec * 0.5;
+    final countInSec = 4.0 * beatSec;
+    final totalSlots = _bars.length * 8;
+    final out = <AudioTrackEvent>[];
+
+    // 4-beat band count-in (hi-hat + metronome click)
+    for (var b = 0; b < 4; b++) {
+      final tSec = b * beatSec;
+      final cNum = 4 - b;
+      out.add(AudioTrackEvent(
+        startSec: tSec,
+        durationSec: 0.05,
+        timbre: 'hihat',
+        volume: 0.75 * 0.55,
+        kind: 'drum',
+      ));
+      out.add(AudioTrackEvent(
+        startSec: tSec,
+        durationSec: 0.055,
+        timbre: 'click',
+        volume: cNum == 4 ? 0.75 : 0.50,
+        kind: 'click',
+        accent: cNum == 4,
+      ));
+    }
+
+    // Full deterministic backing band (drums + bass + comping groove + mic melody guide)
+    if (_bandOn) {
+      for (var bIdx = 0; bIdx < _bars.length; bIdx++) {
+        for (var slot = 0; slot < 8; slot++) {
+          final tSec = countInSec + (bIdx * 8 + slot) * eighthSec;
+          _appendBackingBandSlotEvents(
+            out,
+            bIdx,
+            slot,
+            tSec,
+            eighthSec,
+            playMelodyGuide: true,
+            includeCompingGroove: true,
+          );
+        }
+      }
+    }
+
+    return AudioTrackSpec(
+      events: out,
+      durationSec: math.max(0.25, countInSec + totalSlots * eighthSec),
+      mixVolumes: AudioEngine.instance.mixLevels,
+    );
+  }
+
+  void _prepareTrackAndLaunch({
+    required AudioTrackSpec spec,
+    List<String> interactiveTimbres = const [],
+    bool includeDrums = false,
+    bool includeClick = false,
+    bool includeBass = false,
+    bool startMicDuringLoad = false,
     required String label,
     required VoidCallback onReady,
   }) {
-    final timbres = _requiredPopTimbres();
     final token = ++_prepToken;
-    if (AudioEngine.instance.isPlaybackPrepared(
-      timbres: timbres,
-      includeDrums: includeDrums,
-      includeClick: includeClick,
-      includeBass: includeBass,
-    )) {
+    if (startMicDuringLoad) _startMicIfNeeded();
+    final trackReady = AudioEngine.instance.isTrackPrepared(spec);
+    final interactiveReady = (interactiveTimbres.isEmpty && !includeDrums && !includeClick && !includeBass) ||
+        AudioEngine.instance.isPlaybackPrepared(
+          timbres: interactiveTimbres,
+          includeDrums: includeDrums,
+          includeClick: includeClick,
+          includeBass: includeBass,
+        );
+    if (trackReady && interactiveReady) {
       _preparingAudio = false;
+      _prepProgress = null;
+      _prepDetail = null;
       onReady();
       return;
     }
     _preparingAudio = true;
     _prepLabel = label;
+    _prepProgress = 0.0;
+    _prepDetail = 'Preparing audio';
     if (mounted) setState(() {});
     unawaited(AudioEngine.instance
-        .preparePlayback(
-          timbres: timbres,
+        .prepareTrack(
+          spec,
+          interactiveTimbres: interactiveTimbres,
           includeDrums: includeDrums,
           includeClick: includeClick,
           includeBass: includeBass,
+          onProgress: (p, st) => _onPrepProgress(token, p, st),
+          isCancelled: () => !mounted || token != _prepToken,
         )
-        .then((_) {
+        .then((ok) {
       if (!mounted || token != _prepToken) return;
       _preparingAudio = false;
+      _prepProgress = null;
+      _prepDetail = null;
+      if (!ok) {
+        if (startMicDuringLoad && _micStarted) {
+          _micStarted = false;
+          teardownLiveAudio(stopMic: true, notifyAudio: false);
+        }
+        setState(() {});
+        return;
+      }
       onReady();
     }));
   }
 
   void startPreview() {
     stopPopJam(notify: false);
-    _prepareAndLaunch(
-      includeDrums: _bandOn,
-      includeClick: false,
-      includeBass: _bandOn,
-      label: 'Loading band & melody audio…',
-      onReady: _startPreviewNow,
+    final spec = _buildPreviewTrackSpec();
+    _prepareTrackAndLaunch(
+      spec: spec,
+      label: 'Caching band & melody preview…',
+      onReady: () => _startPreviewNow(spec),
     );
   }
 
-  void _startPreviewNow() {
+  void _startPreviewNow(AudioTrackSpec spec) {
     _showResult = false;
     _rebuildChart();
     _isPreviewing = true;
+    _activeTrackSpec = spec;
+    _usesTrackAudio = true;
+    _trackElapsedSec = 0.0;
+    _trackCountInSec = 0.0;
+    _trackSectionDurSec = spec.durationSec;
+    _loopOffsetSec = 0.0;
+    _awaitingLoopReset = false;
     _countInBeats = 0.0;
     _countInNum = 0;
     _barIdx = 0;
@@ -664,10 +1070,9 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
     _audioSlotTotal = -1;
     _visualSlotTotal = -1;
     _lastElapsed = Duration.zero;
+    unawaited(AudioEngine.instance.playPreparedTrack(spec));
     if (_bars.isNotEmpty) {
-      final eighthSec = (60.0 / math.max(45.0, _bpm)) * 0.5;
       _audioSlotTotal = 0;
-      _triggerPreviewSlot(0, 0, eighthSec);
       if (AudioEngine.instance.outputLatencySec <= 0.001) {
         _visualSlotTotal = 0;
         _barIdx = 0;
@@ -681,19 +1086,32 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
 
   void startPopJam() {
     stopPopJam(notify: false);
-    _prepareAndLaunch(
+    final spec = _buildJamBackingTrackSpec();
+    _prepareTrackAndLaunch(
+      spec: spec,
+      interactiveTimbres: _requiredPopTimbres(),
       includeDrums: true,
       includeClick: true,
       includeBass: _bandOn,
-      label: 'Loading band audio…',
-      onReady: _startPopJamNow,
+      startMicDuringLoad: true,
+      label: 'Caching band backing track…',
+      onReady: () => _startPopJamNow(spec),
     );
   }
 
-  void _startPopJamNow() {
+  void _startPopJamNow(AudioTrackSpec spec) {
     _showResult = false;
     _rebuildChart();
+    final beatSec = 60.0 / math.max(45.0, _bpm);
+    final eighthSec = beatSec * 0.5;
     _isPlaying = true;
+    _activeTrackSpec = spec;
+    _usesTrackAudio = true;
+    _trackElapsedSec = 0.0;
+    _trackCountInSec = 4.0 * beatSec;
+    _trackSectionDurSec = _bars.length * 8 * eighthSec;
+    _loopOffsetSec = 0.0;
+    _awaitingLoopReset = false;
     _countInBeats = 4.0;
     _lastCountTick = 5;
     _countInNum = 4;
@@ -705,25 +1123,27 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
     _hits = 0;
     _lastElapsed = Duration.zero;
     _tone.reset();
+    unawaited(AudioEngine.instance.playPreparedTrack(spec));
     if (!_ticker.isActive) _ticker.start();
-
-    final inst = AppState.instance.activeInstrument;
-    if (_hideCues || InstrumentRegistry.getModule(inst).usesMicByDefault) {
-      _micStarted = true;
-      MicPitchEngine.instance.clearSuppression();
-      MicPitchEngine.instance.startListening(instrumentId: inst);
-    }
+    if (!_micStarted) _startMicIfNeeded();
     if (mounted) setState(() {});
   }
 
   void stopPopJam({bool notify = true}) {
     _prepToken++;
-    final wasPlaying = _isPlaying || _isPreviewing;
+    final wasPlaying = _isPlaying || _isPreviewing || AudioEngine.instance.isTrackPlaying;
     final wasPreparing = _preparingAudio;
     final stopMic = _micStarted;
     _isPlaying = false;
     _isPreviewing = false;
     _preparingAudio = false;
+    _prepProgress = null;
+    _prepDetail = null;
+    _activeTrackSpec = null;
+    _usesTrackAudio = false;
+    _trackElapsedSec = 0.0;
+    _loopOffsetSec = 0.0;
+    _awaitingLoopReset = false;
     _countInNum = 0;
     _countInBeats = 0.0;
     _slotIdx = -1;
@@ -733,6 +1153,7 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
     _tone.reset();
     if (_ticker.isActive) _ticker.stop();
     _micStarted = false;
+    AudioEngine.instance.stopTrack();
     teardownLiveAudio(stopMic: stopMic, stopAudio: wasPlaying, notifyAudio: false);
     if (notify && mounted && (wasPlaying || wasPreparing)) setState(() {});
   }
@@ -743,77 +1164,128 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
     _lastElapsed = elapsed;
     if (dt <= 0.0) return;
     dt = math.min(dt, 0.1);
-
-    final latencySec = AudioEngine.instance.outputLatencySec;
-
-    // 4-beat band count-in (real jam only; preview starts straight away)
-    if (_isPlaying && _countInBeats > 0.0) {
-      final bps = _bpm / 60.0;
-      _countInBeats -= dt * bps;
-      final cNum = math.max(0, _countInBeats.ceil());
-      if (cNum != _lastCountTick && cNum > 0) {
-        _lastCountTick = cNum;
-        AudioEngine.instance.playDrum('hihat', velocity: 0.75);
-        AudioEngine.instance.playClick(accent: cNum == 4);
-      }
-      final visCount = _countInBeats + latencySec * bps;
-      final visNum = visCount > 0.0 ? visCount.ceil().clamp(1, 4) : 0;
-      if (visNum != _countInNum) {
-        setState(() => _countInNum = visNum);
-      }
-      if (_countInBeats <= 0.0) {
-        _clockSec = (-_countInBeats) / math.max(0.5, bps);
-        _audioSlotTotal = -1;
-        _visualSlotTotal = -1;
-      } else {
-        return;
-      }
-    } else {
-      _clockSec += dt;
-    }
-
     if (_bars.isEmpty) return;
+
+    final audio = AudioEngine.instance;
+    final latencySec = audio.outputLatencySec;
+    final bps = math.max(45.0, _bpm) / 60.0;
     final eighthSec = (60.0 / math.max(45.0, _bpm)) * 0.5;
     final totalSlots = _bars.length * 8;
+    final sectionDurSec = _trackSectionDurSec > 0.01 ? _trackSectionDurSec : totalSlots * eighthSec;
+    final hwPos = _usesTrackAudio ? audio.activeTrackPositionSec : null;
 
-    // Audio triggers off monotonic _clockSec (leading visuals by outputLatencySec).
-    final targetAudioSlot = (_clockSec / eighthSec).floor();
-    while (_audioSlotTotal < targetAudioSlot) {
-      _audioSlotTotal++;
-      if (_audioSlotTotal >= totalSlots && (_isPreviewing || _sectionMode == 'all')) {
-        break;
+    if (_isPreviewing) {
+      if (hwPos != null) {
+        _clockSec = hwPos;
+        _trackElapsedSec = hwPos;
+      } else {
+        _clockSec += dt;
+        _trackElapsedSec = _clockSec;
       }
-      final wrapped = _audioSlotTotal % totalSlots;
-      final aBar = wrapped ~/ 8;
-      final aSlot = wrapped % 8;
-      if (_isPreviewing) {
-        _triggerPreviewSlot(aBar, aSlot, eighthSec);
-      } else if (_bandOn) {
-        _triggerBackingBandSlot(aBar, aSlot, eighthSec);
+      if (!_usesTrackAudio) {
+        final targetAudioSlot = (_clockSec / eighthSec).floor();
+        while (_audioSlotTotal < targetAudioSlot) {
+          _audioSlotTotal++;
+          if (_audioSlotTotal >= totalSlots) break;
+          final aBar = _audioSlotTotal ~/ 8;
+          final aSlot = _audioSlotTotal % 8;
+          _triggerPreviewSlot(aBar, aSlot, eighthSec);
+        }
       }
-    }
-
-    // Visual highlight advances at (_clockSec - latencySec) so the playhead aligns with audio.
-    final visSec = _clockSec - latencySec;
-    if (visSec < 0.0) return;
-    if (_countInNum != 0) _countInNum = 0;
-
-    final targetVisSlot = (visSec / eighthSec).floor();
-    if (targetVisSlot <= _visualSlotTotal) return;
-    _visualSlotTotal = targetVisSlot;
-
-    if (_visualSlotTotal >= totalSlots) {
-      if (_isPreviewing) {
+      final visSec = _clockSec - latencySec;
+      if (visSec < 0.0) return;
+      final targetVisSlot = (visSec / eighthSec).floor();
+      if (targetVisSlot <= _visualSlotTotal) return;
+      _visualSlotTotal = targetVisSlot;
+      if (_visualSlotTotal >= totalSlots) {
         stopPopJam(notify: false);
         _barIdx = 0;
         _slotIdx = -1;
         setState(() {});
         return;
       }
-      if (_sectionMode == 'all') {
-        _finishPopSong();
-        return;
+      _barIdx = _visualSlotTotal ~/ 8;
+      _slotIdx = _visualSlotTotal % 8;
+      setState(() {
+        if (_pianoWrong.isNotEmpty) _pianoWrong = const <int>[];
+      });
+      _syncTargets();
+      return;
+    }
+
+    // Active Jam playback (4-beat count-in + section / full song)
+    final countInSec = _trackCountInSec > 0.01 ? _trackCountInSec : (4.0 / bps);
+    double trackSec;
+    if (hwPos != null) {
+      if (_awaitingLoopReset) {
+        if (hwPos < countInSec + sectionDurSec * 0.5) {
+          _awaitingLoopReset = false;
+          trackSec = _loopOffsetSec + hwPos;
+        } else {
+          trackSec = _trackElapsedSec + dt;
+        }
+      } else {
+        trackSec = _loopOffsetSec + hwPos;
       }
+      _trackElapsedSec = trackSec;
+    } else {
+      _trackElapsedSec += dt;
+      trackSec = _trackElapsedSec;
+    }
+
+    // Seamless section loop wrap: jump back past the 4-beat count-in without re-rendering!
+    if (_sectionMode != 'all' &&
+        _usesTrackAudio &&
+        _activeTrackSpec != null &&
+        !_awaitingLoopReset &&
+        !AudioEngine.testMode &&
+        (trackSec - _loopOffsetSec) >= countInSec + sectionDurSec - 0.015) {
+      _loopOffsetSec += sectionDurSec;
+      _awaitingLoopReset = true;
+      unawaited(audio.playPreparedTrack(_activeTrackSpec!, startOffsetSec: countInSec));
+    }
+
+    _countInBeats = math.max(0.0, (countInSec - trackSec) * bps);
+    _clockSec = math.max(0.0, trackSec - countInSec);
+
+    if (!_usesTrackAudio || !audio.isTrackPlaying) {
+      if (_countInBeats > 0.0) {
+        final cNum = math.max(0, _countInBeats.ceil());
+        if (cNum != _lastCountTick && cNum > 0) {
+          _lastCountTick = cNum;
+          audio.playDrum('hihat', velocity: 0.75);
+          audio.playClick(accent: cNum == 4);
+        }
+      } else if (_bandOn) {
+        final targetAudioSlot = (_clockSec / eighthSec).floor();
+        while (_audioSlotTotal < targetAudioSlot) {
+          _audioSlotTotal++;
+          if (_audioSlotTotal >= totalSlots && _sectionMode == 'all') break;
+          final wrapped = _audioSlotTotal % totalSlots;
+          _triggerBackingBandSlot(wrapped ~/ 8, wrapped % 8, eighthSec);
+        }
+      }
+    }
+
+    final visTrackSec = trackSec - latencySec;
+    if (visTrackSec < countInSec) {
+      final visRemBeats = (countInSec - visTrackSec) * bps;
+      final visNum = visRemBeats > 0.0 ? visRemBeats.ceil().clamp(1, 4) : 0;
+      if (visNum != _countInNum) {
+        setState(() => _countInNum = visNum);
+      }
+      return;
+    }
+
+    if (_countInNum != 0) _countInNum = 0;
+    final visSec = visTrackSec - countInSec;
+    final targetVisSlot = (visSec / eighthSec).floor();
+    if (targetVisSlot <= _visualSlotTotal) return;
+    _visualSlotTotal = targetVisSlot;
+
+    if (_visualSlotTotal >= totalSlots && _sectionMode == 'all') {
+      _finishPopSong();
+      return;
     }
 
     final wrappedVis = _visualSlotTotal % totalSlots;
@@ -1225,7 +1697,15 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
                 _buildControls(w),
                 if (_preparingAudio) ...[
                   SizedBox(height: mobile ? 4 : 8),
-                  audioLoadingBanner(label: _prepLabel, compact: mobile),
+                  Center(
+                    child: audioLoadingBanner(
+                      label: _prepLabel,
+                      progress: _prepProgress,
+                      detail: _prepDetail,
+                      onCancel: stopPopJam,
+                      compact: mobile,
+                    ),
+                  ),
                 ],
                 SizedBox(height: vGap),
                 PopBandStageWidget(

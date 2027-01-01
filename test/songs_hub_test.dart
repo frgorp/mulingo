@@ -16,6 +16,7 @@ import 'package:mulingo/screens/pop_stage_screen.dart';
 import 'package:mulingo/screens/songbook_screen.dart';
 import 'package:mulingo/screens/songs_hub_screen.dart';
 import 'package:mulingo/services/audio_engine.dart';
+import 'package:mulingo/services/mic_pitch_engine.dart';
 import 'package:mulingo/services/sheet_music_scanner.dart';
 import 'package:mulingo/services/youtube_importer.dart';
 import 'package:mulingo/state/app_state.dart';
@@ -1644,6 +1645,304 @@ void _duetMain() {
     expect(p2Staff.durations, [3.0, 3.0, 3.0, 3.0]);
     expect(scroll.position.maxScrollExtent, 0.0, reason: 'Duet P2 bowed 1280x800 fits with 0 vertical scroll');
 
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('audioLoadingBanner shows live StorybookProgressBar and 1-tap Cancel aborts cleanly on all 4 screens',
+      (tester) async {
+    addTearDown(() {
+      AudioEngine.testPrepareHook = null;
+      AudioEngine.testTrackCacheStrict = false;
+      AudioEngine.testSyncOffsetMsOverride = null;
+      AudioEngine.instance.resetPreparedCacheForTest();
+      MicPitchEngine.instance.stopListening();
+    });
+
+    // 1. Songbook (tablet 1280x800, Tempo mode, Voice mic-driven):
+    //    - Mic starts during loading phase, progress bar + detail + Cancel render cleanly,
+    //    - Tapping Key('audio_loading_cancel_btn') aborts prep, stops mic & never starts playback.
+    setInstrument(MusicTheory.instrumentVoice);
+    AudioEngine.instance.resetPreparedCacheForTest();
+    final sbGate = Completer<void>();
+    AudioEngine.testPrepareHook = () => sbGate.future;
+    await pumpAt(tester, kTablet, const SongbookScreen());
+    final sbState = tester.state<SongbookScreenState>(find.byType(SongbookScreen));
+    sbState.setWaitMode(false);
+    await tester.pump();
+    AudioEngine.instance.clearEventLog();
+
+    await tester.tap(find.byKey(const Key('songbook_play')));
+    await tester.pump();
+    expect(sbState.isPreparingAudio, isTrue);
+    expect(sbState.isPlaying, isFalse);
+    expect(MicPitchEngine.instance.isListening, isTrue,
+        reason: 'mic starts during loading phase on mic-driven Tempo Songbook');
+    expect(find.byKey(const Key('audio_loading_banner')), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('audio_loading_banner')),
+        matching: find.byType(StorybookProgressBar),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('audio_loading_banner')),
+        matching: find.byType(CircularProgressIndicator),
+      ),
+      findsNothing,
+      reason: 'determinate progress bar replaces idle spinner',
+    );
+    expect(find.textContaining('Preparing audio'), findsOneWidget);
+    expect(find.byKey(const Key('audio_loading_cancel_btn')), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('audio_loading_cancel_btn')));
+    await tester.pump();
+    expect(sbState.isPreparingAudio, isFalse);
+    expect(find.byKey(const Key('audio_loading_banner')), findsNothing);
+    expect(MicPitchEngine.instance.isListening, isFalse, reason: 'cancel stops pre-started mic');
+    sbGate.complete();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(sbState.isPlaying, isFalse, reason: 'cancelled Songbook prep never launches playback');
+    expect(AudioEngine.instance.isTrackPlaying, isFalse);
+    await tester.pumpAndSettle();
+
+    // 2. PopStage (tablet 1280x800, PLAY WITH BAND): progress bar + 1-tap Cancel aborts cleanly.
+    AudioEngine.instance.resetPreparedCacheForTest();
+    final popGate = Completer<void>();
+    AudioEngine.testPrepareHook = () => popGate.future;
+    setInstrument(MusicTheory.instrumentVoice);
+    final popKey = await _pumpPop(tester, kTablet);
+    await tester.tap(find.byKey(const Key('pop_play')));
+    await tester.pump();
+    expect(popKey.currentState!.isPreparingAudio, isTrue);
+    expect(MicPitchEngine.instance.isListening, isTrue,
+        reason: 'mic starts during loading phase on mic-driven Pop Band');
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('audio_loading_banner')),
+        matching: find.byType(StorybookProgressBar),
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(const Key('audio_loading_cancel_btn')));
+    await tester.pump();
+    expect(popKey.currentState!.isPreparingAudio, isFalse);
+    expect(find.byKey(const Key('audio_loading_banner')), findsNothing);
+    expect(MicPitchEngine.instance.isListening, isFalse);
+    popGate.complete();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(popKey.currentState!.isPlaying, isFalse);
+    expect(AudioEngine.instance.isTrackPlaying, isFalse);
+    await tester.pumpAndSettle();
+
+    // 3. Karaoke (tablet 1280x800, SING KARAOKE): mic warms during loading, Cancel aborts cleanly.
+    AudioEngine.instance.resetPreparedCacheForTest();
+    final karGate = Completer<void>();
+    AudioEngine.testPrepareHook = () => karGate.future;
+    final karKey = GlobalKey<KaraokeScreenState>();
+    await _pumpKaraoke(tester, _kTablet, karKey);
+    await tester.ensureVisible(find.byKey(const Key('karaoke_play_btn')));
+    await tester.tap(find.byKey(const Key('karaoke_play_btn')));
+    await tester.pump();
+    expect(karKey.currentState!.isPreparingAudio, isTrue);
+    expect(MicPitchEngine.instance.isListening, isTrue,
+        reason: 'Karaoke starts MicPitchEngine during track caching');
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('audio_loading_banner')),
+        matching: find.byType(StorybookProgressBar),
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(const Key('audio_loading_cancel_btn')));
+    await tester.pump();
+    expect(karKey.currentState!.isPreparingAudio, isFalse);
+    expect(find.byKey(const Key('audio_loading_banner')), findsNothing);
+    expect(MicPitchEngine.instance.isListening, isFalse);
+    karGate.complete();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(karKey.currentState!.isPlaying, isFalse);
+    expect(AudioEngine.instance.isTrackPlaying, isFalse);
+    await _frames(tester, 3);
+    await _unmount(tester);
+
+    // 4. Duet (tablet 1280x800, START DUET with Voice P2): mic warms during loading, Cancel aborts cleanly.
+    AudioEngine.instance.resetPreparedCacheForTest();
+    final duetGate = Completer<void>();
+    AudioEngine.testPrepareHook = () => duetGate.future;
+    final duetKey = GlobalKey<DuetScreenState>();
+    await pumpDuet(tester, kDuetTablet, duetKey);
+    duetKey.currentState!.setPlayerInstrument(2, MusicTheory.instrumentVoice);
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('duet_play_btn')));
+    await tester.pump();
+    expect(duetKey.currentState!.isPreparingAudio, isTrue);
+    expect(MicPitchEngine.instance.isListening, isTrue,
+        reason: 'Duet starts MicPitchEngine during loading when a player is Voice');
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('audio_loading_banner')),
+        matching: find.byType(StorybookProgressBar),
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(const Key('audio_loading_cancel_btn')));
+    await tester.pump();
+    expect(duetKey.currentState!.isPreparingAudio, isFalse);
+    expect(find.byKey(const Key('audio_loading_banner')), findsNothing);
+    expect(MicPitchEngine.instance.isListening, isFalse);
+    duetGate.complete();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(duetKey.currentState!.isPlaying, isFalse);
+    expect(AudioEngine.instance.isTrackPlaying, isFalse);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Full-track prepareTrack + playPreparedTrack caches WAV & replays instantaneously on all 4 screens',
+      (tester) async {
+    addTearDown(() {
+      AudioEngine.testPrepareHook = null;
+      AudioEngine.testTrackCacheStrict = false;
+      AudioEngine.testSyncOffsetMsOverride = null;
+      AudioEngine.instance.resetPreparedCacheForTest();
+      MicPitchEngine.instance.stopListening();
+    });
+
+    Future<void> waitUntil(bool Function() pred) async {
+      for (var i = 0; i < 60 && !pred(); i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
+        await tester.pump();
+      }
+    }
+
+    AudioEngine.instance.loadManifestJson(File('assets/audio/samples/manifest.json').readAsStringSync());
+    AudioEngine.testTrackCacheStrict = true;
+    AudioEngine.instance.resetPreparedCacheForTest();
+
+    // 1. Songbook: Hear Piece renders & caches full track WAV, then instant cached replay skips banner!
+    setInstrument(MusicTheory.instrumentPiano);
+    await pumpAt(tester, kTablet, const SongbookScreen());
+    final sb = tester.state<SongbookScreenState>(find.byType(SongbookScreen));
+    AudioEngine.instance.clearEventLog();
+    sb.toggleDemo();
+    await tester.pump();
+    expect(sb.isPreparingAudio, isTrue);
+    expect(find.byKey(const Key('audio_loading_banner')), findsOneWidget);
+    await waitUntil(() => sb.isDemoPlaying);
+    expect(sb.isPreparingAudio, isFalse);
+    expect(find.byKey(const Key('audio_loading_banner')), findsNothing);
+    expect(AudioEngine.instance.cachedTrackCount, 1);
+    expect(AudioEngine.instance.isTrackPlaying, isTrue);
+    expect(AudioEngine.instance.eventLog.any((e) => e['premixed'] == true && e['type'] == 'note'), isTrue);
+
+    sb.stopSong();
+    await tester.pump();
+    expect(AudioEngine.instance.isTrackPlaying, isFalse);
+
+    // Instant cached replay: starts synchronously with zero banner and zero extra cache entries!
+    sb.toggleDemo();
+    await tester.pump();
+    expect(sb.isPreparingAudio, isFalse);
+    expect(sb.isDemoPlaying, isTrue);
+    expect(find.byKey(const Key('audio_loading_banner')), findsNothing);
+    expect(AudioEngine.instance.cachedTrackCount, 1);
+    sb.stopSong();
+    await tester.pump();
+
+    // Tempo PLAY SONG also renders & caches backing track WAV (clicks + drums + bass) and replays instantly!
+    sb.setWaitMode(false);
+    await tester.pump();
+    AudioEngine.instance.clearEventLog();
+    sb.startSong();
+    await tester.pump();
+    await waitUntil(() => sb.isPlaying);
+    expect(sb.isPreparingAudio, isFalse);
+    expect(AudioEngine.instance.cachedTrackCount, 2);
+    expect(AudioEngine.instance.eventLog.any((e) => e['premixed'] == true && e['type'] == 'click'), isTrue);
+    expect(AudioEngine.instance.eventLog.any((e) => e['premixed'] == true && e['type'] == 'drum'), isTrue);
+    sb.stopSong();
+    await tester.pump();
+    sb.startSong();
+    await tester.pump();
+    expect(sb.isPreparingAudio, isFalse);
+    expect(sb.isPlaying, isTrue);
+    expect(AudioEngine.instance.cachedTrackCount, 2);
+    sb.stopSong();
+    await tester.pumpAndSettle();
+
+    // 2. Pop Band: Hear Piece caches full mix WAV & replays instantaneously.
+    AudioEngine.instance.resetPreparedCacheForTest();
+    final popKey = await _pumpPop(tester, kTablet);
+    popKey.currentState!.selectSectionMode('verse');
+    await tester.pump();
+    AudioEngine.instance.clearEventLog();
+    popKey.currentState!.startPreview();
+    await tester.pump();
+    await waitUntil(() => popKey.currentState!.isPreviewing);
+    expect(popKey.currentState!.isPreparingAudio, isFalse);
+    expect(AudioEngine.instance.cachedTrackCount, 1);
+    expect(AudioEngine.instance.isTrackPlaying, isTrue);
+    expect(AudioEngine.instance.eventLog.any((e) => e['premixed'] == true && e['type'] == 'drum'), isTrue);
+    expect(AudioEngine.instance.eventLog.any((e) => e['premixed'] == true && e['type'] == 'note'), isTrue);
+    popKey.currentState!.stopPopJam();
+    await tester.pump();
+    popKey.currentState!.startPreview();
+    await tester.pump();
+    expect(popKey.currentState!.isPreparingAudio, isFalse);
+    expect(popKey.currentState!.isPreviewing, isTrue);
+    expect(find.byKey(const Key('audio_loading_banner')), findsNothing);
+    expect(AudioEngine.instance.cachedTrackCount, 1);
+    popKey.currentState!.stopPopJam();
+    await tester.pumpAndSettle();
+
+    // 3. Karaoke: SING KARAOKE caches full vocal + anchor track WAV & replays instantaneously.
+    AudioEngine.instance.resetPreparedCacheForTest();
+    final karKey = GlobalKey<KaraokeScreenState>();
+    await _pumpKaraoke(tester, _kTablet, karKey);
+    AudioEngine.instance.clearEventLog();
+    karKey.currentState!.togglePlay();
+    await tester.pump();
+    await waitUntil(() => karKey.currentState!.isPlaying);
+    expect(karKey.currentState!.isPreparingAudio, isFalse);
+    expect(AudioEngine.instance.cachedTrackCount, 1);
+    expect(AudioEngine.instance.isTrackPlaying, isTrue);
+    expect(AudioEngine.instance.eventLog.any((e) => e['premixed'] == true && e['timbre'] == 'voice'), isTrue);
+    karKey.currentState!.stopKaraoke();
+    await tester.pump();
+    karKey.currentState!.togglePlay();
+    await tester.pump();
+    expect(karKey.currentState!.isPreparingAudio, isFalse);
+    expect(karKey.currentState!.isPlaying, isTrue);
+    expect(find.byKey(const Key('audio_loading_banner')), findsNothing);
+    expect(AudioEngine.instance.cachedTrackCount, 1);
+    karKey.currentState!.stopKaraoke();
+    await _frames(tester, 3);
+    await _unmount(tester);
+
+    // 4. Duet: Hear Piece caches full P1+P2+metronome track WAV & replays instantaneously.
+    AudioEngine.instance.resetPreparedCacheForTest();
+    final duetKey = GlobalKey<DuetScreenState>();
+    await pumpDuet(tester, kDuetTablet, duetKey);
+    AudioEngine.instance.clearEventLog();
+    duetKey.currentState!.startPreview();
+    await tester.pump();
+    await waitUntil(() => duetKey.currentState!.isPreviewing);
+    expect(duetKey.currentState!.isPreparingAudio, isFalse);
+    expect(AudioEngine.instance.cachedTrackCount, 1);
+    expect(AudioEngine.instance.isTrackPlaying, isTrue);
+    expect(AudioEngine.instance.eventLog.any((e) => e['premixed'] == true && e['type'] == 'note'), isTrue);
+    duetKey.currentState!.stopDuet();
+    await tester.pump();
+    duetKey.currentState!.startPreview();
+    await tester.pump();
+    expect(duetKey.currentState!.isPreparingAudio, isFalse);
+    expect(duetKey.currentState!.isPreviewing, isTrue);
+    expect(find.byKey(const Key('audio_loading_banner')), findsNothing);
+    expect(AudioEngine.instance.cachedTrackCount, 1);
+    duetKey.currentState!.stopDuet();
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
   });

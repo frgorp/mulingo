@@ -138,7 +138,17 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
   bool _demoPlaying = false;
   bool _preparingAudio = false;
   int _prepToken = 0;
-  String _prepLabel = 'Loading audio for sync…';
+  String _prepLabel = 'Caching song audio…';
+  double? _prepProgress;
+  String? _prepDetail;
+  AudioTrackSpec? _activeTrackSpec;
+  double _trackOriginBeat = 0.0;
+  double _trackBps = 1.6;
+  bool _demoUsesTrack = false;
+  bool _tempoUsesTrack = false;
+  bool _tempoTrackHasLh = false;
+  bool _tempoTrackHasRh = false;
+  bool _micStarted = false;
   double _demoBeat = 0.0;
   double _demoEndBeat = 0.0;
   final Set<int> _demoRhTriggered = {};
@@ -231,12 +241,20 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
 
   @override
   void dispose() {
+    _prepToken++;
     AppState.instance.removeListener(_onAppStateChanged);
     widget.pendingSongIdNotifier?.removeListener(_onPendingSong);
     _micSub?.cancel();
     _midiSub?.cancel();
-    if (_isPlaying || MicPitchEngine.instance.isListening) {
-      teardownLiveAudio(stopMic: true);
+    final wasSounding = _isPlaying || _demoPlaying || AudioEngine.instance.isTrackPlaying;
+    final stopMic = _micStarted || MicPitchEngine.instance.isListening;
+    _micStarted = false;
+    _isPlaying = false;
+    _demoPlaying = false;
+    _preparingAudio = false;
+    _activeTrackSpec = null;
+    if (wasSounding || stopMic) {
+      teardownLiveAudio(stopMic: stopMic, stopAudio: wasSounding, notifyAudio: false);
     }
     _ticker.dispose();
     _lane.dispose();
@@ -637,16 +655,65 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
       return;
     }
     if (outcome != 'repeat') AudioEngine.instance.playSfx('tap');
-    _wrapToLoopStart();
+    _wrapToLoopStart(restartTrack: false);
     if (!_waitMode && _hasValidLoop) {
       // Gentle 1-bar count-in before every Tempo pass.
+      AudioEngine.instance.stopTrack();
+      final playStart = (_loopStartBar * _beatsPerBar).toDouble();
+      final endB = ((_loopEndBar + 1) * _beatsPerBar).toDouble();
+      final countInBeats = _countInOn ? _beatsPerBar.toDouble() : 0.0;
+      final mod = InstrumentRegistry.getModule(_inst);
+      final spec = _buildTempoBackingTrackSpec(
+        playStart: playStart,
+        endBeat: endB,
+        countInBeats: countInBeats,
+      );
       final song = SongbookCatalog.getSong(_songId);
-      final bps = (_num(song['bpm'], 96) * _speedMult) / 60.0;
+      final bps = (math.max(45.0, _num(song['bpm'], 96) * _speedMult)) / 60.0;
       final lagBeats = AudioEngine.instance.outputLatencySec * bps;
-      _audioBeat = (_loopStartBar * _beatsPerBar).toDouble() - (_countInOn ? _beatsPerBar : 0);
+      _audioBeat = playStart - countInBeats;
       _currentBeat = _audioBeat - lagBeats;
       _lastTick = _audioBeat.floor() - 1;
+      _activeTrackSpec = spec;
+      _trackOriginBeat = playStart - countInBeats;
+      _trackBps = bps;
+      _tempoUsesTrack = true;
+      _tempoTrackHasLh = _handMode == 'rh' && _bandOn && mod.supportsTwoHand && _lhEvents.isNotEmpty;
+      _tempoTrackHasRh = _isLhOnlyFocus && _bandOn;
       _syncNotation();
+      if (AudioEngine.instance.isTrackPrepared(spec)) {
+        unawaited(AudioEngine.instance.playPreparedTrack(spec));
+      } else {
+        final token = ++_prepToken;
+        _setState(() {
+          _preparingAudio = true;
+          _prepLabel = 'Caching chunk audio…';
+          _prepProgress = 0.0;
+          _prepDetail = 'Preparing audio';
+        });
+        _syncTicker();
+        unawaited(AudioEngine.instance
+            .prepareTrack(
+              spec,
+              interactiveTimbres: [mod.timbre],
+              includeDrums: _bandOn,
+              includeClick: true,
+              includeBass: _bandOn,
+              onProgress: (p, st) => _onPrepProgress(token, p, st),
+              isCancelled: () => !mounted || token != _prepToken,
+            )
+            .then((ok) {
+          if (!mounted || token != _prepToken) return;
+          _setState(() {
+            _preparingAudio = false;
+            _prepProgress = null;
+            _prepDetail = null;
+          });
+          if (!ok || !_isPlaying) return;
+          unawaited(AudioEngine.instance.playPreparedTrack(spec));
+          _syncTicker();
+        }));
+      }
     }
     _syncTicker();
   }
@@ -1051,65 +1118,402 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
   }
 
   // ===================================================================================
-  // Transport
+  // Transport & Full-Track Audio Pre-Caching
   // ===================================================================================
 
-  void _prepareAndLaunch({
-    required List<String> timbres,
+  bool _shouldUseMicForPlay() {
+    final mod = InstrumentRegistry.getModule(_inst);
+    return _hideCues || mod.usesMicByDefault || isMicStandMode;
+  }
+
+  void _startMicIfNeeded() {
+    if (!_shouldUseMicForPlay()) return;
+    _micStarted = true;
+    MicPitchEngine.instance.clearSuppression();
+    unawaited(MicPitchEngine.instance.startListening(instrumentId: _inst).catchError((_) => false));
+  }
+
+  void _onPrepProgress(int token, double progress, String stage) {
+    if (!mounted || token != _prepToken) return;
+    final prev = _prepProgress;
+    if (prev != null && (progress - prev).abs() < 0.01 && stage == _prepDetail) return;
+    safeSetState(this, () {
+      _prepProgress = progress;
+      _prepDetail = stage;
+    });
+  }
+
+  void _appendEventToTrack(
+    List<AudioTrackEvent> out,
+    Map<String, dynamic> ev, {
+    required double startSec,
+    required double durationSec,
+    required String timbre,
+    required double volume,
+    double strumStep = 0.01,
+  }) {
+    final ms = NotationKit.eventMidis(ev);
+    if (ms.isEmpty) return;
+    if (ms.length >= 2) {
+      final vel = volume / math.max(1.0, math.sqrt(ms.length) * 0.65);
+      for (var i = 0; i < ms.length; i++) {
+        out.add(AudioTrackEvent(
+          startSec: startSec + i * strumStep,
+          durationSec: durationSec,
+          midi: ms[i],
+          timbre: timbre,
+          volume: vel,
+          kind: 'note',
+        ));
+      }
+    } else {
+      out.add(AudioTrackEvent(
+        startSec: startSec,
+        durationSec: durationSec,
+        midi: ms.first,
+        timbre: timbre,
+        volume: volume,
+        kind: 'note',
+      ));
+    }
+  }
+
+  double _maxSongEndBeat() {
+    var maxSong = 0.0;
+    for (final ev in [..._events, ..._lhEvents]) {
+      maxSong = math.max(maxSong, NotationKit.eventBeat(ev) + NotationKit.eventDur(ev));
+    }
+    return maxSong;
+  }
+
+  AudioTrackSpec _buildDemoTrackSpec({required double startBeat, required double endBeat}) {
+    final mod = InstrumentRegistry.getModule(_inst);
+    final tim = mod.timbre;
+    final song = SongbookCatalog.getSong(_songId);
+    final bpm = math.max(45.0, _num(song['bpm'], 96) * _speedMult);
+    final secPerBeat = 60.0 / bpm;
+    final out = <AudioTrackEvent>[];
+
+    void addTrack(
+      List<Map<String, dynamic>> list, {
+      required double minDur,
+      required double maxDur,
+      required double volume,
+      required double strumStep,
+    }) {
+      for (final ev in list) {
+        if (NotationKit.isRestEvent(ev)) continue;
+        final eb = NotationKit.eventBeat(ev);
+        if (eb < startBeat - 0.02 || eb >= endBeat - 0.02) continue;
+        final startSec = math.max(0.0, (eb - startBeat) * secPerBeat);
+        final dur = (NotationKit.eventDur(ev) * secPerBeat * 0.92).clamp(minDur, maxDur).toDouble();
+        _appendEventToTrack(
+          out,
+          ev,
+          startSec: startSec,
+          durationSec: dur,
+          timbre: tim,
+          volume: volume,
+          strumStep: strumStep,
+        );
+      }
+    }
+
+    if (_handMode != 'lh' || _lhEvents.isEmpty) {
+      addTrack(_events, minDur: 0.16, maxDur: 2.2, volume: 0.82, strumStep: 0.01);
+    }
+    if (mod.supportsTwoHand && _lhEvents.isNotEmpty && _handMode != 'rh') {
+      addTrack(_lhEvents, minDur: 0.18, maxDur: 2.4, volume: 0.62, strumStep: 0.012);
+    }
+
+    return AudioTrackSpec(
+      events: out,
+      durationSec: math.max(0.25, (endBeat - startBeat) * secPerBeat),
+      mixVolumes: AudioEngine.instance.mixLevels,
+    );
+  }
+
+  AudioTrackSpec _buildTempoBackingTrackSpec({
+    required double playStart,
+    required double endBeat,
+    required double countInBeats,
+  }) {
+    final mod = InstrumentRegistry.getModule(_inst);
+    final tim = mod.timbre;
+    final song = SongbookCatalog.getSong(_songId);
+    final bpm = math.max(45.0, _num(song['bpm'], 96) * _speedMult);
+    final secPerBeat = 60.0 / bpm;
+    final bpb = math.max(1, _beatsPerBar);
+    final originBeat = playStart - countInBeats;
+    final out = <AudioTrackEvent>[];
+
+    // 1. Count-in clicks before playStart.
+    if (countInBeats > 0.01) {
+      final steps = countInBeats.round();
+      for (var s = 0; s < steps; s++) {
+        final beat = originBeat + s;
+        final rem = math.max(1, (playStart - beat).ceil());
+        final accent = rem == 4 || s == 0;
+        out.add(AudioTrackEvent(
+          startSec: s * secPerBeat,
+          durationSec: 0.055,
+          timbre: 'click',
+          volume: accent ? 0.75 : 0.50,
+          kind: 'click',
+          accent: accent,
+        ));
+      }
+    }
+
+    // 2. Backing drums + bassline on every beat.
+    if (_bandOn) {
+      final firstTick = playStart.floor();
+      final lastTick = endBeat.ceil();
+      var chordCursor = 0;
+      for (var tick = firstTick; tick < lastTick; tick++) {
+        if (tick < playStart - 0.001) continue;
+        final tSec = math.max(0.0, (tick - originBeat) * secPerBeat);
+        final beatInBar = MusicTheory.posMod(tick, bpb);
+        if (beatInBar == 0) {
+          out.add(AudioTrackEvent(
+            startSec: tSec,
+            durationSec: 0.16,
+            timbre: 'kick',
+            volume: 0.72,
+            kind: 'drum',
+          ));
+          while (chordCursor + 1 < _events.length &&
+              NotationKit.eventBeat(_events[chordCursor + 1]) <= tick + 0.02) {
+            chordCursor++;
+          }
+          if (chordCursor < _events.length) {
+            final ch = MusicTheory.chordSymbolToMidis('${_events[chordCursor]['chord'] ?? 'C'}', 3);
+            if (ch.isNotEmpty) {
+              out.add(AudioTrackEvent(
+                startSec: tSec,
+                durationSec: 0.9,
+                midi: ch.first - 12,
+                timbre: 'bass',
+                volume: 0.58,
+                kind: 'note',
+              ));
+            }
+          }
+        } else if (beatInBar == 2 || (bpb == 3 && beatInBar == 1)) {
+          out.add(AudioTrackEvent(
+            startSec: tSec,
+            durationSec: 0.14,
+            timbre: 'snare',
+            volume: 0.50,
+            kind: 'drum',
+          ));
+        } else {
+          out.add(AudioTrackEvent(
+            startSec: tSec,
+            durationSec: 0.05,
+            timbre: 'hihat',
+            volume: 0.42 * 0.55,
+            kind: 'drum',
+          ));
+        }
+      }
+
+      // 3. Deterministic LH accompaniment when player focuses on RH only.
+      if (_handMode == 'rh' && mod.supportsTwoHand && _lhEvents.isNotEmpty) {
+        for (final ev in _lhEvents) {
+          if (NotationKit.isRestEvent(ev)) continue;
+          final lb = NotationKit.eventBeat(ev);
+          if (lb < playStart - 0.02 || lb >= endBeat - 0.02) continue;
+          final tSec = math.max(0.0, (lb - originBeat) * secPerBeat);
+          final dur = (NotationKit.eventDur(ev) * secPerBeat * 0.85).clamp(0.2, 2.0).toDouble();
+          _appendEventToTrack(out, ev, startSec: tSec, durationSec: dur, timbre: tim, volume: 0.40);
+        }
+      }
+
+      // 4. Deterministic RH melody backing when player focuses on LH only.
+      if (_isLhOnlyFocus) {
+        for (final ev in _events) {
+          if (NotationKit.isRestEvent(ev)) continue;
+          final eb = NotationKit.eventBeat(ev);
+          if (eb < playStart - 0.02 || eb >= endBeat - 0.02) continue;
+          final tSec = math.max(0.0, (eb - originBeat) * secPerBeat);
+          out.add(AudioTrackEvent(
+            startSec: tSec,
+            durationSec: 0.35,
+            midi: NotationKit.eventMidi(ev),
+            timbre: tim,
+            volume: 0.36,
+            kind: 'note',
+          ));
+        }
+      }
+    }
+
+    return AudioTrackSpec(
+      events: out,
+      durationSec: math.max(0.25, (endBeat - originBeat) * secPerBeat),
+      mixVolumes: AudioEngine.instance.mixLevels,
+    );
+  }
+
+  void _prepareTrackAndLaunch({
+    required AudioTrackSpec spec,
+    List<String> interactiveTimbres = const [],
     bool includeDrums = false,
     bool includeClick = false,
     bool includeBass = false,
+    bool startMicDuringLoad = false,
     required String label,
     required VoidCallback onReady,
   }) {
     final token = ++_prepToken;
-    if (AudioEngine.instance.isPlaybackPrepared(
-      timbres: timbres,
-      includeDrums: includeDrums,
-      includeClick: includeClick,
-      includeBass: includeBass,
-    )) {
-      if (_preparingAudio) _setState(() => _preparingAudio = false);
+    if (startMicDuringLoad) _startMicIfNeeded();
+    final trackReady = AudioEngine.instance.isTrackPrepared(spec);
+    final interactiveReady = (interactiveTimbres.isEmpty && !includeDrums && !includeClick && !includeBass) ||
+        AudioEngine.instance.isPlaybackPrepared(
+          timbres: interactiveTimbres,
+          includeDrums: includeDrums,
+          includeClick: includeClick,
+          includeBass: includeBass,
+        );
+    if (trackReady && interactiveReady) {
+      if (_preparingAudio) {
+        _setState(() {
+          _preparingAudio = false;
+          _prepProgress = null;
+          _prepDetail = null;
+        });
+      }
       onReady();
       return;
     }
     _setState(() {
       _preparingAudio = true;
       _prepLabel = label;
+      _prepProgress = 0.0;
+      _prepDetail = 'Preparing audio';
+    });
+    unawaited(AudioEngine.instance
+        .prepareTrack(
+          spec,
+          interactiveTimbres: interactiveTimbres,
+          includeDrums: includeDrums,
+          includeClick: includeClick,
+          includeBass: includeBass,
+          onProgress: (p, st) => _onPrepProgress(token, p, st),
+          isCancelled: () => !mounted || token != _prepToken,
+        )
+        .then((ok) {
+      if (!mounted || token != _prepToken) return;
+      _setState(() {
+        _preparingAudio = false;
+        _prepProgress = null;
+        _prepDetail = null;
+      });
+      if (!ok) {
+        if (startMicDuringLoad && _micStarted) {
+          _micStarted = false;
+          teardownLiveAudio(stopMic: true);
+        }
+        return;
+      }
+      onReady();
+    }));
+  }
+
+  void _prepareInteractiveAndLaunch({
+    required List<String> timbres,
+    bool startMicDuringLoad = false,
+    required String label,
+    required VoidCallback onReady,
+  }) {
+    final token = ++_prepToken;
+    if (startMicDuringLoad) _startMicIfNeeded();
+    if (AudioEngine.instance.isPlaybackPrepared(timbres: timbres)) {
+      if (_preparingAudio) {
+        _setState(() {
+          _preparingAudio = false;
+          _prepProgress = null;
+          _prepDetail = null;
+        });
+      }
+      onReady();
+      return;
+    }
+    _setState(() {
+      _preparingAudio = true;
+      _prepLabel = label;
+      _prepProgress = 0.0;
+      _prepDetail = 'Preparing audio';
     });
     unawaited(AudioEngine.instance
         .preparePlayback(
           timbres: timbres,
-          includeDrums: includeDrums,
-          includeClick: includeClick,
-          includeBass: includeBass,
+          onProgress: (p, st) => _onPrepProgress(token, p, st),
+          isCancelled: () => !mounted || token != _prepToken,
         )
         .then((_) {
       if (!mounted || token != _prepToken) return;
-      _setState(() => _preparingAudio = false);
+      _setState(() {
+        _preparingAudio = false;
+        _prepProgress = null;
+        _prepDetail = null;
+      });
       onReady();
     }));
   }
+
+  void _cancelPrep() => stopSong();
 
   void _togglePlay() => (_isPlaying || _preparingAudio) ? stopSong() : startSong();
 
   void startSong() {
     if (_demoPlaying || _preparingAudio) stopSong();
+    if (_stepByStepOn && !_stepComplete) {
+      if (_chunkTotal <= 0) _chunkTotal = _computeChunkTotal();
+      _applyChunkSettings();
+    }
     final mod = InstrumentRegistry.getModule(_inst);
-    final needTempoAudio = !_waitMode;
-    _prepareAndLaunch(
-      timbres: [mod.timbre],
-      includeDrums: needTempoAudio && _bandOn,
-      includeBass: needTempoAudio && _bandOn,
-      includeClick: needTempoAudio && _countInOn,
-      label: 'Loading ${mod.displayName} audio…',
-      onReady: _startSongNow,
+    if (_waitMode) {
+      final timbres = <String>{mod.timbre, if (_bandOn) 'piano'}.toList();
+      _prepareInteractiveAndLaunch(
+        timbres: timbres,
+        startMicDuringLoad: true,
+        label: 'Caching ${mod.displayName} audio…',
+        onReady: () => _startSongNow(tempoSpec: null),
+      );
+      return;
+    }
+    final playStart = _hasValidLoop ? (_loopStartBar * _beatsPerBar).toDouble() : 0.0;
+    final endBeat = _hasValidLoop
+        ? ((_loopEndBar + 1) * _beatsPerBar).toDouble()
+        : math.max(playStart + _beatsPerBar * 4.0, _maxSongEndBeat() + 0.8);
+    final countInBeats = _countInOn ? 4.0 : 0.0;
+    final spec = _buildTempoBackingTrackSpec(
+      playStart: playStart,
+      endBeat: endBeat,
+      countInBeats: countInBeats,
+    );
+    _prepareTrackAndLaunch(
+      spec: spec,
+      interactiveTimbres: [mod.timbre],
+      includeDrums: _bandOn,
+      includeClick: true,
+      includeBass: _bandOn,
+      startMicDuringLoad: true,
+      label: 'Caching ${mod.displayName} track…',
+      onReady: () => _startSongNow(tempoSpec: spec, countInBeats: countInBeats),
     );
   }
 
-  void _startSongNow() {
+  void _startSongNow({AudioTrackSpec? tempoSpec, double countInBeats = 0.0}) {
+    final mod = InstrumentRegistry.getModule(_inst);
+    final song = SongbookCatalog.getSong(_songId);
+    final bpm = math.max(45.0, _num(song['bpm'], 96) * _speedMult);
+    final bps = bpm / 60.0;
     _setState(() {
       _demoPlaying = false;
+      _demoUsesTrack = false;
       _result = null;
       _barErrors.clear();
       _reloadSongEvents();
@@ -1126,22 +1530,33 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
       _activeIdx = _firstPlayableIndexAtBeat(_events, playStart);
       _lhActiveIdx = _firstPlayableIndexAtBeat(_lhEvents, playStart);
       final useCountIn = !_waitMode && _countInOn;
-      final song = SongbookCatalog.getSong(_songId);
-      final bps = (_num(song['bpm'], 96) * _speedMult) / 60.0;
+      final effectiveCountIn = useCountIn ? (countInBeats > 0.0 ? countInBeats : 4.0) : 0.0;
       final lagBeats = _waitMode ? 0.0 : AudioEngine.instance.outputLatencySec * bps;
-      final startB = _waitMode ? _waitTargetBeat(playStart) : playStart - (useCountIn ? 4.0 : 0.0);
+      final startB = _waitMode ? _waitTargetBeat(playStart) : playStart - effectiveCountIn;
       _audioBeat = startB;
       _currentBeat = startB - lagBeats;
       _lastTick = _audioBeat.floor() - 1;
-      _lane.countInNum = useCountIn ? 4 : 0;
+      _lane.countInNum = useCountIn ? effectiveCountIn.round().clamp(1, 4) : 0;
+      if (!_waitMode && tempoSpec != null) {
+        _activeTrackSpec = tempoSpec;
+        _trackOriginBeat = startB;
+        _trackBps = bps;
+        _tempoUsesTrack = true;
+        _tempoTrackHasLh = _handMode == 'rh' && _bandOn && mod.supportsTwoHand && _lhEvents.isNotEmpty;
+        _tempoTrackHasRh = _isLhOnlyFocus && _bandOn;
+      } else {
+        _activeTrackSpec = null;
+        _tempoUsesTrack = false;
+        _tempoTrackHasLh = false;
+        _tempoTrackHasRh = false;
+      }
       _syncNotation();
       _tone.reset();
     });
-    final mod = InstrumentRegistry.getModule(_inst);
-    if (_hideCues || mod.usesMicByDefault || isMicStandMode) {
-      MicPitchEngine.instance.clearSuppression();
-      MicPitchEngine.instance.startListening(instrumentId: _inst);
+    if (!_waitMode && tempoSpec != null) {
+      unawaited(AudioEngine.instance.playPreparedTrack(tempoSpec));
     }
+    if (!_micStarted) _startMicIfNeeded();
     _syncActiveNoteGuides();
     _syncTicker();
   }
@@ -1149,23 +1564,33 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
   void stopSong() {
     _prepToken++;
     final wasActive = _isPlaying || _demoPlaying || _preparingAudio;
-    final wasSounding = _isPlaying || _demoPlaying;
+    final wasSounding = _isPlaying || _demoPlaying || AudioEngine.instance.isTrackPlaying;
+    final stopMic = _micStarted || MicPitchEngine.instance.isListening;
     _isPlaying = false;
     _demoPlaying = false;
     _preparingAudio = false;
+    _prepProgress = null;
+    _prepDetail = null;
+    _activeTrackSpec = null;
+    _demoUsesTrack = false;
+    _tempoUsesTrack = false;
+    _tempoTrackHasLh = false;
+    _tempoTrackHasRh = false;
+    _micStarted = false;
     _liveMidiFloat = -1.0;
     _liveDetected = false;
     _clearGraceWindow();
     _lane.isRunning = false;
     _lane.countInNum = 0;
     _tone.reset();
-    teardownLiveAudio(stopMic: MicPitchEngine.instance.isListening, stopAudio: wasSounding);
+    AudioEngine.instance.stopTrack();
+    teardownLiveAudio(stopMic: stopMic, stopAudio: wasSounding);
     _syncTicker();
     if (mounted && wasActive) setState(() {});
   }
 
   void _syncTicker() {
-    final need = _demoPlaying || (_isPlaying && !_waitMode);
+    final need = !_preparingAudio && (_demoPlaying || (_isPlaying && !_waitMode));
     if (need && !_ticker.isActive) {
       _lastElapsed = Duration.zero;
       _ticker.start();
@@ -1183,7 +1608,7 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
     return fallback;
   }
 
-  void _wrapToLoopStart() {
+  void _wrapToLoopStart({bool restartTrack = true}) {
     if (!_hasValidLoop) return;
     final startBeat = (_loopStartBar * _beatsPerBar).toDouble();
     final endBeat = ((_loopEndBar + 1) * _beatsPerBar).toDouble();
@@ -1200,11 +1625,18 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
     _activeIdx = _firstPlayableIndexAtBeat(_events, startBeat);
     _lhActiveIdx = _firstPlayableIndexAtBeat(_lhEvents, startBeat);
     final song = SongbookCatalog.getSong(_songId);
-    final bps = (_num(song['bpm'], 96) * _speedMult) / 60.0;
+    final bps = (math.max(45.0, _num(song['bpm'], 96) * _speedMult)) / 60.0;
     final lagBeats = _waitMode ? 0.0 : AudioEngine.instance.outputLatencySec * bps;
     _audioBeat = _waitMode ? _waitTargetBeat(startBeat) : startBeat;
     _currentBeat = _audioBeat - lagBeats;
     _lastTick = _audioBeat.floor() - 1;
+    if (restartTrack && !_waitMode && _tempoUsesTrack && _activeTrackSpec != null) {
+      final offsetSec = math.max(0.0, (startBeat - _trackOriginBeat) / math.max(0.5, _trackBps));
+      unawaited(AudioEngine.instance.playPreparedTrack(
+        _activeTrackSpec!,
+        startOffsetSec: offsetSec,
+      ));
+    }
     _syncNotation();
     _syncActiveNoteGuides();
   }
@@ -1221,28 +1653,31 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
     stopSong();
     if (_events.isEmpty && _lhEvents.isEmpty) return;
     final mod = InstrumentRegistry.getModule(_inst);
-    _prepareAndLaunch(
-      timbres: [mod.timbre],
-      label: 'Loading ${mod.displayName} audio…',
-      onReady: _startDemoNow,
+    final startB = _hasValidLoop ? (_loopStartBar * _beatsPerBar).toDouble() : 0.0;
+    final endB = _hasValidLoop
+        ? ((_loopEndBar + 1) * _beatsPerBar).toDouble()
+        : math.max(startB + _beatsPerBar * 4.0, _maxSongEndBeat() + 0.4);
+    final spec = _buildDemoTrackSpec(startBeat: startB, endBeat: endB);
+    _prepareTrackAndLaunch(
+      spec: spec,
+      label: 'Caching ${mod.displayName} preview…',
+      onReady: () => _startDemoNow(spec, startB, endB),
     );
   }
 
-  void _startDemoNow() {
+  void _startDemoNow(AudioTrackSpec spec, double startB, double endB) {
     if (_events.isEmpty && _lhEvents.isEmpty) return;
-    final startB = _hasValidLoop ? (_loopStartBar * _beatsPerBar).toDouble() : 0.0;
-    double maxSong = 0.0;
-    for (final ev in [..._events, ..._lhEvents]) {
-      maxSong = math.max(maxSong, NotationKit.eventBeat(ev) + NotationKit.eventDur(ev));
-    }
-    final endB = _hasValidLoop
-        ? ((_loopEndBar + 1) * _beatsPerBar).toDouble()
-        : math.max(startB + _beatsPerBar * 4.0, maxSong + 0.4);
     final song = SongbookCatalog.getSong(_songId);
-    final bps = (_num(song['bpm'], 96) * _speedMult) / 60.0;
+    final bpm = math.max(45.0, _num(song['bpm'], 96) * _speedMult);
+    final bps = bpm / 60.0;
     final lagBeats = AudioEngine.instance.outputLatencySec * bps;
     _setState(() {
       _demoPlaying = true;
+      _demoUsesTrack = true;
+      _tempoUsesTrack = false;
+      _activeTrackSpec = spec;
+      _trackOriginBeat = startB;
+      _trackBps = bps;
       _audioBeat = startB;
       _demoBeat = startB;
       _demoEndBeat = endB;
@@ -1254,7 +1689,7 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
       _syncNotation();
     });
     _syncActiveNoteGuides();
-    _fireDemoEventsAt(_audioBeat);
+    unawaited(AudioEngine.instance.playPreparedTrack(spec));
     _syncTicker();
   }
 
@@ -1368,13 +1803,20 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
     final audio = AudioEngine.instance;
     if (_demoPlaying) {
       final song = SongbookCatalog.getSong(_songId);
-      final bpm = _num(song['bpm'], 96) * _speedMult;
-      final bps = bpm / 60.0;
+      final bpm = math.max(45.0, _num(song['bpm'], 96) * _speedMult);
+      final bps = _demoUsesTrack ? _trackBps : (bpm / 60.0);
       final lagBeats = audio.outputLatencySec * bps;
-      _audioBeat += delta * bps;
+      final hwPos = _demoUsesTrack ? audio.activeTrackPositionSec : null;
+      if (hwPos != null) {
+        _audioBeat = _trackOriginBeat + hwPos * _trackBps;
+      } else {
+        _audioBeat += delta * bps;
+      }
       _demoBeat = _audioBeat;
       _currentBeat = _audioBeat - lagBeats;
-      _fireDemoEventsAt(_audioBeat);
+      if (!_demoUsesTrack) {
+        _fireDemoEventsAt(_audioBeat);
+      }
       // Track the visual active notehead & instrument fingering using the latency-compensated visual beat.
       final prevActiveIdx = _activeIdx;
       final prevLhIdx = _lhActiveIdx;
@@ -1398,13 +1840,13 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
       if (_activeIdx != prevActiveIdx || _lhActiveIdx != prevLhIdx) {
         _syncActiveNoteGuides();
       }
-      double maxSong = 0.0;
-      for (final ev in [..._events, ..._lhEvents]) {
-        maxSong = math.max(maxSong, NotationKit.eventBeat(ev) + NotationKit.eventDur(ev));
-      }
+      final maxSong = _maxSongEndBeat();
       if (_currentBeat >= math.min(_demoEndBeat, maxSong + 0.4)) {
+        audio.stopTrack();
         _setState(() {
           _demoPlaying = false;
+          _demoUsesTrack = false;
+          _activeTrackSpec = null;
           _currentBeat = _hasValidLoop ? (_loopStartBar * _beatsPerBar).toDouble() : 0.0;
           _audioBeat = _currentBeat;
           _activeIdx = _firstPlayableIndexAtBeat(_events, _currentBeat);
@@ -1418,12 +1860,17 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
     if (!_isPlaying || _waitMode) return;
 
     final song = SongbookCatalog.getSong(_songId);
-    final bpm = _num(song['bpm'], 96) * _speedMult;
-    final bps = bpm / 60.0;
+    final bpm = math.max(45.0, _num(song['bpm'], 96) * _speedMult);
+    final bps = _tempoUsesTrack ? _trackBps : (bpm / 60.0);
     final lagBeats = audio.outputLatencySec * bps;
     final bpb = _beatsPerBar;
     final playStart = _hasValidLoop ? (_loopStartBar * bpb).toDouble() : 0.0;
-    _audioBeat += delta * bps;
+    final hwPos = _tempoUsesTrack ? audio.activeTrackPositionSec : null;
+    if (hwPos != null) {
+      _audioBeat = _trackOriginBeat + hwPos * _trackBps;
+    } else {
+      _audioBeat += delta * bps;
+    }
     _currentBeat = _audioBeat - lagBeats;
 
     if (_hasValidLoop) {
@@ -1434,27 +1881,30 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
       }
     }
 
-    // Audio beats (count-in clicks + backing band) lead visuals by outputLatencySec
-    // so sound hits the ear at the exact frame the playhead crosses each beat!
+    // Backing clicks/drums/bass are already pre-mixed into the track WAV when
+    // isTrackPlaying is true (zero beat-0 IPC storm & no double-firing).
+    final trackAudioActive = _tempoUsesTrack && audio.isTrackPlaying;
     final tick = _audioBeat.floor();
     if (tick > _lastTick) {
       _lastTick = tick;
-      if (_audioBeat < playStart) {
-        final rem = math.max(1, (playStart - _audioBeat).ceil());
-        audio.playClick(accent: rem == 4);
-      } else if (_bandOn) {
-        final beatInBar = MusicTheory.posMod(tick, math.max(1, bpb));
-        if (beatInBar == 0) {
-          audio.playDrum('kick', velocity: 0.72);
-          final int refIdx = _activeIdx.clamp(0, math.max(0, _events.length - 1)).toInt();
-          if (refIdx < _events.length) {
-            final ch = MusicTheory.chordSymbolToMidis('${_events[refIdx]['chord'] ?? 'C'}', 3);
-            if (ch.isNotEmpty) audio.playNote(ch.first - 12, duration: 0.9, timbre: 'bass', volume: 0.58);
+      if (!trackAudioActive) {
+        if (_audioBeat < playStart) {
+          final rem = math.max(1, (playStart - _audioBeat).ceil());
+          audio.playClick(accent: rem == 4);
+        } else if (_bandOn) {
+          final beatInBar = MusicTheory.posMod(tick, math.max(1, bpb));
+          if (beatInBar == 0) {
+            audio.playDrum('kick', velocity: 0.72);
+            final int refIdx = _activeIdx.clamp(0, math.max(0, _events.length - 1)).toInt();
+            if (refIdx < _events.length) {
+              final ch = MusicTheory.chordSymbolToMidis('${_events[refIdx]['chord'] ?? 'C'}', 3);
+              if (ch.isNotEmpty) audio.playNote(ch.first - 12, duration: 0.9, timbre: 'bass', volume: 0.58);
+            }
+          } else if (beatInBar == 2 || (bpb == 3 && beatInBar == 1)) {
+            audio.playDrum('snare', velocity: 0.5);
+          } else {
+            audio.playDrum('hihat', velocity: 0.42);
           }
-        } else if (beatInBar == 2 || (bpb == 3 && beatInBar == 1)) {
-          audio.playDrum('snare', velocity: 0.5);
-        } else {
-          audio.playDrum('hihat', velocity: 0.42);
         }
       }
     }
@@ -1475,7 +1925,8 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
         if (lb < playStart - 0.02 || NotationKit.isRestEvent(ev)) continue;
         if (ev['guide_played'] != true && _audioBeat >= lb) {
           ev['guide_played'] = true;
-          if (ev['hit'] != true && (_handMode == 'both' || _handMode == 'lh' || _bandOn)) {
+          final alreadyInTrack = trackAudioActive && _tempoTrackHasLh;
+          if (!alreadyInTrack && ev['hit'] != true && (_handMode == 'both' || _handMode == 'lh' || _bandOn)) {
             final d = (NotationKit.eventDur(ev) * secPerBeat * 0.85).clamp(0.2, 2.0).toDouble();
             _playEventSound(ev, duration: d, timbre: tim, volume: 0.4);
           }
@@ -1504,7 +1955,8 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
       }
       if (ev['guide_played'] != true && _audioBeat >= eb) {
         ev['guide_played'] = true;
-        if (ev['hit'] != true && (!lhOnly || _bandOn)) {
+        final alreadyInTrack = trackAudioActive && _tempoTrackHasRh;
+        if (!alreadyInTrack && ev['hit'] != true && (!lhOnly || _bandOn)) {
           audio.playNote(NotationKit.eventMidi(ev), duration: 0.35, timbre: tim, volume: lhOnly ? 0.36 : 0.32);
         }
       }
@@ -1977,7 +2429,16 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
       final children = <Widget>[
         _buildHeader(w, narrow),
         if (!narrow || _optionsExpanded) _buildOptions(narrow),
-        if (_preparingAudio) audioLoadingBanner(label: _prepLabel, compact: narrow),
+        if (_preparingAudio)
+          Center(
+            child: audioLoadingBanner(
+              label: _prepLabel,
+              progress: _prepProgress,
+              detail: _prepDetail,
+              onCancel: _cancelPrep,
+              compact: narrow,
+            ),
+          ),
         if (_stepByStepOn) _buildStepBanner(w, narrow),
         _buildNotation(w, narrow),
         if (showMicPill)
