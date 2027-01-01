@@ -49,6 +49,53 @@ class SampleEntry {
   String get audioCachePath => assetPath.startsWith('assets/') ? assetPath.substring(7) : assetPath;
 }
 
+/// Thin adapter over [AudioPlayer] for the dedicated pre-rendered track channel.
+/// Exposed `@visibleForTesting` so unit tests can deterministically verify
+/// token serialization, post-EOF `seek(0)`, clock arming, and stale-event filtering.
+@visibleForTesting
+abstract class TrackPlayerDriver {
+  Stream<Duration> get onPositionChanged;
+  Stream<void> get onPlayerComplete;
+  Future<void> setPlayerMode(PlayerMode mode);
+  Future<void> setReleaseMode(ReleaseMode mode);
+  Future<void> setAudioContext(AudioContext ctx);
+  Future<void> setSource(Source source);
+  Future<void> setVolume(double volume);
+  Future<void> pause();
+  Future<void> stop();
+  Future<void> seek(Duration position);
+  Future<void> resume();
+}
+
+class _AudioPlayerTrackDriver implements TrackPlayerDriver {
+  _AudioPlayerTrackDriver(this._player);
+
+  final AudioPlayer _player;
+
+  @override
+  Stream<Duration> get onPositionChanged => _player.onPositionChanged;
+  @override
+  Stream<void> get onPlayerComplete => _player.onPlayerComplete;
+  @override
+  Future<void> setPlayerMode(PlayerMode mode) => _player.setPlayerMode(mode);
+  @override
+  Future<void> setReleaseMode(ReleaseMode mode) => _player.setReleaseMode(mode);
+  @override
+  Future<void> setAudioContext(AudioContext ctx) => _player.setAudioContext(ctx);
+  @override
+  Future<void> setSource(Source source) => _player.setSource(source);
+  @override
+  Future<void> setVolume(double volume) => _player.setVolume(volume);
+  @override
+  Future<void> pause() => _player.pause();
+  @override
+  Future<void> stop() => _player.stop();
+  @override
+  Future<void> seek(Duration position) => _player.seek(position);
+  @override
+  Future<void> resume() => _player.resume();
+}
+
 class _CachedTrack {
   _CachedTrack({
     required this.key,
@@ -212,6 +259,14 @@ class AudioEngine extends ChangeNotifier {
   @visibleForTesting
   static bool testTrackCacheStrict = false;
 
+  /// Optional controllable native track driver injected under `flutter test`
+  /// to exercise the real native track playback state machine without plugins.
+  @visibleForTesting
+  static TrackPlayerDriver? testTrackPlayerDriver;
+
+  bool get _useTestTrackDriver => testMode && testTrackPlayerDriver != null;
+  bool get _trackBackendAvailable => isAvailable || _useTestTrackDriver;
+
   bool get muted => _muted;
   set muted(bool v) => setMuted(v);
 
@@ -287,17 +342,22 @@ class AudioEngine extends ChangeNotifier {
   final LinkedHashMap<String, _CachedTrack> _trackCache = LinkedHashMap<String, _CachedTrack>();
   int _trackCacheBytes = 0;
   final Set<String> _preparedTrackKeys = {};
-  AudioPlayer? _trackPlayer;
+  TrackPlayerDriver? _trackPlayer;
   StreamSubscription<Duration>? _trackPosSub;
   StreamSubscription<void>? _trackCompleteSub;
   String? _boundTrackKey;
+  int _trackToken = 0;
+  int _trackPlaybackToken = 0;
   bool _trackPlaying = false;
+  bool _trackNativePlaying = false;
+  bool _trackClockArmed = false;
   AudioTrackSpec? _activeTrackSpec;
   bool _activeTrackLoop = false;
   final Stopwatch _trackClock = Stopwatch();
   double _trackBaseWavSec = 0.0;
   double _trackDriftSec = 0.0;
   bool _trackHasHwPos = false;
+  Future<void> _trackOpTail = Future<void>.value();
 
   /// Number of pre-rendered WAV tracks currently held in the LRU cache.
   @visibleForTesting
@@ -311,6 +371,15 @@ class AudioEngine extends ChangeNotifier {
   @visibleForTesting
   void resetPreparedCacheForTest() {
     _stopTrackInternal(clearBound: true);
+    unawaited(_trackPosSub?.cancel());
+    unawaited(_trackCompleteSub?.cancel());
+    _trackPosSub = null;
+    _trackCompleteSub = null;
+    _trackPlayer = null;
+    _trackNativePlaying = false;
+    _trackClockArmed = false;
+    _trackPlaybackToken = 0;
+    _trackOpTail = Future<void>.value();
     _preparedTimbres.clear();
     _preparedDrums = false;
     _preparedClick = false;
@@ -391,14 +460,14 @@ class AudioEngine extends ChangeNotifier {
   /// for zero-lag [playPreparedTrack] invocation.
   bool isTrackPrepared(AudioTrackSpec spec) {
     final key = spec.cacheKey;
-    if (testMode) {
+    if (testMode && !_useTestTrackDriver) {
       if (testPrepareHook == null && !testTrackCacheStrict) return true;
       return _preparedTrackKeys.contains(key);
     }
-    if (!isAvailable) return true;
+    if (!_trackBackendAvailable) return true;
     final cached = _trackCache[key];
     if (cached == null) return false;
-    if (_useWebAudio) {
+    if (_useWebAudio && !_useTestTrackDriver) {
       return cached.webDecoded && WebBridge.audioHasBuffer(key);
     }
     return _boundTrackKey == key && (cached.filePath != null || cached.wavBytes.isNotEmpty);
@@ -452,7 +521,7 @@ class AudioEngine extends ChangeNotifier {
       return true;
     }
 
-    if (testMode) {
+    if (testMode && !_useTestTrackDriver) {
       final hook = testPrepareHook;
       if (hook != null) {
         report(0.10, 'Preparing audio');
@@ -490,9 +559,11 @@ class AudioEngine extends ChangeNotifier {
       return true;
     }
 
-    await init();
-    if (isCancelled?.call() == true) return false;
-    if (!isAvailable) {
+    if (!testMode) {
+      await init();
+      if (isCancelled?.call() == true) return false;
+    }
+    if (!_trackBackendAvailable) {
       _preparedTrackKeys.add(spec.cacheKey);
       _preparedTimbres.addAll(cleanInteractive);
       if (includeDrums) _preparedDrums = true;
@@ -515,7 +586,7 @@ class AudioEngine extends ChangeNotifier {
       if (wavBytes == null || isCancelled?.call() == true) return false;
 
       String? filePath;
-      if (!kIsWeb) {
+      if (!kIsWeb && !_useTestTrackDriver) {
         filePath = await _writeTrackTempWavAsync(spec.cacheKey, wavBytes);
         if (isCancelled?.call() == true) return false;
       }
@@ -526,7 +597,7 @@ class AudioEngine extends ChangeNotifier {
 
     // 2. Decode into Web Audio buffer OR pre-bind dedicated native _trackPlayer.
     report(0.74, 'Buffering track');
-    if (_useWebAudio) {
+    if (_useWebAudio && !_useTestTrackDriver) {
       if (!WebBridge.audioHasBuffer(spec.cacheKey)) {
         final decoded = await WebBridge.audioDecodeBytes(spec.cacheKey, cached.wavBytes);
         if (!decoded || isCancelled?.call() == true) return false;
@@ -539,7 +610,7 @@ class AudioEngine extends ChangeNotifier {
     report(0.86, 'Warming audio');
 
     // 3. Warm optional interactive banks (for hybrid modes like Tempo Play / Duet).
-    if (needsInteractive) {
+    if (needsInteractive && isAvailable) {
       final interactiveOk = await _prepareInteractiveAssets(
         timbres: cleanInteractive,
         includeDrums: includeDrums,
@@ -552,8 +623,10 @@ class AudioEngine extends ChangeNotifier {
     }
 
     // 4. Fire 1-time silent sink warmup so OS DAC / Bluetooth A2DP is already awake.
-    await _warmHardwareSinkOnce();
-    if (isCancelled?.call() == true) return false;
+    if (isAvailable) {
+      await _warmHardwareSinkOnce();
+      if (isCancelled?.call() == true) return false;
+    }
 
     _preparedTrackKeys.add(spec.cacheKey);
     report(1.0, 'Ready');
@@ -563,20 +636,30 @@ class AudioEngine extends ChangeNotifier {
   /// Launches playback of a pre-rendered [AudioTrackSpec] immediately from the
   /// already-bound [_trackPlayer] or cached Web Audio `AudioBuffer`.
   ///
-  /// Under [testMode], logs the track's events chronologically into [eventLog]
-  /// so widget/unit tests asserting notes/drums/clicks stay compatible.
+  /// Under [testMode] (without [testTrackPlayerDriver]), logs the track's events
+  /// chronologically into [eventLog] so widget/unit tests asserting notes/drums/clicks
+  /// stay compatible.
   Future<void> playPreparedTrack(
     AudioTrackSpec spec, {
     bool loop = false,
     double startOffsetSec = 0.0,
   }) async {
     if (_muted) return;
-    _stopTrackInternal(clearBound: false);
+    final wasPlaying = _trackPlaying;
+    final token = ++_trackToken;
     _activeTrackSpec = spec;
     _activeTrackLoop = loop;
     _trackPlaying = true;
+    _trackClockArmed = false;
+    _trackPlaybackToken = 0;
+    _trackClock
+      ..stop()
+      ..reset();
+    _trackBaseWavSec = 0.0;
+    _trackDriftSec = 0.0;
+    _trackHasHwPos = false;
 
-    if (testMode) {
+    if (testMode && !_useTestTrackDriver) {
       final sorted = List<AudioTrackEvent>.from(spec.events)
         ..sort((a, b) => a.startSec.compareTo(b.startSec));
       for (final ev in sorted) {
@@ -625,22 +708,53 @@ class AudioEngine extends ChangeNotifier {
       return;
     }
 
-    if (!isAvailable) return;
+    if (!_trackBackendAvailable) return;
     var cached = _touchTrackCache(spec.cacheKey);
     if (cached == null) {
-      final ok = await prepareTrack(spec);
-      if (!ok || !_trackPlaying || _activeTrackSpec?.cacheKey != spec.cacheKey) return;
+      if (wasPlaying) {
+        if (_useWebAudio && !_useTestTrackDriver) {
+          WebBridge.audioStopTrack();
+        } else {
+          final existing = _trackPlayer;
+          if (existing != null) {
+            await _enqueueTrackOp(() async {
+              if (token != _trackToken) return;
+              await _safeTrack(() async {
+                if (_trackNativePlaying || wasPlaying) {
+                  await existing.pause();
+                  _trackNativePlaying = false;
+                }
+              });
+            });
+            if (token != _trackToken) return;
+          }
+        }
+      }
+      final ok = await prepareTrack(spec, isCancelled: () => token != _trackToken);
+      if (token != _trackToken) return;
+      if (!ok) {
+        _trackPlaying = false;
+        return;
+      }
       cached = _touchTrackCache(spec.cacheKey);
-      if (cached == null) return;
+      if (cached == null) {
+        _trackPlaying = false;
+        return;
+      }
     }
 
     final wavStartSec =
         startOffsetSec > 0.001 ? (spec.leadInSec + startOffsetSec) : 0.0;
 
-    if (_useWebAudio) {
+    if (_useWebAudio && !_useTestTrackDriver) {
       if (!WebBridge.audioHasBuffer(spec.cacheKey)) {
+        if (wasPlaying) WebBridge.audioStopTrack();
         final decoded = await WebBridge.audioDecodeBytes(spec.cacheKey, cached.wavBytes);
-        if (!decoded || !_trackPlaying || _activeTrackSpec?.cacheKey != spec.cacheKey) return;
+        if (token != _trackToken) return;
+        if (!decoded) {
+          _trackPlaying = false;
+          return;
+        }
         cached.webDecoded = true;
       }
       final started = await WebBridge.audioPlayTrack(
@@ -650,29 +764,70 @@ class AudioEngine extends ChangeNotifier {
         offsetSec: wavStartSec,
         loopStartSec: loop ? spec.leadInSec : 0.0,
       );
-      if (started) return;
+      if (token != _trackToken) return;
+      if (started) {
+        _trackPlaybackToken = token;
+        _trackClockArmed = true;
+        return;
+      }
     }
 
     final player = _ensureTrackPlayer();
-    if (player == null) return;
-    if (_boundTrackKey != spec.cacheKey) {
-      final bound = await _bindTrackPlayer(cached);
-      if (!bound || !_trackPlaying || _activeTrackSpec?.cacheKey != spec.cacheKey) return;
+    if (player == null) {
+      if (token == _trackToken) _trackPlaying = false;
+      return;
     }
 
-    await _safe(() async {
-      await player.setReleaseMode(loop ? ReleaseMode.loop : ReleaseMode.stop);
-      await player.setVolume(1.0);
-      if (wavStartSec > 0.001) {
-        await player.seek(Duration(microseconds: (wavStartSec * 1e6).round()));
+    final cachedToPlay = cached;
+    await _enqueueTrackOp(() async {
+      if (token != _trackToken) return;
+      var startedOk = false;
+      await _safeTrack(() async {
+        if (wasPlaying || _trackNativePlaying) {
+          await player.pause();
+          _trackNativePlaying = false;
+          if (token != _trackToken) return;
+        }
+        if (_boundTrackKey != spec.cacheKey) {
+          final bound = await _bindTrackPlayerUnlocked(cachedToPlay);
+          if (token != _trackToken) return;
+          if (!bound) return;
+        }
+        await player.setReleaseMode(loop ? ReleaseMode.loop : ReleaseMode.stop);
+        if (token != _trackToken) return;
+        await player.setVolume(1.0);
+        if (token != _trackToken) return;
+        // Unconditional seek (including Duration.zero when wavStartSec == 0.0)
+        // guarantees post-EOF cached replays rewind cleanly before resume().
+        final seekMs = (wavStartSec * 1000).round();
+        await player.seek(Duration(milliseconds: seekMs));
+        if (token != _trackToken) return;
+        _trackNativePlaying = true;
+        await player.resume();
+        if (token != _trackToken) {
+          // Superseded or stopped while resume() was in flight — pause cleanly.
+          try {
+            await player.pause();
+          } catch (_) {}
+          _trackNativePlaying = false;
+          return;
+        }
+        _trackBaseWavSec = seekMs / 1000.0;
+        _trackDriftSec = 0.0;
+        _trackHasHwPos = false;
+        _trackPlaybackToken = token;
+        _trackClock
+          ..reset()
+          ..start();
+        _trackClockArmed = true;
+        startedOk = true;
+      });
+      if (!startedOk && token == _trackToken) {
+        _trackPlaying = false;
+        _trackNativePlaying = false;
+        _trackClockArmed = false;
+        _trackPlaybackToken = 0;
       }
-      _trackBaseWavSec = wavStartSec;
-      _trackDriftSec = 0.0;
-      _trackHasHwPos = false;
-      _trackClock
-        ..reset()
-        ..start();
-      await player.resume();
     });
   }
 
@@ -681,7 +836,14 @@ class AudioEngine extends ChangeNotifier {
 
   void _stopTrackInternal({required bool clearBound}) {
     final wasPlaying = _trackPlaying;
+    final hadNative = _trackNativePlaying;
+    if (!clearBound && !wasPlaying && !hadNative && _activeTrackSpec == null) {
+      return;
+    }
+    final token = ++_trackToken;
     _trackPlaying = false;
+    _trackClockArmed = false;
+    _trackPlaybackToken = 0;
     _activeTrackSpec = null;
     _activeTrackLoop = false;
     _trackClock
@@ -691,30 +853,44 @@ class AudioEngine extends ChangeNotifier {
     _trackDriftSec = 0.0;
     _trackHasHwPos = false;
 
-    if (testMode) {
+    if (testMode && !_useTestTrackDriver) {
       if (clearBound) _boundTrackKey = null;
       return;
     }
 
-    if (_useWebAudio) {
+    if (_useWebAudio && !_useTestTrackDriver) {
       WebBridge.audioStopTrack();
     }
 
     final player = _trackPlayer;
-    if (player != null && isAvailable) {
+    if (player != null && _trackBackendAvailable) {
       if (clearBound) {
         _boundTrackKey = null;
-        unawaited(_safe(() => player.stop()));
-      } else if (wasPlaying) {
-        // Pause + seek(0) keeps MediaPlayer/GStreamer prepared for 0 ms instant replay.
-        unawaited(_safe(() async {
-          try {
-            await player.pause();
-            await player.seek(Duration.zero);
-          } catch (_) {
-            _boundTrackKey = null;
+        unawaited(_enqueueTrackOp(() async {
+          if (token != _trackToken) return;
+          await _safeTrack(() async {
             await player.stop();
-          }
+            _trackNativePlaying = false;
+          });
+        }));
+      } else if (wasPlaying || hadNative) {
+        // Pause + seek(0) keeps MediaPlayer/GStreamer prepared for 0 ms instant replay,
+        // serialized under _trackToken so a newer playPreparedTrack() cancels it cleanly.
+        unawaited(_enqueueTrackOp(() async {
+          if (token != _trackToken) return;
+          await _safeTrack(() async {
+            try {
+              await player.pause();
+              _trackNativePlaying = false;
+              if (token != _trackToken) return;
+              await player.seek(Duration.zero);
+            } catch (_) {
+              if (token != _trackToken) return;
+              _boundTrackKey = null;
+              _trackNativePlaying = false;
+              await player.stop();
+            }
+          });
         }));
       }
     } else if (clearBound) {
@@ -733,16 +909,20 @@ class AudioEngine extends ChangeNotifier {
   ///
   /// Smoothly interpolated at 60 fps via monotonic [Stopwatch] with `±25 ms` drift
   /// clamping on native, or sub-ms `audioCtx.currentTime` on Web.
-  /// Always returns `null` when idle or under [testMode] so widget test `Ticker`s
-  /// drive playhead clocks cleanly.
+  /// Returns `null` while idle, before the native clock is armed after `seek` +
+  /// `resume`, or under [testMode] (without [testTrackPlayerDriver]) so widget test
+  /// `Ticker`s drive playhead clocks cleanly.
   double? get activeTrackPositionSec {
-    if (testMode || !_trackPlaying || _activeTrackSpec == null) return null;
+    if ((testMode && !_useTestTrackDriver) || !_trackPlaying || _activeTrackSpec == null) {
+      return null;
+    }
     final spec = _activeTrackSpec!;
-    if (_useWebAudio) {
+    if (_useWebAudio && !_useTestTrackDriver) {
       final raw = WebBridge.audioGetTrackPositionSec();
       if (raw == null) return null;
       return raw - spec.leadInSec;
     }
+    if (!_trackClockArmed) return null;
     final raw = _trackBaseWavSec + (_trackClock.elapsedMicroseconds / 1e6) + _trackDriftSec;
     var musical = raw - spec.leadInSec;
     if (_activeTrackLoop && spec.durationSec > 0.05 && musical >= spec.durationSec) {
@@ -817,19 +997,43 @@ class AudioEngine extends ChangeNotifier {
     return ok ? path : null;
   }
 
-  AudioPlayer? _ensureTrackPlayer() {
-    if (!isAvailable) return null;
+  Future<T> _enqueueTrackOp<T>(Future<T> Function() op) {
+    final next = _trackOpTail.then((_) => op());
+    _trackOpTail = next.then<void>((_) {}, onError: (Object _) {});
+    return next;
+  }
+
+  Future<void> _safeTrack(Future<void> Function() fn) async {
+    if (!_trackBackendAvailable) return;
+    try {
+      await fn();
+    } catch (e) {
+      if (!testMode && (e is MissingPluginException || e is UnimplementedError)) {
+        _disablePlugin(e);
+      }
+    }
+  }
+
+  TrackPlayerDriver? _ensureTrackPlayer() {
+    if (!_trackBackendAvailable) return null;
+    if (_useTestTrackDriver) {
+      final injected = testTrackPlayerDriver!;
+      if (!identical(_trackPlayer, injected)) {
+        unawaited(_trackPosSub?.cancel());
+        unawaited(_trackCompleteSub?.cancel());
+        _trackPlayer = injected;
+        _boundTrackKey = null;
+        _trackPosSub = injected.onPositionChanged.listen(_onTrackPositionTick);
+        _trackCompleteSub = injected.onPlayerComplete.listen((_) => _onTrackComplete());
+      }
+      return _trackPlayer;
+    }
     if (_trackPlayer != null) return _trackPlayer;
     try {
-      final p = AudioPlayer();
+      final p = _AudioPlayerTrackDriver(AudioPlayer());
       _trackPlayer = p;
       _trackPosSub = p.onPositionChanged.listen(_onTrackPositionTick);
-      _trackCompleteSub = p.onPlayerComplete.listen((_) {
-        if (!_activeTrackLoop) {
-          _trackPlaying = false;
-          _trackClock.stop();
-        }
-      });
+      _trackCompleteSub = p.onPlayerComplete.listen((_) => _onTrackComplete());
       return p;
     } catch (e) {
       _disablePlugin(e);
@@ -837,8 +1041,22 @@ class AudioEngine extends ChangeNotifier {
     }
   }
 
+  void _onTrackComplete() {
+    // Ignore stale completions from earlier tokens or emitted while stopped/restarting.
+    if (!_trackPlaying || !_trackClockArmed || _trackPlaybackToken != _trackToken) {
+      return;
+    }
+    if (!_activeTrackLoop) {
+      _trackPlaying = false;
+      _trackNativePlaying = false;
+      _trackClockArmed = false;
+      _trackPlaybackToken = 0;
+      _trackClock.stop();
+    }
+  }
+
   void _onTrackPositionTick(Duration pos) {
-    if (!_trackPlaying) return;
+    if (!_trackPlaying || !_trackClockArmed || _trackPlaybackToken != _trackToken) return;
     final hwSec = pos.inMicroseconds / 1e6;
     final predicted = _trackBaseWavSec + (_trackClock.elapsedMicroseconds / 1e6) + _trackDriftSec;
     final err = hwSec - predicted;
@@ -851,15 +1069,20 @@ class AudioEngine extends ChangeNotifier {
     }
   }
 
-  Future<bool> _bindTrackPlayer(_CachedTrack cached) async {
+  Future<bool> _bindTrackPlayer(_CachedTrack cached) {
+    return _enqueueTrackOp(() => _bindTrackPlayerUnlocked(cached));
+  }
+
+  Future<bool> _bindTrackPlayerUnlocked(_CachedTrack cached) async {
     final p = _ensureTrackPlayer();
     if (p == null) return false;
     var ok = false;
-    await _safe(() async {
+    await _safeTrack(() async {
       await p.setPlayerMode(PlayerMode.mediaPlayer);
       await p.setReleaseMode(ReleaseMode.stop);
       await p.setAudioContext(mixAudioContext);
       await p.stop();
+      _trackNativePlaying = false;
       final src = cached.filePath != null
           ? DeviceFileSource(cached.filePath!, mimeType: 'audio/wav')
           : BytesSource(cached.wavBytes, mimeType: 'audio/wav');

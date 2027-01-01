@@ -41,6 +41,70 @@ Map<String, dynamic> pitched(double midiFloat, Map<String, dynamic> acoustic) =>
       'acoustic': {...acoustic, 'valid': true},
     };
 
+class _FakeTrackPlayerDriver implements TrackPlayerDriver {
+  final StreamController<Duration> _posCtrl = StreamController<Duration>.broadcast();
+  final StreamController<void> _completeCtrl = StreamController<void>.broadcast();
+  final List<String> calls = [];
+  int _inFlight = 0;
+  int maxConcurrentOps = 0;
+
+  Completer<void>? seekGate;
+  Completer<void>? resumeGate;
+
+  @override
+  Stream<Duration> get onPositionChanged => _posCtrl.stream;
+
+  @override
+  Stream<void> get onPlayerComplete => _completeCtrl.stream;
+
+  void emitPosition(Duration d) => _posCtrl.add(d);
+  void emitComplete() => _completeCtrl.add(null);
+
+  Future<void> _record(String label, {Completer<void>? gate}) async {
+    _inFlight++;
+    if (_inFlight > maxConcurrentOps) maxConcurrentOps = _inFlight;
+    calls.add(label);
+    try {
+      await Future<void>.delayed(Duration.zero);
+      if (gate != null) await gate.future;
+    } finally {
+      _inFlight--;
+    }
+  }
+
+  @override
+  Future<void> setPlayerMode(PlayerMode mode) => _record('setPlayerMode:${mode.name}');
+
+  @override
+  Future<void> setReleaseMode(ReleaseMode mode) => _record('setReleaseMode:${mode.name}');
+
+  @override
+  Future<void> setAudioContext(AudioContext ctx) => _record('setAudioContext');
+
+  @override
+  Future<void> setSource(Source source) => _record('setSource');
+
+  @override
+  Future<void> setVolume(double volume) => _record('setVolume:${volume.toStringAsFixed(1)}');
+
+  @override
+  Future<void> pause() => _record('pause');
+
+  @override
+  Future<void> stop() => _record('stop');
+
+  @override
+  Future<void> seek(Duration position) => _record('seek:${position.inMilliseconds}', gate: seekGate);
+
+  @override
+  Future<void> resume() => _record('resume', gate: resumeGate);
+
+  void dispose() {
+    unawaited(_posCtrl.close());
+    unawaited(_completeCtrl.close());
+  }
+}
+
 void main() {
   // ===========================================================================
   group('YinDetector', () {
@@ -1098,6 +1162,156 @@ void main() {
       expect(await engine.prepareTrack(spec, interactiveTimbres: ['guitar']), isTrue);
       expect(engine.isTrackPrepared(spec), isTrue);
       expect(engine.isPlaybackPrepared(timbres: ['guitar']), isTrue);
+    });
+
+    test('native track driver: post-EOF cached replay seeks to 0 without rebinding source', () async {
+      final driver = _FakeTrackPlayerDriver();
+      AudioEngine.testTrackPlayerDriver = driver;
+      addTearDown(() {
+        AudioEngine.testTrackPlayerDriver = null;
+        engine.resetPreparedCacheForTest();
+        driver.dispose();
+      });
+      engine.resetPreparedCacheForTest();
+
+      final spec = makeSpec(60);
+      expect(await engine.prepareTrack(spec), isTrue);
+      expect(engine.isTrackPrepared(spec), isTrue);
+      expect(driver.calls.where((c) => c == 'setSource').length, 1);
+
+      driver.calls.clear();
+      await engine.playPreparedTrack(spec);
+      expect(engine.isTrackPlaying, isTrue);
+      expect(engine.activeTrackPositionSec, isNotNull);
+      expect(driver.calls, containsAllInOrder(['setReleaseMode:stop', 'setVolume:1.0', 'seek:0', 'resume']));
+      expect(driver.calls.where((c) => c == 'setSource'), isEmpty, reason: 'already bound');
+      expect(driver.maxConcurrentOps, 1);
+
+      // Simulate natural EOF from native AudioPlayer.
+      driver.emitComplete();
+      await Future<void>.delayed(Duration.zero);
+      expect(engine.isTrackPlaying, isFalse);
+      expect(engine.activeTrackPositionSec, isNull);
+
+      // Replaying the same cached track with startOffsetSec == 0.0 MUST seek(0) before resume().
+      driver.calls.clear();
+      await engine.playPreparedTrack(spec);
+      expect(engine.isTrackPlaying, isTrue);
+      expect(engine.activeTrackPositionSec, isNotNull);
+      expect(driver.calls.where((c) => c == 'setSource'), isEmpty, reason: 'cached source stays bound');
+      final seekIdx = driver.calls.indexOf('seek:0');
+      final resumeIdx = driver.calls.indexOf('resume');
+      expect(seekIdx, greaterThanOrEqualTo(0), reason: 'post-EOF replay must unconditionally seek(0)');
+      expect(resumeIdx, greaterThan(seekIdx));
+      expect(driver.maxConcurrentOps, 1);
+    });
+
+    test('native track driver: token-serialized rapid restart, stale completion filtering & clock arming', () async {
+      final driver = _FakeTrackPlayerDriver();
+      AudioEngine.testTrackPlayerDriver = driver;
+      addTearDown(() {
+        AudioEngine.testTrackPlayerDriver = null;
+        engine.resetPreparedCacheForTest();
+        driver.dispose();
+      });
+      engine.resetPreparedCacheForTest();
+
+      const spec = AudioTrackSpec(
+        durationSec: 6.0,
+        leadInSec: 0.08,
+        events: [
+          AudioTrackEvent(startSec: 0.0, durationSec: 0.4, midi: 60, timbre: 'piano', volume: 0.85),
+          AudioTrackEvent(startSec: 2.0, durationSec: 0.4, midi: 64, timbre: 'piano', volume: 0.85),
+          AudioTrackEvent(startSec: 3.5, durationSec: 0.4, midi: 67, timbre: 'piano', volume: 0.85),
+        ],
+      );
+
+      expect(await engine.prepareTrack(spec), isTrue);
+      await engine.playPreparedTrack(spec);
+      expect(engine.isTrackPlaying, isTrue);
+      expect(engine.activeTrackPositionSec, isNotNull);
+
+      // 1. Loop-wrap restart paused mid-seek: activeTrackPositionSec MUST stay null (no -0.08 glitch),
+      //    no racing un-awaited seek:0 may fire, and stale onPlayerComplete / onPositionChanged must be ignored.
+      driver.calls.clear();
+      final seekGate = Completer<void>();
+      driver.seekGate = seekGate;
+
+      final wrap1 = engine.playPreparedTrack(spec, startOffsetSec: 2.0);
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+
+      expect(engine.isTrackPlaying, isTrue);
+      expect(engine.activeTrackPositionSec, isNull,
+          reason: 'must never expose premature -leadInSec before seek+resume arm the clock');
+      expect(driver.calls, containsAllInOrder(['pause', 'setReleaseMode:stop', 'setVolume:1.0', 'seek:2080']));
+      expect(driver.calls.where((c) => c == 'seek:0'), isEmpty,
+          reason: 'playPreparedTrack must not spawn an un-awaited stopTrack seek(0)');
+      expect(driver.maxConcurrentOps, 1);
+
+      // Emit a stale EOF completion & a stale old-position tick from the earlier token while seeking.
+      driver.emitComplete();
+      driver.emitPosition(const Duration(seconds: 5));
+      await Future<void>.delayed(Duration.zero);
+      expect(engine.isTrackPlaying, isTrue, reason: 'stale onPlayerComplete from earlier token is ignored');
+      expect(engine.activeTrackPositionSec, isNull);
+
+      // 2. Rapid second restart BEFORE wrap1 seek finishes: wrap1 cancels cleanly without calling resume,
+      //    and wrap2 executes sequentially to 3.5 s (+0.08 s lead-in = 3580 ms).
+      final wrap2 = engine.playPreparedTrack(spec, startOffsetSec: 3.5);
+      driver.seekGate = null;
+      seekGate.complete();
+      await Future.wait([wrap1, wrap2]);
+
+      expect(driver.maxConcurrentOps, 1, reason: 'all native AudioPlayer ops stay strictly serialized');
+      final seek2080Idx = driver.calls.indexOf('seek:2080');
+      final seek3580Idx = driver.calls.indexOf('seek:3580');
+      expect(seek2080Idx, greaterThanOrEqualTo(0));
+      expect(seek3580Idx, greaterThan(seek2080Idx));
+      expect(driver.calls.sublist(seek2080Idx, seek3580Idx), isNot(contains('resume')),
+          reason: 'superseded token must not call resume()');
+      expect(driver.calls.sublist(seek3580Idx), contains('resume'));
+      final pos = engine.activeTrackPositionSec;
+      expect(pos, isNotNull);
+      expect(pos!, greaterThanOrEqualTo(3.49));
+      expect(pos, lessThan(3.9), reason: 'stale 5s position tick must not corrupt drift');
+
+      // 3. stopTrack() while seek is in flight cancels resume cleanly.
+      driver.calls.clear();
+      final stopSeekGate = Completer<void>();
+      driver.seekGate = stopSeekGate;
+      final cancelledPlay = engine.playPreparedTrack(spec, startOffsetSec: 1.0);
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      engine.stopTrack();
+      driver.seekGate = null;
+      stopSeekGate.complete();
+      await cancelledPlay;
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+
+      expect(engine.isTrackPlaying, isFalse);
+      expect(engine.activeTrackPositionSec, isNull);
+      expect(driver.calls, isNot(contains('resume')));
+      expect(driver.maxConcurrentOps, 1);
+
+      // 4. stopTrack() while resume() is in flight immediately pauses and leaves clock disarmed.
+      driver.calls.clear();
+      final resumeGate = Completer<void>();
+      driver.resumeGate = resumeGate;
+      final lateStopPlay = engine.playPreparedTrack(spec, startOffsetSec: 1.0);
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      expect(engine.activeTrackPositionSec, isNull);
+      engine.stopTrack();
+      driver.resumeGate = null;
+      resumeGate.complete();
+      await lateStopPlay;
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+
+      expect(engine.isTrackPlaying, isFalse);
+      expect(engine.activeTrackPositionSec, isNull);
+      final lateResumeIdx = driver.calls.indexOf('resume');
+      expect(lateResumeIdx, greaterThanOrEqualTo(0));
+      expect(driver.calls.sublist(lateResumeIdx + 1), contains('pause'),
+          reason: 'superseded in-flight resume must immediately pause');
+      expect(driver.maxConcurrentOps, 1);
     });
   });
 

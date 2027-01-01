@@ -1248,7 +1248,7 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
     _countInBeats = math.max(0.0, (countInSec - trackSec) * bps);
     _clockSec = math.max(0.0, trackSec - countInSec);
 
-    if (!_usesTrackAudio || !audio.isTrackPlaying) {
+    if (!_usesTrackAudio) {
       if (_countInBeats > 0.0) {
         final cNum = math.max(0, _countInBeats.ceil());
         if (cNum != _lastCountTick && cNum > 0) {

@@ -1946,4 +1946,139 @@ void _duetMain() {
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('No catch-up audio blast when isTrackPlaying flips false before visual end on all 4 screens',
+      (tester) async {
+    addTearDown(() {
+      AudioEngine.testPrepareHook = null;
+      AudioEngine.testTrackCacheStrict = false;
+      AudioEngine.testSyncOffsetMsOverride = null;
+      AudioEngine.instance.resetPreparedCacheForTest();
+      MicPitchEngine.instance.stopListening();
+    });
+
+    // Simulate Android 120 ms trailing latency window where native track EOF fires
+    // while the visual playhead still has remaining frames before song end.
+    AudioEngine.testSyncOffsetMsOverride = 120;
+
+    // 1. PopStageScreen: active jam with backing band ON.
+    //    Flipping isTrackPlaying -> false mid-song must NOT catch-up blast drums/bass/chords!
+    _resetPopAppState(MusicTheory.instrumentPiano);
+    final popKey = await _pumpPop(tester, kTablet);
+    popKey.currentState!.startPopJam();
+    await tester.pump();
+    for (var i = 0; i < 80; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(popKey.currentState!.isPlaying, isTrue);
+    expect(popKey.currentState!.slotIndex, greaterThanOrEqualTo(0));
+    expect(AudioEngine.instance.isTrackPlaying, isTrue);
+
+    AudioEngine.instance.clearEventLog();
+    AudioEngine.instance.stopTrack();
+    expect(AudioEngine.instance.isTrackPlaying, isFalse);
+    for (var i = 0; i < 8; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(
+      AudioEngine.instance.eventLog.where((e) => e['premixed'] != true),
+      isEmpty,
+      reason: 'PopStage must never blast live catch-up drums/bass/clicks when track finishes early',
+    );
+    popKey.currentState!.stopPopJam();
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpAndSettle();
+
+    // 2. SongbookScreen: Tempo mode with Band ON and Hands: RH (clicks/drums/bass/LH pre-mixed).
+    setInstrument(MusicTheory.instrumentPiano);
+    await pumpAt(tester, kTablet, const SongbookScreen());
+    final sb = tester.state<SongbookScreenState>(find.byType(SongbookScreen));
+    sb.selectSong('minuet_in_g');
+    sb.setHandMode('rh');
+    sb.setWaitMode(false);
+    await tester.pump();
+    sb.startSong();
+    await tester.pump();
+    for (var i = 0; i < 70; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(sb.isPlaying, isTrue);
+    expect(AudioEngine.instance.isTrackPlaying, isTrue);
+
+    AudioEngine.instance.clearEventLog();
+    AudioEngine.instance.stopTrack();
+    expect(AudioEngine.instance.isTrackPlaying, isFalse);
+    for (var i = 0; i < 20; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(
+      AudioEngine.instance.eventLog.where(
+        (e) => e['type'] == 'click' || e['type'] == 'drum' || e['timbre'] == 'bass',
+      ),
+      isEmpty,
+      reason: 'Songbook Tempo must not double-fire clicks/drums/bass after track EOF',
+    );
+    expect(
+      AudioEngine.instance.eventLog.where(
+        (e) => e['type'] == 'note' && ((e['midi'] as num?)?.toInt() ?? 99) < 60,
+      ),
+      isEmpty,
+      reason: 'Songbook Tempo Hands: RH must not double-fire pre-mixed LH accompaniment after track EOF',
+    );
+    sb.stopSong();
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpAndSettle();
+
+    // 3. KaraokeScreen: active singing with Guide Voice ON.
+    final karKey = GlobalKey<KaraokeScreenState>();
+    await _pumpKaraoke(tester, _kTablet, karKey);
+    karKey.currentState!.togglePlay();
+    await tester.pump();
+    for (var i = 0; i < 40; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(karKey.currentState!.isPlaying, isTrue);
+    expect(AudioEngine.instance.isTrackPlaying, isTrue);
+
+    AudioEngine.instance.clearEventLog();
+    AudioEngine.instance.stopTrack();
+    expect(AudioEngine.instance.isTrackPlaying, isFalse);
+    for (var i = 0; i < 12; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(
+      AudioEngine.instance.eventLog.where((e) => e['premixed'] != true),
+      isEmpty,
+      reason: 'Karaoke must not re-fire live guide voice notes after track EOF',
+    );
+    karKey.currentState!.stopKaraoke();
+    await _frames(tester, 3);
+    await _unmount(tester);
+
+    // 4. DuetScreen: active duet with Metronome ON.
+    final duetKey = GlobalKey<DuetScreenState>();
+    await pumpDuet(tester, kDuetTablet, duetKey);
+    duetKey.currentState!.startDuet();
+    await tester.pump();
+    for (var i = 0; i < 30; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(duetKey.currentState!.isPlaying, isTrue);
+    expect(AudioEngine.instance.isTrackPlaying, isTrue);
+
+    AudioEngine.instance.clearEventLog();
+    AudioEngine.instance.stopTrack();
+    expect(AudioEngine.instance.isTrackPlaying, isFalse);
+    for (var i = 0; i < 20; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(
+      AudioEngine.instance.eventLog.where((e) => e['type'] == 'click'),
+      isEmpty,
+      reason: 'Duet must not double-fire live metronome/count-in clicks after track EOF',
+    );
+    duetKey.currentState!.stopDuet();
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
 }

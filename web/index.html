@@ -346,6 +346,61 @@
           });
         }
 
+        function startTrackNow(c, token, key, volume, loop, offsetSec, loopStartSec) {
+          if (!c || token !== trackToken) return false;
+          var b = buffers[key];
+          if (!b) return false;
+          try {
+            var src = c.createBufferSource();
+            var gain = c.createGain();
+            src.buffer = b;
+            src.loop = !!loop;
+            var ls = (typeof loopStartSec === 'number' && loopStartSec > 0.0 && loopStartSec < b.duration)
+              ? loopStartSec
+              : 0.0;
+            if (src.loop) {
+              src.loopStart = ls;
+              src.loopEnd = b.duration;
+            }
+            var vol = (typeof volume === 'number') ? Math.max(0.0, Math.min(1.0, volume)) : 1.0;
+            var now = c.currentTime;
+            gain.gain.setValueAtTime(vol, now);
+            src.connect(gain);
+            gain.connect(c.destination);
+
+            var off = (typeof offsetSec === 'number' && offsetSec > 0.0)
+              ? Math.min(offsetSec, Math.max(0.0, b.duration - 0.005))
+              : 0.0;
+            var st = {
+              key: key,
+              source: src,
+              gain: gain,
+              startedAtCtxTime: now,
+              startOffsetSec: off,
+              durationSec: b.duration,
+              loop: !!loop,
+              loopStartSec: ls,
+              playing: true
+            };
+            src.onended = function () {
+              if (trackState === st && token === trackToken) {
+                st.playing = false;
+                trackState = null;
+              }
+              try { src.disconnect(); } catch (_) {}
+              try { gain.disconnect(); } catch (_) {}
+            };
+            src.start(now, off);
+            trackState = st;
+            return true;
+          } catch (_) {
+            if (trackState && trackState.key === key && token === trackToken) {
+              trackState = null;
+            }
+            return false;
+          }
+        }
+
         function stopTrackInternal() {
           trackToken++;
           var st = trackState;
@@ -521,56 +576,15 @@
             var buf = buffers[key];
             if (!buf) return Promise.resolve(false);
             var token = ++trackToken;
-            return resumeContext().then(function (c) {
-              if (!c || token !== trackToken) return false;
-              var b = buffers[key];
-              if (!b) return false;
-              try {
-                var src = c.createBufferSource();
-                var gain = c.createGain();
-                src.buffer = b;
-                src.loop = !!loop;
-                var ls = (typeof loopStartSec === 'number' && loopStartSec > 0.0 && loopStartSec < b.duration)
-                  ? loopStartSec
-                  : 0.0;
-                if (src.loop) {
-                  src.loopStart = ls;
-                  src.loopEnd = b.duration;
-                }
-                var vol = (typeof volume === 'number') ? Math.max(0.0, Math.min(1.0, volume)) : 1.0;
-                var now = c.currentTime;
-                gain.gain.setValueAtTime(vol, now);
-                src.connect(gain);
-                gain.connect(c.destination);
-
-                var off = (typeof offsetSec === 'number' && offsetSec > 0.0)
-                  ? Math.min(offsetSec, Math.max(0.0, b.duration - 0.005))
-                  : 0.0;
-                var st = {
-                  key: key,
-                  source: src,
-                  gain: gain,
-                  startedAtCtxTime: now,
-                  startOffsetSec: off,
-                  durationSec: b.duration,
-                  loop: !!loop,
-                  loopStartSec: ls,
-                  playing: true
-                };
-                trackState = st;
-                src.onended = function () {
-                  if (trackState === st && token === trackToken) {
-                    st.playing = false;
-                    trackState = null;
-                  }
-                  try { src.disconnect(); } catch (_) {}
-                  try { gain.disconnect(); } catch (_) {}
-                };
-                src.start(now, off);
-                return true;
-              } catch (_) {
-                return false;
-              }
+            var c = ensureContext();
+            if (!c) return Promise.resolve(false);
+            if (c.state === 'running') {
+              return Promise.resolve(
+                startTrackNow(c, token, key, volume, loop, offsetSec, loopStartSec)
+              );
+            }
+            return resumeContext().then(function (resumed) {
+              return startTrackNow(resumed, token, key, volume, loop, offsetSec, loopStartSec);
             });
           },
 

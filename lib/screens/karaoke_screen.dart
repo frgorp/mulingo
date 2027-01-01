@@ -989,7 +989,7 @@ class KaraokeScreenState extends State<KaraokeScreen> with SingleTickerProviderS
 
   void _updatePlaybackFrame() {
     _lane.setPlayheadTime(_playTime);
-    if (!_usesTrackAudio || !AudioEngine.instance.isTrackPlaying) {
+    if (!_usesTrackAudio) {
       final audioIdx = _activeEventForTime(_audioTime);
       if (audioIdx >= 0 && audioIdx != _lastTriggeredIdx) {
         _lastTriggeredIdx = audioIdx;

@@ -1881,9 +1881,9 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
       }
     }
 
-    // Backing clicks/drums/bass are already pre-mixed into the track WAV when
-    // isTrackPlaying is true (zero beat-0 IPC storm & no double-firing).
-    final trackAudioActive = _tempoUsesTrack && audio.isTrackPlaying;
+    // Backing clicks/drums/bass are already pre-mixed into the track WAV whenever
+    // _tempoUsesTrack is true (zero beat-0 IPC storm & no trailing-window double-fire).
+    final trackAudioActive = _tempoUsesTrack;
     final tick = _audioBeat.floor();
     if (tick > _lastTick) {
       _lastTick = tick;

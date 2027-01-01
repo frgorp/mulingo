@@ -885,7 +885,7 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
     _currentBeat = _audioBeat - lagBeats;
     _beat.value = _currentBeat;
 
-    final trackAudioActive = _usesTrackAudio && audio.isTrackPlaying;
+    final trackAudioActive = _usesTrackAudio;
     final tick = _audioBeat.floor();
     if (tick > _lastTickBeat) {
       _lastTickBeat = tick;
