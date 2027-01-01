@@ -7,6 +7,7 @@ import '../core/canvas_text.dart';
 import '../core/music_theory.dart';
 import '../core/ui_theme.dart';
 import '../dsp/vocal_coach_analyzer.dart';
+import '../screens/screen_helpers.dart';
 import '../services/audio_engine.dart';
 import '../services/mic_pitch_engine.dart';
 import '../state/app_state.dart';
@@ -119,6 +120,12 @@ class VocalRangeFinderDialogState extends State<VocalRangeFinderDialog> {
   int _heardMidi = -1;
   String _stepHint = '';
 
+  // Audio track pre-caching state (Play My Range)
+  bool _isPreparingAudio = false;
+  int _audioPrepToken = 0;
+  double? _audioLoadProgress;
+  String _audioLoadDetail = '';
+
   // ---------------------------------------------------------------------------
   // Public test & inspection hooks
   // ---------------------------------------------------------------------------
@@ -128,6 +135,7 @@ class VocalRangeFinderDialogState extends State<VocalRangeFinderDialog> {
   int get highMidi => _highMidi;
   int get homeMidi => _homeMidi;
   bool get quietMode => _quietMode;
+  bool get isPreparingAudio => _isPreparingAudio;
 
   /// Feeds one synthetic pitch frame directly into the active step (bypasses
   /// audio suppression so deterministic widget tests run instantly).
@@ -167,6 +175,9 @@ class VocalRangeFinderDialogState extends State<VocalRangeFinderDialog> {
     _bestHighMidi = _homeMidi;
 
     _pitchSub = MicPitchEngine.instance.pitchStream.listen(_onPitchUpdated);
+    if (AudioEngine.instance.isAvailable) {
+      unawaited(AudioEngine.instance.preparePlayback(timbres: const ['voice']));
+    }
     _configureLaneForStep(1);
     if (!_quietMode) {
       _startMic();
@@ -175,12 +186,26 @@ class VocalRangeFinderDialogState extends State<VocalRangeFinderDialog> {
 
   @override
   void dispose() {
+    _audioPrepToken++;
+    AudioEngine.instance.stopTrack();
     _pitchSub?.cancel();
     _pitchSub = null;
     _stopMic(clearLane: false);
     _lane.dispose();
     _scroll.dispose();
     super.dispose();
+  }
+
+  void _cancelAudioPrep({bool notify = true}) {
+    _audioPrepToken++;
+    final wasPreparing = _isPreparingAudio;
+    _isPreparingAudio = false;
+    _audioLoadProgress = null;
+    _audioLoadDetail = '';
+    AudioEngine.instance.stopTrack();
+    if (notify && wasPreparing && mounted) {
+      setState(() {});
+    }
   }
 
   void _startMic() {
@@ -402,6 +427,7 @@ class VocalRangeFinderDialogState extends State<VocalRangeFinderDialog> {
   }
 
   void _goToStep(int nextStep) {
+    _cancelAudioPrep(notify: false);
     _step = nextStep.clamp(1, 4);
     _resetEdgeCapture();
     if (_step == 1) {
@@ -565,6 +591,7 @@ class VocalRangeFinderDialogState extends State<VocalRangeFinderDialog> {
     final maxAllowedLow = math.min(maxFineTuneLow, _highMidi - minSpanSemis);
     final next = (_lowMidi + delta).clamp(minMidiBound, maxAllowedLow);
     if (next == _lowMidi) return;
+    _cancelAudioPrep(notify: false);
     AudioEngine.instance.playNote(next, duration: 0.48, timbre: 'voice', volume: 0.84);
     setState(() {
       _lowMidi = next;
@@ -575,6 +602,7 @@ class VocalRangeFinderDialogState extends State<VocalRangeFinderDialog> {
   void _adjustHigh(int delta) {
     final next = (_highMidi + delta).clamp(_lowMidi + minSpanSemis, maxFineTuneHigh);
     if (next == _highMidi) return;
+    _cancelAudioPrep(notify: false);
     AudioEngine.instance.playNote(next, duration: 0.48, timbre: 'voice', volume: 0.84);
     setState(() {
       _highMidi = next;
@@ -582,17 +610,73 @@ class VocalRangeFinderDialogState extends State<VocalRangeFinderDialog> {
     });
   }
 
-  void _playMyRange() {
+  AudioTrackSpec _buildRangePreviewSpec() {
+    const stepSec = 0.42;
+    const noteDur = 0.44;
     final notes = VocalCoachAnalyzer.buildRangePreviewNotes(_lowMidi, _homeMidi, _highMidi);
-    AudioEngine.instance.playMelody(
-      notes,
-      stepSec: 0.42,
-      timbre: 'voice',
-      noteDuration: 0.44,
+    final events = <AudioTrackEvent>[
+      for (var i = 0; i < notes.length; i++)
+        if (notes[i] >= 21 && notes[i] <= 108)
+          AudioTrackEvent(
+            startSec: i * stepSec,
+            durationSec: noteDur,
+            midi: notes[i],
+            timbre: 'voice',
+            volume: 0.85,
+          ),
+    ];
+    final totalDur = notes.isEmpty ? 0.5 : (notes.length - 1) * stepSec + noteDur + 0.15;
+    return AudioTrackSpec(
+      events: events,
+      durationSec: math.max(0.5, totalDur),
+      mixVolumes: AudioEngine.instance.mixLevels,
     );
   }
 
+  void _playMyRange() {
+    final engine = AudioEngine.instance;
+    final spec = _buildRangePreviewSpec();
+    if (engine.isTrackPrepared(spec)) {
+      _cancelAudioPrep(notify: false);
+      unawaited(engine.playPreparedTrack(spec));
+      return;
+    }
+    final token = ++_audioPrepToken;
+    engine.stopTrack();
+    setState(() {
+      _isPreparingAudio = true;
+      _audioLoadProgress = null;
+      _audioLoadDetail = '';
+    });
+    unawaited(_prepareAndPlayRange(spec, token));
+  }
+
+  Future<void> _prepareAndPlayRange(AudioTrackSpec spec, int token) async {
+    final engine = AudioEngine.instance;
+    final ok = await engine.prepareTrack(
+      spec,
+      interactiveTimbres: const ['voice'],
+      onProgress: (p, stage) {
+        if (!mounted || token != _audioPrepToken) return;
+        safeSetState(this, () {
+          _audioLoadProgress = p;
+          _audioLoadDetail = stage;
+        });
+      },
+      isCancelled: () => !mounted || token != _audioPrepToken,
+    );
+    if (!mounted || token != _audioPrepToken) return;
+    setState(() {
+      _isPreparingAudio = false;
+      _audioLoadProgress = null;
+      _audioLoadDetail = '';
+    });
+    if (!ok) return;
+    unawaited(engine.playPreparedTrack(spec));
+  }
+
   void _retest() {
+    _cancelAudioPrep(notify: false);
     AudioEngine.instance.playSfx('tap');
     _homeCaptured = false;
     _lowCaptured = false;
@@ -601,12 +685,14 @@ class VocalRangeFinderDialogState extends State<VocalRangeFinderDialog> {
   }
 
   void _cancel() {
+    _cancelAudioPrep(notify: false);
     _stopMic();
     AudioEngine.instance.playSfx('tap');
     Navigator.of(context).pop(null);
   }
 
   void _saveAndApply() {
+    _cancelAudioPrep(notify: false);
     _stopMic();
     final info = MusicTheory.classifyVocalRange(
       _lowMidi,
@@ -1477,15 +1563,29 @@ class VocalRangeFinderDialogState extends State<VocalRangeFinderDialog> {
         const SizedBox(height: 10),
         StorybookSoftButton(
           key: const Key('range_finder_play_btn'),
-          label: 'Play My Range (${MusicTheory.midiToFullName(_lowMidi)} → ${MusicTheory.midiToFullName(home)} → ${MusicTheory.midiToFullName(_highMidi)})',
+          label: _isPreparingAudio
+              ? 'Loading…'
+              : 'Play My Range (${MusicTheory.midiToFullName(_lowMidi)} → ${MusicTheory.midiToFullName(home)} → ${MusicTheory.midiToFullName(_highMidi)})',
           tintBg: UITheme.goldTint,
           textColor: UITheme.orangeShadow,
           fontSize: compact ? 13.5 : 14,
           height: 44,
           leading: const NavIconWidget('play', size: 16, color: UITheme.orangeShadow),
           expand: true,
-          onPressed: _playMyRange,
+          onPressed: _isPreparingAudio ? null : _playMyRange,
         ),
+        if (_isPreparingAudio) ...[
+          const SizedBox(height: 8),
+          Center(
+            child: audioLoadingBanner(
+              label: 'Caching range preview…',
+              progress: _audioLoadProgress,
+              detail: _audioLoadDetail,
+              onCancel: _cancelAudioPrep,
+              compact: true,
+            ),
+          ),
+        ],
         const SizedBox(height: 10),
         if (veryNarrow) ...[
           lowTune,

@@ -149,6 +149,16 @@ class TheoryScreenState extends State<TheoryScreen> {
   Timer? _playTimer;
   bool _playing = false;
   int _playStep = -1;
+  double _playFallbackElapsedSec = 0.0;
+  double _activePlayStepSec = 0.25;
+
+  // Full-track pre-caching banner state
+  bool _isPreparingAudio = false;
+  int _audioPrepToken = 0;
+  String _audioLoadLabel = 'Preparing audio…';
+  double? _audioLoadProgress;
+  String _audioLoadDetail = '';
+  String _audioLoadPane = ''; // 'compose' | 'world'
 
   Map<String, dynamic>? _evalResult;
   List<String> _harmonyChords = const [];
@@ -170,6 +180,7 @@ class TheoryScreenState extends State<TheoryScreen> {
   bool get chromaticMode => _chromaticMode;
   bool get showScaleGlow => _showScaleGlow;
   bool get isPlaying => _playing;
+  bool get isPreparingAudio => _isPreparingAudio;
   int get playStep => _playStep;
   int get octaveShift => _octaveShift;
   double get bpm => _bpm;
@@ -196,10 +207,25 @@ class TheoryScreenState extends State<TheoryScreen> {
 
   @override
   void dispose() {
+    _audioPrepToken++;
     _playTimer?.cancel();
     _playTimer = null;
+    AudioEngine.instance.stopTrack();
     _titleCtrl.dispose();
     super.dispose();
+  }
+
+  void _cancelAudioPrep({bool notify = true}) {
+    _audioPrepToken++;
+    final wasPreparing = _isPreparingAudio;
+    _isPreparingAudio = false;
+    _audioLoadProgress = null;
+    _audioLoadDetail = '';
+    _audioLoadPane = '';
+    AudioEngine.instance.stopTrack();
+    if (notify && wasPreparing && mounted) {
+      setState(() {});
+    }
   }
 
   // ===========================================================================
@@ -269,14 +295,10 @@ class TheoryScreenState extends State<TheoryScreen> {
   void adjustBpm(int delta) {
     final next = (_bpm.round() + delta).clamp(TheoryScreen.minBpm, TheoryScreen.maxBpm).toDouble();
     if (next == _bpm) return;
+    final wasPlaying = _playing;
+    if (wasPlaying) stopPlayback();
     setState(() => _bpm = next);
-    if (_playing) {
-      _playTimer?.cancel();
-      _playTimer = Timer.periodic(
-        Duration(milliseconds: (_stepSec * 1000).round()),
-        (_) => _tickPlayback(),
-      );
-    }
+    if (wasPlaying) togglePlay();
   }
 
   /// Replaces the melody (8 steps, -1 = rest). Applies Snap to Key when enabled.
@@ -361,50 +383,186 @@ class TheoryScreenState extends State<TheoryScreen> {
 
   double get _stepSec => (60.0 / math.max(50.0, _bpm)) * 0.5;
 
-  void togglePlay() {
-    if (_playing) {
-      stopPlayback();
-      return;
-    }
-    _playTimer?.cancel();
-    setState(() {
-      _playing = true;
-      _playStep = -1;
-    });
-    _tickPlayback(); // Trigger step 0 immediately
-    if (!_playing) return;
-    _playTimer = Timer.periodic(Duration(milliseconds: (_stepSec * 1000).round()), (_) => _tickPlayback());
-  }
+  AudioTrackSpec _buildComposerTrackSpec() {
+    final stepSec = _stepSec;
+    final events = <AudioTrackEvent>[];
+    final backing = (_challenge['backing'] as List?) ?? const [];
+    final totalStepsSec = TheoryScreen.numSteps * stepSec;
+    var maxEnd = totalStepsSec;
 
-  void _tickPlayback() {
-    if (!mounted || !_playing) return;
-    final next = _playStep + 1;
-    if (next >= TheoryScreen.numSteps) {
-      stopPlayback();
-      return;
-    }
-    final m = _steps[next];
-    if (m >= 0) {
-      AudioEngine.instance.playNote(m, duration: _stepSec * 1.15, timbre: _timbre, volume: 0.9);
-    }
-    if (_backingOn && next % 2 == 0) {
-      final backing = (_challenge['backing'] as List?) ?? const [];
-      final chordIdx = next ~/ 2;
-      if (chordIdx < backing.length) {
-        final chord = [for (final v in backing[chordIdx] as List) (v as num).toInt()];
-        AudioEngine.instance.playChord(chord, duration: _stepSec * 2.1, timbre: 'piano', strumStep: 0.015);
+    for (var i = 0; i < TheoryScreen.numSteps; i++) {
+      final t = i * stepSec;
+      final m = _steps[i];
+      if (m >= 21 && m <= 108) {
+        final dur = stepSec * 1.15;
+        events.add(AudioTrackEvent(
+          startSec: t,
+          durationSec: dur,
+          midi: m,
+          timbre: _timbre,
+          volume: 0.9,
+        ));
+        maxEnd = math.max(maxEnd, t + dur + 0.12);
+      }
+      if (_backingOn && i % 2 == 0) {
+        final chordIdx = i ~/ 2;
+        List<int> chord = const [];
+        if (chordIdx < backing.length) {
+          chord = [for (final v in backing[chordIdx] as List) (v as num).toInt()];
+        } else if (chordIdx < _harmonyChords.length) {
+          chord = MusicTheory.chordSymbolToMidis(_harmonyChords[chordIdx], 3);
+        }
+        if (chord.isNotEmpty) {
+          final dur = stepSec * 2.1;
+          final vel = 0.72 / math.max(1.0, math.sqrt(chord.length) * 0.65);
+          for (var j = 0; j < chord.length; j++) {
+            final cm = chord[j];
+            if (cm >= 21 && cm <= 108) {
+              events.add(AudioTrackEvent(
+                startSec: t + j * 0.015,
+                durationSec: dur,
+                midi: cm,
+                timbre: 'piano',
+                volume: vel,
+              ));
+            }
+          }
+          maxEnd = math.max(maxEnd, t + dur + 0.12);
+        }
       }
     }
-    setState(() => _playStep = next);
+    return AudioTrackSpec(
+      events: events,
+      durationSec: math.max(0.25, maxEnd),
+      mixVolumes: AudioEngine.instance.mixLevels,
+    );
+  }
+
+  void _prepareAndLaunchTrack({
+    required AudioTrackSpec spec,
+    required String label,
+    required String pane,
+    required Iterable<String> interactiveTimbres,
+    required VoidCallback onReady,
+  }) {
+    final engine = AudioEngine.instance;
+    if (engine.isTrackPrepared(spec)) {
+      _cancelAudioPrep(notify: false);
+      onReady();
+      return;
+    }
+    final token = ++_audioPrepToken;
+    _playTimer?.cancel();
+    _playTimer = null;
+    engine.stopTrack();
+    setState(() {
+      _playing = false;
+      _playStep = -1;
+      _isPreparingAudio = true;
+      _audioLoadLabel = label;
+      _audioLoadProgress = null;
+      _audioLoadDetail = '';
+      _audioLoadPane = pane;
+    });
+    unawaited(_finishPrepareTrack(
+      spec: spec,
+      token: token,
+      interactiveTimbres: interactiveTimbres,
+      onReady: onReady,
+    ));
+  }
+
+  Future<void> _finishPrepareTrack({
+    required AudioTrackSpec spec,
+    required int token,
+    required Iterable<String> interactiveTimbres,
+    required VoidCallback onReady,
+  }) async {
+    final ok = await AudioEngine.instance.prepareTrack(
+      spec,
+      interactiveTimbres: interactiveTimbres,
+      onProgress: (p, stage) {
+        if (!mounted || token != _audioPrepToken) return;
+        safeSetState(this, () {
+          _audioLoadProgress = p;
+          _audioLoadDetail = stage;
+        });
+      },
+      isCancelled: () => !mounted || token != _audioPrepToken,
+    );
+    if (!mounted || token != _audioPrepToken) return;
+    setState(() {
+      _isPreparingAudio = false;
+      _audioLoadProgress = null;
+      _audioLoadDetail = '';
+      _audioLoadPane = '';
+    });
+    if (!ok) return;
+    onReady();
+  }
+
+  void togglePlay() {
+    if (_playing || (_isPreparingAudio && _audioLoadPane == TheoryScreen.subtabCompose)) {
+      stopPlayback();
+      return;
+    }
+    final spec = _buildComposerTrackSpec();
+    final stepSec = _stepSec;
+    final timbres = <String>{_timbre, if (_backingOn) 'piano'};
+    _prepareAndLaunchTrack(
+      spec: spec,
+      label: 'Caching melody…',
+      pane: TheoryScreen.subtabCompose,
+      interactiveTimbres: timbres,
+      onReady: () => _startComposerPlayback(spec, stepSec),
+    );
+  }
+
+  void _startComposerPlayback(AudioTrackSpec spec, double stepSec) {
+    _playTimer?.cancel();
+    _playFallbackElapsedSec = 0.0;
+    _activePlayStepSec = stepSec;
+    unawaited(AudioEngine.instance.playPreparedTrack(spec));
+    final audioSec0 = AudioEngine.instance.activeTrackPositionSec ?? 0.0;
+    final visualSec0 = audioSec0 - AudioEngine.instance.outputLatencySec;
+    final initialStep = visualSec0 >= -1e-4 ? 0 : -1;
+    setState(() {
+      _playing = true;
+      _playStep = initialStep;
+    });
+    _playTimer = Timer.periodic(const Duration(milliseconds: 25), (_) => _tickComposerVisual());
+  }
+
+  void _tickComposerVisual() {
+    if (!mounted || !_playing) return;
+    _playFallbackElapsedSec += 0.025;
+    final audioSec = AudioEngine.instance.activeTrackPositionSec ?? _playFallbackElapsedSec;
+    final visualSec = audioSec - AudioEngine.instance.outputLatencySec;
+    final totalSec = TheoryScreen.numSteps * _activePlayStepSec;
+    if (visualSec >= totalSec) {
+      stopPlayback();
+      return;
+    }
+    final nextStep =
+        visualSec < 0.0 ? -1 : (visualSec / _activePlayStepSec).floor().clamp(0, TheoryScreen.numSteps - 1);
+    if (nextStep != _playStep) {
+      setState(() => _playStep = nextStep);
+    }
   }
 
   void stopPlayback() {
+    _audioPrepToken++;
     _playTimer?.cancel();
     _playTimer = null;
-    if (!_playing && _playStep == -1) return;
+    AudioEngine.instance.stopTrack();
+    final changed = _playing || _playStep != -1 || _isPreparingAudio;
     _playing = false;
     _playStep = -1;
-    if (mounted) setState(() {});
+    _isPreparingAudio = false;
+    _audioLoadProgress = null;
+    _audioLoadDetail = '';
+    _audioLoadPane = '';
+    if (changed && mounted) setState(() {});
   }
 
   /// Diatonic auto-harmony (`CompositionEvaluator.harmonizeSteps`) — shows & plays the chords.
@@ -417,15 +575,41 @@ class TheoryScreenState extends State<TheoryScreen> {
       });
       return;
     }
+    stopPlayback();
     final keySig = CompositionEvaluator.detectKeySignature(_steps, _challengeId);
     final chords = CompositionEvaluator.harmonizeSteps(_steps, _challengeId, keySig);
     setState(() => _harmonyChords = chords);
-    for (int i = 0; i < chords.length; i++) {
+    final events = <AudioTrackEvent>[];
+    var maxEnd = 0.5;
+    for (var i = 0; i < chords.length; i++) {
       final midis = MusicTheory.chordSymbolToMidis(chords[i], 3);
+      final start = i * 0.7;
       for (final m in midis) {
-        AudioEngine.instance.playNote(m, duration: 0.9, timbre: 'piano', volume: 0.5, delay: i * 0.7);
+        if (m >= 21 && m <= 108) {
+          events.add(AudioTrackEvent(
+            startSec: start,
+            durationSec: 0.9,
+            midi: m,
+            timbre: 'piano',
+            volume: 0.5,
+          ));
+        }
       }
+      maxEnd = math.max(maxEnd, start + 0.95);
     }
+    if (events.isEmpty) return;
+    final spec = AudioTrackSpec(
+      events: events,
+      durationSec: maxEnd,
+      mixVolumes: AudioEngine.instance.mixLevels,
+    );
+    _prepareAndLaunchTrack(
+      spec: spec,
+      label: 'Caching harmony chords…',
+      pane: TheoryScreen.subtabCompose,
+      interactiveTimbres: const ['piano'],
+      onReady: () => unawaited(AudioEngine.instance.playPreparedTrack(spec)),
+    );
   }
 
   void checkMelody() {
@@ -556,20 +740,30 @@ class TheoryScreenState extends State<TheoryScreen> {
 
   void selectWorldScale(String scaleId) {
     if (!MusicTheory.worldScales.containsKey(scaleId)) return;
+    _cancelAudioPrep(notify: false);
     setState(() {
       _worldScaleId = scaleId;
       final midis = _worldMidis(scaleId: scaleId);
       if (midis.isNotEmpty) _worldTargetMidi = midis.first;
     });
+    if (AudioEngine.instance.isAvailable) {
+      unawaited(AudioEngine.instance.preparePlayback(timbres: [_worldTimbre(scaleId: scaleId)]));
+    }
   }
 
-  void setWorldTimbreOverride(String timbreId) => setState(() {
-        _worldTimbreOverride = timbreId;
-        final midis = _worldMidis();
-        if (midis.isNotEmpty && !midis.contains(_worldTargetMidi)) {
-          _worldTargetMidi = midis.first;
-        }
-      });
+  void setWorldTimbreOverride(String timbreId) {
+    _cancelAudioPrep(notify: false);
+    setState(() {
+      _worldTimbreOverride = timbreId;
+      final midis = _worldMidis();
+      if (midis.isNotEmpty && !midis.contains(_worldTargetMidi)) {
+        _worldTargetMidi = midis.first;
+      }
+    });
+    if (AudioEngine.instance.isAvailable) {
+      unawaited(AudioEngine.instance.preparePlayback(timbres: [_worldTimbre()]));
+    }
+  }
 
   Future<void> _openWorldPicker() async {
     final res = await SongPickerDialog.showWorldScales(context, _worldScaleId);
@@ -577,19 +771,60 @@ class TheoryScreenState extends State<TheoryScreen> {
     if (res is String && res.isNotEmpty) selectWorldScale(res);
   }
 
+  AudioTrackSpec _buildWorldMelodySpec(
+    List<int> midis, {
+    required double stepSec,
+    required double noteDuration,
+    required String timbre,
+  }) {
+    final events = <AudioTrackEvent>[];
+    var maxEnd = 0.5;
+    for (var i = 0; i < midis.length; i++) {
+      final m = midis[i];
+      if (m >= 21 && m <= 108) {
+        final start = i * stepSec;
+        events.add(AudioTrackEvent(
+          startSec: start,
+          durationSec: noteDuration,
+          midi: m,
+          timbre: timbre,
+          volume: 0.85,
+        ));
+        maxEnd = math.max(maxEnd, start + noteDuration + 0.12);
+      }
+    }
+    return AudioTrackSpec(
+      events: events,
+      durationSec: maxEnd,
+      mixVolumes: AudioEngine.instance.mixLevels,
+    );
+  }
+
   void playWorldScale() {
-    AudioEngine.instance.playMelody(
-      _worldMidis(includeDescending: true),
-      stepSec: 0.34,
-      timbre: _worldTimbre(),
-      noteDuration: 0.32,
+    final timbre = _worldTimbre();
+    final midis = _worldMidis(includeDescending: true);
+    final spec = _buildWorldMelodySpec(midis, stepSec: 0.34, noteDuration: 0.32, timbre: timbre);
+    _prepareAndLaunchTrack(
+      spec: spec,
+      label: 'Caching ${capitalizeFirst(timbre)} scale…',
+      pane: TheoryScreen.subtabWorld,
+      interactiveTimbres: [timbre],
+      onReady: () => unawaited(AudioEngine.instance.playPreparedTrack(spec)),
     );
   }
 
   void playWorldPhrase() {
+    final timbre = _worldTimbre();
     final rawMel = [for (final v in (_worldScale['sample_melody'] as List? ?? const [])) (v as num).toInt()];
-    final mel = TheoryScreen.adjustWorldMidisForTimbre(rawMel, _worldTimbre());
-    AudioEngine.instance.playMelody(mel, stepSec: 0.38, timbre: _worldTimbre(), noteDuration: 0.36);
+    final mel = TheoryScreen.adjustWorldMidisForTimbre(rawMel, timbre);
+    final spec = _buildWorldMelodySpec(mel, stepSec: 0.38, noteDuration: 0.36, timbre: timbre);
+    _prepareAndLaunchTrack(
+      spec: spec,
+      label: 'Caching ${capitalizeFirst(timbre)} phrase…',
+      pane: TheoryScreen.subtabWorld,
+      interactiveTimbres: [timbre],
+      onReady: () => unawaited(AudioEngine.instance.playPreparedTrack(spec)),
+    );
   }
 
   void tapWorldNote(int midi) {
@@ -883,9 +1118,15 @@ class TheoryScreenState extends State<TheoryScreen> {
     final transportItems = <Widget>[
       StorybookButton(
         key: const Key('composer_play_btn'),
-        label: _playing ? 'STOP' : 'PLAY MELODY',
-        fillColor: _playing ? UITheme.red : UITheme.blue,
-        shadowColor: _playing ? UITheme.redShadow : UITheme.blueShadow,
+        label: (_isPreparingAudio && _audioLoadPane == TheoryScreen.subtabCompose)
+            ? 'Loading…'
+            : (_playing ? 'STOP' : 'PLAY MELODY'),
+        fillColor: (_isPreparingAudio && _audioLoadPane == TheoryScreen.subtabCompose)
+            ? UITheme.orange
+            : (_playing ? UITheme.red : UITheme.blue),
+        shadowColor: (_isPreparingAudio && _audioLoadPane == TheoryScreen.subtabCompose)
+            ? UITheme.orangeShadow
+            : (_playing ? UITheme.redShadow : UITheme.blueShadow),
         fontSize: singleRowTransport ? 13.5 : 15,
         height: tBtnH,
         padding: singleRowTransport
@@ -1101,6 +1342,18 @@ class TheoryScreenState extends State<TheoryScreen> {
             onSnapped: _onSnapped,
           ),
           const SizedBox(height: 10),
+          if (_isPreparingAudio && _audioLoadPane == TheoryScreen.subtabCompose) ...[
+            Center(
+              child: audioLoadingBanner(
+                label: _audioLoadLabel,
+                progress: _audioLoadProgress,
+                detail: _audioLoadDetail,
+                onCancel: _cancelAudioPrep,
+                compact: w < 560,
+              ),
+            ),
+            const SizedBox(height: 8),
+          ],
           transport,
           if (_harmonyChords.isNotEmpty) ...[
             const SizedBox(height: 8),
@@ -1405,6 +1658,18 @@ class TheoryScreenState extends State<TheoryScreen> {
               Flexible(child: actions),
             ]),
           const SizedBox(height: 8),
+          if (_isPreparingAudio && _audioLoadPane == TheoryScreen.subtabWorld) ...[
+            Center(
+              child: audioLoadingBanner(
+                label: _audioLoadLabel,
+                progress: _audioLoadProgress,
+                detail: _audioLoadDetail,
+                onCancel: _cancelAudioPrep,
+                compact: w < 560,
+              ),
+            ),
+            const SizedBox(height: 8),
+          ],
           quickPills,
           const SizedBox(height: 8),
           if (stackStory) ...[

@@ -44,6 +44,95 @@ import 'navigation_callbacks.dart';
 import 'screen_helpers.dart';
 
 typedef _ToggleMic = void Function(String instrumentId, bool enabled);
+typedef _RunPreparedTrack = void Function(
+  AudioTrackSpec spec, {
+  required String label,
+  Iterable<String> interactiveTimbres,
+  VoidCallback? beforePlay,
+});
+
+AudioTrackSpec _studioNoteSpec(
+  int midi, {
+  required double duration,
+  required String timbre,
+  double volume = 0.85,
+}) {
+  return AudioTrackSpec(
+    events: [
+      if (midi >= 21 && midi <= 108)
+        AudioTrackEvent(
+          startSec: 0.0,
+          durationSec: duration,
+          midi: midi,
+          timbre: timbre,
+          volume: volume,
+        ),
+    ],
+    durationSec: math.max(0.25, duration + 0.12),
+    mixVolumes: AudioEngine.instance.mixLevels,
+  );
+}
+
+AudioTrackSpec _studioMelodySpec(
+  List<int> midis, {
+  required double stepSec,
+  required double noteDuration,
+  required String timbre,
+  double volume = 0.85,
+}) {
+  final events = <AudioTrackEvent>[];
+  var maxEnd = 0.4;
+  for (var i = 0; i < midis.length; i++) {
+    final m = midis[i];
+    if (m >= 21 && m <= 108) {
+      final start = i * stepSec;
+      events.add(AudioTrackEvent(
+        startSec: start,
+        durationSec: noteDuration,
+        midi: m,
+        timbre: timbre,
+        volume: volume,
+      ));
+      maxEnd = math.max(maxEnd, start + noteDuration + 0.12);
+    }
+  }
+  return AudioTrackSpec(
+    events: events,
+    durationSec: maxEnd,
+    mixVolumes: AudioEngine.instance.mixLevels,
+  );
+}
+
+AudioTrackSpec _studioChordSpec(
+  List<int> midis, {
+  required double duration,
+  required String timbre,
+  double strumStep = 0.0,
+  double volume = 0.72,
+}) {
+  final vel = midis.isEmpty ? volume : volume / math.max(1.0, math.sqrt(midis.length) * 0.65);
+  final events = <AudioTrackEvent>[];
+  var maxEnd = 0.4;
+  for (var i = 0; i < midis.length; i++) {
+    final m = midis[i];
+    if (m >= 21 && m <= 108) {
+      final start = i * strumStep;
+      events.add(AudioTrackEvent(
+        startSec: start,
+        durationSec: duration,
+        midi: m,
+        timbre: timbre,
+        volume: vel,
+      ));
+      maxEnd = math.max(maxEnd, start + duration + 0.12);
+    }
+  }
+  return AudioTrackSpec(
+    events: events,
+    durationSec: maxEnd,
+    mixVolumes: AudioEngine.instance.mixLevels,
+  );
+}
 
 /// Fixed-width wrapper around [StorybookDropdown] so long labels ellipsize
 /// instead of overflowing on narrow phones.
@@ -128,12 +217,20 @@ class PracticeStudioScreenState extends State<PracticeStudioScreen> {
   int _droneMidi = -1;
   final Stopwatch _clock = Stopwatch()..start();
 
+  // Audio pre-caching banner state
+  bool _isPreparingAudio = false;
+  int _audioPrepToken = 0;
+  String _audioLoadLabel = 'Preparing studio audio…';
+  double? _audioLoadProgress;
+  String _audioLoadDetail = '';
+
   // ---------------------------------------------------------------------------
   // Public API (PracticeHubScreen + tests)
   // ---------------------------------------------------------------------------
 
   String get activeTab => _activeTab;
   bool get isStudioMetronomeOn => _metroOn;
+  bool get isPreparingAudio => _isPreparingAudio;
   int get studioBpm => _metroBpm;
   String get studioTimeSignature => _timeSignature;
   int get beatsPerBar => switch (_timeSignature) {
@@ -155,10 +252,12 @@ class PracticeStudioScreenState extends State<PracticeStudioScreen> {
     _pitchSub = MicPitchEngine.instance.pitchStream.listen(_onPitchUpdated);
     AudioEngine.instance.addListener(_onEngineChanged);
     AppState.instance.addListener(_onAppStateChanged);
+    _prewarmActiveTimbre(_activeTab);
   }
 
   @override
   void dispose() {
+    _audioPrepToken++;
     AudioEngine.instance.removeListener(_onEngineChanged);
     AppState.instance.removeListener(_onAppStateChanged);
     _pitchSub?.cancel();
@@ -169,8 +268,128 @@ class PracticeStudioScreenState extends State<PracticeStudioScreen> {
     final stopMic = _micActiveInst.isNotEmpty;
     _droneMidi = -1;
     _micActiveInst = '';
+    AudioEngine.instance.stopTrack();
     teardownLiveAudio(stopMic: stopMic, stopDrone: stopDrone);
     super.dispose();
+  }
+
+  void _prewarmActiveTimbre(String instrumentId) {
+    if (!AudioEngine.instance.isAvailable) return;
+    final timbre = InstrumentRegistry.getModule(instrumentId).timbre;
+    unawaited(AudioEngine.instance.preparePlayback(timbres: [timbre], includeClick: true));
+  }
+
+  void _cancelAudioPrep({bool notify = true}) {
+    _audioPrepToken++;
+    final wasPreparing = _isPreparingAudio;
+    _isPreparingAudio = false;
+    _audioLoadProgress = null;
+    _audioLoadDetail = '';
+    AudioEngine.instance.stopTrack();
+    if (notify && wasPreparing && mounted) {
+      setState(() {});
+    }
+  }
+
+  void _runPreparedTrack(
+    AudioTrackSpec spec, {
+    required String label,
+    Iterable<String> interactiveTimbres = const [],
+    VoidCallback? beforePlay,
+  }) {
+    final engine = AudioEngine.instance;
+    if (engine.isTrackPrepared(spec)) {
+      _cancelAudioPrep(notify: false);
+      beforePlay?.call();
+      unawaited(engine.playPreparedTrack(spec));
+      return;
+    }
+    final token = ++_audioPrepToken;
+    engine.stopTrack();
+    setState(() {
+      _isPreparingAudio = true;
+      _audioLoadLabel = label;
+      _audioLoadProgress = null;
+      _audioLoadDetail = '';
+    });
+    unawaited(_finishRunPreparedTrack(
+      spec: spec,
+      token: token,
+      interactiveTimbres: interactiveTimbres,
+      beforePlay: beforePlay,
+    ));
+  }
+
+  Future<void> _finishRunPreparedTrack({
+    required AudioTrackSpec spec,
+    required int token,
+    required Iterable<String> interactiveTimbres,
+    VoidCallback? beforePlay,
+  }) async {
+    final ok = await AudioEngine.instance.prepareTrack(
+      spec,
+      interactiveTimbres: interactiveTimbres,
+      onProgress: (p, stage) {
+        if (!mounted || token != _audioPrepToken) return;
+        safeSetState(this, () {
+          _audioLoadProgress = p;
+          _audioLoadDetail = stage;
+        });
+      },
+      isCancelled: () => !mounted || token != _audioPrepToken,
+    );
+    if (!mounted || token != _audioPrepToken) return;
+    setState(() {
+      _isPreparingAudio = false;
+      _audioLoadProgress = null;
+      _audioLoadDetail = '';
+    });
+    if (!ok) return;
+    beforePlay?.call();
+    unawaited(AudioEngine.instance.playPreparedTrack(spec));
+  }
+
+  void _preparePlaybackThen({
+    required String label,
+    Iterable<String> timbres = const [],
+    bool includeClick = false,
+    required VoidCallback onReady,
+  }) {
+    final engine = AudioEngine.instance;
+    if (engine.isPlaybackPrepared(timbres: timbres, includeClick: includeClick)) {
+      onReady();
+      return;
+    }
+    final token = ++_audioPrepToken;
+    setState(() {
+      _isPreparingAudio = true;
+      _audioLoadLabel = label;
+      _audioLoadProgress = null;
+      _audioLoadDetail = '';
+    });
+    unawaited(() async {
+      await engine.preparePlayback(
+        timbres: timbres,
+        includeClick: includeClick,
+        onProgress: (p, stage) {
+          if (!mounted || token != _audioPrepToken) return;
+          safeSetState(this, () {
+            _audioLoadProgress = p;
+            _audioLoadDetail = stage;
+          });
+        },
+        isCancelled: () => !mounted || token != _audioPrepToken,
+      );
+      if (!mounted || token != _audioPrepToken) return;
+      final ready = engine.isPlaybackPrepared(timbres: timbres, includeClick: includeClick);
+      setState(() {
+        _isPreparingAudio = false;
+        _audioLoadProgress = null;
+        _audioLoadDetail = '';
+      });
+      if (!ready) return;
+      onReady();
+    }());
   }
 
   void _onAppStateChanged() {
@@ -202,9 +421,22 @@ class PracticeStudioScreenState extends State<PracticeStudioScreen> {
   int get _beatUsec => (60000000.0 / _metroBpm.clamp(1, 1000)).round();
 
   void setStudioMetronome(bool enabled, {int? bpm}) {
+    final targetBpm = (bpm ?? _metroBpm).clamp(metroMinBpm, metroMaxBpm);
+    if (enabled && !AudioEngine.instance.isPlaybackPrepared(includeClick: true)) {
+      _preparePlaybackThen(
+        label: 'Caching metronome…',
+        includeClick: true,
+        onReady: () => _applyStudioMetronome(true, targetBpm),
+      );
+      return;
+    }
+    _applyStudioMetronome(enabled, targetBpm);
+  }
+
+  void _applyStudioMetronome(bool enabled, int targetBpm) {
     final wasOn = _metroOn;
     setState(() {
-      _metroBpm = (bpm ?? _metroBpm).clamp(metroMinBpm, metroMaxBpm);
+      _metroBpm = targetBpm;
       _metroOn = enabled;
     });
     if (enabled) {
@@ -291,15 +523,31 @@ class PracticeStudioScreenState extends State<PracticeStudioScreen> {
   void setStudioDrone(int midi) {
     final engine = AudioEngine.instance;
     if (midi < 0) {
+      _cancelAudioPrep(notify: false);
       final had = _droneMidi >= 0;
       _droneMidi = -1;
       if (had || engine.isDroneActive) engine.stopDrone();
-    } else {
-      _droneMidi = midi;
-      engine.startDrone(midi, volume: droneVolume);
-      // Muted engine: keep the picker honest.
-      if (!engine.isDroneActive) _droneMidi = -1;
+      if (mounted) setState(() {});
+      return;
     }
+    final activeTimbre = InstrumentRegistry.getModule(_activeTab).timbre;
+    if (!engine.isPlaybackPrepared(timbres: [activeTimbre])) {
+      _preparePlaybackThen(
+        label: 'Warming tonic drone…',
+        timbres: [activeTimbre],
+        onReady: () => _applyStudioDrone(midi),
+      );
+      return;
+    }
+    _applyStudioDrone(midi);
+  }
+
+  void _applyStudioDrone(int midi) {
+    final engine = AudioEngine.instance;
+    _droneMidi = midi;
+    engine.startDrone(midi, volume: droneVolume);
+    // Muted engine: keep the picker honest.
+    if (!engine.isDroneActive) _droneMidi = -1;
     if (mounted) setState(() {});
   }
 
@@ -312,10 +560,12 @@ class PracticeStudioScreenState extends State<PracticeStudioScreen> {
   // --- Instrument panes & mic ------------------------------------------------
 
   void selectStudioTab(String instrumentId) {
-    // Only pane mics stop here: switching instruments keeps metronome / drone running.
+    // Only pane mics & preview tracks stop here: switching instruments keeps metronome / drone running.
     _stopPaneMics();
+    _cancelAudioPrep(notify: false);
     final resolved = InstrumentRegistry.getModule(instrumentId).id;
     _lastSeenInstrument = resolved;
+    _prewarmActiveTimbre(resolved);
     if (AppState.instance.activeInstrument != resolved) {
       AppState.instance.setActiveInstrument(resolved);
     }
@@ -342,6 +592,7 @@ class PracticeStudioScreenState extends State<PracticeStudioScreen> {
 
   /// Called by `PracticeHubScreen` on every hub mode / main tab switch.
   void stopAllMics() {
+    _cancelAudioPrep(notify: false);
     _stopPaneMics();
     stopPracticeTools();
   }
@@ -409,6 +660,18 @@ class PracticeStudioScreenState extends State<PracticeStudioScreen> {
                 _buildHeader(w, mods, mod),
                 const SizedBox(height: 8),
                 _buildToolsBar(w),
+              ],
+              if (_isPreparingAudio) ...[
+                const SizedBox(height: 8),
+                Center(
+                  child: audioLoadingBanner(
+                    label: _audioLoadLabel,
+                    progress: _audioLoadProgress,
+                    detail: _audioLoadDetail,
+                    onCancel: _cancelAudioPrep,
+                    compact: smallMob,
+                  ),
+                ),
               ],
               SizedBox(height: smallMob ? 8 : 8),
               _buildPane(mod, w),
@@ -753,23 +1016,30 @@ class PracticeStudioScreenState extends State<PracticeStudioScreen> {
     switch (mod.id) {
       case MusicTheory.instrumentPiano:
       case MusicTheory.instrumentTheory:
-        return _PianoPane(key: key, module: mod, width: w, onToggleMic: _onPaneToggleMic);
+        return _PianoPane(
+            key: key, module: mod, width: w, onToggleMic: _onPaneToggleMic, onRunPreparedTrack: _runPreparedTrack);
       case MusicTheory.instrumentGuitar:
       case MusicTheory.instrumentUkulele:
-        return _FrettedPane(key: key, module: mod, width: w, onToggleMic: _onPaneToggleMic);
+        return _FrettedPane(
+            key: key, module: mod, width: w, onToggleMic: _onPaneToggleMic, onRunPreparedTrack: _runPreparedTrack);
       case MusicTheory.instrumentViolin:
       case MusicTheory.instrumentCello:
-        return _BowedPane(key: key, module: mod, width: w, onToggleMic: _onPaneToggleMic);
+        return _BowedPane(
+            key: key, module: mod, width: w, onToggleMic: _onPaneToggleMic, onRunPreparedTrack: _runPreparedTrack);
       case MusicTheory.instrumentFlute:
       case MusicTheory.instrumentDizi:
       case MusicTheory.instrumentTrumpet:
-        return _WindPane(key: key, module: mod, width: w, onToggleMic: _onPaneToggleMic);
+        return _WindPane(
+            key: key, module: mod, width: w, onToggleMic: _onPaneToggleMic, onRunPreparedTrack: _runPreparedTrack);
       case MusicTheory.instrumentVoice:
-        return _VoicePane(key: key, module: mod, width: w, onToggleMic: _onPaneToggleMic);
+        return _VoicePane(
+            key: key, module: mod, width: w, onToggleMic: _onPaneToggleMic, onRunPreparedTrack: _runPreparedTrack);
       case MusicTheory.instrumentOtamatone:
-        return _OtamatonePane(key: key, module: mod, width: w, onToggleMic: _onPaneToggleMic);
+        return _OtamatonePane(
+            key: key, module: mod, width: w, onToggleMic: _onPaneToggleMic, onRunPreparedTrack: _runPreparedTrack);
       default:
-        return _GenericPane(key: key, module: mod, width: w, onToggleMic: _onPaneToggleMic);
+        return _GenericPane(
+            key: key, module: mod, width: w, onToggleMic: _onPaneToggleMic, onRunPreparedTrack: _runPreparedTrack);
     }
   }
 }
@@ -784,11 +1054,13 @@ abstract class _StudioPane extends StatefulWidget {
     required this.module,
     required this.width,
     required this.onToggleMic,
+    required this.onRunPreparedTrack,
   });
 
   final InstrumentModule module;
   final double width;
   final _ToggleMic onToggleMic;
+  final _RunPreparedTrack onRunPreparedTrack;
 }
 
 abstract class _StudioPaneState<T extends _StudioPane> extends State<T> {
@@ -865,7 +1137,13 @@ abstract class _StudioPaneState<T extends _StudioPane> extends State<T> {
 // =============================================================================
 
 class _PianoPane extends _StudioPane {
-  const _PianoPane({super.key, required super.module, required super.width, required super.onToggleMic});
+  const _PianoPane({
+    super.key,
+    required super.module,
+    required super.width,
+    required super.onToggleMic,
+    required super.onRunPreparedTrack,
+  });
 
   @override
   State<_PianoPane> createState() => _PianoPaneState();
@@ -907,7 +1185,8 @@ class _PianoPaneState extends _StudioPaneState<_PianoPane> {
     final cdata = MusicTheory.pianoChords[sym];
     if (cdata == null) return;
     final midis = (cdata['midis'] as List).cast<int>();
-    AudioEngine.instance.playChord(midis, duration: 1.5, timbre: 'piano', strumStep: 0.03);
+    final spec = _studioChordSpec(midis, duration: 1.5, timbre: 'piano', strumStep: 0.03);
+    widget.onRunPreparedTrack(spec, label: 'Caching $sym chord…', interactiveTimbres: const ['piano']);
     setState(() {
       if (midis.isNotEmpty) {
         final minM = midis.reduce(math.min);
@@ -1050,7 +1329,13 @@ class _PianoPaneState extends _StudioPaneState<_PianoPane> {
 // =============================================================================
 
 class _FrettedPane extends _StudioPane {
-  const _FrettedPane({super.key, required super.module, required super.width, required super.onToggleMic});
+  const _FrettedPane({
+    super.key,
+    required super.module,
+    required super.width,
+    required super.onToggleMic,
+    required super.onRunPreparedTrack,
+  });
 
   @override
   State<_FrettedPane> createState() => _FrettedPaneState();
@@ -1296,7 +1581,13 @@ class _FrettedPaneState extends _StudioPaneState<_FrettedPane> {
 // =============================================================================
 
 class _BowedPane extends _StudioPane {
-  const _BowedPane({super.key, required super.module, required super.width, required super.onToggleMic});
+  const _BowedPane({
+    super.key,
+    required super.module,
+    required super.width,
+    required super.onToggleMic,
+    required super.onRunPreparedTrack,
+  });
 
   @override
   State<_BowedPane> createState() => _BowedPaneState();
@@ -1420,7 +1711,8 @@ class _BowedPaneState extends _StudioPaneState<_BowedPane> {
               fillColor: _col,
               shadowColor: _shadow,
               onPressed: () {
-                AudioEngine.instance.playNote(m, duration: 1.3, timbre: instId, volume: 0.85);
+                final spec = _studioNoteSpec(m, duration: 1.3, timbre: instId, volume: 0.85);
+                widget.onRunPreparedTrack(spec, label: 'Caching ${MusicTheory.midiToFullName(m)}…', interactiveTimbres: [instId]);
                 _setTarget(
                   m,
                   'Tuning target: Open ${MusicTheory.midiToFullName(m)} '
@@ -1437,7 +1729,8 @@ class _BowedPaneState extends _StudioPaneState<_BowedPane> {
             onPressed: () {
               final sc = MusicTheory.getScaleMidis(_isCello ? 48 : 62, scaleId: 'major');
               setState(() => _staffMidis = sc);
-              AudioEngine.instance.playMelody(sc, stepSec: 0.42, timbre: instId, noteDuration: 0.38);
+              final spec = _studioMelodySpec(sc, stepSec: 0.42, noteDuration: 0.38, timbre: instId);
+              widget.onRunPreparedTrack(spec, label: 'Caching Major Scale…', interactiveTimbres: [instId]);
             },
           ),
         ]),
@@ -1521,7 +1814,13 @@ class _BowedPaneState extends _StudioPaneState<_BowedPane> {
 // =============================================================================
 
 class _WindPane extends _StudioPane {
-  const _WindPane({super.key, required super.module, required super.width, required super.onToggleMic});
+  const _WindPane({
+    super.key,
+    required super.module,
+    required super.width,
+    required super.onToggleMic,
+    required super.onRunPreparedTrack,
+  });
 
   @override
   State<_WindPane> createState() => _WindPaneState();
@@ -1608,11 +1907,13 @@ class _WindPaneState extends _StudioPaneState<_WindPane> {
       sc = MusicTheory.getWorldScaleMidis('celtic_dorian', rootOverride: 62, includeDescending: true);
     }
     setState(() => _staffMidis = sc);
-    AudioEngine.instance.playMelody(sc, stepSec: 0.36, timbre: instId, noteDuration: 0.34);
+    final spec = _studioMelodySpec(sc, stepSec: 0.36, noteDuration: 0.34, timbre: instId);
+    widget.onRunPreparedTrack(spec, label: 'Caching scale…', interactiveTimbres: [instId]);
   }
 
   void _tapNote(int m) {
-    AudioEngine.instance.playNote(m, duration: _isTrumpet ? 0.95 : 1.0, timbre: instId, volume: 0.9);
+    final spec = _studioNoteSpec(m, duration: _isTrumpet ? 0.95 : 1.0, timbre: instId, volume: 0.9);
+    widget.onRunPreparedTrack(spec, label: 'Caching note…', interactiveTimbres: [instId]);
     final name = MusicTheory.midiToFullName(m, preferFlats: _isTrumpet || widget.module.preferFlats);
     setState(() {
       _target = m;
@@ -1697,7 +1998,13 @@ class _WindPaneState extends _StudioPaneState<_WindPane> {
 // =============================================================================
 
 class _VoicePane extends _StudioPane {
-  const _VoicePane({super.key, required super.module, required super.width, required super.onToggleMic});
+  const _VoicePane({
+    super.key,
+    required super.module,
+    required super.width,
+    required super.onToggleMic,
+    required super.onRunPreparedTrack,
+  });
 
   @override
   State<_VoicePane> createState() => _VoicePaneState();
@@ -1892,8 +2199,13 @@ class _VoicePaneState extends _StudioPaneState<_VoicePane> {
     _lane.configureSiren(root, peak, root);
     _meter.tonicMidi = root;
     _meter.setTargetMidi(root, instrumentId: instId);
-    MicPitchEngine.instance.suppressForMs(800);
-    AudioEngine.instance.playMelody([root, peak, root], stepSec: 0.24, timbre: 'voice', noteDuration: 0.22);
+    final spec = _studioMelodySpec([root, peak, root], stepSec: 0.24, noteDuration: 0.22, timbre: 'voice');
+    widget.onRunPreparedTrack(
+      spec,
+      label: 'Caching Siren Glide…',
+      interactiveTimbres: const ['voice'],
+      beforePlay: () => MicPitchEngine.instance.suppressForMs(800),
+    );
     setState(() {
       _label = 'Siren Glide Warm-Up (${MusicTheory.midiToFullName(root)} → '
           '${MusicTheory.midiToFullName(peak)} → ${MusicTheory.midiToFullName(root)}) — '
@@ -1913,8 +2225,13 @@ class _VoicePaneState extends _StudioPaneState<_VoicePane> {
     );
     final rawNotes = VocalCoachAnalyzer.buildKeyAnchorNotes(root);
     final notes = [for (final n in rawNotes) n <= hi ? n : (n - 12).clamp(lo, hi)];
-    MicPitchEngine.instance.suppressForMs(1150);
-    AudioEngine.instance.playArpeggio(notes, stepSec: 0.22, noteDuration: 0.42, timbre: 'piano');
+    final spec = _studioMelodySpec(notes, stepSec: 0.22, noteDuration: 0.42, timbre: 'piano');
+    widget.onRunPreparedTrack(
+      spec,
+      label: 'Caching Key Anchor…',
+      interactiveTimbres: const ['piano', 'voice'],
+      beforePlay: () => MicPitchEngine.instance.suppressForMs(1150),
+    );
     setState(() {
       _label = 'Key Anchor: ${MusicTheory.midiToFullName(root)} home key (Do–Mi–Sol–Do) — now sing your home Do!';
     });
@@ -1926,8 +2243,13 @@ class _VoicePaneState extends _StudioPaneState<_VoicePane> {
     _resetCoach();
     final root = _solfegeRoot;
     final target = (root + stepSemi).clamp(_low, _high);
-    MicPitchEngine.instance.suppressForMs(800);
-    AudioEngine.instance.playNote(target, duration: 1.1, timbre: 'voice', volume: 0.85);
+    final spec = _studioNoteSpec(target, duration: 1.1, timbre: 'voice', volume: 0.85);
+    widget.onRunPreparedTrack(
+      spec,
+      label: 'Caching reference note…',
+      interactiveTimbres: const ['voice'],
+      beforePlay: () => MicPitchEngine.instance.suppressForMs(800),
+    );
     _lane.tonicMidi = root;
     _lane.configureTargets([target], holdSec: 0.8);
     _meter.tonicMidi = root;
@@ -2045,7 +2367,13 @@ class _VoicePaneState extends _StudioPaneState<_VoicePane> {
 // =============================================================================
 
 class _GenericPane extends _StudioPane {
-  const _GenericPane({super.key, required super.module, required super.width, required super.onToggleMic});
+  const _GenericPane({
+    super.key,
+    required super.module,
+    required super.width,
+    required super.onToggleMic,
+    required super.onRunPreparedTrack,
+  });
 
   @override
   State<_GenericPane> createState() => _GenericPaneState();
@@ -2136,7 +2464,8 @@ class _GenericPaneState extends _StudioPaneState<_GenericPane> {
             fillColor: mod.color,
             shadowColor: mod.accentColor,
             onPressed: () {
-              AudioEngine.instance.playNote(m, duration: 1.0, timbre: mod.timbre, volume: 0.9);
+              final spec = _studioNoteSpec(m, duration: 1.0, timbre: mod.timbre, volume: 0.9);
+              widget.onRunPreparedTrack(spec, label: 'Caching note…', interactiveTimbres: [mod.timbre]);
               _meter.setTargetMidi(m, instrumentId: instId);
               _lane.configureTargets([m], holdSec: 0.8);
               setState(() {
@@ -2155,7 +2484,13 @@ class _GenericPaneState extends _StudioPaneState<_GenericPane> {
 // =============================================================================
 
 class _OtamatonePane extends _StudioPane {
-  const _OtamatonePane({super.key, required super.module, required super.width, required super.onToggleMic});
+  const _OtamatonePane({
+    super.key,
+    required super.module,
+    required super.width,
+    required super.onToggleMic,
+    required super.onRunPreparedTrack,
+  });
 
   @override
   State<_OtamatonePane> createState() => _OtamatonePaneState();

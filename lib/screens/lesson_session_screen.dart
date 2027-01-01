@@ -376,6 +376,7 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
   bool get isInMistakeReview => _inMistakeReview;
   bool get isShowingSummary => _summaryParams != null;
   bool get isAnswered => _answered;
+  bool get isPreparingAudio => _preparingPromptAudio;
   bool get isKeyAnchorVisible => _isKeyAnchorExercise(_currentType);
   int get keyAnchorRoot => _keyAnchorRoot;
   bool get isPhraseBeatGuideOn => _phraseBeatOn;
@@ -411,12 +412,14 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
 
   @override
   void dispose() {
+    _audioPrepToken++;
     _cancelTimers();
     _ticker?.cancel();
     _micSub?.cancel();
     _midiSub?.cancel();
     _lane.onTargetLocked = null;
     _lane.onAllCompleted = null;
+    AudioEngine.instance.stopTrack();
     unawaited(MicPitchEngine.instance.stopListening());
     _meter.dispose();
     _lane.dispose();
@@ -433,14 +436,19 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
     _cancelPreviewHighlight();
   }
 
-  final List<Timer> _previewTimers = [];
+  Timer? _previewSyncTimer;
+  List<({double delaySec, int idx, int midi, String chord})> _previewSteps = const [];
+  double _previewEndDelaySec = 0.0;
+  double _previewFallbackSec = 0.0;
+  int _previewAppliedIdx = -1;
+  bool _previewActive = false;
   int _previewStepIdx = -1;
   int _previewMidi = -1;
   String _previewChord = '';
 
   /// True while a "Hear Piece" preview is actively highlighting fingerings.
   bool get isPreviewingFingering =>
-      _previewStepIdx >= 0 || _previewMidi >= 0 || _previewChord.isNotEmpty;
+      _previewActive || _previewStepIdx >= 0 || _previewMidi >= 0 || _previewChord.isNotEmpty;
 
   /// Active MIDI note currently highlighted by "Hear Piece" (or -1 when idle).
   int get previewHighlightMidi => _previewMidi;
@@ -449,11 +457,14 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
   int get previewHighlightStep => _previewStepIdx;
 
   void _cancelPreviewHighlight({bool rebuild = false}) {
-    for (final t in _previewTimers) {
-      t.cancel();
-    }
-    _previewTimers.clear();
+    _previewSyncTimer?.cancel();
+    _previewSyncTimer = null;
+    _previewSteps = const [];
+    _previewEndDelaySec = 0.0;
+    _previewFallbackSec = 0.0;
+    _previewAppliedIdx = -1;
     final had = isPreviewingFingering;
+    _previewActive = false;
     _previewStepIdx = -1;
     _previewMidi = -1;
     _previewChord = '';
@@ -467,46 +478,57 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
     _cancelPreviewHighlight();
     if (steps.isEmpty) return;
     final token = _exToken;
-    final lagSec = AudioEngine.instance.outputLatencySec;
+    _previewSteps = steps;
+    _previewEndDelaySec = math.max(0.12, endDelaySec);
+    _previewFallbackSec = 0.0;
+    _previewAppliedIdx = -1;
+    _previewActive = true;
 
-    void applyStep(({double delaySec, int idx, int midi, String chord}) s) {
-      if (!mounted || token != _exToken || _answered) return;
-      if (_hasMeter && s.midi >= 0) {
-        _meter.setTargetMidi(s.midi, instrumentId: _instrumentId);
+    void syncVisual() {
+      if (!mounted || token != _exToken || _answered || !_previewActive) {
+        _cancelPreviewHighlight(rebuild: true);
+        return;
       }
-      setState(() {
-        _previewStepIdx = s.idx;
-        _previewMidi = s.midi;
-        _previewChord = s.chord;
-      });
+      final audioSec = AudioEngine.instance.activeTrackPositionSec ?? _previewFallbackSec;
+      final visualSec = audioSec - AudioEngine.instance.outputLatencySec;
+      if (visualSec >= _previewEndDelaySec) {
+        _cancelPreviewHighlight(rebuild: true);
+        if (_hasMeter) {
+          final restore = _currentRestoreTargetMidi();
+          if (restore >= 0) _meter.setTargetMidi(restore, instrumentId: _instrumentId);
+        }
+        return;
+      }
+      var match = -1;
+      for (var i = 0; i < _previewSteps.length; i++) {
+        if (_previewSteps[i].delaySec <= visualSec + 1e-4) {
+          match = i;
+        } else {
+          break;
+        }
+      }
+      if (match != _previewAppliedIdx) {
+        _previewAppliedIdx = match;
+        if (match >= 0) {
+          final s = _previewSteps[match];
+          if (_hasMeter && s.midi >= 0) {
+            _meter.setTargetMidi(s.midi, instrumentId: _instrumentId);
+          }
+          setState(() {
+            _previewStepIdx = s.idx;
+            _previewMidi = s.midi;
+            _previewChord = s.chord;
+          });
+        }
+      }
     }
 
-    for (final step in steps) {
-      final delayMs = ((step.delaySec + lagSec) * 1000).round();
-      if (delayMs <= 0) {
-        applyStep(step);
-      } else {
-        late final Timer t;
-        t = Timer(Duration(milliseconds: delayMs), () {
-          _previewTimers.remove(t);
-          applyStep(step);
-        });
-        _previewTimers.add(t);
-      }
-    }
-
-    final clearMs = math.max(120, ((endDelaySec + lagSec) * 1000).round());
-    late final Timer endTimer;
-    endTimer = Timer(Duration(milliseconds: clearMs), () {
-      _previewTimers.remove(endTimer);
-      if (!mounted || token != _exToken) return;
-      _cancelPreviewHighlight(rebuild: true);
-      if (_hasMeter) {
-        final restore = _currentRestoreTargetMidi();
-        if (restore >= 0) _meter.setTargetMidi(restore, instrumentId: _instrumentId);
-      }
+    syncVisual();
+    if (!_previewActive) return;
+    _previewSyncTimer = Timer.periodic(const Duration(milliseconds: 30), (_) {
+      _previewFallbackSec += 0.03;
+      syncVisual();
     });
-    _previewTimers.add(endTimer);
   }
 
   int _currentRestoreTargetMidi() {
@@ -609,10 +631,12 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
       _unitIndex = (isDailyPitch || isSmartReview)
           ? -1
           : (unitIndex ?? Curriculum.findLessonUnitIndex(sessionId, _instrumentId));
-      unawaited(AudioEngine.instance.preparePlayback(
-        timbres: [InstrumentRegistry.getModule(_instrumentId).timbre, 'piano'],
-        includeClick: true,
-      ));
+      if (AudioEngine.instance.isAvailable) {
+        unawaited(AudioEngine.instance.preparePlayback(
+          timbres: [InstrumentRegistry.getModule(_instrumentId).timbre, 'piano'],
+          includeClick: true,
+        ));
+      }
       _quietMode = false;
       _usingFallback = false;
       _showVirtualInstrument = false;
@@ -911,6 +935,7 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
   /// Stops any playing prompt demo, clears self-listening suppression, and
   /// ensures the live microphone is actively listening right now.
   void _skipPromptAndListenNow([String? inst]) {
+    _cancelAudioPrep(notify: false);
     _cancelPreviewHighlight();
     AudioEngine.instance.stopAll(notify: false);
     _micIgnoreUntilMs = 0;
@@ -936,9 +961,12 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
 
   void _resetExerciseState() {
     _cancelTimers();
+    _audioPrepToken++;
     AudioEngine.instance.stopAll(notify: false);
     _exToken++;
     _preparingPromptAudio = false;
+    _audioLoadProgress = null;
+    _audioLoadDetail = '';
     _answered = false;
     _feedbackVisible = false;
     _hintVisible = false;
@@ -1131,6 +1159,10 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
   }
 
   void _exitSession() {
+    _audioPrepToken++;
+    _preparingPromptAudio = false;
+    _audioLoadProgress = null;
+    _audioLoadDetail = '';
     _cancelTimers();
     _ticker?.cancel();
     _ticker = null;
@@ -1149,6 +1181,9 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
   /// Grades the active exercise, records SRS/mastery, re-queues misses, and shows feedback.
   void handleAnswer(bool isCorrect, String detail) {
     if (_answered && _feedbackVisible) return;
+    _cancelAudioPrep(notify: false);
+    _cancelPreviewHighlight();
+    AudioEngine.instance.stopTrack();
     _answered = true;
     _attemptsCount++;
     _phraseActive = false;
@@ -1251,22 +1286,82 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
   }
 
   // ---------------------------------------------------------------------------
-  // Prompt audio & Key Anchor
+  // Prompt audio & Key Anchor (Full-Track Pre-Caching + Progress Banner)
   // ---------------------------------------------------------------------------
 
-  void _playScheduledChord(AudioEngine ae, String sym, String instOrTimbre, {double delaySec = 0.0, double duration = 1.05}) {
-    if (delaySec <= 0.001) {
-      if (instOrTimbre == 'guitar') {
-        ae.playGuitarChord(sym, duration: duration);
-      } else if (instOrTimbre == 'ukulele') {
-        ae.playUkuleleChord(sym, duration: duration);
-      } else {
-        var midis = _pianoChordMidis(sym);
-        if (midis.isEmpty && sym.trim().isNotEmpty) midis = MusicTheory.chordSymbolToMidis(sym, 4);
-        if (midis.isNotEmpty) ae.playChord(midis, duration: duration, strumStep: 0.03);
-      }
-      return;
+  bool _preparingPromptAudio = false;
+  int _audioPrepToken = 0;
+  String _audioLoadLabel = 'Preparing audio…';
+  double? _audioLoadProgress;
+  String _audioLoadDetail = '';
+
+  void _cancelAudioPrep({bool notify = true}) {
+    _audioPrepToken++;
+    final wasPreparing = _preparingPromptAudio;
+    _preparingPromptAudio = false;
+    _audioLoadProgress = null;
+    _audioLoadDetail = '';
+    AudioEngine.instance.stopTrack();
+    if (notify && wasPreparing && mounted) {
+      setState(() {});
     }
+  }
+
+  static void _addChordTrackEvents(
+    List<AudioTrackEvent> events,
+    List<int> midis, {
+    required double startSec,
+    required double durationSec,
+    required String timbre,
+    double strumStep = 0.0,
+    double volume = 0.72,
+  }) {
+    if (midis.isEmpty) return;
+    final vel = volume / math.max(1.0, math.sqrt(midis.length) * 0.65);
+    for (var j = 0; j < midis.length; j++) {
+      final m = midis[j];
+      if (m >= 21 && m <= 108) {
+        events.add(AudioTrackEvent(
+          startSec: startSec + j * strumStep,
+          durationSec: durationSec,
+          midi: m,
+          timbre: timbre,
+          volume: vel,
+        ));
+      }
+    }
+  }
+
+  static void _addMelodyTrackEvents(
+    List<AudioTrackEvent> events,
+    List<int> midis, {
+    required double stepSec,
+    required String timbre,
+    required double noteDuration,
+    double startSec = 0.0,
+    double volume = 0.85,
+  }) {
+    for (var i = 0; i < midis.length; i++) {
+      final m = midis[i];
+      if (m >= 21 && m <= 108) {
+        events.add(AudioTrackEvent(
+          startSec: startSec + i * stepSec,
+          durationSec: noteDuration,
+          midi: m,
+          timbre: timbre,
+          volume: volume,
+        ));
+      }
+    }
+  }
+
+  void _addNamedChordTrackEvents(
+    List<AudioTrackEvent> events,
+    String sym,
+    String instOrTimbre, {
+    double delaySec = 0.0,
+    double duration = 1.05,
+  }) {
     List<int> midis;
     String chordTimbre;
     double strumStep;
@@ -1286,87 +1381,99 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
       chordTimbre = 'piano';
       strumStep = 0.03;
     }
-    if (midis.isEmpty) return;
-    final vel = 0.72 / math.max(1.0, math.sqrt(midis.length) * 0.65);
-    for (var j = 0; j < midis.length; j++) {
-      ae.playNote(midis[j], duration: duration, timbre: chordTimbre, volume: vel, delay: delaySec + j * strumStep);
-    }
+    _addChordTrackEvents(
+      events,
+      midis,
+      startSec: delaySec,
+      durationSec: duration,
+      timbre: chordTimbre,
+      strumStep: strumStep,
+    );
   }
 
-  bool _preparingPromptAudio = false;
-
-  void _playPromptAudio({bool highlightFingering = false}) {
-    if (_exIndex >= _exercises.length) return;
-    final ex = _exercises[_exIndex];
-    final rawTimbre = _s(ex['timbre']).trim();
-    final timbre = rawTimbre.isNotEmpty ? rawTimbre : InstrumentRegistry.getModule(_instrumentId).timbre;
-    if (!AudioEngine.instance.isPlaybackPrepared(timbres: [timbre])) {
-      final token = _exToken;
-      if (!_preparingPromptAudio && mounted) {
-        setState(() => _preparingPromptAudio = true);
-      }
-      unawaited(AudioEngine.instance.preparePlayback(timbres: [timbre]).then((_) {
-        if (!mounted || token != _exToken) return;
-        setState(() => _preparingPromptAudio = false);
-        _firePromptAudio(ex, timbre, highlightFingering: highlightFingering);
-      }));
-      return;
-    }
-    _firePromptAudio(ex, timbre, highlightFingering: highlightFingering);
-  }
-
-  void _firePromptAudio(Map<String, dynamic> ex, String timbre, {bool highlightFingering = false}) {
+  ({
+    AudioTrackSpec spec,
+    Set<String> timbres,
+    List<({double delaySec, int idx, int midi, String chord})> previewSteps,
+    double previewEndSec,
+  }) _buildPromptTrackPlan(
+    Map<String, dynamic> ex,
+    String timbre, {
+    required bool highlightFingering,
+  }) {
     final type = _s(ex['type']);
-    _cancelPreviewHighlight();
-    _gateMicForPromptAudio(ex, type);
-    final ae = AudioEngine.instance;
+    final events = <AudioTrackEvent>[];
+    final steps = <({double delaySec, int idx, int midi, String chord})>[];
+    var previewEndSec = 0.0;
+
     if (type == 'staff_play_phrase') {
       var tSec = 0.0;
       const beatSec = 0.48;
-      final steps = <({double delaySec, int idx, int midi, String chord})>[];
       for (var i = 0; i < _phraseNotes.length; i++) {
         final m = _phraseNotes[i];
         final dBeats = (i < _phraseDurs.length && _phraseDurs[i] > 0) ? _phraseDurs[i] : 1.0;
         final stepSec = dBeats * beatSec;
-        if (m >= 0) {
-          ae.playNote(m, duration: math.max(0.18, stepSec * 0.9), timbre: timbre, volume: 0.85, delay: tSec);
+        if (m >= 21 && m <= 108) {
+          events.add(AudioTrackEvent(
+            startSec: tSec,
+            durationSec: math.max(0.18, stepSec * 0.9),
+            midi: m,
+            timbre: timbre,
+            volume: 0.85,
+          ));
           if (highlightFingering) {
             steps.add((delaySec: tSec, idx: i, midi: m, chord: ''));
           }
         }
         tSec += stepSec;
       }
-      if (highlightFingering && steps.isNotEmpty) {
-        _schedulePreviewSteps(steps, tSec + 0.15);
+      previewEndSec = tSec + 0.15;
+    } else if (ex['audio_note'] is num) {
+      final m = _i(ex['audio_note']);
+      if (m >= 21 && m <= 108) {
+        events.add(AudioTrackEvent(startSec: 0.0, durationSec: 1.0, midi: m, timbre: timbre, volume: 0.85));
       }
-      return;
-    }
-    if (ex['audio_note'] is num) {
-      ae.playNote(_i(ex['audio_note']), duration: 1.0, timbre: timbre);
     } else if (ex['audio_melody'] is List) {
-      ae.playMelody(_ints(ex['audio_melody']), stepSec: 0.55, timbre: timbre, noteDuration: 0.5);
+      _addMelodyTrackEvents(events, _ints(ex['audio_melody']), stepSec: 0.55, timbre: timbre, noteDuration: 0.5);
     } else if (ex['audio_chord'] is List) {
-      ae.playChord(_ints(ex['audio_chord']), duration: 1.5, timbre: timbre, strumStep: 0.03);
+      _addChordTrackEvents(events, _ints(ex['audio_chord']),
+          startSec: 0.0, durationSec: 1.5, timbre: timbre, strumStep: 0.03);
     } else if (ex['audio_guitar_chord'] != null) {
-      ae.playGuitarChord(_s(ex['audio_guitar_chord']));
+      _addNamedChordTrackEvents(events, _s(ex['audio_guitar_chord']), 'guitar', duration: 1.8);
     } else if (ex['audio_ukulele_chord'] != null) {
-      ae.playUkuleleChord(_s(ex['audio_ukulele_chord']), duration: 1.5);
+      _addNamedChordTrackEvents(events, _s(ex['audio_ukulele_chord']), 'ukulele', duration: 1.5);
     } else {
       switch (type) {
         case 'piano_find':
-          ae.playNote(_i(ex['target_midi'], 60), duration: 1.0);
+          final m = _i(ex['target_midi'], 60);
+          if (m >= 21 && m <= 108) {
+            events.add(AudioTrackEvent(startSec: 0.0, durationSec: 1.0, midi: m, timbre: 'piano', volume: 0.85));
+          }
         case 'piano_chord_build':
-          ae.playChord(_ints(ex['target_midis']), duration: 1.4, strumStep: 0.03);
+          _addChordTrackEvents(events, _ints(ex['target_midis']),
+              startSec: 0.0, durationSec: 1.4, timbre: 'piano', strumStep: 0.03);
         case 'guitar_string_find':
           final sIdx = _i(ex['target_string']).clamp(0, MusicTheory.guitarOpenMidi.length - 1);
-          ae.playNote(MusicTheory.guitarOpenMidi[sIdx], duration: 1.2, timbre: 'guitar');
+          events.add(AudioTrackEvent(
+            startSec: 0.0,
+            durationSec: 1.2,
+            midi: MusicTheory.guitarOpenMidi[sIdx],
+            timbre: 'guitar',
+            volume: 0.85,
+          ));
         case 'ukulele_string_find':
           final sIdx = _i(ex['target_string']).clamp(0, MusicTheory.ukuleleOpenMidi.length - 1);
-          ae.playNote(MusicTheory.ukuleleOpenMidi[sIdx], duration: 1.2, timbre: 'ukulele');
+          events.add(AudioTrackEvent(
+            startSec: 0.0,
+            durationSec: 1.2,
+            midi: MusicTheory.ukuleleOpenMidi[sIdx],
+            timbre: 'ukulele',
+            volume: 0.85,
+          ));
         case 'guitar_chord_build':
-          ae.playGuitarChord(_s(ex['chord_symbol']));
+          _addNamedChordTrackEvents(events, _s(ex['chord_symbol']), 'guitar', duration: 1.8);
         case 'ukulele_chord_build':
-          ae.playUkuleleChord(_s(ex['chord_symbol']), duration: 1.5);
+          _addNamedChordTrackEvents(events, _s(ex['chord_symbol']), 'ukulele', duration: 1.5);
         case 'chord_progression':
           final inst = _s(ex['instrument_id'], timbre);
           final chordInst = (inst == 'guitar' || timbre == 'guitar')
@@ -1374,72 +1481,182 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
               : ((inst == 'ukulele' || timbre == 'ukulele') ? 'ukulele' : 'piano');
           if (_comboStep > 0 && _comboStep < _comboChords.length) {
             final sym = _comboChords[_comboStep];
-            _playScheduledChord(ae, sym, chordInst, duration: 1.45);
+            _addNamedChordTrackEvents(events, sym, chordInst, duration: 1.45);
             if (highlightFingering) {
-              _schedulePreviewSteps([(delaySec: 0.0, idx: _comboStep, midi: -1, chord: sym)], 1.45);
+              steps.add((delaySec: 0.0, idx: _comboStep, midi: -1, chord: sym));
+              previewEndSec = 1.45;
             }
           } else {
-            final steps = <({double delaySec, int idx, int midi, String chord})>[];
             for (var i = 0; i < _comboChords.length; i++) {
               final delay = i * 1.1;
-              _playScheduledChord(ae, _comboChords[i], chordInst, delaySec: delay, duration: 1.05);
+              _addNamedChordTrackEvents(events, _comboChords[i], chordInst, delaySec: delay, duration: 1.05);
               if (highlightFingering) {
                 steps.add((delaySec: delay, idx: i, midi: -1, chord: _comboChords[i]));
               }
             }
-            if (highlightFingering && steps.isNotEmpty) {
-              _schedulePreviewSteps(steps, _comboChords.length * 1.1 + 0.15);
-            }
+            previewEndSec = _comboChords.length * 1.1 + 0.15;
           }
         case 'scale_play':
           final notes = _scaleNotes.isNotEmpty ? _scaleNotes : _ints(ex['target_midis']);
-          ae.playMelody(notes, stepSec: 0.34, timbre: timbre, noteDuration: 0.32);
+          _addMelodyTrackEvents(events, notes, stepSec: 0.34, timbre: timbre, noteDuration: 0.32);
           if (highlightFingering && notes.isNotEmpty) {
-            _schedulePreviewSteps(
-              [for (var i = 0; i < notes.length; i++) (delaySec: i * 0.34, idx: i, midi: notes[i], chord: '')],
-              notes.length * 0.34 + 0.15,
-            );
+            for (var i = 0; i < notes.length; i++) {
+              steps.add((delaySec: i * 0.34, idx: i, midi: notes[i], chord: ''));
+            }
+            previewEndSec = notes.length * 0.34 + 0.15;
           }
         case 'bowed_play_along':
           final notes = _bowedNotes.isNotEmpty ? _bowedNotes : _ints(ex['target_midis']);
-          ae.playMelody(notes, stepSec: 0.48, timbre: timbre, noteDuration: 0.44);
+          _addMelodyTrackEvents(events, notes, stepSec: 0.48, timbre: timbre, noteDuration: 0.44);
           if (highlightFingering && notes.isNotEmpty) {
-            _schedulePreviewSteps(
-              [for (var i = 0; i < notes.length; i++) (delaySec: i * 0.48, idx: i, midi: notes[i], chord: '')],
-              notes.length * 0.48 + 0.15,
-            );
+            for (var i = 0; i < notes.length; i++) {
+              steps.add((delaySec: i * 0.48, idx: i, midi: notes[i], chord: ''));
+            }
+            previewEndSec = notes.length * 0.48 + 0.15;
           }
         case 'wind_brass_play':
           final notes = _wbNotes.isNotEmpty ? _wbNotes : _ints(ex['target_midis']);
-          ae.playMelody(notes, stepSec: 0.48, timbre: timbre, noteDuration: 0.44);
+          _addMelodyTrackEvents(events, notes, stepSec: 0.48, timbre: timbre, noteDuration: 0.44);
           if (highlightFingering && notes.isNotEmpty) {
-            _schedulePreviewSteps(
-              [for (var i = 0; i < notes.length; i++) (delaySec: i * 0.48, idx: i, midi: notes[i], chord: '')],
-              notes.length * 0.48 + 0.15,
-            );
+            for (var i = 0; i < notes.length; i++) {
+              steps.add((delaySec: i * 0.48, idx: i, midi: notes[i], chord: ''));
+            }
+            previewEndSec = notes.length * 0.48 + 0.15;
           }
         case 'mic_pitch_match':
           final tm = _i(ex['target_midi'], 60);
-          ae.playNote(tm, duration: 1.15, timbre: timbre);
+          if (tm >= 21 && tm <= 108) {
+            events.add(AudioTrackEvent(startSec: 0.0, durationSec: 1.15, midi: tm, timbre: timbre, volume: 0.85));
+          }
           if (highlightFingering) {
-            _schedulePreviewSteps([(delaySec: 0.0, idx: 0, midi: tm, chord: '')], 1.15);
+            steps.add((delaySec: 0.0, idx: 0, midi: tm, chord: ''));
+            previewEndSec = 1.15;
           }
         case 'mic_melody_sing':
           final notes = _ints(ex['target_midis']);
-          ae.playMelody(notes, stepSec: 0.58, timbre: timbre, noteDuration: 0.52);
+          _addMelodyTrackEvents(events, notes, stepSec: 0.58, timbre: timbre, noteDuration: 0.52);
           if (highlightFingering && notes.isNotEmpty) {
-            _schedulePreviewSteps(
-              [for (var i = 0; i < notes.length; i++) (delaySec: i * 0.58, idx: i, midi: notes[i], chord: '')],
-              notes.length * 0.58 + 0.15,
-            );
+            for (var i = 0; i < notes.length; i++) {
+              steps.add((delaySec: i * 0.58, idx: i, midi: notes[i], chord: ''));
+            }
+            previewEndSec = notes.length * 0.58 + 0.15;
           }
         case 'mic_vocal_glide':
           final gs = _i(ex['start_midi'], 60);
-          ae.playMelody([gs, _i(ex['peak_midi'], gs + 7), _i(ex['end_midi'], gs)],
-              stepSec: 0.52, timbre: 'voice', noteDuration: 0.48);
+          _addMelodyTrackEvents(
+            events,
+            [gs, _i(ex['peak_midi'], gs + 7), _i(ex['end_midi'], gs)],
+            stepSec: 0.52,
+            timbre: 'voice',
+            noteDuration: 0.48,
+          );
         case 'echo_play':
-          ae.playMelody(_echoNotes, stepSec: 0.55, timbre: timbre, noteDuration: 0.5);
+          _addMelodyTrackEvents(events, _echoNotes, stepSec: 0.55, timbre: timbre, noteDuration: 0.5);
       }
+    }
+
+    var totalDur = 0.4;
+    final usedTimbres = <String>{InstrumentRegistry.getModule(_instrumentId).timbre};
+    for (final ev in events) {
+      usedTimbres.add(ev.timbre);
+      totalDur = math.max(totalDur, ev.startSec + ev.durationSec + 0.12);
+    }
+    final spec = AudioTrackSpec(
+      events: events,
+      durationSec: totalDur,
+      mixVolumes: AudioEngine.instance.mixLevels,
+    );
+    return (spec: spec, timbres: usedTimbres, previewSteps: steps, previewEndSec: previewEndSec);
+  }
+
+  void _playPromptAudio({bool highlightFingering = false}) {
+    if (_exIndex >= _exercises.length) return;
+    final ex = _exercises[_exIndex];
+    final rawTimbre = _s(ex['timbre']).trim();
+    final timbre = rawTimbre.isNotEmpty ? rawTimbre : InstrumentRegistry.getModule(_instrumentId).timbre;
+    final plan = _buildPromptTrackPlan(ex, timbre, highlightFingering: highlightFingering);
+    if (plan.spec.events.isEmpty) return;
+
+    final engine = AudioEngine.instance;
+    if (engine.isTrackPrepared(plan.spec)) {
+      _cancelAudioPrep(notify: false);
+      _firePreparedPromptTrack(ex, plan, highlightFingering: highlightFingering);
+      return;
+    }
+
+    final exToken = _exToken;
+    final prepToken = ++_audioPrepToken;
+    _cancelPreviewHighlight(rebuild: false);
+    engine.stopTrack();
+    final type = _s(ex['type']);
+    final label = _hearPieceTypes.contains(type) ? 'Caching piece audio…' : 'Preparing audio…';
+    if (mounted) {
+      setState(() {
+        _preparingPromptAudio = true;
+        _audioLoadLabel = label;
+        _audioLoadProgress = null;
+        _audioLoadDetail = '';
+      });
+    }
+    unawaited(_prepareAndFirePromptTrack(
+      ex: ex,
+      plan: plan,
+      exToken: exToken,
+      prepToken: prepToken,
+      highlightFingering: highlightFingering,
+    ));
+  }
+
+  Future<void> _prepareAndFirePromptTrack({
+    required Map<String, dynamic> ex,
+    required ({
+      AudioTrackSpec spec,
+      Set<String> timbres,
+      List<({double delaySec, int idx, int midi, String chord})> previewSteps,
+      double previewEndSec,
+    }) plan,
+    required int exToken,
+    required int prepToken,
+    required bool highlightFingering,
+  }) async {
+    final ok = await AudioEngine.instance.prepareTrack(
+      plan.spec,
+      interactiveTimbres: plan.timbres,
+      onProgress: (p, stage) {
+        if (!mounted || exToken != _exToken || prepToken != _audioPrepToken) return;
+        safeSetState(this, () {
+          _audioLoadProgress = p;
+          _audioLoadDetail = stage;
+        });
+      },
+      isCancelled: () => !mounted || exToken != _exToken || prepToken != _audioPrepToken,
+    );
+    if (!mounted || exToken != _exToken || prepToken != _audioPrepToken) return;
+    setState(() {
+      _preparingPromptAudio = false;
+      _audioLoadProgress = null;
+      _audioLoadDetail = '';
+    });
+    if (!ok || _answered || _showingTeachCard || _summaryParams != null) return;
+    _firePreparedPromptTrack(ex, plan, highlightFingering: highlightFingering);
+  }
+
+  void _firePreparedPromptTrack(
+    Map<String, dynamic> ex,
+    ({
+      AudioTrackSpec spec,
+      Set<String> timbres,
+      List<({double delaySec, int idx, int midi, String chord})> previewSteps,
+      double previewEndSec,
+    }) plan, {
+    required bool highlightFingering,
+  }) {
+    final type = _s(ex['type']);
+    _cancelPreviewHighlight();
+    _gateMicForPromptAudio(ex, type);
+    unawaited(AudioEngine.instance.playPreparedTrack(plan.spec));
+    if (highlightFingering && plan.previewSteps.isNotEmpty) {
+      _schedulePreviewSteps(plan.previewSteps, plan.previewEndSec);
     }
   }
 
@@ -1493,13 +1710,67 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
     return 60;
   }
 
-  /// Plays the Do–Mi–Sol–Do tonal cadence (mic is muted while it sounds).
+  /// Plays the Do–Mi–Sol–Do tonal cadence (mic is muted while it sounds),
+  /// pre-rendering & caching the track first if needed.
   void playKeyAnchor() {
     if (_keyAnchorRoot < 0 || _answered) return;
-    _anchorMuteUntilMs = _nowMs + 1300;
-    _micIgnoreUntilMs = math.max(_micIgnoreUntilMs, _anchorMuteUntilMs);
-    MicPitchEngine.instance.suppressForMs(1300);
-    VocalCoachAnalyzer.playTonalAnchor(_keyAnchorRoot);
+    final notes = VocalCoachAnalyzer.buildKeyAnchorNotes(_keyAnchorRoot);
+    final events = <AudioTrackEvent>[];
+    _addMelodyTrackEvents(events, notes, stepSec: 0.22, timbre: 'piano', noteDuration: 0.42);
+    if (events.isEmpty) return;
+    final spec = AudioTrackSpec(
+      events: events,
+      durationSec: math.max(0.5, (notes.length - 1) * 0.22 + 0.42 + 0.15),
+      mixVolumes: AudioEngine.instance.mixLevels,
+    );
+
+    void fire() {
+      _anchorMuteUntilMs = _nowMs + 1300;
+      _micIgnoreUntilMs = math.max(_micIgnoreUntilMs, _anchorMuteUntilMs);
+      MicPitchEngine.instance.suppressForMs(1300);
+      unawaited(AudioEngine.instance.playPreparedTrack(spec));
+      if (mounted) setState(() {});
+    }
+
+    if (AudioEngine.instance.isTrackPrepared(spec)) {
+      _cancelAudioPrep(notify: false);
+      fire();
+      return;
+    }
+
+    final exToken = _exToken;
+    final prepToken = ++_audioPrepToken;
+    AudioEngine.instance.stopTrack();
+    if (mounted) {
+      setState(() {
+        _preparingPromptAudio = true;
+        _audioLoadLabel = 'Caching Key Anchor…';
+        _audioLoadProgress = null;
+        _audioLoadDetail = '';
+      });
+    }
+    unawaited(() async {
+      final ok = await AudioEngine.instance.prepareTrack(
+        spec,
+        interactiveTimbres: const ['piano', 'voice'],
+        onProgress: (p, stage) {
+          if (!mounted || exToken != _exToken || prepToken != _audioPrepToken) return;
+          safeSetState(this, () {
+            _audioLoadProgress = p;
+            _audioLoadDetail = stage;
+          });
+        },
+        isCancelled: () => !mounted || exToken != _exToken || prepToken != _audioPrepToken,
+      );
+      if (!mounted || exToken != _exToken || prepToken != _audioPrepToken) return;
+      setState(() {
+        _preparingPromptAudio = false;
+        _audioLoadProgress = null;
+        _audioLoadDetail = '';
+      });
+      if (!ok || _answered || _showingTeachCard || _summaryParams != null) return;
+      fire();
+    }());
   }
 
   void _toggleSightReadingCues() {
@@ -3331,7 +3602,20 @@ class LessonSessionScreenState extends State<LessonSessionScreen> {
   }
 
   Widget _buildStageCard(bool small, bool isMob, double w) {
-    final children = _buildStage(small, isMob, w);
+    final stageChildren = _buildStage(small, isMob, w);
+    final children = <Widget>[
+      if (_preparingPromptAudio && !_showingTeachCard)
+        Center(
+          child: audioLoadingBanner(
+            label: _audioLoadLabel,
+            progress: _audioLoadProgress,
+            detail: _audioLoadDetail,
+            onCancel: _cancelAudioPrep,
+            compact: small,
+          ),
+        ),
+      ...stageChildren,
+    ];
     final gap = small ? 6.0 : 14.0;
     return StorybookCard(
       key: const Key('lesson_stage_card'),

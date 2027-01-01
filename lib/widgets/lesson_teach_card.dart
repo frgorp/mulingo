@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
@@ -6,6 +7,7 @@ import '../core/fingering_guide.dart';
 import '../core/music_theory.dart';
 import '../core/ui_theme.dart';
 import '../instruments/instrument_registry.dart';
+import '../screens/screen_helpers.dart';
 import '../services/audio_engine.dart';
 import '../state/app_state.dart';
 import 'fingering_guide_strip.dart';
@@ -123,6 +125,10 @@ class LessonTeachCardState extends State<LessonTeachCard> {
   int _staffHighlight = -1;
   int _selectedPillIndex = -1;
   late bool _showFingering;
+  bool _isPreparingAudio = false;
+  int _audioPrepToken = 0;
+  double? _audioLoadProgress;
+  String _audioLoadDetail = '';
 
   late String _instrumentId;
   late String _timbre;
@@ -136,6 +142,7 @@ class LessonTeachCardState extends State<LessonTeachCard> {
   List<int> get notePillMidis => [for (final p in _pills) p.midi];
   bool get isVoiceOnly => _voiceOnly;
   bool get showFingering => _showFingering;
+  bool get isPreparingAudio => _isPreparingAudio;
   int get staffHighlightIndex => _staffHighlight;
   bool isNotePillLit(int index) =>
       index >= 0 && index < _pills.length && _pills[index].lit;
@@ -155,6 +162,8 @@ class LessonTeachCardState extends State<LessonTeachCard> {
         oldWidget.instrumentId != widget.instrumentId ||
         oldWidget.initialShowFingering != widget.initialShowFingering) {
       _cancelTimers();
+      _cancelAudioPrep(notify: false);
+      AudioEngine.instance.stopTrack();
       _showFingering = widget.initialShowFingering;
       _configure();
     }
@@ -162,8 +171,22 @@ class LessonTeachCardState extends State<LessonTeachCard> {
 
   @override
   void dispose() {
+    _audioPrepToken++;
     _cancelTimers();
+    AudioEngine.instance.stopTrack();
     super.dispose();
+  }
+
+  void _cancelAudioPrep({bool notify = true}) {
+    _audioPrepToken++;
+    final wasPreparing = _isPreparingAudio;
+    _isPreparingAudio = false;
+    _audioLoadProgress = null;
+    _audioLoadDetail = '';
+    if (wasPreparing) AudioEngine.instance.stopTrack();
+    if (notify && wasPreparing && mounted) {
+      setState(() {});
+    }
   }
 
   void _cancelTimers() {
@@ -192,6 +215,9 @@ class LessonTeachCardState extends State<LessonTeachCard> {
     _voiceOnly = LessonTeachCard.isVoiceOnlyCard(tc, ex, _instrumentId);
     if (_voiceOnly && _timbre != 'voice' && _instrumentId == MusicTheory.instrumentVoice) {
       _timbre = 'voice';
+    }
+    if (AudioEngine.instance.isAvailable && _timbre.isNotEmpty) {
+      unawaited(AudioEngine.instance.preparePlayback(timbres: [_timbre]));
     }
     final rhythm = '${tc['rhythm_symbol'] ?? ''}';
     final rawTonic = ex['tonic_midi'] ?? tc['tonic_midi'];
@@ -265,15 +291,89 @@ class LessonTeachCardState extends State<LessonTeachCard> {
     }
   }
 
-  /// Plays the whole demo phrase (or a C4 reference when no notes are given).
-  void playExample() {
-    AudioEngine.instance.stopAll();
+  AudioTrackSpec _buildExampleTrackSpec() {
+    const stepSec = 0.46;
+    const noteDuration = 0.42;
+    final events = <AudioTrackEvent>[];
+    var endSec = 0.95;
     if (_midis.isNotEmpty) {
-      AudioEngine.instance
-          .playMelody(_midis, stepSec: 0.46, timbre: _timbre, noteDuration: 0.42);
-    } else {
-      AudioEngine.instance.playNote(60, duration: 0.8, timbre: _timbre);
+      endSec = 0.5;
+      for (var i = 0; i < _midis.length; i++) {
+        final m = _midis[i];
+        if (m >= 21 && m <= 108) {
+          final start = i * stepSec;
+          events.add(AudioTrackEvent(
+            startSec: start,
+            durationSec: noteDuration,
+            midi: m,
+            timbre: _timbre,
+            volume: 0.85,
+          ));
+          endSec = math.max(endSec, start + noteDuration + 0.15);
+        }
+      }
     }
+    if (events.isEmpty) {
+      events.add(AudioTrackEvent(
+        startSec: 0.0,
+        durationSec: 0.8,
+        midi: 60,
+        timbre: _timbre,
+        volume: 0.85,
+      ));
+      endSec = 0.95;
+    }
+    return AudioTrackSpec(
+      events: events,
+      durationSec: endSec,
+      mixVolumes: AudioEngine.instance.mixLevels,
+    );
+  }
+
+  /// Plays the whole demo phrase (or a C4 reference when no notes are given),
+  /// pre-rendering and caching the full example track first if needed.
+  void playExample() {
+    final engine = AudioEngine.instance;
+    final spec = _buildExampleTrackSpec();
+    if (engine.isTrackPrepared(spec)) {
+      _cancelAudioPrep(notify: false);
+      engine.stopAll(notify: false);
+      unawaited(engine.playPreparedTrack(spec));
+      return;
+    }
+    final token = ++_audioPrepToken;
+    engine.stopTrack();
+    setState(() {
+      _isPreparingAudio = true;
+      _audioLoadProgress = null;
+      _audioLoadDetail = '';
+    });
+    unawaited(_prepareAndPlayExample(spec, token));
+  }
+
+  Future<void> _prepareAndPlayExample(AudioTrackSpec spec, int token) async {
+    final engine = AudioEngine.instance;
+    final ok = await engine.prepareTrack(
+      spec,
+      interactiveTimbres: [_timbre],
+      onProgress: (p, stage) {
+        if (!mounted || token != _audioPrepToken) return;
+        safeSetState(this, () {
+          _audioLoadProgress = p;
+          _audioLoadDetail = stage;
+        });
+      },
+      isCancelled: () => !mounted || token != _audioPrepToken,
+    );
+    if (!mounted || token != _audioPrepToken) return;
+    setState(() {
+      _isPreparingAudio = false;
+      _audioLoadProgress = null;
+      _audioLoadDetail = '';
+    });
+    if (!ok) return;
+    engine.stopAll(notify: false);
+    unawaited(engine.playPreparedTrack(spec));
   }
 
   /// Sounds the tapped note pill with a brief warm highlight. Returns the MIDI
@@ -471,6 +571,20 @@ class LessonTeachCardState extends State<LessonTeachCard> {
             ));
         }
       }
+    }
+
+    if (_isPreparingAudio) {
+      children
+        ..add(SizedBox(height: smallMob ? 6 : 8))
+        ..add(Center(
+          child: audioLoadingBanner(
+            label: 'Caching example…',
+            progress: _audioLoadProgress,
+            detail: _audioLoadDetail,
+            onCancel: _cancelAudioPrep,
+            compact: true,
+          ),
+        ));
     }
 
     children
@@ -743,19 +857,29 @@ class LessonTeachCardState extends State<LessonTeachCard> {
   Widget _buildActions(bool smallMob) {
     final hear = StorybookSoftButton(
       key: const Key('teach_hear_btn'),
-      label: 'Hear Example',
-      onPressed: playExample,
-      tintBg: UITheme.skyTint,
-      textColor: UITheme.blueShadow,
+      label: _isPreparingAudio ? 'Loading…' : 'Hear Example',
+      onPressed: _isPreparingAudio ? null : playExample,
+      tintBg: _isPreparingAudio ? UITheme.goldTint : UITheme.skyTint,
+      textColor: _isPreparingAudio ? UITheme.orangeShadow : UITheme.blueShadow,
       fontSize: smallMob ? 15 : 16,
       height: smallMob ? 44 : 50,
       expand: smallMob,
-      leading: const NavIconWidget('sound_on', size: 18, color: UITheme.blueShadow),
+      leading: NavIconWidget(
+        'sound_on',
+        size: 18,
+        color: _isPreparingAudio ? UITheme.orangeShadow : UITheme.blueShadow,
+      ),
     );
     final go = StorybookButton(
       key: const Key('teach_continue_btn'),
       label: LessonTeachCard.continueLabel,
-      onPressed: widget.onContinue,
+      onPressed: widget.onContinue == null
+          ? null
+          : () {
+              _cancelAudioPrep(notify: false);
+              AudioEngine.instance.stopTrack();
+              widget.onContinue!.call();
+            },
       fillColor: UITheme.green,
       shadowColor: UITheme.greenShadow,
       fontSize: smallMob ? 16 : 17,

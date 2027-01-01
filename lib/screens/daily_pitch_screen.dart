@@ -189,9 +189,19 @@ class DailyPitchScreenState extends State<DailyPitchScreen> {
   int _labRoot = 60;
   String _labLastPlayed = '';
 
+  // Full-track audio pre-caching state
+  bool _isPreparingAudio = false;
+  int _audioPrepToken = 0;
+  String _audioLoadLabel = 'Preparing audio…';
+  double? _audioLoadProgress;
+  String _audioLoadDetail = '';
+  String _audioLoadSection = ''; // 'mic' | 'lab'
+  bool _prepStartedMic = false;
+
   // --- Public getters (tests / hub) ---
   String get micMode => _micMode;
   bool get isTunerVisible => _laneVisible;
+  bool get isPreparingAudio => _isPreparingAudio;
   String get statusText => _statusText;
   int get calibrationStep => _calibStep;
   int get warmupStage => _warmupStage;
@@ -217,18 +227,142 @@ class DailyPitchScreenState extends State<DailyPitchScreen> {
 
   @override
   void dispose() {
+    _audioPrepToken++;
     _timer?.cancel();
     _timer = null;
     _pitchSub?.cancel();
     AppState.instance.removeListener(_onAppStateChanged);
-    if (_testingMic || _micMode.isNotEmpty) {
+    AudioEngine.instance.stopTrack();
+    if (_testingMic || _micMode.isNotEmpty || _prepStartedMic) {
       teardownLiveAudio(stopMic: true);
     }
+    _prepStartedMic = false;
     _lane.onAllCompleted = null;
     _lane.dispose();
     _instMeter.dispose();
     _instTone.dispose();
     super.dispose();
+  }
+
+  void _cancelAudioPrep({bool notify = true}) {
+    _audioPrepToken++;
+    final wasPreparing = _isPreparingAudio;
+    final hadPrepMic = _prepStartedMic;
+    _isPreparingAudio = false;
+    _audioLoadProgress = null;
+    _audioLoadDetail = '';
+    _audioLoadSection = '';
+    _prepStartedMic = false;
+    AudioEngine.instance.stopTrack();
+    if (hadPrepMic && !_testingMic && _micMode.isEmpty) {
+      teardownLiveAudio(stopMic: true);
+    }
+    if (notify && wasPreparing && mounted) {
+      setState(() {});
+    }
+  }
+
+  static AudioTrackSpec _buildMelodySpec(
+    List<int> midis, {
+    required double stepSec,
+    required double noteDuration,
+    required String timbre,
+    double volume = 0.85,
+  }) {
+    final events = <AudioTrackEvent>[];
+    var maxEnd = 0.4;
+    for (var i = 0; i < midis.length; i++) {
+      final m = midis[i];
+      if (m >= 21 && m <= 108) {
+        final start = i * stepSec;
+        events.add(AudioTrackEvent(
+          startSec: start,
+          durationSec: noteDuration,
+          midi: m,
+          timbre: timbre,
+          volume: volume,
+        ));
+        maxEnd = math.max(maxEnd, start + noteDuration + 0.12);
+      }
+    }
+    return AudioTrackSpec(
+      events: events,
+      durationSec: maxEnd,
+      mixVolumes: AudioEngine.instance.mixLevels,
+    );
+  }
+
+  void _prepareAndRunTrack({
+    required AudioTrackSpec spec,
+    required String label,
+    required String section,
+    required Iterable<String> interactiveTimbres,
+    bool startMicDuringPrep = false,
+    String? micInstrumentId,
+    required VoidCallback onReady,
+  }) {
+    final engine = AudioEngine.instance;
+    if (engine.isTrackPrepared(spec)) {
+      _cancelAudioPrep(notify: false);
+      onReady();
+      return;
+    }
+    final token = ++_audioPrepToken;
+    engine.stopTrack();
+    if (startMicDuringPrep) {
+      _prepStartedMic = true;
+      _startListening(micInstrumentId ?? MusicTheory.instrumentVoice);
+    }
+    setState(() {
+      _isPreparingAudio = true;
+      _audioLoadLabel = label;
+      _audioLoadProgress = null;
+      _audioLoadDetail = '';
+      _audioLoadSection = section;
+    });
+    unawaited(_finishPrepareTrack(
+      spec: spec,
+      token: token,
+      interactiveTimbres: interactiveTimbres,
+      startedMic: startMicDuringPrep,
+      onReady: onReady,
+    ));
+  }
+
+  Future<void> _finishPrepareTrack({
+    required AudioTrackSpec spec,
+    required int token,
+    required Iterable<String> interactiveTimbres,
+    required bool startedMic,
+    required VoidCallback onReady,
+  }) async {
+    final ok = await AudioEngine.instance.prepareTrack(
+      spec,
+      interactiveTimbres: interactiveTimbres,
+      onProgress: (p, stage) {
+        if (!mounted || token != _audioPrepToken) return;
+        safeSetState(this, () {
+          _audioLoadProgress = p;
+          _audioLoadDetail = stage;
+        });
+      },
+      isCancelled: () => !mounted || token != _audioPrepToken,
+    );
+    if (!mounted || token != _audioPrepToken) return;
+    _prepStartedMic = false;
+    setState(() {
+      _isPreparingAudio = false;
+      _audioLoadProgress = null;
+      _audioLoadDetail = '';
+      _audioLoadSection = '';
+    });
+    if (!ok) {
+      if (startedMic && !_testingMic && _micMode.isEmpty) {
+        teardownLiveAudio(stopMic: true);
+      }
+      return;
+    }
+    onReady();
   }
 
   void _syncInstrumentRef({bool resetRef = false}) {
@@ -299,7 +433,14 @@ class DailyPitchScreenState extends State<DailyPitchScreen> {
   // ---------------------------------------------------------------------------
 
   void stopMicTest() {
-    final wasActive = _testingMic || _micMode.isNotEmpty;
+    final wasActive = _testingMic || _micMode.isNotEmpty || _prepStartedMic;
+    _audioPrepToken++;
+    _isPreparingAudio = false;
+    _audioLoadProgress = null;
+    _audioLoadDetail = '';
+    _audioLoadSection = '';
+    _prepStartedMic = false;
+    AudioEngine.instance.stopTrack();
     _testingMic = false;
     _micMode = '';
     _calibStep = 0;
@@ -515,37 +656,78 @@ class DailyPitchScreenState extends State<DailyPitchScreen> {
 
   void playKeyAnchor() {
     final root = keyAnchorRoot;
-    MicPitchEngine.instance.suppressForMs(1150);
     if (_isVoice) {
-      VocalCoachAnalyzer.playTonalAnchor(root);
-      if (_micMode.isEmpty) {
-        setState(() => _setStatus(
-              'Key Anchor: ${MusicTheory.midiToFullName(root)} home key (Do–Mi–Sol–Do) — now hum your home Do!',
-              UITheme.yellowShadow,
-            ));
-      }
+      final notes = VocalCoachAnalyzer.buildKeyAnchorNotes(root);
+      final spec = _buildMelodySpec(notes, stepSec: 0.22, noteDuration: 0.42, timbre: 'piano');
+      _prepareAndRunTrack(
+        spec: spec,
+        label: 'Caching Key Anchor…',
+        section: 'mic',
+        interactiveTimbres: const ['piano', 'voice'],
+        onReady: () {
+          MicPitchEngine.instance.suppressForMs(1150);
+          unawaited(AudioEngine.instance.playPreparedTrack(spec));
+          if (_micMode.isEmpty && mounted) {
+            setState(() => _setStatus(
+                  'Key Anchor: ${MusicTheory.midiToFullName(root)} home key (Do–Mi–Sol–Do) — now hum your home Do!',
+                  UITheme.yellowShadow,
+                ));
+          }
+        },
+      );
     } else {
       final mod = InstrumentRegistry.getModule(_activeInst);
       final notes = [root, root + 4, root + 7, root + 12];
       final rng = ExerciseGenerator.getComfortRange(_activeInst);
       final safeNotes = [for (final n in notes) n <= rng.max ? n : n - 12];
-      AudioEngine.instance.playMelody(safeNotes, stepSec: 0.24, timbre: mod.timbre, noteDuration: 0.36);
-      setState(() => _setStatus(
-            'Reference Anchor: ${MusicTheory.midiToFullName(root, preferFlats: mod.preferFlats)} on ${mod.displayName}!',
-            UITheme.yellowShadow,
-          ));
+      final spec = _buildMelodySpec(safeNotes, stepSec: 0.24, noteDuration: 0.36, timbre: mod.timbre);
+      _prepareAndRunTrack(
+        spec: spec,
+        label: 'Caching Tuning Anchor…',
+        section: 'mic',
+        interactiveTimbres: [mod.timbre],
+        onReady: () {
+          MicPitchEngine.instance.suppressForMs(1150);
+          unawaited(AudioEngine.instance.playPreparedTrack(spec));
+          if (mounted) {
+            setState(() => _setStatus(
+                  'Reference Anchor: ${MusicTheory.midiToFullName(root, preferFlats: mod.preferFlats)} on ${mod.displayName}!',
+                  UITheme.yellowShadow,
+                ));
+          }
+        },
+      );
     }
   }
 
   void _playReference() {
-    MicPitchEngine.instance.suppressForMs(1150);
     if (_isVoice) {
       final pr = AppState.instance.getPersonalVocalRange();
       final home = (pr['comfortable_home'] as num?)?.toInt() ?? 60;
-      AudioEngine.instance.playNote(home, duration: 1.1, timbre: 'voice');
+      final spec = _buildMelodySpec([home], stepSec: 0.0, noteDuration: 1.1, timbre: 'voice');
+      _prepareAndRunTrack(
+        spec: spec,
+        label: 'Caching reference note…',
+        section: 'mic',
+        interactiveTimbres: const ['voice'],
+        onReady: () {
+          MicPitchEngine.instance.suppressForMs(1150);
+          unawaited(AudioEngine.instance.playPreparedTrack(spec));
+        },
+      );
     } else {
       final mod = InstrumentRegistry.getModule(_activeInst);
-      AudioEngine.instance.playNote(_instRefMidi, duration: 1.1, timbre: mod.timbre, volume: 0.88);
+      final spec = _buildMelodySpec([_instRefMidi], stepSec: 0.0, noteDuration: 1.1, timbre: mod.timbre, volume: 0.88);
+      _prepareAndRunTrack(
+        spec: spec,
+        label: 'Caching reference note…',
+        section: 'mic',
+        interactiveTimbres: [mod.timbre],
+        onReady: () {
+          MicPitchEngine.instance.suppressForMs(1150);
+          unawaited(AudioEngine.instance.playPreparedTrack(spec));
+        },
+      );
     }
   }
 
@@ -570,33 +752,14 @@ class DailyPitchScreenState extends State<DailyPitchScreen> {
 
   // --- 60s Siren Warm-Up ---
 
-  void toggleSirenWarmup() {
-    if (_micMode == 'siren_warmup') {
-      stopMicTest();
-      setState(() => _statusText = '');
-      return;
-    }
-    stopMicTest();
-    _micMode = 'siren_warmup';
-    _testingMic = true;
-    _sirenRemaining = DailyPitchScreen.sirenWarmupSeconds;
-    _sirenCyclesDone = 0;
-    _sirenNextDelay = 0.0;
-    _laneVisible = true;
-    _configureNextSirenGlide();
-    _startListening();
-    _ensureTimer();
-    setState(() {});
-  }
-
-  void _configureNextSirenGlide() {
+  ({int root, int peak, String spanLabel, AudioTrackSpec spec}) _buildSirenGlidePlan(int cycleIndex) {
     final pr = AppState.instance.getPersonalVocalRange();
     final lo = (pr['low'] as num?)?.toInt() ?? 60;
     final hi = (pr['high'] as num?)?.toInt() ?? 72;
     final home = (pr['comfortable_home'] as num?)?.toInt() ?? lo;
     final maxSpan = math.max(1, hi - lo);
     const intervals = [4, 7, 12];
-    final desired = intervals[_sirenCyclesDone % intervals.length];
+    final desired = intervals[cycleIndex % intervals.length];
     final span = math.min(desired, maxSpan);
     final root = MusicTheory.resolveVocalExerciseRoot(
       lo,
@@ -609,14 +772,68 @@ class DailyPitchScreenState extends State<DailyPitchScreen> {
     final spanLabel = actualSpan >= 12
         ? 'Full Octave'
         : (actualSpan >= 7 ? 'Smooth 5th' : (actualSpan >= 4 ? 'Gentle 3rd' : 'Easy Glide'));
-    _lane.tonicMidi = root;
-    _lane.configureSiren(root, peak, root);
+    final spec = _buildMelodySpec([root, peak, root], stepSec: 0.24, noteDuration: 0.22, timbre: 'voice');
+    return (root: root, peak: peak, spanLabel: spanLabel, spec: spec);
+  }
+
+  void toggleSirenWarmup() {
+    if (_micMode == 'siren_warmup') {
+      stopMicTest();
+      setState(() => _statusText = '');
+      return;
+    }
+    stopMicTest();
+    final plan = _buildSirenGlidePlan(0);
+    _prepareAndRunTrack(
+      spec: plan.spec,
+      label: 'Caching Siren Warm-Up…',
+      section: 'mic',
+      interactiveTimbres: const ['voice'],
+      startMicDuringPrep: true,
+      micInstrumentId: MusicTheory.instrumentVoice,
+      onReady: () {
+        _micMode = 'siren_warmup';
+        _testingMic = true;
+        _sirenRemaining = DailyPitchScreen.sirenWarmupSeconds;
+        _sirenCyclesDone = 0;
+        _sirenNextDelay = 0.0;
+        _laneVisible = true;
+        _applySirenGlide(plan);
+        _startListening();
+        _ensureTimer();
+        if (mounted) setState(() {});
+      },
+    );
+  }
+
+  void _applySirenGlide(({int root, int peak, String spanLabel, AudioTrackSpec spec}) plan) {
+    _lane.tonicMidi = plan.root;
+    _lane.configureSiren(plan.root, plan.peak, plan.root);
     MicPitchEngine.instance.suppressForMs(850);
-    AudioEngine.instance.playMelody([root, peak, root], stepSec: 0.24, timbre: 'voice', noteDuration: 0.22);
+    unawaited(AudioEngine.instance.playPreparedTrack(plan.spec));
     _setStatus(
-      'Siren Warm-Up (${_sirenRemaining.ceil()}s left · $_sirenCyclesDone glides) — $spanLabel: '
-      '${MusicTheory.midiToFullName(root)} → ${MusicTheory.midiToFullName(peak)} → ${MusicTheory.midiToFullName(root)}',
+      'Siren Warm-Up (${_sirenRemaining.ceil()}s left · $_sirenCyclesDone glides) — ${plan.spanLabel}: '
+      '${MusicTheory.midiToFullName(plan.root)} → ${MusicTheory.midiToFullName(plan.peak)} → ${MusicTheory.midiToFullName(plan.root)}',
       UITheme.roseShadow,
+    );
+  }
+
+  void _configureNextSirenGlide() {
+    final plan = _buildSirenGlidePlan(_sirenCyclesDone);
+    if (AudioEngine.instance.isTrackPrepared(plan.spec)) {
+      _applySirenGlide(plan);
+      return;
+    }
+    _prepareAndRunTrack(
+      spec: plan.spec,
+      label: 'Caching next siren…',
+      section: 'mic',
+      interactiveTimbres: const ['voice'],
+      onReady: () {
+        if (_micMode != 'siren_warmup') return;
+        _applySirenGlide(plan);
+        if (mounted) setState(() {});
+      },
     );
   }
 
@@ -644,21 +861,61 @@ class DailyPitchScreenState extends State<DailyPitchScreen> {
     );
   }
 
+  ({int home, List<int> targets, AudioTrackSpec spec}) _buildWarmupStagePlan(int stage, int home) {
+    final pr = AppState.instance.getPersonalVocalRange();
+    final lo = (pr['low'] as num?)?.toInt() ?? 60;
+    final hi = math.max(lo, (pr['high'] as num?)?.toInt() ?? 72);
+    final h = home.clamp(lo, hi);
+    final targets = DailyPitchScreen.getWarmupStageTargets(
+      stage,
+      h,
+      minMidi: lo,
+      maxMidi: hi,
+    );
+    final AudioTrackSpec spec;
+    if (stage == 1) {
+      spec = _buildMelodySpec(targets, stepSec: 0.28, noteDuration: 0.26, timbre: 'voice');
+    } else if (stage == 2) {
+      spec = _buildMelodySpec(targets, stepSec: 0.36, noteDuration: 0.32, timbre: 'voice');
+    } else {
+      spec = _buildMelodySpec(
+        targets.isEmpty ? [h] : [targets.first],
+        stepSec: 0.0,
+        noteDuration: 1.1,
+        timbre: 'voice',
+        volume: 0.7,
+      );
+    }
+    return (home: h, targets: targets, spec: spec);
+  }
+
   void startGuidedWarmup() {
     stopMicTest();
-    _micMode = 'guided_warmup';
-    _testingMic = true;
-    _warmupHome = computeWarmupHome();
-    _warmupNextDelay = 0.0;
-    _warmupStagesSung = 0;
-    _warmupLastXp = 0;
-    _lastPitchMs = 0;
-    _laneVisible = true;
-    _warmupStage = 1;
-    _configureWarmupStage();
-    _startListening();
-    _ensureTimer();
-    setState(() {});
+    final home = computeWarmupHome();
+    final plan = _buildWarmupStagePlan(1, home);
+    _prepareAndRunTrack(
+      spec: plan.spec,
+      label: 'Caching 3-Step Warm-Up…',
+      section: 'mic',
+      interactiveTimbres: const ['voice'],
+      startMicDuringPrep: true,
+      micInstrumentId: MusicTheory.instrumentVoice,
+      onReady: () {
+        _micMode = 'guided_warmup';
+        _testingMic = true;
+        _warmupHome = home;
+        _warmupNextDelay = 0.0;
+        _warmupStagesSung = 0;
+        _warmupLastXp = 0;
+        _lastPitchMs = 0;
+        _laneVisible = true;
+        _warmupStage = 1;
+        _applyWarmupStage(1, plan);
+        _startListening();
+        _ensureTimer();
+        if (mounted) setState(() {});
+      },
+    );
   }
 
   void toggleGuidedWarmup() {
@@ -693,38 +950,28 @@ class DailyPitchScreenState extends State<DailyPitchScreen> {
     _configureWarmupStage();
   }
 
-  void _configureWarmupStage() {
-    if (_warmupStage <= 0) return;
-    final pr = AppState.instance.getPersonalVocalRange();
-    final lo = (pr['low'] as num?)?.toInt() ?? 60;
-    final hi = math.max(lo, (pr['high'] as num?)?.toInt() ?? 72);
-    final h = _warmupHome.clamp(lo, hi);
-    final targets = DailyPitchScreen.getWarmupStageTargets(
-      _warmupStage,
-      h,
-      minMidi: lo,
-      maxMidi: hi,
-    );
+  void _applyWarmupStage(int stage, ({int home, List<int> targets, AudioTrackSpec spec}) plan) {
+    final h = plan.home;
+    final targets = plan.targets;
     _lane.tonicMidi = h;
-    final engine = AudioEngine.instance;
-    if (_warmupStage == 1) {
+    if (stage == 1) {
       final peak = targets[1];
       _lane.configureSiren(h, peak, h);
       MicPitchEngine.instance.suppressForMs(950);
-      engine.playMelody(targets, stepSec: 0.28, timbre: 'voice', noteDuration: 0.26);
+      unawaited(AudioEngine.instance.playPreparedTrack(plan.spec));
       _setStatus(
         "1/3: Siren Glide — slide a smooth 'Woo' ${MusicTheory.midiToFullName(h)} → "
         '${MusicTheory.midiToFullName(peak)} → ${MusicTheory.midiToFullName(h)}',
         UITheme.roseShadow,
       );
-    } else if (_warmupStage == 2) {
+    } else if (stage == 2) {
       final peak = targets[2];
       final solfegeSeq = [
         for (final m in targets) MusicTheory.midiToMovableSolfege(m, h),
       ].join('–');
       _lane.configureTargets(targets, holdSec: 0.45);
       MicPitchEngine.instance.suppressForMs(1900);
-      engine.playMelody(targets, stepSec: 0.36, timbre: 'voice', noteDuration: 0.32);
+      unawaited(AudioEngine.instance.playPreparedTrack(plan.spec));
       _setStatus(
         '2/3: 5-Note Solfège Wake-Up — sing $solfegeSeq (${MusicTheory.midiToFullName(h)} → '
         '${MusicTheory.midiToFullName(peak)} → ${MusicTheory.midiToFullName(h)})',
@@ -735,12 +982,33 @@ class DailyPitchScreenState extends State<DailyPitchScreen> {
       final holdSolf = MusicTheory.midiToMovableSolfege(holdMidi, h);
       _lane.configureTargets(targets, holdSec: DailyPitchScreen.warmupHoldSec);
       MicPitchEngine.instance.suppressForMs(1150);
-      engine.playNote(holdMidi, duration: 1.1, timbre: 'voice', volume: 0.7);
+      unawaited(AudioEngine.instance.playPreparedTrack(plan.spec));
       _setStatus(
         '3/3: Steady Resonance Hold — hold $holdSolf (${MusicTheory.midiToFullName(holdMidi)}) in the green zone for 1.5s',
         UITheme.greenShadow,
       );
     }
+  }
+
+  void _configureWarmupStage() {
+    if (_warmupStage <= 0) return;
+    final stage = _warmupStage;
+    final plan = _buildWarmupStagePlan(stage, _warmupHome);
+    if (AudioEngine.instance.isTrackPrepared(plan.spec)) {
+      _applyWarmupStage(stage, plan);
+      return;
+    }
+    _prepareAndRunTrack(
+      spec: plan.spec,
+      label: 'Caching warm-up step $stage/3…',
+      section: 'mic',
+      interactiveTimbres: const ['voice'],
+      onReady: () {
+        if (_micMode != 'guided_warmup' || _warmupStage != stage) return;
+        _applyWarmupStage(stage, plan);
+        if (mounted) setState(() {});
+      },
+    );
   }
 
   void _onWarmupStageCompleted() {
@@ -938,9 +1206,38 @@ class DailyPitchScreenState extends State<DailyPitchScreen> {
     final root = _clampedLabRoot(semis);
     final melTimbre = mod.timbre;
     final chordTimbre = (mod.isChordInstrument || mod.supportsTwoHand) ? mod.timbre : 'piano';
-    AudioEngine.instance.playMelody([root, root + semis], stepSec: 0.55, timbre: melTimbre, noteDuration: 0.6);
-    AudioEngine.instance.playChord([root, root + semis], duration: 1.0, timbre: chordTimbre);
+    final upper = root + semis;
+
+    // Sequence melodic interval first, then a crisp pause, then the harmonic chord!
+    const stepSec = 0.55;
+    const noteDur = 0.55;
+    const chordStart = stepSec + noteDur + 0.20; // 1.30 s (strictly after melodic notes finish)
+    const chordDur = 1.05;
+    final chordVel = 0.72 / math.max(1.0, math.sqrt(2.0) * 0.65);
+
+    final events = <AudioTrackEvent>[
+      if (root >= 21 && root <= 108)
+        AudioTrackEvent(startSec: 0.0, durationSec: noteDur, midi: root, timbre: melTimbre, volume: 0.85),
+      if (upper >= 21 && upper <= 108)
+        AudioTrackEvent(startSec: stepSec, durationSec: noteDur, midi: upper, timbre: melTimbre, volume: 0.85),
+      if (root >= 21 && root <= 108)
+        AudioTrackEvent(startSec: chordStart, durationSec: chordDur, midi: root, timbre: chordTimbre, volume: chordVel),
+      if (upper >= 21 && upper <= 108)
+        AudioTrackEvent(startSec: chordStart, durationSec: chordDur, midi: upper, timbre: chordTimbre, volume: chordVel),
+    ];
+    final spec = AudioTrackSpec(
+      events: events,
+      durationSec: chordStart + chordDur + 0.15,
+      mixVolumes: AudioEngine.instance.mixLevels,
+    );
     setState(() => _labLastPlayed = 'interval:$semis');
+    _prepareAndRunTrack(
+      spec: spec,
+      label: 'Caching interval…',
+      section: 'lab',
+      interactiveTimbres: {melTimbre, chordTimbre},
+      onReady: () => unawaited(AudioEngine.instance.playPreparedTrack(spec)),
+    );
   }
 
   void playChordQuality(String id) {
@@ -952,9 +1249,48 @@ class DailyPitchScreenState extends State<DailyPitchScreen> {
     final chordTimbre = (mod.isChordInstrument || mod.supportsTwoHand) ? mod.timbre : 'piano';
     final root = (mod.isChordInstrument || mod.supportsTwoHand) ? _clampedLabRoot(maxSpan) : _labRoot;
     final midis = [for (final s in semis) root + s];
-    AudioEngine.instance.playArpeggio(midis, stepSec: 0.18, timbre: chordTimbre, noteDuration: 0.5);
-    AudioEngine.instance.playChord(midis, duration: 1.5, timbre: chordTimbre, strumStep: 0.0);
+
+    // Sequence arpeggio first, then a crisp pause, then the full harmonic chord!
+    const arpStep = 0.20;
+    const arpDur = 0.45;
+    final arpEnd = midis.isEmpty ? 0.0 : (midis.length - 1) * arpStep + arpDur;
+    final chordStart = arpEnd + 0.20;
+    const chordDur = 1.45;
+    final chordVel = 0.72 / math.max(1.0, math.sqrt(math.max(1, midis.length)) * 0.65);
+
+    final events = <AudioTrackEvent>[
+      for (var i = 0; i < midis.length; i++)
+        if (midis[i] >= 21 && midis[i] <= 108)
+          AudioTrackEvent(
+            startSec: i * arpStep,
+            durationSec: arpDur,
+            midi: midis[i],
+            timbre: chordTimbre,
+            volume: 0.85,
+          ),
+      for (final m in midis)
+        if (m >= 21 && m <= 108)
+          AudioTrackEvent(
+            startSec: chordStart,
+            durationSec: chordDur,
+            midi: m,
+            timbre: chordTimbre,
+            volume: chordVel,
+          ),
+    ];
+    final spec = AudioTrackSpec(
+      events: events,
+      durationSec: math.max(0.5, chordStart + chordDur + 0.15),
+      mixVolumes: AudioEngine.instance.mixLevels,
+    );
     setState(() => _labLastPlayed = 'chord:$id');
+    _prepareAndRunTrack(
+      spec: spec,
+      label: 'Caching ${entry['name']} chord…',
+      section: 'lab',
+      interactiveTimbres: [chordTimbre],
+      onReady: () => unawaited(AudioEngine.instance.playPreparedTrack(spec)),
+    );
   }
 
   // ---------------------------------------------------------------------------
@@ -1389,6 +1725,18 @@ class DailyPitchScreenState extends State<DailyPitchScreen> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           head,
+          if (_isPreparingAudio && _audioLoadSection == 'mic') ...[
+            const SizedBox(height: 8),
+            Center(
+              child: audioLoadingBanner(
+                label: _audioLoadLabel,
+                progress: _audioLoadProgress,
+                detail: _audioLoadDetail,
+                onCancel: _cancelAudioPrep,
+                compact: narrow,
+              ),
+            ),
+          ],
           if (activeWidgets.isNotEmpty) ...[
             const SizedBox(height: 8),
             ...spacedWidgets(activeWidgets, gap: 8),
@@ -1509,13 +1857,34 @@ class DailyPitchScreenState extends State<DailyPitchScreen> {
                       _instHeardMidi = -1;
                     });
                     _instMeter.setTargetMidi(m, instrumentId: inst);
-                    MicPitchEngine.instance.suppressForMs(850);
-                    AudioEngine.instance.playNote(m, duration: 0.9, timbre: mod.timbre, volume: 0.88);
+                    final spec = _buildMelodySpec([m], stepSec: 0.0, noteDuration: 0.9, timbre: mod.timbre, volume: 0.88);
+                    _prepareAndRunTrack(
+                      spec: spec,
+                      label: 'Caching reference note…',
+                      section: 'mic',
+                      interactiveTimbres: [mod.timbre],
+                      onReady: () {
+                        MicPitchEngine.instance.suppressForMs(850);
+                        unawaited(AudioEngine.instance.playPreparedTrack(spec));
+                      },
+                    );
                   },
                 ),
             ],
           ),
           const SizedBox(height: 10),
+          if (_isPreparingAudio && _audioLoadSection == 'mic') ...[
+            Center(
+              child: audioLoadingBanner(
+                label: _audioLoadLabel,
+                progress: _audioLoadProgress,
+                detail: _audioLoadDetail,
+                onCancel: _cancelAudioPrep,
+                compact: narrow,
+              ),
+            ),
+            const SizedBox(height: 10),
+          ],
           storybookGrid(actionBtns, testCols),
           if (_statusText.isNotEmpty) ...[
             const SizedBox(height: 10),
@@ -1621,6 +1990,18 @@ class DailyPitchScreenState extends State<DailyPitchScreen> {
             style: UITheme.bodyStyle(size: narrow ? 15 : 14, color: UITheme.textMuted),
           ),
           const SizedBox(height: 10),
+          if (_isPreparingAudio && _audioLoadSection == 'lab') ...[
+            Center(
+              child: audioLoadingBanner(
+                label: _audioLoadLabel,
+                progress: _audioLoadProgress,
+                detail: _audioLoadDetail,
+                onCancel: _cancelAudioPrep,
+                compact: narrow,
+              ),
+            ),
+            const SizedBox(height: 10),
+          ],
           Wrap(
             spacing: 6,
             runSpacing: 6,
