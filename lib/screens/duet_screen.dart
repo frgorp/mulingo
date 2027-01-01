@@ -169,6 +169,7 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
   int _harmonyCombo = 0;
   bool _micStarted = false;
   bool _tickerEnabled = true;
+  String _lastVocalRangeSig = '';
 
   bool _showResult = false;
   Map<String, dynamic> _result = const {};
@@ -205,13 +206,40 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
   int playerTotal(int pnum) => _player(pnum).total;
   List<Map<String, dynamic>> playerEvents(int pnum) => _player(pnum).events;
 
-  /// Re-reads AppState (color keys etc.) and refreshes both panels.
+  /// Re-reads AppState (color keys, vocal range, etc.) and refreshes both panels.
   void refresh() {
     if (!mounted) return;
+    final vrSig = _vocalRangeSig();
+    final hasVoice = _p1.notationMode == MusicTheory.notationPitchBarOnly ||
+        _p2.notationMode == MusicTheory.notationPitchBarOnly;
     setState(() {
-      _syncPlayerGuides(_p1);
-      _syncPlayerGuides(_p2);
+      if (hasVoice && vrSig != _lastVocalRangeSig) {
+        _lastVocalRangeSig = vrSig;
+        _configurePlayerControllers(_p1);
+        _configurePlayerControllers(_p2);
+        if (!_isPlaying && !_isPreviewing) {
+          _rebuildCharts();
+        }
+      } else {
+        _syncPlayerGuides(_p1);
+        _syncPlayerGuides(_p2);
+      }
     });
+  }
+
+  String _vocalRangeSig() {
+    final app = AppState.instance;
+    final pr = app.getPersonalVocalRange();
+    return '${app.vocalRangeId}:${pr['calibrated']}:${pr['low']}:${pr['high']}:${pr['comfortable_home']}';
+  }
+
+  void _onAppStateChanged() {
+    if (!mounted) return;
+    final hasVoice = _p1.notationMode == MusicTheory.notationPitchBarOnly ||
+        _p2.notationMode == MusicTheory.notationPitchBarOnly;
+    if (hasVoice && _vocalRangeSig() != _lastVocalRangeSig) {
+      refresh();
+    }
   }
 
   /// Idempotent stop (safe to call anytime, e.g. when the Songs hub switches tab).
@@ -329,10 +357,12 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
     );
     _configurePlayerControllers(_p1);
     _configurePlayerControllers(_p2);
+    _lastVocalRangeSig = _vocalRangeSig();
     _ticker = createTicker(_onTick);
     _selectSongInternal(_songId);
     _micSub = MicPitchEngine.instance.pitchStream.listen(_onMicPitch);
     _midiSub = MidiInputEngine.instance.noteStream.listen(_onMidiNote);
+    AppState.instance.addListener(_onAppStateChanged);
   }
 
   @override
@@ -343,6 +373,7 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
 
   @override
   void dispose() {
+    AppState.instance.removeListener(_onAppStateChanged);
     _ticker.dispose();
     _micSub?.cancel();
     _midiSub?.cancel();
@@ -396,14 +427,107 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
     final isVoice = p.notationMode == MusicTheory.notationPitchBarOnly;
     p.meter.toleranceCents = isVoice ? 35.0 : 28.0;
     p.meter.instrumentId = p.inst;
+    if (isVoice) {
+      final pr = AppState.instance.getPersonalVocalRange();
+      final vr = MusicTheory.getVocalRange(AppState.instance.vocalRangeId);
+      final tonic = pr['calibrated'] == true
+          ? (pr['comfortable_home'] as num?)?.toInt() ?? 60
+          : (vr['home_midi'] as num?)?.toInt() ?? 60;
+      p.meter.tonicMidi = tonic;
+      p.lane.tonicMidi = tonic;
+    } else {
+      p.meter.tonicMidi = 60;
+      p.lane.tonicMidi = 60;
+    }
     p.liveMidiFloat = -1.0;
     p.liveDetected = false;
     p.lane.clearTrail();
   }
 
+  List<Map<String, dynamic>> _buildAdaptedPartEvents(_DuetPlayer p) {
+    if (p.notationMode != MusicTheory.notationPitchBarOnly) {
+      return DuetCatalog.buildPartEvents(_songId, p.num, p.diff, p.inst);
+    }
+    final pr = AppState.instance.getPersonalVocalRange();
+    if (pr['calibrated'] != true) {
+      return DuetCatalog.buildPartEvents(_songId, p.num, p.diff, p.inst);
+    }
+    final lo = (pr['low'] as num).toInt();
+    final hi = (pr['high'] as num).toInt();
+    final diffKey = DuetCatalog.difficulties.containsKey(p.diff) ? p.diff : 'medium';
+    final raw = (_song['p${p.num}_$diffKey'] as List?) ?? const <dynamic>[];
+    if (raw.isEmpty) return <Map<String, dynamic>>[];
+
+    final rawMidis = <int>[
+      for (final item in raw)
+        if (item is Map) ((item['midi'] as num?)?.toInt() ?? 60),
+    ];
+    final center = 0.5 * (lo + hi);
+    var bestOct = 0;
+    var bestScore = double.infinity;
+    for (final oct in const [-24, -12, 0, 12, 24]) {
+      var score = 0.0;
+      for (final m in rawMidis) {
+        final v = m + oct;
+        if (v < lo) score += (lo - v) * 4.0;
+        if (v > hi) score += (v - hi) * 4.0;
+        score += (v - center).abs() * 0.1;
+      }
+      if (score < bestScore) {
+        bestScore = score;
+        bestOct = oct;
+      }
+    }
+
+    int foldIntoRange(int midi) {
+      var m = midi + bestOct;
+      while (m > hi && m - 12 >= lo) {
+        m -= 12;
+      }
+      while (m < lo && m + 12 <= hi) {
+        m += 12;
+      }
+      if (m < lo || m > hi) {
+        final pc = MusicTheory.posMod(m, 12);
+        var best = m.clamp(lo, hi);
+        var bestDist = 999;
+        for (var cand = lo; cand <= hi; cand++) {
+          if (MusicTheory.posMod(cand, 12) == pc) {
+            final d = (cand - m).abs();
+            if (d < bestDist) {
+              bestDist = d;
+              best = cand;
+            }
+          }
+        }
+        return best;
+      }
+      return m;
+    }
+
+    final out = <Map<String, dynamic>>[];
+    for (final rawItem in raw) {
+      if (rawItem is! Map) continue;
+      final baseMidi = (rawItem['midi'] as num?)?.toInt() ?? 60;
+      final adapted = foldIntoRange(baseMidi);
+      final ch = '${rawItem['chord'] ?? 'C'}';
+      out.add(<String, dynamic>{
+        'beat': (rawItem['beat'] as num?)?.toDouble() ?? 0.0,
+        'dur': (rawItem['dur'] as num?)?.toDouble() ?? 1.0,
+        'midi': adapted,
+        'chord': ch,
+        'label': MusicTheory.midiToFullName(adapted),
+        'hit': false,
+        'missed': false,
+        'guide_played': false,
+      });
+    }
+    return out;
+  }
+
   void _rebuildCharts() {
-    _p1.events = DuetCatalog.buildPartEvents(_songId, 1, _p1.diff, _p1.inst);
-    _p2.events = DuetCatalog.buildPartEvents(_songId, 2, _p2.diff, _p2.inst);
+    _p1.events = _buildAdaptedPartEvents(_p1);
+    _p2.events = _buildAdaptedPartEvents(_p2);
     for (final p in [_p1, _p2]) {
       p.hits = 0;
       p.total = p.events.length;
@@ -753,8 +877,10 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
 
   void _onMidiNote(MidiNoteEvent ev) {
     if (!mounted || !_tickerEnabled || !ev.isNoteOn) return;
-    // USB/Bluetooth MIDI keyboard drives the keyboard player (piano first, else P1).
-    final p = _p2.inst == MusicTheory.instrumentPiano && _p1.inst != MusicTheory.instrumentPiano ? _p2 : _p1;
+    // USB/Bluetooth MIDI keyboard drives the keyboard player (piano/theory first, else P1).
+    bool isKeyboard(String id) =>
+        id == MusicTheory.instrumentPiano || id == MusicTheory.instrumentTheory;
+    final p = isKeyboard(_p2.inst) && !isKeyboard(_p1.inst) ? _p2 : _p1;
     p.pianoKey.currentState?.flashNote(ev.midi);
     _onPlayerNoteInput(p.num, ev.midi, '');
   }
@@ -1369,6 +1495,7 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
 
     switch (p.inst) {
       case MusicTheory.instrumentPiano:
+      case MusicTheory.instrumentTheory:
         return _pianoStage(p, 55, 76, 162);
       case MusicTheory.instrumentGuitar:
       case MusicTheory.instrumentUkulele:
@@ -1473,8 +1600,55 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
     ];
   }
 
+  List<int> _voiceButtonMidis(_DuetPlayer p) {
+    final pr = AppState.instance.getPersonalVocalRange();
+    if (pr['calibrated'] != true) {
+      return const [60, 62, 64, 65, 67, 69, 71, 72];
+    }
+    final lo = (pr['low'] as num).toInt();
+    final hi = (pr['high'] as num).toInt();
+    final whites = <int>[
+      for (var m = lo; m <= hi; m++)
+        if (!MusicTheory.isBlackKey(m)) m,
+    ];
+    if (whites.length <= 8) {
+      if (whites.isNotEmpty) return whites;
+      return [lo, hi];
+    }
+    // Prefer a contiguous 8-note C-to-C white-key window inside [lo, hi] that best covers
+    // the adapted duet events (falling back to comfortable_home when Free Jam has no events).
+    final evMidis = <int>[
+      for (final ev in p.events) (ev['midi'] as num).toInt(),
+    ];
+    final targetCenter = evMidis.isNotEmpty
+        ? (evMidis.reduce(math.min) + evMidis.reduce(math.max)) * 0.5
+        : ((pr['comfortable_home'] as num?)?.toDouble() ?? (lo + hi) * 0.5);
+    var bestStart = 0;
+    var bestScore = double.infinity;
+    for (var i = 0; i <= whites.length - 8; i++) {
+      final wLo = whites[i];
+      final wHi = whites[i + 7];
+      var score = 0.0;
+      for (final em in evMidis) {
+        if (em < wLo) score += (wLo - em) * 5.0;
+        if (em > wHi) score += (em - wHi) * 5.0;
+      }
+      // Gentle preference for anchoring on a C octave (matching C-major duet songs).
+      if (MusicTheory.posMod(wLo, 12) == 0) score -= 0.5;
+      score += ((wLo + wHi) * 0.5 - targetCenter).abs() * 0.1;
+      if (score < bestScore) {
+        bestScore = score;
+        bestStart = i;
+      }
+    }
+    return whites.sublist(bestStart, bestStart + 8);
+  }
+
   Widget _voiceNoteButtons(_DuetPlayer p) {
-    const notes = [60, 62, 64, 65, 67, 69, 71, 72];
+    final pr = AppState.instance.getPersonalVocalRange();
+    final isCal = pr['calibrated'] == true;
+    final notes = _voiceButtonMidis(p);
+    final tonic = isCal ? notes.first : 60;
     return Wrap(
       alignment: WrapAlignment.center,
       spacing: 6,
@@ -1483,7 +1657,9 @@ class DuetScreenState extends State<DuetScreen> with SingleTickerProviderStateMi
         for (final m in notes)
           StorybookSoftButton(
             key: Key('duet_p${p.num}_voice_$m'),
-            label: '${MusicTheory.midiToNoteName(m)} (${MusicTheory.midiToSolfege(m)})',
+            label: isCal
+                ? '${MusicTheory.midiToFullName(m)} (${MusicTheory.midiToMovableSolfege(m, tonic)})'
+                : '${MusicTheory.midiToNoteName(m)} (${MusicTheory.midiToSolfege(m)})',
             onPressed: () {
               AudioEngine.instance.playNote(m, duration: 0.75, timbre: 'voice', volume: 0.85);
               _onPlayerNoteInput(p.num, m, '');

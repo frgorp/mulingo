@@ -211,7 +211,7 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
   String _vocalRangeSig() {
     final app = AppState.instance;
     final pr = app.getPersonalVocalRange();
-    return '${app.vocalRangeId}:${pr['calibrated']}:${pr['low']}:${pr['high']}';
+    return '${app.vocalRangeId}:${pr['calibrated']}:${pr['low']}:${pr['high']}:${pr['comfortable_home']}';
   }
 
   void _onAppStateChanged() {
@@ -393,7 +393,7 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
       final center = 0.5 * (lo + hi);
       var bestOct = 0;
       var bestScore = double.infinity;
-      for (final oct in const [-24, -12, 0, 12]) {
+      for (final oct in const [-24, -12, 0, 12, 24]) {
         var score = 0.0;
         for (final m in rawMidis) {
           final v = m + oct;
@@ -466,6 +466,36 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
         while (m < 69) {
           m += 12;
         }
+      case MusicTheory.instrumentVoice:
+        final pr = AppState.instance.getPersonalVocalRange();
+        final vr = MusicTheory.getVocalRange(AppState.instance.vocalRangeId);
+        final lo = pr['calibrated'] == true
+            ? (pr['low'] as num).toInt()
+            : (vr['min_midi'] as num).toInt();
+        final hi = pr['calibrated'] == true
+            ? (pr['high'] as num).toInt()
+            : (vr['max_midi'] as num).toInt();
+        while (m > hi && m - 12 >= lo) {
+          m -= 12;
+        }
+        while (m < lo && m + 12 <= hi) {
+          m += 12;
+        }
+        if (m < lo || m > hi) {
+          final pc = MusicTheory.posMod(m, 12);
+          var best = m.clamp(lo, hi);
+          var bestDist = 999;
+          for (var cand = lo; cand <= hi; cand++) {
+            if (MusicTheory.posMod(cand, 12) == pc) {
+              final d = (cand - m).abs();
+              if (d < bestDist) {
+                bestDist = d;
+                best = cand;
+              }
+            }
+          }
+          m = best;
+        }
     }
     return m;
   }
@@ -502,6 +532,15 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
     final nmode = mod.notationMode;
     if (nmode != MusicTheory.notationStaffOnly) {
       _meter.preferFlats = mod.preferFlats;
+      if (nmode == MusicTheory.notationPitchBarOnly) {
+        final pr = AppState.instance.getPersonalVocalRange();
+        final vr = MusicTheory.getVocalRange(AppState.instance.vocalRangeId);
+        final home = pr['calibrated'] == true
+            ? (pr['comfortable_home'] as num?)?.toInt() ?? 60
+            : (vr['home_midi'] as num?)?.toInt() ?? 60;
+        _meter.tonicMidi = home;
+        _vocal.tonicMidi = home;
+      }
       if (_meter.targetMidi != m || _meter.instrumentId != inst) {
         _meter.setTargetMidi(m, instrumentId: inst);
       }
@@ -1712,7 +1751,7 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
     final children = <Widget>[];
     var pads = false;
 
-    if (inst == MusicTheory.instrumentPiano) {
+    if (inst == MusicTheory.instrumentPiano || inst == MusicTheory.instrumentTheory) {
       final ch = MusicTheory.chordSymbolToMidis('${b['chord']}', 4);
       final mobileOneOct = w < PianoWidget.mobileOneOctaveWidth;
       final range = _pianoRangeForSong();
@@ -1935,6 +1974,7 @@ class PopStageScreenState extends State<PopStageScreen> with SingleTickerProvide
     }
 
     final padInst = inst == MusicTheory.instrumentPiano ||
+        inst == MusicTheory.instrumentTheory ||
         inst == MusicTheory.instrumentGuitar ||
         inst == MusicTheory.instrumentUkulele;
     final mobile = w < PopStageScreen.chordPadMobileWidth;

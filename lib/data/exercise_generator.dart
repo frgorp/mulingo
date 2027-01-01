@@ -17,6 +17,7 @@ import '../core/map_utils.dart';
 import '../core/music_theory.dart';
 import '../instruments/instrument_module.dart';
 import '../instruments/instrument_registry.dart';
+import '../instruments/voice_module.dart';
 import '../state/app_state.dart';
 import 'composition_evaluator.dart';
 import 'curriculum.dart';
@@ -51,37 +52,41 @@ class ExerciseGenerator {
     return 'piano';
   }
 
-  /// Snaps [midi] to the nearest natural white key inside `[minMidi, maxMidi]`,
-  /// avoiding awkward black-key vocal roots (such as `F#3`).
-  static int _snapToWhiteKey(int midi, int minMidi, int maxMidi) {
-    final lo = math.min(minMidi, maxMidi);
-    final hi = math.max(minMidi, maxMidi);
-    final clamped = _clampi(midi, lo, hi);
-    if (!MusicTheory.isBlackKey(clamped)) return clamped;
-    if (clamped + 1 <= hi && !MusicTheory.isBlackKey(clamped + 1)) {
-      return clamped + 1;
-    }
-    if (clamped - 1 >= lo && !MusicTheory.isBlackKey(clamped - 1)) {
-      return clamped - 1;
-    }
-    return clamped;
-  }
-
   /// Resolves the singer's home tonic MIDI: honors the personal calibrated
-  /// vocal range from [AppState] when available (snapped cleanly to a
-  /// comfortable white key), falling back to [vocalRangeId].
-  static int _resolveVocalHome(String vocalRangeId) {
+  /// vocal range (`comfortable_home`) from [AppState] when available (snapped
+  /// cleanly to a white key), falling back to [vocalRangeId].
+  static int _resolveVocalHome(String vocalRangeId, {int requiredUpwardSpan = 7}) {
     final pr = _appPersonalVocalRange();
     if (pr['calibrated'] == true) {
       final lo = _toInt(pr['low'], 60);
-      final hi = _toInt(pr['high'], lo + 12);
-      final comfortable = (hi - lo) >= 14 ? lo + 2 : lo;
-      final minHome = math.max(36, lo);
-      final maxHome = math.max(minHome, hi - 5);
-      return _snapToWhiteKey(comfortable, minHome, maxHome);
+      final hi = _toInt(pr['high'], lo + 5);
+      final prefHome = _toInt(pr['comfortable_home'], lo);
+      return MusicTheory.resolveVocalExerciseRoot(
+        lo,
+        hi,
+        comfortableHome: prefHome,
+        requiredUpwardSpan: math.min(requiredUpwardSpan, math.max(0, hi - lo)),
+      );
     }
     final vrange = MusicTheory.getVocalRange(vocalRangeId);
     return _toInt(vrange['home_midi'], 60);
+  }
+
+  /// Returns the calibrated vocal `[low, high]` bounds, or `null` when uncalibrated.
+  static MidiRange? _calibratedVocalBounds() {
+    final pr = _appPersonalVocalRange();
+    if (pr['calibrated'] != true) return null;
+    final lo = _toInt(pr['low'], 60);
+    final hi = _toInt(pr['high'], lo + 5);
+    return MidiRange(math.min(lo, hi), math.max(lo, hi));
+  }
+
+  static int _largestConsonantVoiceInterval(int maxSemi) {
+    const ordered = <int>[12, 9, 8, 7, 5, 4, 3, 2, 1];
+    for (final s in ordered) {
+      if (s <= maxSemi) return s;
+    }
+    return 0;
   }
 
   /// Attaches `'tonic_midi'` to vocal exercises so Movable-Do pitch lanes and
@@ -211,7 +216,15 @@ class ExerciseGenerator {
 
     final genMod = InstrumentRegistry.findModuleForGenerator(genId);
     if (genMod != null) {
-      final modExs = genMod.generateLessonExercises(genId, home);
+      final calBounds = isVoice ? _calibratedVocalBounds() : null;
+      final modExs = genMod is VoiceModule
+          ? genMod.generateLessonExercises(
+              genId,
+              home,
+              lowMidi: calBounds?.min,
+              highMidi: calBounds?.max,
+            )
+          : genMod.generateLessonExercises(genId, home);
       if (modExs.isNotEmpty) return finalize(modExs);
     }
 
@@ -365,14 +378,26 @@ class ExerciseGenerator {
     if (mode == 'ear') {
       if (isVoice) {
         // Relative-ear contour, direction, interval & mood drills (no impossible
-        // perfect-pitch single-note quiz without a staff!).
-        exs.add(_makeHighLowEx(home, home + 7, 'voice'));
-        exs.add(_makeIntervalEx(home, 4, 'voice'));
-        exs.add(_makeHighLowEx(home + 9, home + 2, 'voice'));
-        exs.add(_makeIntervalEx(home, 7, 'voice'));
-        exs.add(_makeMajorMinorEx(home, 'major', 'piano'));
-        exs.add(_makeIntervalEx(home, 12, 'voice'));
-        return _attachVocalTonic(exs, home);
+        // perfect-pitch single-note quiz without a staff!), strictly inside
+        // calibrated vocal bounds when available.
+        final cal = _calibratedVocalBounds();
+        final vRoot = cal != null
+            ? _resolveVocalHome(vocalRangeId, requiredUpwardSpan: math.min(12, cal.span))
+            : home;
+        final avail = cal != null ? math.max(0, cal.max - vRoot) : 12;
+        final hiStep = math.min(7, avail);
+        final topHi = math.min(9, avail);
+        final lowDrop = math.min(2, math.max(0, topHi - 1));
+        final iv3 = _largestConsonantVoiceInterval(math.min(4, avail));
+        final iv5 = _largestConsonantVoiceInterval(math.min(7, avail));
+        final ivBig = _largestConsonantVoiceInterval(math.min(12, avail));
+        exs.add(_makeHighLowEx(vRoot, vRoot + hiStep, 'voice'));
+        exs.add(_makeIntervalEx(vRoot, iv3, 'voice'));
+        exs.add(_makeHighLowEx(vRoot + topHi, vRoot + lowDrop, 'voice'));
+        exs.add(_makeIntervalEx(vRoot, iv5, 'voice'));
+        exs.add(_makeMajorMinorEx(vRoot, 'major', 'piano'));
+        exs.add(_makeIntervalEx(vRoot, ivBig, 'voice'));
+        return _attachVocalTonic(exs, vRoot);
       }
       if (isBass) {
         exs.add(_makeHighLowEx(48, 55, timbre));
@@ -593,28 +618,42 @@ class ExerciseGenerator {
       }
 
       // Voice (Singing) mic warm-up with personal vocal range + Movable-Do
-      exs.add(_makeMicNoteEx(home,
-          'Warm up! Sing ${_fn(home)} (${_solM(home, home)})', 'voice',
-          tonicMidi: home));
-      exs.add(_makeMicNoteEx(home + 4,
-          'Match this bright note: ${_fn(home + 4)} (${_solM(home + 4, home)})', 'voice',
-          tonicMidi: home));
-      exs.add(_makeMicNoteEx(home + 7,
-          'Climb up to ${_fn(home + 7)} (${_solM(home + 7, home)})!', 'voice',
-          tonicMidi: home));
-      exs.add(_makeMicMelodyEx([home, home + 2, home + 4],
+      final cal = _calibratedVocalBounds();
+      final vRoot = cal != null
+          ? _resolveVocalHome(vocalRangeId, requiredUpwardSpan: math.min(7, cal.span))
+          : home;
+      final int avail = cal != null ? math.max(0, cal.max - vRoot) : 12;
+      final int n2 = vRoot + math.min(2, avail);
+      final int n4 = vRoot + math.min(4, avail);
+      final int n7 = vRoot + math.min(7, avail);
+      exs.add(_makeMicNoteEx(vRoot,
+          'Warm up! Sing ${_fn(vRoot)} (${_solM(vRoot, vRoot)})', 'voice',
+          tonicMidi: vRoot));
+      exs.add(_makeMicNoteEx(n4,
+          'Match this bright note: ${_fn(n4)} (${_solM(n4, vRoot)})', 'voice',
+          tonicMidi: vRoot));
+      exs.add(_makeMicNoteEx(n7,
+          'Climb up to ${_fn(n7)} (${_solM(n7, vRoot)})!', 'voice',
+          tonicMidi: vRoot));
+      exs.add(_makeMicMelodyEx([vRoot, n2, n4],
           'Sing Do – Re – Mi along the pitch lane!', 'voice',
-          tonicMidi: home));
-      exs.add(_makeMicMelodyEx([home + 4, home + 2, home],
+          tonicMidi: vRoot));
+      exs.add(_makeMicMelodyEx([n4, n2, vRoot],
           'Now glide back down: Mi – Re – Do!', 'voice',
-          tonicMidi: home));
-      exs.add(_makeMicMelodyEx([home, home + 4, home + 7],
-          'Sing a bright Major Triad jump (Do – Mi – Sol)!', 'voice',
-          tonicMidi: home));
-      return _attachVocalTonic(exs, home);
+          tonicMidi: vRoot));
+      exs.add(_makeMicMelodyEx([vRoot, n4, n7],
+          'Sing a bright Major Triad jump (${_solM(vRoot, vRoot)} – ${_solM(n4, vRoot)} – ${_solM(n7, vRoot)})!',
+          'voice',
+          tonicMidi: vRoot));
+      return _attachVocalTonic(exs, vRoot);
     }
 
     // Mixed Daily Pitch Training — strictly instrument-native range & widgets!
+    final voiceCal = isVoice ? _calibratedVocalBounds() : null;
+    final voiceRoot = isVoice && voiceCal != null
+        ? _resolveVocalHome(vocalRangeId, requiredUpwardSpan: math.min(7, voiceCal.span))
+        : home;
+    final int voiceAvail = isVoice && voiceCal != null ? math.max(0, voiceCal.max - voiceRoot) : 12;
     if (isBass) {
       exs.add(_makeHighLowEx(50, 45, timbre));
     } else if (instrumentId == MusicTheory.instrumentDizi) {
@@ -624,7 +663,7 @@ class ExerciseGenerator {
     } else if (instrumentId == MusicTheory.instrumentViolin) {
       exs.add(_makeHighLowEx(62, 57, 'violin'));
     } else if (isVoice) {
-      exs.add(_makeHighLowEx(home + 4, home, 'voice'));
+      exs.add(_makeHighLowEx(voiceRoot + math.min(4, voiceAvail), voiceRoot, 'voice'));
     } else {
       exs.add(_makeHighLowEx(67, 62, timbre));
     }
@@ -664,8 +703,8 @@ class ExerciseGenerator {
           customHint: 'Press cleanly behind frets 0–3 on C & E strings!'));
     } else if (isVoice) {
       exs.add(_makeMicNoteEx(
-          home, 'Sing ${_fn(home)} (${_solM(home, home)}) right into the green zone!', 'voice',
-          tonicMidi: home));
+          voiceRoot, 'Sing ${_fn(voiceRoot)} (${_solM(voiceRoot, voiceRoot)}) right into the green zone!', 'voice',
+          tonicMidi: voiceRoot));
     } else {
       exs.add(_makeMicNoteEx(60, 'Daily Piano Check: Play Middle C4 into your mic!', timbre));
     }
@@ -677,7 +716,8 @@ class ExerciseGenerator {
     } else if (instrumentId == MusicTheory.instrumentTrumpet) {
       exs.add(_makeIntervalEx(58, 7, 'trumpet', preferFlats: true));
     } else if (isVoice) {
-      exs.add(_makeIntervalEx(home, 7, 'voice'));
+      exs.add(_makeIntervalEx(
+          voiceRoot, _largestConsonantVoiceInterval(math.min(7, voiceAvail)), 'voice'));
     } else {
       exs.add(_makeIntervalEx(60, 7, timbre));
     }
@@ -707,14 +747,16 @@ class ExerciseGenerator {
           keySignature: 'Bb'));
     } else if (isVoice) {
       exs.add(_makeMicMelodyEx(
-          [home, home + 2, home + 4], 'Vocal Pitch Lane: Sing Do – Re – Mi!', 'voice',
-          tonicMidi: home));
+          [voiceRoot, voiceRoot + math.min(2, voiceAvail), voiceRoot + math.min(4, voiceAvail)],
+          'Vocal Pitch Lane: Sing Do – Re – Mi!',
+          'voice',
+          tonicMidi: voiceRoot));
     } else {
       exs.add(_makeMajorMinorEx(60, 'major', timbre));
     }
 
     exs.add(_makeMajorMinorEx(
-        isBass ? 48 : (isVoice ? home : (instrumentId == MusicTheory.instrumentTrumpet ? 60 : 65)),
+        isBass ? 48 : (isVoice ? voiceRoot : (instrumentId == MusicTheory.instrumentTrumpet ? 60 : 65)),
         'minor',
         timbre));
 
@@ -744,9 +786,10 @@ class ExerciseGenerator {
           preferFlats: true,
           keySignature: 'Bb'));
     } else if (isVoice) {
-      exs.add(_makeMicNoteEx(home + 4,
-          'Final Daily Pitch! Hold ${_fn(home + 4)} (${_solM(home + 4, home)}) steady!', 'voice',
-          tonicMidi: home));
+      final int finalTarget = voiceRoot + math.min(4, voiceAvail);
+      exs.add(_makeMicNoteEx(finalTarget,
+          'Final Daily Pitch! Hold ${_fn(finalTarget)} (${_solM(finalTarget, voiceRoot)}) steady!', 'voice',
+          tonicMidi: voiceRoot));
     } else {
       final cr = getComfortRange(instrumentId);
       final target = instrumentId == MusicTheory.instrumentPiano
@@ -756,7 +799,7 @@ class ExerciseGenerator {
           'Final Daily Pitch! Play ${_fn(target, preferFlats: mod.preferFlats)} steadily!', timbre,
           preferFlats: mod.preferFlats));
     }
-    return isVoice ? _attachVocalTonic(exs, home) : exs;
+    return isVoice ? _attachVocalTonic(exs, voiceRoot) : exs;
   }
 
   /// 60-Second Sight-Reading Sprint & Weak-Notes Trainer queue.
@@ -1226,29 +1269,37 @@ class ExerciseGenerator {
       ];
     }
     if (instrumentId == MusicTheory.instrumentVoice) {
+      final cal = _calibratedVocalBounds();
+      final root = cal != null
+          ? _resolveVocalHome(_appVocalRangeId(), requiredUpwardSpan: math.min(4, cal.span))
+          : home;
+      final int avail = cal != null ? math.max(0, cal.max - root) : 12;
+      final int n0 = root;
+      final int n1 = root + math.min(2, avail);
+      final int n2 = root + math.min(4, avail);
       final voiceTeach = <String, dynamic>{
         'title': 'Breath, Posture & First Notes',
         'body':
             'Stand tall, drop your shoulders, and take a calm belly breath! Sing smoothly into the green pitch zone.',
-        'midis': <int>[home, home + 2, home + 4],
+        'midis': <int>[n0, n1, n2],
         'key_signature': 'C',
         'time_signature': '',
         'rhythm_symbol': '',
         'timbre': 'voice',
       };
-      final v0 = _makeMicNoteEx(home,
-          "Sing 'Do' (${_fn(home)}) — watch the Pitch Meter turn green!", 'voice',
-          tonicMidi: home);
+      final v0 = _makeMicNoteEx(n0,
+          "Sing 'Do' (${_fn(n0)}) — watch the Pitch Meter turn green!", 'voice',
+          tonicMidi: root);
       v0['teach_card'] = voiceTeach;
       return [
         v0,
-        _makeMicNoteEx(home + 2, "Now step up and sing 'Re' (${_fn(home + 2)})!", 'voice',
-            tonicMidi: home),
-        _makeMicNoteEx(home + 4, "Sing bright 'Mi' (${_fn(home + 4)}) — hold it steady!", 'voice',
-            tonicMidi: home),
+        _makeMicNoteEx(n1, "Now step up and sing 'Re' (${_fn(n1)})!", 'voice',
+            tonicMidi: root),
+        _makeMicNoteEx(n2, "Sing bright 'Mi' (${_fn(n2)}) — hold it steady!", 'voice',
+            tonicMidi: root),
         _makeMicMelodyEx(
-            [home, home + 2, home + 4], 'Put them together: Sing Do – Re – Mi!', 'voice',
-            tonicMidi: home),
+            [n0, n1, n2], 'Put them together: Sing Do – Re – Mi!', 'voice',
+            tonicMidi: root),
       ];
     }
     if (instrumentId == MusicTheory.instrumentPiano) {
@@ -1382,9 +1433,40 @@ class ExerciseGenerator {
     final mod = InstrumentRegistry.getModule(instrumentId);
     final dname = mod.displayName;
     final pf = mod.preferFlats;
-    final root = _getFirstOctaveRoot(instrumentId, home);
+    final cal = instrumentId == MusicTheory.instrumentVoice ? _calibratedVocalBounds() : null;
+    final root = cal != null
+        ? _resolveVocalHome(_appVocalRangeId(), requiredUpwardSpan: math.min(12, cal.span))
+        : _getFirstOctaveRoot(instrumentId, home);
     final keySig = _echoKeyForRoot(root);
-    final asc = _scale(root, 'major', false);
+    final rawAsc = _scale(root, 'major', false);
+    final asc = cal != null
+        ? [for (final m in rawAsc) if (m >= cal.min && m <= cal.max) m]
+        : rawAsc;
+    if (asc.length < 8 && cal != null) {
+      final safeAsc = asc.length >= 2 ? asc : [cal.min, cal.max];
+      final upDown = [...safeAsc, ...safeAsc.reversed.skip(1)];
+      final split = math.max(2, (safeAsc.length + 1) ~/ 2);
+      final part1 = _slice(safeAsc, 0, split);
+      final part2 = _slice(safeAsc, math.max(0, split - 1), safeAsc.length);
+      final rLo = _fn(safeAsc.first, preferFlats: pf);
+      final rMid = _fn(part1.last, preferFlats: pf);
+      final rHi = _fn(safeAsc.last, preferFlats: pf);
+      const rangeHint = 'Step smoothly one note at a time across your comfortable vocal range!';
+      return [
+        _makeInstrumentPhraseEx(instrumentId, part1,
+            '$dname Comfort Range (Part 1): Climb from $rLo to $rMid!',
+            timbre, 68, rangeHint, pf, keySig, root),
+        _makeInstrumentPhraseEx(instrumentId, part2,
+            '$dname Comfort Range (Part 2): Climb from $rMid up to $rHi!',
+            timbre, 68, rangeHint, pf, keySig, root),
+        _makeInstrumentPhraseEx(instrumentId, safeAsc,
+            '$dname Full Comfort Scale: Sing all ${safeAsc.length} notes from $rLo to $rHi!',
+            timbre, 72, rangeHint, pf, keySig, root),
+        _makeInstrumentPhraseEx(instrumentId, upDown,
+            '$dname Comfort Range Mastery: Climb Up to $rHi and Walk Back Home to $rLo!',
+            timbre, 74, rangeHint, pf, keySig, root),
+      ];
+    }
     final upDown = _scale(root, 'major', true);
     final lowerFive = _slice(asc, 0, 5);
     final upperFour = _slice(asc, 4, 8);
@@ -1393,19 +1475,20 @@ class ExerciseGenerator {
     final rHi = _fn(asc[7], preferFlats: pf);
     final verb = instrumentId == MusicTheory.instrumentVoice ? 'Sing' : 'Play';
     const octHint = 'Step smoothly one note at a time across your first octave!';
+    final tonic = instrumentId == MusicTheory.instrumentVoice ? root : home;
     return [
       _makeInstrumentPhraseEx(instrumentId, lowerFive,
           '$dname First Octave (Part 1): Climb the first 5 notes ($rLo -> $rMid)!',
-          timbre, 68, octHint, pf, keySig, home),
+          timbre, 68, octHint, pf, keySig, tonic),
       _makeInstrumentPhraseEx(instrumentId, upperFour,
           '$dname First Octave (Part 2): Climb from $rMid up to high $rHi!',
-          timbre, 68, octHint, pf, keySig, home),
+          timbre, 68, octHint, pf, keySig, tonic),
       _makeInstrumentPhraseEx(instrumentId, asc,
           '$dname Full First Octave: $verb all 8 notes from $rLo to $rHi!',
-          timbre, 72, octHint, pf, keySig, home),
+          timbre, 72, octHint, pf, keySig, tonic),
       _makeInstrumentPhraseEx(instrumentId, upDown,
           '$dname First Octave Mastery: Climb Up to $rHi and Walk Back Home to $rLo!',
-          timbre, 74, octHint, pf, keySig, home),
+          timbre, 74, octHint, pf, keySig, tonic),
     ];
   }
 
@@ -1414,14 +1497,28 @@ class ExerciseGenerator {
     final mod = InstrumentRegistry.getModule(instrumentId);
     final dname = mod.displayName;
     final pf = mod.preferFlats;
-    final root = _getFirstOctaveRoot(instrumentId, home);
+    final cal = instrumentId == MusicTheory.instrumentVoice ? _calibratedVocalBounds() : null;
+    final root = cal != null
+        ? _resolveVocalHome(_appVocalRangeId(), requiredUpwardSpan: math.min(9, cal.span))
+        : _getFirstOctaveRoot(instrumentId, home);
     final keySig = _echoKeyForRoot(root);
-    final sc = _scale(root, 'major', false);
+    final rawSc = _scale(root, 'major', false);
+    final sc = cal != null
+        ? [for (final m in rawSc) if (m >= cal.min && m <= cal.max) m]
+        : rawSc;
+    int deg(int idx) => sc[idx.clamp(0, sc.length - 1)];
+    final tonic = instrumentId == MusicTheory.instrumentVoice ? root : home;
     // Scale degrees: 0=Do, 1=Re, 2=Mi, 3=Fa, 4=Sol, 5=La, 6=Ti, 7=High Do
-    final hotCross = [sc[2], sc[1], sc[0], sc[2], sc[1], sc[0]];
-    final maryLamb = [sc[2], sc[1], sc[0], sc[1], sc[2], sc[2], sc[2]];
-    final twinkle = [sc[0], sc[0], sc[4], sc[4], sc[5], sc[5], sc[4]];
-    final odeJoy = [sc[2], sc[2], sc[3], sc[4], sc[4], sc[3], sc[2], sc[1], sc[0]];
+    final hotCross = [deg(2), deg(1), deg(0), deg(2), deg(1), deg(0)];
+    final maryLamb = [deg(2), deg(1), deg(0), deg(1), deg(2), deg(2), deg(2)];
+    final hasLa = sc.length > 5;
+    final twinkle = hasLa
+        ? [deg(0), deg(0), deg(4), deg(4), deg(5), deg(5), deg(4)]
+        : [deg(3), deg(3), deg(2), deg(2), deg(1), deg(1), deg(0)];
+    final twinkleHint = hasLa
+        ? 'Feel the bright Perfect 5th leap from Do up to Sol, then step up to La and back!'
+        : 'Walk smoothly down the classic Twinkle answer phrase: Fa – Fa – Mi – Mi – Re – Re – Do!';
+    final odeJoy = [deg(2), deg(2), deg(3), deg(4), deg(4), deg(3), deg(2), deg(1), deg(0)];
     return [
       _makeInstrumentPhraseEx(
           instrumentId,
@@ -1432,7 +1529,7 @@ class ExerciseGenerator {
           'Listen to the classic 3-note contour (Mi – Re – Do) and play each note smoothly!',
           pf,
           keySig,
-          home),
+          tonic),
       _makeInstrumentPhraseEx(
           instrumentId,
           maryLamb,
@@ -1442,27 +1539,27 @@ class ExerciseGenerator {
           'Follow the gentle stepwise melody — repeat Mi three times cleanly at the end!',
           pf,
           keySig,
-          home),
+          tonic),
       _makeInstrumentPhraseEx(
           instrumentId,
           twinkle,
           '$dname Simple Melody 3: Twinkle, Twinkle, Little Star!',
           timbre,
           74,
-          'Feel the bright Perfect 5th leap from Do up to Sol, then step up to La and back!',
+          twinkleHint,
           pf,
           keySig,
-          home),
+          tonic),
       _makeInstrumentPhraseEx(
           instrumentId,
           odeJoy,
-          '$dname Simple Melody 4: Ode to Joy (First-Octave Finale)!',
+          '$dname Simple Melody 4: Ode to Joy (${cal != null && sc.length < 8 ? 'Comfort-Range' : 'First-Octave'} Finale)!',
           timbre,
           76,
           'Step smoothly up from Mi to Sol and walk evenly all the way home to Do!',
           pf,
           keySig,
-          home),
+          tonic),
     ];
   }
 
@@ -1506,19 +1603,29 @@ class ExerciseGenerator {
     }
 
     if (instrumentId == MusicTheory.instrumentVoice) {
+      final cal = _calibratedVocalBounds();
+      final vRoot = cal != null
+          ? _resolveVocalHome(_appVocalRangeId(), requiredUpwardSpan: math.min(7, cal.span))
+          : home;
+      final int avail = cal != null ? math.max(0, cal.max - vRoot) : 12;
+      final int n4 = vRoot + math.min(4, avail);
+      final int n7 = vRoot + math.min(7, avail);
+      final iv = _largestConsonantVoiceInterval(math.min(5, avail));
       return [
-        _makeMicNoteEx(home, 'Sing ${_fn(home)} (${_solM(home, home)}) into your mic!', 'voice',
-            tonicMidi: home),
-        _makeMicNoteEx(home + 4,
-            'Can you match ${_fn(home + 4)} (${_solM(home + 4, home)})? Hold it steady!', 'voice',
-            tonicMidi: home),
-        _makeMicNoteEx(home + 7,
-            'Leap up and match ${_fn(home + 7)} (${_solM(home + 7, home)})!', 'voice',
-            tonicMidi: home),
-        _makeIntervalEx(home, 5, 'voice'),
+        _makeMicNoteEx(vRoot, 'Sing ${_fn(vRoot)} (${_solM(vRoot, vRoot)}) into your mic!', 'voice',
+            tonicMidi: vRoot),
+        _makeMicNoteEx(n4,
+            'Can you match ${_fn(n4)} (${_solM(n4, vRoot)})? Hold it steady!', 'voice',
+            tonicMidi: vRoot),
+        _makeMicNoteEx(n7,
+            'Leap up and match ${_fn(n7)} (${_solM(n7, vRoot)})!', 'voice',
+            tonicMidi: vRoot),
+        _makeIntervalEx(vRoot, iv, 'voice'),
         _makeMicMelodyEx(
-            [home, home + 4, home + 7], 'Sing the rising Do – Mi – Sol pattern!', 'voice',
-            tonicMidi: home),
+            [vRoot, n4, n7],
+            'Sing the rising ${_solM(vRoot, vRoot)} – ${_solM(n4, vRoot)} – ${_solM(n7, vRoot)} pattern!',
+            'voice',
+            tonicMidi: vRoot),
       ];
     }
 
@@ -1697,42 +1804,106 @@ class ExerciseGenerator {
     }
 
     if (instrumentId == MusicTheory.instrumentVoice) {
-      final asc = _scale(home, scaleId, false);
+      final cal = _calibratedVocalBounds();
+      final vRoot = cal != null
+          ? _resolveVocalHome(_appVocalRangeId(), requiredUpwardSpan: math.min(12, cal.span))
+          : home;
+      final rawAsc = _scale(vRoot, scaleId, false);
+      final asc = cal != null
+          ? [for (final m in rawAsc) if (m >= cal.min && m <= cal.max) m]
+          : rawAsc;
       if (isMajor) {
-        // Distinct from Unit 1 basics_first_octave: broken thirds, arpeggio leaps & upper cadence!
-        final brokenThirds = [asc[0], asc[2], asc[1], asc[3], asc[2], asc[4]];
-        final solfegeLeaps = [asc[0], asc[2], asc[4], asc[7], asc[4], asc[2], asc[0]];
-        final upperCadence = [asc[4], asc[5], asc[6], asc[7], asc[6], asc[5], asc[4], asc[0]];
+        if (asc.length >= 8) {
+          // Distinct from Unit 1 basics_first_octave: broken thirds, arpeggio leaps & upper cadence!
+          final brokenThirds = [asc[0], asc[2], asc[1], asc[3], asc[2], asc[4]];
+          final solfegeLeaps = [asc[0], asc[2], asc[4], asc[7], asc[4], asc[2], asc[0]];
+          final upperCadence = [asc[4], asc[5], asc[6], asc[7], asc[6], asc[5], asc[4], asc[0]];
+          return withMajorTeach(
+            [
+              _makeMicMelodyEx(brokenThirds,
+                  'Major Broken Thirds (${_fn(asc[0])} – ${_fn(asc[4])}): Sing Do – Mi – Re – Fa – Mi – Sol!',
+                  'voice',
+                  tonicMidi: vRoot),
+              _makeMicMelodyEx(solfegeLeaps,
+                  'Major Arpeggio & Octave Leap (${_fn(asc[0])} – ${_fn(asc[7])}): Sing Do – Mi – Sol – High Do – Sol – Mi – Do!',
+                  'voice',
+                  tonicMidi: vRoot),
+              _makeMicMelodyEx(upperCadence,
+                  'Upper-Scale Cadence (${_fn(asc[4])} → ${_fn(asc[7])} → ${_fn(asc[0])}): Climb Sol – La – Ti – High Do and resolve home to Do!',
+                  'voice',
+                  tonicMidi: vRoot),
+            ],
+            title: 'Major Scale Patterns & Broken Thirds ($formula)',
+            body:
+                'Every bright Major scale follows W–W–H–W–W–W–H (tiny half-steps at Mi–Fa and Ti–Do). Now stretch your ear beyond stepwise scales with buoyant broken thirds and soaring octave leaps!',
+            midis: brokenThirds,
+            timbre: 'voice',
+          );
+        }
+        int deg(int idx) => asc[idx.clamp(0, asc.length - 1)];
+        final brokenThirds = [deg(0), deg(2), deg(1), deg(3), deg(2), deg(4)];
+        final top = asc.last;
+        final solfegeLeaps = [deg(0), deg(2), top, deg(2), deg(0)];
+        final upperCadence = [
+          ...asc.sublist(1),
+          ...asc.sublist(0, asc.length - 1).reversed,
+        ];
         return withMajorTeach(
           [
             _makeMicMelodyEx(brokenThirds,
-                'Major Broken Thirds: Sing Do – Mi – Re – Fa – Mi – Sol!', 'voice',
-                tonicMidi: home),
+                'Major Broken Thirds (${_fn(deg(0))} – ${_fn(deg(4))}): Sing Do – Mi – Re – Fa – Mi – Sol!',
+                'voice',
+                tonicMidi: vRoot),
             _makeMicMelodyEx(solfegeLeaps,
-                'Major Arpeggio & Octave Leap: Sing Do – Mi – Sol – High Do – Sol – Mi – Do!',
+                'Major Arpeggio Bounce (${_fn(deg(0))} – ${_fn(top)}): Sing Do – Mi – ${_solM(top, vRoot)} – Mi – Do!',
                 'voice',
-                tonicMidi: home),
+                tonicMidi: vRoot),
             _makeMicMelodyEx(upperCadence,
-                'Upper-Scale Cadence: Climb Sol – La – Ti – High Do and resolve home to Do!',
+                'Scale Wave Cadence (${_fn(asc.first)} – ${_fn(top)}): Climb cleanly to ${_fn(top)} and resolve home to ${_fn(asc.first)}!',
                 'voice',
-                tonicMidi: home),
+                tonicMidi: vRoot),
           ],
           title: 'Major Scale Patterns & Broken Thirds ($formula)',
           body:
-              'Every bright Major scale follows W–W–H–W–W–W–H (tiny half-steps at Mi–Fa and Ti–Do). Now stretch your ear beyond stepwise scales with buoyant broken thirds and soaring octave leaps!',
+              'Every bright Major scale follows W–W–H–W–W–W–H (tiny half-steps at Mi–Fa and Ti–Do). Now stretch your ear beyond stepwise scales with buoyant broken thirds and crisp arpeggio leaps!',
           midis: brokenThirds,
           timbre: 'voice',
         );
       }
+      if (asc.length >= 8) {
+        return [
+          _makeMicMelodyEx(
+              _slice(asc, 0, 5),
+              'Sing the first 5 notes of ${_nn(vRoot)} $scName (${_fn(asc[0])} – ${_fn(asc[4])})!',
+              'voice',
+              tonicMidi: vRoot),
+          _makeMicMelodyEx(
+              _slice(asc, 4, 8),
+              'Sing the top half of ${_nn(vRoot)} $scName up to ${_fn(asc[7])}!',
+              'voice',
+              tonicMidi: vRoot),
+          _makeMicMelodyEx(asc,
+              'Full 1-Octave ${_nn(vRoot)} $scName (${_fn(asc.first)} → ${_fn(asc.last)})!',
+              'voice',
+              tonicMidi: vRoot),
+        ];
+      }
+      final split = math.max(2, (asc.length + 1) ~/ 2);
       return [
         _makeMicMelodyEx(
-            _slice(asc, 0, 5), 'Sing the first 5 notes of $scName ($formula)!', 'voice',
-            tonicMidi: home),
+            _slice(asc, 0, split),
+            'Sing the lower half of ${_nn(vRoot)} $scName (${_fn(asc.first)} – ${_fn(asc[split - 1])})!',
+            'voice',
+            tonicMidi: vRoot),
         _makeMicMelodyEx(
-            _slice(asc, 4, 8), 'Sing the top half of $scName up to the Octave!', 'voice',
-            tonicMidi: home),
-        _makeMicMelodyEx(asc, 'Full 1-Octave $scName Sing-Through!', 'voice',
-            tonicMidi: home),
+            _slice(asc, math.max(0, split - 1), asc.length),
+            'Sing the upper half of ${_nn(vRoot)} $scName up to ${_fn(asc.last)}!',
+            'voice',
+            tonicMidi: vRoot),
+        _makeMicMelodyEx(asc,
+            'Full Comfort-Range ${_nn(vRoot)} $scName (${_fn(asc.first)} → ${_fn(asc.last)})!',
+            'voice',
+            tonicMidi: vRoot),
       ];
     }
 
@@ -2451,13 +2622,19 @@ class ExerciseGenerator {
     final isBass = mod.defaultClef == 'bass';
     final isVoice = mod.notationMode == MusicTheory.notationPitchBarOnly;
     final pf = mod.preferFlats;
+    final voiceCal = isVoice ? _calibratedVocalBounds() : null;
+    final voiceRoot = isVoice && voiceCal != null
+        ? _resolveVocalHome(_appVocalRangeId(), requiredUpwardSpan: math.min(12, voiceCal.span))
+        : home;
+    final int voiceAvail = isVoice && voiceCal != null ? math.max(0, voiceCal.max - voiceRoot) : 12;
 
     final exs = <_Ex>[
-      _makeMajorMinorEx(isBass ? 48 : (isVoice ? home : (pf ? 58 : 60)), 'major', timbre),
+      _makeMajorMinorEx(isBass ? 48 : (isVoice ? voiceRoot : (pf ? 58 : 60)), 'major', timbre),
       if (isBass)
         _makeIntervalEx(48, 7, timbre, clef: 'bass')
       else if (isVoice)
-        _makeIntervalEx(home, 7, 'voice')
+        _makeIntervalEx(
+            voiceRoot, _largestConsonantVoiceInterval(math.min(7, voiceAvail)), 'voice')
       else if (instrumentId == MusicTheory.instrumentTrumpet)
         _makeIntervalEx(58, 7, timbre, preferFlats: true)
       else if (instrumentId == MusicTheory.instrumentDizi)
@@ -2492,9 +2669,21 @@ class ExerciseGenerator {
           preferFlats: true,
           keySignature: 'Bb'));
     } else if (instrumentId == MusicTheory.instrumentVoice) {
-      exs.add(_makeMicMelodyEx([home, home + 4, home + 7, home + 12],
-          'Singing Boss: Full Major Arpeggio to High Do!', 'voice',
-          tonicMidi: home));
+      if (voiceAvail >= 12) {
+        exs.add(_makeMicMelodyEx(
+            [voiceRoot, voiceRoot + 4, voiceRoot + 7, voiceRoot + 12],
+            'Singing Boss (${_fn(voiceRoot)} → ${_fn(voiceRoot + 12)}): Full Major Arpeggio to High Do!',
+            'voice',
+            tonicMidi: voiceRoot));
+      } else {
+        final int m4 = voiceRoot + math.min(4, voiceAvail);
+        final int m7 = voiceRoot + math.min(7, voiceAvail);
+        exs.add(_makeMicMelodyEx(
+            [voiceRoot, m4, m7, m4, voiceRoot],
+            'Singing Boss (${_fn(voiceRoot)} – ${_fn(m7)}): Bright Major Arpeggio Challenge!',
+            'voice',
+            tonicMidi: voiceRoot));
+      }
     } else if (instrumentId == MusicTheory.instrumentPiano) {
       exs.add(_makeChordProgressionEx(MusicTheory.instrumentPiano, 'pop_classic'));
     } else {
@@ -2512,17 +2701,23 @@ class ExerciseGenerator {
     }
 
     if (isVoice) {
-      // Strict 3-Tier Policy: Voice Boss Finale is a vocal octave siren glide (NO staff!).
+      // Strict 3-Tier Policy: Voice Boss Finale is a vocal siren glide (NO staff!).
+      final peakSemi = math.min(12, voiceAvail);
+      final peakMidi = voiceRoot + peakSemi;
+      final bossGlidePrompt = peakSemi >= 12
+          ? 'Vocal Boss Finale: Full Octave Siren Glide (${_fn(voiceRoot)} → ${_fn(peakMidi)} → ${_fn(voiceRoot)})!'
+          : 'Vocal Boss Finale: Wide ${MusicTheory.intervalName(peakSemi)} Siren Glide (${_fn(voiceRoot)} → ${_fn(peakMidi)} → ${_fn(voiceRoot)})!';
+      final bossGlideHint = peakSemi >= 12
+          ? 'Keep your throat relaxed and float smoothly from Do up to High Do and back home to win the Boss Trophy!'
+          : 'Keep your throat relaxed and float smoothly from ${_fn(voiceRoot)} up to ${_fn(peakMidi)} and back home to win the Boss Trophy!';
       exs.add(<String, dynamic>{
         'type': 'mic_vocal_glide',
-        'prompt':
-            'Vocal Boss Finale: Full Octave Siren Glide (${_fn(home)} → ${_fn(home + 12)} → ${_fn(home)})!',
-        'hint':
-            'Keep your throat relaxed and float smoothly from Do up to High Do and back home to win the Boss Trophy!',
-        'start_midi': home,
-        'peak_midi': home + 12,
-        'end_midi': home,
-        'tonic_midi': home,
+        'prompt': bossGlidePrompt,
+        'hint': bossGlideHint,
+        'start_midi': voiceRoot,
+        'peak_midi': peakMidi,
+        'end_midi': voiceRoot,
+        'tonic_midi': voiceRoot,
         'timbre': 'voice',
       });
     } else {
@@ -2955,29 +3150,48 @@ class ExerciseGenerator {
         final isCal = pr['calibrated'] == true;
         final calLo = isCal ? _toInt(pr['low'], home - 3) : math.max(43, home - 3);
         final calHi = isCal ? _toInt(pr['high'], home + 14) : home + 14;
-        var lowStart = math.max(isCal ? calLo : 43, home - 3);
-        if (lowStart >= home) lowStart = math.max(36, home - 2);
-        final highOct = math.min(home + 12, calHi);
-        final peakNote = math.min(home + 14, calHi);
-        final climb = <int>[lowStart, home, home + 4, home + 7, highOct]
-            .where((m) => m <= calHi)
-            .toList();
-        final peakPhrase = <int>[home, home + 4, home + 7, highOct, peakNote, highOct]
-            .where((m) => m <= calHi)
-            .toList();
-        final descPhrase = <int>[highOct, home + 7, home + 4, home, lowStart]
-            .where((m) => m <= calHi)
-            .toList();
+        final vRoot = isCal
+            ? _resolveVocalHome(_appVocalRangeId(),
+                requiredUpwardSpan: math.min(12, math.max(0, calHi - calLo)))
+            : home;
+        final lowStart = isCal
+            ? (vRoot - 3 >= calLo ? vRoot - 3 : calLo)
+            : (math.max(43, vRoot - 3) >= vRoot ? math.max(36, vRoot - 2) : math.max(43, vRoot - 3));
+        final climb = <int>[
+          if (lowStart < vRoot) lowStart,
+          vRoot,
+          for (final d in const [4, 7, 12])
+            if (vRoot + d <= calHi) vRoot + d,
+        ];
+        if (isCal && calHi > climb.last && calHi - climb.last >= 2) {
+          climb.add(calHi);
+        }
+        final peakNote = math.min(vRoot + 14, calHi);
+        final peakPhrase = <int>[
+          vRoot,
+          for (final d in const [4, 7, 12])
+            if (vRoot + d <= calHi) vRoot + d,
+        ];
+        if (peakNote > peakPhrase.last) {
+          final beforePeak = peakPhrase.last;
+          peakPhrase
+            ..add(peakNote)
+            ..add(beforePeak);
+        } else if (peakPhrase.length >= 2) {
+          peakPhrase.add(peakPhrase[peakPhrase.length - 2]);
+        }
+        final descPhrase = climb.reversed.toList();
         return [
           _makeMicMelodyEx(climb,
-              'Register Bridge: Warm low ${_fn(lowStart)} up to high ${_fn(climb.last)}!', 'voice',
-              tonicMidi: home),
+              'Register Bridge: Warm low ${_fn(climb.first)} up to high ${_fn(climb.last)}!', 'voice',
+              tonicMidi: vRoot),
           _makeMicMelodyEx(peakPhrase,
               'Extended Head Voice Peak: Reach cleanly up to ${_fn(peakNote)}!', 'voice',
-              tonicMidi: home),
+              tonicMidi: vRoot),
           _makeMicMelodyEx(descPhrase,
-              'Smooth Extended Descending Glide!', 'voice',
-              tonicMidi: home),
+              'Smooth Extended Descending Glide (${_fn(descPhrase.first)} → ${_fn(descPhrase.last)})!',
+              'voice',
+              tonicMidi: vRoot),
         ];
       case MusicTheory.instrumentPiano:
         // Piano: 2-Octave C3-C5 & High C4-C6 exact-octave navigation!
@@ -3152,41 +3366,51 @@ class ExerciseGenerator {
         final isCal = pr['calibrated'] == true;
         final calLo = isCal ? _toInt(pr['low'], home) : home;
         final calHi = isCal ? _toInt(pr['high'], home + 16) : home + 16;
-        final maxPeak = isCal ? math.max(home + 7, calHi) : home + 16;
+        final vRoot = isCal
+            ? _resolveVocalHome(_appVocalRangeId(),
+                requiredUpwardSpan: math.min(12, math.max(0, calHi - calLo)))
+            : home;
+        final maxPeak = isCal ? calHi : (vRoot + 16);
         final sc = <int>[
-          for (final m in [..._scale(home, 'major', false, 1), home + 14, home + 16])
-            if (m <= maxPeak) m,
+          for (final m in [..._scale(vRoot, 'major', false, 1), vRoot + 14, vRoot + 16])
+            if (m >= calLo && m <= maxPeak) m,
         ];
         final arp = <int>[
-          for (final m in [home, home + 4, home + 7, home + 12, home + 16])
-            if (m <= maxPeak) m,
+          for (final m in [vRoot, vRoot + 4, vRoot + 7, vRoot + 12, vRoot + 16])
+            if (m >= calLo && m <= maxPeak) m,
         ];
-        if (isCal && arp.length < 5 && home - 5 >= calLo) {
-          arp.insert(0, home - 5);
+        if (isCal && arp.length < 5 && vRoot - 5 >= calLo) {
+          arp.insert(0, vRoot - 5);
+        }
+        if (isCal && arp.length < 4 && maxPeak > arp.last) {
+          arp.add(maxPeak);
         }
         final desc = <int>[
           for (final m in [
-            home + 12,
-            home + 11,
-            home + 9,
-            home + 7,
-            home + 5,
-            home + 4,
-            home + 2,
-            home,
+            vRoot + 12,
+            vRoot + 11,
+            vRoot + 9,
+            vRoot + 7,
+            vRoot + 5,
+            vRoot + 4,
+            vRoot + 2,
+            vRoot,
           ])
-            if (m <= maxPeak) m,
+            if (m >= calLo && m <= maxPeak) m,
         ];
+        final descTitle = (desc.first - desc.last) >= 12
+            ? 'Full Descending Octave Control'
+            : 'Smooth Descending Scale Control';
         return [
           _makeMicMelodyEx(arp,
               'Extended Arpeggio Climb (${_fn(arp.first)} → ${_fn(arp.last)})!', 'voice',
-              tonicMidi: home),
+              tonicMidi: vRoot),
           _makeMicMelodyEx(sc,
               'Extended Major Scale (${_fn(sc.first)} → ${_fn(sc.last)})!', 'voice',
-              tonicMidi: home),
+              tonicMidi: vRoot),
           _makeMicMelodyEx(desc,
-              'Full Descending Octave Control (${_fn(desc.first)} → ${_fn(desc.last)})!', 'voice',
-              tonicMidi: home),
+              '$descTitle (${_fn(desc.first)} → ${_fn(desc.last)})!', 'voice',
+              tonicMidi: vRoot),
         ];
       case MusicTheory.instrumentPiano:
         // Piano 2-Octave Scales & Arpeggios!
@@ -3715,12 +3939,26 @@ class ExerciseGenerator {
     final isVoice = mod.notationMode == MusicTheory.notationPitchBarOnly;
     final chordTimbre = _chordQuizTimbre(timbre);
 
+    final voiceCal = isVoice ? _calibratedVocalBounds() : null;
+    final voiceRoot = isVoice && voiceCal != null
+        ? _resolveVocalHome(_appVocalRangeId(), requiredUpwardSpan: math.min(9, voiceCal.span))
+        : home;
+    final int voiceAvail = isVoice && voiceCal != null ? math.max(0, voiceCal.max - voiceRoot) : 12;
+
     final teachCard = <String, dynamic>{
       'title': 'The 4-Chord Pop Formula: I – V – vi – IV',
       'body':
           'Hundreds of hit pop songs use the same 4-chord recipe! UPPERCASE numbers (I, IV, V) are bright Major chords (C, F, G), while lowercase (vi) is a warm Minor chord (Am).',
       if (!isVoice) 'clef': mod.defaultClef,
-      'midis': isBass ? <int>[48, 52, 55] : <int>[60, 64, 67],
+      'midis': isBass
+          ? <int>[48, 52, 55]
+          : (isVoice && voiceCal != null
+              ? <int>[
+                  voiceRoot,
+                  voiceRoot + math.min(4, voiceAvail),
+                  voiceRoot + math.min(7, voiceAvail),
+                ]
+              : <int>[60, 64, 67]),
       'key_signature': 'C',
       'time_signature': '4/4',
       'rhythm_symbol': '',
@@ -3733,7 +3971,15 @@ class ExerciseGenerator {
         'prompt':
             "In Pop Music's Nashville Number System, why is 'vi' written in lowercase while 'I', 'IV', and 'V' are UPPERCASE?",
         'hint': 'Look at C, F, G (bright Major) vs. Am (cozy Minor)!',
-        'audio_chord': isBass ? <int>[57, 60, 64] : <int>[69, 72, 76],
+        'audio_chord': isBass
+            ? <int>[57, 60, 64]
+            : (isVoice && voiceCal != null
+                ? <int>[
+                    voiceRoot,
+                    voiceRoot + math.min(3, voiceAvail),
+                    voiceRoot + math.min(7, voiceAvail),
+                  ]
+                : <int>[69, 72, 76]),
         'timbre': chordTimbre,
         'choices': <String>[
           'Lowercase means play quieter',
@@ -3748,7 +3994,15 @@ class ExerciseGenerator {
         'prompt':
             'In the key of C Major, which 4 chords are the famous Pop Chorus progression I – V – vi – IV?',
         'hint': 'Count up C(1), D(2), E(3), F(4), G(5), A(6)!',
-        'audio_chord': isBass ? <int>[48, 52, 55] : <int>[60, 64, 67],
+        'audio_chord': isBass
+            ? <int>[48, 52, 55]
+            : (isVoice && voiceCal != null
+                ? <int>[
+                    voiceRoot,
+                    voiceRoot + math.min(4, voiceAvail),
+                    voiceRoot + math.min(7, voiceAvail),
+                  ]
+                : <int>[60, 64, 67]),
         'timbre': chordTimbre,
         'choices': <String>['C – D – E – F', 'Am – Bm – Cm – Dm', 'C – G – Am – F'],
         'correct_index': 2,
@@ -3785,9 +4039,24 @@ class ExerciseGenerator {
           keySignature: 'C',
           customHint: 'Anchor the pop band with resonant bass roots C3 – G2 – A2 – F2 -> C3!'));
     } else if (instrumentId == MusicTheory.instrumentVoice) {
-      exs.add(_makeMicMelodyEx([home + 7, home + 7, home + 9, home + 7, home + 4],
-          'Sing this catchy Pop Chorus hook!', 'voice',
-          tonicMidi: home));
+      final List<int> voiceHook;
+      if (voiceAvail >= 9) {
+        voiceHook = [voiceRoot + 7, voiceRoot + 7, voiceRoot + 9, voiceRoot + 7, voiceRoot + 4];
+      } else if (voiceAvail >= 7) {
+        voiceHook = [voiceRoot + 4, voiceRoot + 4, voiceRoot + 7, voiceRoot + 4, voiceRoot + 2];
+      } else {
+        voiceHook = [
+          voiceRoot,
+          voiceRoot + math.min(2, voiceAvail),
+          voiceRoot + math.min(4, voiceAvail),
+          voiceRoot + math.min(2, voiceAvail),
+          voiceRoot,
+        ];
+      }
+      exs.add(_makeMicMelodyEx(voiceHook,
+          'Sing this catchy Pop Chorus hook (${_fn(voiceHook.first)} – ${_fn(voiceHook[2])})!',
+          'voice',
+          tonicMidi: voiceRoot));
     } else {
       final dname = mod.displayName;
       final rootM = mod.getScaleRootMidi('major', twoOctave: false);
@@ -4085,14 +4354,34 @@ class ExerciseGenerator {
         _makeMajorMinorEx(58, 'major', 'trumpet'),
       ];
     } else if (instrumentId == MusicTheory.instrumentVoice) {
+      final voiceCal = _calibratedVocalBounds();
+      final vRoot = voiceCal != null
+          ? _resolveVocalHome(_appVocalRangeId(), requiredUpwardSpan: math.min(11, voiceCal.span))
+          : home;
+      final int avail = voiceCal != null ? math.max(0, voiceCal.max - vRoot) : 12;
+      final List<int> majArp = avail >= 11
+          ? <int>[vRoot, vRoot + 4, vRoot + 7, vRoot + 11]
+          : <int>[vRoot, vRoot + math.min(4, avail), vRoot + math.min(7, avail), vRoot + math.min(4, avail)];
+      final List<int> minArp = avail >= 10
+          ? <int>[vRoot, vRoot + 3, vRoot + 7, vRoot + 10]
+          : <int>[vRoot, vRoot + math.min(3, avail), vRoot + math.min(7, avail), vRoot + math.min(3, avail)];
+      colorTeachCard['midis'] = majArp;
       exs = [
-        _makeMicMelodyEx([home, home + 4, home + 7, home + 11],
-            'Sing a dreamy Pop Major 7th Arpeggio!', 'voice',
-            tonicMidi: home),
-        _makeMicMelodyEx([home, home + 3, home + 7, home + 10],
-            'Sing a smooth Pop Minor 7th Arpeggio!', 'voice',
-            tonicMidi: home),
-        _makeMajorMinorEx(home, 'major', 'voice'),
+        _makeMicMelodyEx(
+            majArp,
+            avail >= 11
+                ? 'Sing a dreamy Pop Major 7th Arpeggio (${_fn(majArp.first)} – ${_fn(majArp.last)})!'
+                : 'Sing a dreamy Pop Major Color Arpeggio (${_fn(majArp.first)} – ${_fn(majArp[2])})!',
+            'voice',
+            tonicMidi: vRoot),
+        _makeMicMelodyEx(
+            minArp,
+            avail >= 10
+                ? 'Sing a smooth Pop Minor 7th Arpeggio (${_fn(minArp.first)} – ${_fn(minArp.last)})!'
+                : 'Sing a smooth Pop Minor Color Arpeggio (${_fn(minArp.first)} – ${_fn(minArp[2])})!',
+            'voice',
+            tonicMidi: vRoot),
+        _makeMajorMinorEx(vRoot, 'major', 'voice'),
       ];
     } else {
       final dname = mod.displayName;
@@ -4531,7 +4820,11 @@ class ExerciseGenerator {
           }
         case MusicTheory.instrumentVoice:
           final vr = vocalRange!;
-          rootM = _clampi(home, vr.min, math.max(vr.min, vr.max - 12));
+          rootM = _resolveVocalHome(
+            vocalRangeId,
+            requiredUpwardSpan: math.min(12, vr.span),
+          );
+          rootM = _clampi(rootM, vr.min, math.max(vr.min, vr.max - math.min(12, vr.span)));
         default:
           if (isBass) {
             while (rootM + 12 > 62) {
@@ -4545,7 +4838,7 @@ class ExerciseGenerator {
       // the exact same ascending scale intervals!
       final isFlamencoMotif =
           sid == 'spanish_flamenco' && scaleIds.contains('arabic_hijaz');
-      final midis = isFlamencoMotif
+      final rawMidis = isFlamencoMotif
           ? <int>[
               rootM + 7,
               rootM + 5,
@@ -4556,6 +4849,9 @@ class ExerciseGenerator {
               rootM,
             ]
           : _world(sid, rootM, false);
+      final midis = isVoice && vocalRange != null
+          ? [for (final m in rawMidis) if (m >= vocalRange.min && m <= vocalRange.max) m]
+          : rawMidis;
 
       // Avoid root-specific letter formulas like "(E – F – G#...)" when transposed or on Voice.
       var formulaText = _str(ws['formula']);
@@ -5002,6 +5298,9 @@ class ExerciseGenerator {
       if (pr['calibrated'] == true) {
         vLo = _toInt(pr['low'], vLo);
         vHi = _toInt(pr['high'], vHi);
+        final loV = math.min(vLo, vHi);
+        final hiV = math.max(vLo, vHi);
+        return MidiRange(loV, hiV);
       }
       final loV = math.min(vLo, vHi);
       final hiV = math.max(math.max(vLo, vHi), loV + 7);
@@ -5370,12 +5669,19 @@ class ExerciseGenerator {
     }
 
     // 4. Musical ear & echo fundamentals (cycled safely until the session is full)
+    final isVoice = mod.notationMode == MusicTheory.notationPitchBarOnly;
+    final int avail = math.max(0, range.max - root);
+    final int int3 = isVoice ? _largestConsonantVoiceInterval(math.min(4, range.span)) : 4;
+    final int int5 = isVoice ? _largestConsonantVoiceInterval(math.min(7, range.span)) : 7;
+    final int intBig = isVoice ? _largestConsonantVoiceInterval(math.min(12, range.span)) : 12;
+    final int noteMid = (root + math.min(4, avail)).clamp(range.min, range.max).toInt();
+    final int noteTop = (root + math.min(7, avail)).clamp(range.min, range.max).toInt();
     final fundamentals = <Map<String, dynamic>>[
       {
-        'concept_id': 'interval_7',
+        'concept_id': 'interval_$int5',
         'kind': 'interval',
-        'label': 'Perfect 5th',
-        'meta': <String, dynamic>{'semitones': 7, 'root': root},
+        'label': MusicTheory.intervalName(int5),
+        'meta': <String, dynamic>{'semitones': int5, 'root': root},
       },
       {
         'concept_id': 'rhythm_steady_quarters',
@@ -5388,40 +5694,40 @@ class ExerciseGenerator {
         'kind': 'echo',
         'label': 'Echo: Major Arpeggio',
         'meta': <String, dynamic>{
-          'midis': <int>[root, root + 4, root + 7],
+          'midis': <int>[root, noteMid, noteTop],
         },
       },
       {
-        'concept_id': 'note_${root + 4}',
+        'concept_id': 'note_$noteMid',
         'kind': 'note',
-        'label': _fn(root + 4),
-        'meta': <String, dynamic>{'midi': root + 4},
+        'label': _fn(noteMid),
+        'meta': <String, dynamic>{'midi': noteMid},
       },
       {
-        'concept_id': 'interval_4',
+        'concept_id': 'interval_$int3',
         'kind': 'interval',
-        'label': 'Major 3rd',
-        'meta': <String, dynamic>{'semitones': 4, 'root': root},
+        'label': MusicTheory.intervalName(int3),
+        'meta': <String, dynamic>{'semitones': int3, 'root': root},
       },
       {
         'concept_id': 'echo_fund_down',
         'kind': 'echo',
         'label': 'Echo: Mi – Re – Do',
         'meta': <String, dynamic>{
-          'midis': <int>[root + 4, root + 2, root],
+          'midis': <int>[noteMid, (root + math.min(2, avail)).clamp(range.min, range.max).toInt(), root],
         },
       },
       {
-        'concept_id': 'note_${root + 7}',
+        'concept_id': 'note_$noteTop',
         'kind': 'note',
-        'label': _fn(root + 7),
-        'meta': <String, dynamic>{'midi': root + 7},
+        'label': _fn(noteTop),
+        'meta': <String, dynamic>{'midi': noteTop},
       },
       {
-        'concept_id': 'interval_12',
+        'concept_id': 'interval_$intBig',
         'kind': 'interval',
-        'label': 'Octave',
-        'meta': <String, dynamic>{'semitones': 12, 'root': root},
+        'label': MusicTheory.intervalName(intBig),
+        'meta': <String, dynamic>{'semitones': intBig, 'root': root},
       },
     ];
     var guard = 0;
@@ -5439,7 +5745,7 @@ class ExerciseGenerator {
       usedIds[fCid] = true;
       out.add(fEx);
     }
-    return out;
+    return isVoice ? _attachVocalTonic(out, root) : out;
   }
 
   static int _conceptMidi(String conceptId, Map<String, dynamic> meta, int fallback) {
@@ -5564,7 +5870,10 @@ class ExerciseGenerator {
         ex = _makeChordReviewEx(instrumentId, timbre, sym, rng, struggling);
         break;
       case 'interval':
-        final semis = _conceptSemitones(cid, meta);
+        var semis = _conceptSemitones(cid, meta);
+        if (isVoice && semis > rng.span) {
+          semis = _largestConsonantVoiceInterval(rng.span);
+        }
         final iRoot = _fitMidiIntoRange(_toInt(meta['root'] ?? root, root),
             MidiRange(rng.min, math.max(rng.min, rng.max - semis)));
         if (cid.isEmpty) cid = 'interval_$semis';
@@ -5593,8 +5902,8 @@ class ExerciseGenerator {
           eMidis
             ..clear()
             ..add(root)
-            ..add(root + 2)
-            ..add(root + 4);
+            ..add((root + 2).clamp(rng.min, rng.max))
+            ..add((root + 4).clamp(rng.min, rng.max));
         }
         ex = _buildEchoPlayEx(instrumentId, eMidis, '', '', rng);
         if (isVoice) ex['tonic_midi'] = root;
@@ -5605,8 +5914,14 @@ class ExerciseGenerator {
         if (fm < 0) return <String, dynamic>{};
         kind = 'note';
         cid = 'note_$fm';
-        ex = _makeNoteReviewEx(instrumentId, timbre,
-            _fitMidiIntoRange(fm, MidiRange(rng.min - 7, rng.max + 7)), slot, rng, root);
+        ex = _makeNoteReviewEx(
+          instrumentId,
+          timbre,
+          _fitMidiIntoRange(fm, isVoice ? rng : MidiRange(rng.min - 7, rng.max + 7)),
+          slot,
+          rng,
+          root,
+        );
     }
 
     if (ex.isEmpty) return <String, dynamic>{};

@@ -253,7 +253,7 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
   String _vocalRangeSig() {
     final app = AppState.instance;
     final pr = app.getPersonalVocalRange();
-    return '${app.vocalRangeId}:${pr['calibrated']}:${pr['low']}:${pr['high']}';
+    return '${app.vocalRangeId}:${pr['calibrated']}:${pr['low']}:${pr['high']}:${pr['comfortable_home']}';
   }
 
   void _onAppStateChanged() {
@@ -786,7 +786,8 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
           if (!NotationKit.isRestEvent(ev)) NotationKit.eventMidi(ev),
       ];
       _keyShift = VocalCoachAnalyzer.computeOptimalTranspose(
-          midis, (range['low'] as num).toInt(), (range['high'] as num).toInt());
+          midis, (range['low'] as num).toInt(), (range['high'] as num).toInt(),
+          maxShift: 24);
       if (_keyShift != 0) rh = _transpose(rh, _keyShift);
     }
 
@@ -2380,7 +2381,7 @@ class SongbookScreenState extends State<SongbookScreen> with SingleTickerProvide
   Widget _buildMicStandRow(bool narrow) {
     final inst = _inst;
     var noun = 'Fingering';
-    if (inst == MusicTheory.instrumentPiano) {
+    if (inst == MusicTheory.instrumentPiano || inst == MusicTheory.instrumentTheory) {
       noun = 'Keys';
     } else if (inst == MusicTheory.instrumentGuitar || inst == MusicTheory.instrumentUkulele) {
       noun = 'Fretboard';

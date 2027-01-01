@@ -1,7 +1,9 @@
+import 'dart:math' as math;
 import 'dart:ui' show Color;
 
 import '../core/music_theory.dart';
 import '../core/ui_theme.dart';
+import '../state/app_state.dart';
 import 'instrument_module.dart';
 
 /// Self-contained InstrumentModule plugin for Singing (Voice).
@@ -53,6 +55,14 @@ class VoiceModule extends InstrumentModule {
   // 3. PLAYABLE RANGES & TRANSPOSITION
   // ===========================================================================
 
+  Map<String, dynamic> _personalRange() {
+    try {
+      return AppState.instance.getPersonalVocalRange();
+    } catch (_) {
+      return const <String, dynamic>{};
+    }
+  }
+
   @override
   int songbookShift(List<dynamic> rawNotes) => 0;
 
@@ -60,13 +70,86 @@ class VoiceModule extends InstrumentModule {
   int get popMelodyShift => 0;
 
   @override
-  MidiRange get duetRange => const MidiRange(60, 72);
+  MidiRange get duetRange {
+    final pr = _personalRange();
+    if (pr['calibrated'] == true) {
+      final lo = (pr['low'] as num?)?.toInt() ?? 60;
+      final hi = (pr['high'] as num?)?.toInt() ?? 72;
+      return MidiRange(math.min(lo, hi), math.max(lo, hi));
+    }
+    return const MidiRange(60, 72);
+  }
 
   @override
-  MidiRange get sprintRange => const MidiRange(60, 74);
+  int adaptDuetMidi(int midi) {
+    final rng = duetRange;
+    var m = midi;
+    while (m > rng.max && m - 12 >= rng.min) {
+      m -= 12;
+    }
+    while (m < rng.min && m + 12 <= rng.max) {
+      m += 12;
+    }
+    if (m < rng.min || m > rng.max) {
+      final pc = MusicTheory.posMod(midi, 12);
+      var best = m.clamp(rng.min, rng.max);
+      var bestDist = 999;
+      for (var cand = rng.min; cand <= rng.max; cand++) {
+        if (MusicTheory.posMod(cand, 12) == pc) {
+          final d = (cand - midi).abs();
+          if (d < bestDist) {
+            bestDist = d;
+            best = cand;
+          }
+        }
+      }
+      return best;
+    }
+    return m;
+  }
 
   @override
-  List<int> get studioDemoNotes => const [60, 62, 64, 65, 67, 69, 71, 72];
+  MidiRange get sprintRange {
+    final pr = _personalRange();
+    if (pr['calibrated'] == true) {
+      final lo = (pr['low'] as num?)?.toInt() ?? 60;
+      final hi = (pr['high'] as num?)?.toInt() ?? 74;
+      return MidiRange(math.min(lo, hi), math.max(lo, hi));
+    }
+    return const MidiRange(60, 74);
+  }
+
+  @override
+  List<int> get studioDemoNotes {
+    final pr = _personalRange();
+    if (pr['calibrated'] == true) {
+      final lo = (pr['low'] as num?)?.toInt() ?? 60;
+      final hi = (pr['high'] as num?)?.toInt() ?? 72;
+      final home = (pr['comfortable_home'] as num?)?.toInt() ?? lo;
+      final root = MusicTheory.resolveVocalExerciseRoot(
+        lo,
+        hi,
+        comfortableHome: home,
+        requiredUpwardSpan: math.min(12, math.max(0, hi - lo)),
+      );
+      final notes = <int>[
+        for (final m
+            in MusicTheory.getScaleMidis(root, scaleId: 'major', includeDescending: false))
+          if (m >= lo && m <= hi) m,
+      ];
+      if (notes.length < 5) {
+        for (var m = lo; m <= hi && notes.length < 8; m++) {
+          if (!MusicTheory.isBlackKey(m) && !notes.contains(m)) {
+            notes.add(m);
+          }
+        }
+        notes.sort();
+      }
+      if (notes.isNotEmpty) return notes;
+      return [lo, hi];
+    }
+    return const [60, 62, 64, 65, 67, 69, 71, 72];
+  }
 
   // ===========================================================================
   // 4. ACOUSTIC TONE COACH & INTONATION ADVICE
@@ -261,238 +344,451 @@ class VoiceModule extends InstrumentModule {
         'sing_register_bridge',
       ];
 
+  static int _largestConsonant(int maxSemi) {
+    const ordered = <int>[12, 9, 8, 7, 5, 4, 3, 2, 1];
+    for (final s in ordered) {
+      if (s <= maxSemi) return s;
+    }
+    return 0;
+  }
+
   @override
   List<Map<String, dynamic>> generateLessonExercises(
-      String genId, int homeMidi) {
+    String genId,
+    int homeMidi, {
+    int? lowMidi,
+    int? highMidi,
+  }) {
     String fn(int m) => MusicTheory.midiToFullName(m);
+    String sol(int m, int tonic) => MusicTheory.midiToMovableSolfege(m, tonic);
+
+    final bool bounded = lowMidi != null || highMidi != null;
+    final int lo = bounded
+        ? math.min(lowMidi ?? homeMidi, highMidi ?? (homeMidi + 14)).clamp(36, 96)
+        : homeMidi;
+    final int hi = bounded
+        ? math.max(lowMidi ?? homeMidi, highMidi ?? (homeMidi + 14)).clamp(lo, 96)
+        : (homeMidi + 14);
+    final int fullSpan = math.max(0, hi - lo);
+
+    int resolveRoot(int need) {
+      if (!bounded) return homeMidi;
+      return MusicTheory.resolveVocalExerciseRoot(
+        lo,
+        hi,
+        comfortableHome: homeMidi,
+        requiredUpwardSpan: math.min(need, fullSpan),
+      );
+    }
+
+    int deg(int root, int semi) {
+      final int avail = math.max(0, hi - root);
+      return (root + math.min(semi, avail)).clamp(lo, hi).toInt();
+    }
+
     switch (genId) {
       case 'sing_sirens':
-        final m0 = fn(homeMidi);
-        final m4 = fn(homeMidi + 4);
-        final m7 = fn(homeMidi + 7);
-        final m12 = fn(homeMidi + 12);
+        final root = resolveRoot(12);
+        final avail = math.max(0, hi - root);
+        final s1 = math.min(4, avail);
+        final s2 = math.min(7, avail);
+        final s3 = math.min(12, avail);
+        final m0 = fn(root);
+        final p1 = root + s1;
+        final p2 = root + s2;
+        final p3 = root + s3;
         final sirenTeach = <String, dynamic>{
           'title': 'Relaxed Breath & Smooth Vocal Sirens',
           'body':
               "Stand or sit tall, drop your shoulders, and take a calm belly breath! Hum 'Nnnn-oooo' like a gentle breeze — slide smoothly up to the peak and float back home without pushing your throat.",
-          'midis': <int>[
-            homeMidi,
-            homeMidi + 4,
-            homeMidi + 7,
-            homeMidi + 4,
-            homeMidi
-          ],
+          'midis': <int>[root, p1, p2, p1, root],
           'key_signature': 'C',
           'time_signature': '',
           'rhythm_symbol': '',
           'timbre': 'voice',
         };
+        final p1Title = s1 == 4 ? 'Gentle 3rd Siren' : 'Gentle ${MusicTheory.intervalName(s1)} Siren';
+        final p2Title = s2 == 7
+            ? '5th Vocal Rollercoaster'
+            : '${MusicTheory.intervalName(s2)} Vocal Rollercoaster';
+        final p3Prompt = s3 >= 12
+            ? 'Full Octave Siren! Sweep effortlessly from $m0 up to high ${fn(p3)} and back home!'
+            : 'Wide ${MusicTheory.intervalName(s3)} Siren! Sweep effortlessly from $m0 up to ${fn(p3)} and back home!';
+        final p3Hint = s3 >= 12
+            ? "Don't get louder at the top — lighten your voice and let a smooth stream of air carry you over the octave!"
+            : "Don't get louder at the top — lighten your voice and let a smooth stream of air carry you smoothly over the peak!";
         return [
           _makeMicGlideEx(
-            homeMidi,
-            homeMidi + 4,
-            homeMidi,
-            'Gentle 3rd Siren: Hum smoothly from $m0 up to $m4 and glide back home!',
+            root,
+            p1,
+            root,
+            '$p1Title: Hum smoothly from $m0 up to ${fn(p1)} and glide back home!',
             "Keep your jaw loose and hum 'Mmmm-oooo' — follow the glowing curve through Start → Peak → Home!",
-            sirenTeach,
+            teachCard: sirenTeach,
+            tonicMidi: root,
           ),
           _makeMicGlideEx(
-            homeMidi,
-            homeMidi + 7,
-            homeMidi,
-            '5th Vocal Rollercoaster: Glide from $m0 up to $m7 and float smoothly down!',
+            root,
+            p2,
+            root,
+            '$p2Title: Glide from $m0 up to ${fn(p2)} and float smoothly down!',
             'Stay light and airy as you climb to the peak — imagine your voice floating upward like a kite!',
+            tonicMidi: root,
           ),
           _makeMicGlideEx(
-            homeMidi,
-            homeMidi + 12,
-            homeMidi,
-            'Full Octave Siren! Sweep effortlessly from $m0 up to high $m12 and back home!',
-            "Don't get louder at the top — lighten your voice and let a smooth stream of air carry you over the octave!",
+            root,
+            p3,
+            root,
+            p3Prompt,
+            p3Hint,
+            tonicMidi: root,
           ),
           _makeMicNoteEx(
-            homeMidi,
+            root,
             "Warm-Up Home Lock: Settle into a calm, steady $m0 ('Laaa')!",
+            tonicMidi: root,
           ),
         ];
       case 'sing_warmup':
+        final root = resolveRoot(5);
+        final n0 = deg(root, 0);
+        final n1 = deg(root, 2);
+        final n2 = deg(root, 4);
+        final n3 = deg(root, 5);
         final warmupTeach = <String, dynamic>{
           'title': 'Vowel Shaping & Steady Pitch Control',
           'body':
               'Keep your shoulders dropped and jaw relaxed as you shape clear, open vowels ("Laaa", "Ohhh", "Miii"). Aim a calm, steady stream of air right into the center of the green pitch bar!',
-          'midis': <int>[homeMidi, homeMidi + 2, homeMidi + 4, homeMidi + 5],
+          'midis': <int>[n0, n1, n2, n3],
           'key_signature': 'C',
           'time_signature': '',
           'rhythm_symbol': '',
           'timbre': 'voice',
         };
-        final w0 = _makeMicNoteEx(homeMidi,
-            "Tall posture & deep belly breath! Sing or hum ${fn(homeMidi)} ('Laaa')");
+        final w0 = _makeMicNoteEx(
+          n0,
+          "Tall posture & deep belly breath! Sing or hum ${fn(n0)} ('Laaa')",
+          tonicMidi: root,
+        );
         w0['teach_card'] = warmupTeach;
         return [
           w0,
-          _makeMicNoteEx(homeMidi + 2,
-              "Round your vowel warmly and sing ${fn(homeMidi + 2)} ('Ohhh')"),
-          _makeMicNoteEx(homeMidi + 4,
-              "Smile bright and sing ${fn(homeMidi + 4)} ('Miii')"),
-          _makeMicNoteEx(homeMidi + 5,
-              'Hold ${fn(homeMidi + 5)} smoothly until the green pitch bar fills!'),
+          _makeMicNoteEx(
+            n1,
+            "Round your vowel warmly and sing ${fn(n1)} ('Ohhh')",
+            tonicMidi: root,
+          ),
+          _makeMicNoteEx(
+            n2,
+            "Smile bright and sing ${fn(n2)} ('Miii')",
+            tonicMidi: root,
+          ),
+          _makeMicNoteEx(
+            n3,
+            'Hold ${fn(n3)} smoothly until the green pitch bar fills!',
+            tonicMidi: root,
+          ),
         ];
       case 'sing_solfege':
+        final root = resolveRoot(7);
+        final n0 = deg(root, 0);
+        final n2 = deg(root, 2);
+        final n4 = deg(root, 4);
+        final n5 = deg(root, 5);
+        final n7 = deg(root, 7);
+        final waveTop = sol(n7, root);
         return [
-          _makeMicMelodyEx([homeMidi, homeMidi + 2, homeMidi + 4],
-              'Climb the steps: Sing Do – Re – Mi!'),
-          _makeMicMelodyEx([homeMidi + 4, homeMidi + 2, homeMidi],
-              'Slide back down: Sing Mi – Re – Do!'),
           _makeMicMelodyEx(
-              [homeMidi, homeMidi + 2, homeMidi + 4, homeMidi + 5],
-              'Go one step higher: Do – Re – Mi – Fa!'),
+            [n0, n2, n4],
+            'Climb the steps (${fn(n0)} – ${fn(n4)}): Sing ${sol(n0, root)} – ${sol(n2, root)} – ${sol(n4, root)}!',
+            tonicMidi: root,
+          ),
           _makeMicMelodyEx(
-              [homeMidi + 7, homeMidi + 5, homeMidi + 4, homeMidi],
-              'Gentle vocal wave: Sol – Fa – Mi – Do!'),
+            [n4, n2, n0],
+            'Slide back down (${fn(n4)} – ${fn(n0)}): Sing ${sol(n4, root)} – ${sol(n2, root)} – ${sol(n0, root)}!',
+            tonicMidi: root,
+          ),
+          _makeMicMelodyEx(
+            [n0, n2, n4, n5],
+            'Go one step higher (${fn(n0)} – ${fn(n5)}): ${sol(n0, root)} – ${sol(n2, root)} – ${sol(n4, root)} – ${sol(n5, root)}!',
+            tonicMidi: root,
+          ),
+          _makeMicMelodyEx(
+            [n7, n5, n4, n0],
+            'Gentle vocal wave (${fn(n7)} – ${fn(n0)}): $waveTop – ${sol(n5, root)} – ${sol(n4, root)} – ${sol(n0, root)}!',
+            tonicMidi: root,
+          ),
         ];
       case 'sing_intervals':
+        final root = resolveRoot(12);
+        final avail = math.max(0, hi - root);
+        final i1 = _largestConsonant(math.min(4, avail));
+        final i2 = _largestConsonant(math.min(7, avail));
+        final stepMid = math.min(5, math.max(0, i2 - 1));
+        final i4 = _largestConsonant(math.min(12, avail));
+        final bigPrompt = i4 >= 12
+            ? 'Big Octave Leap! Jump from low ${fn(root)} (Do) to high ${fn(root + 12)} (Do)!'
+            : 'Big ${MusicTheory.intervalName(i4)} Leap! Jump from ${fn(root)} up to ${fn(root + i4)}!';
         return [
-          _makeMicMelodyEx([homeMidi, homeMidi + 4],
-              'Sing a Happy Major 3rd jump (Do -> Mi)!'),
-          _makeMicMelodyEx([homeMidi, homeMidi + 7],
-              'Sing a Hero Perfect 5th jump (Do -> Sol)!'),
-          _makeMicMelodyEx([homeMidi, homeMidi + 5, homeMidi + 7],
-              'Step & leap: Do -> Fa -> Sol!'),
-          _makeMicMelodyEx([homeMidi, homeMidi + 12],
-              'Big Octave Leap! Jump from low Do to high Do!'),
+          _makeMicMelodyEx(
+            [root, root + i1],
+            'Sing a Happy ${MusicTheory.intervalName(i1)} jump (${fn(root)} → ${fn(root + i1)})!',
+            tonicMidi: root,
+          ),
+          _makeMicMelodyEx(
+            [root, root + i2],
+            'Sing a Hero ${MusicTheory.intervalName(i2)} jump (${fn(root)} → ${fn(root + i2)})!',
+            tonicMidi: root,
+          ),
+          _makeMicMelodyEx(
+            [root, root + stepMid, root + i2],
+            'Step & leap (${fn(root)} → ${fn(root + stepMid)} → ${fn(root + i2)}): ${sol(root, root)} → ${sol(root + stepMid, root)} → ${sol(root + i2, root)}!',
+            tonicMidi: root,
+          ),
+          _makeMicMelodyEx(
+            [root, root + i4],
+            bigPrompt,
+            tonicMidi: root,
+          ),
         ];
       case 'sing_melodies':
+        final root = resolveRoot(7);
+        final n0 = deg(root, 0);
+        final n2 = deg(root, 2);
+        final n4 = deg(root, 4);
+        final n7 = deg(root, 7);
+        final s0 = sol(n0, root);
+        final s2 = sol(n2, root);
+        final s4 = sol(n4, root);
+        final s7 = sol(n7, root);
         return [
-          _makeMicMelodyEx([homeMidi, homeMidi, homeMidi + 7, homeMidi + 7],
-              'Twinkle Twinkle opening: Do – Do – Sol – Sol!'),
           _makeMicMelodyEx(
-              [homeMidi + 4, homeMidi + 2, homeMidi, homeMidi + 2],
-              'Mary Had a Little Lamb: Mi – Re – Do – Re!'),
-          _makeMicMelodyEx([homeMidi, homeMidi + 2, homeMidi + 4, homeMidi],
-              'Frère Jacques: Do – Re – Mi – Do!'),
-          _makeMicMelodyEx([homeMidi, homeMidi + 4, homeMidi + 7, homeMidi + 4],
-              'Happy Songbird Arpeggio: Do – Mi – Sol – Mi!'),
+            [n0, n0, n7, n7],
+            'Twinkle Twinkle opening (${fn(n0)} – ${fn(n7)}): $s0 – $s0 – $s7 – $s7!',
+            tonicMidi: root,
+          ),
+          _makeMicMelodyEx(
+            [n4, n2, n0, n2],
+            'Mary Had a Little Lamb (${fn(n4)} – ${fn(n0)}): $s4 – $s2 – $s0 – $s2!',
+            tonicMidi: root,
+          ),
+          _makeMicMelodyEx(
+            [n0, n2, n4, n0],
+            'Frère Jacques (${fn(n0)} – ${fn(n4)}): $s0 – $s2 – $s4 – $s0!',
+            tonicMidi: root,
+          ),
+          _makeMicMelodyEx(
+            [n0, n4, n7, n4],
+            'Happy Songbird Arpeggio (${fn(n0)} – ${fn(n7)}): $s0 – $s4 – $s7 – $s4!',
+            tonicMidi: root,
+          ),
         ];
       case 'sing_agility_runs':
+        final root = resolveRoot(12);
+        final avail = math.max(0, hi - root);
+        final n0 = deg(root, 0);
+        final n2 = deg(root, 2);
+        final n4 = deg(root, 4);
+        final n5 = deg(root, 5);
+        final n7 = deg(root, 7);
+        final arpBounce = <int>[n0, n4, n7, n4, n0];
         final agilityTeach = <String, dynamic>{
           'title': 'Vocal Agility: Pentatonic Runs & Crisp Arpeggios',
           'body':
               'Great pop & R&B runs feel light, bouncy, and clean — never heavy! Keep your breath flowing steadily while tapping each note cleanly like stepping stones.',
-          'midis': <int>[
-            homeMidi,
-            homeMidi + 4,
-            homeMidi + 7,
-            homeMidi + 4,
-            homeMidi
-          ],
+          'midis': arpBounce,
           'key_signature': 'C',
           'time_signature': '',
           'rhythm_symbol': '',
           'timbre': 'voice',
         };
         final ex0 = _makeMicMelodyEx(
-          [homeMidi, homeMidi + 4, homeMidi + 7, homeMidi + 4, homeMidi],
-          'Crisp Arpeggio Bounce: Sing Do – Mi – Sol – Mi – Do!',
-          0.44,
-          "Keep each note clean and buoyant on 'La' — imagine bouncing lightly across stones!",
+          arpBounce,
+          'Crisp Arpeggio Bounce (${fn(n0)} – ${fn(n7)}): Sing ${sol(n0, root)} – ${sol(n4, root)} – ${sol(n7, root)} – ${sol(n4, root)} – ${sol(n0, root)}!',
+          holdPerNote: 0.44,
+          hintText:
+              "Keep each note clean and buoyant on 'La' — imagine bouncing lightly across stones!",
+          tonicMidi: root,
         );
         ex0['teach_card'] = agilityTeach;
+
+        final List<int> climbRun;
+        final String climbPrompt;
+        if (avail >= 9) {
+          final n9 = root + 9;
+          climbRun = [n0, n2, n4, n7, n9, n7];
+          climbPrompt =
+              'Pop Pentatonic Climb (${fn(n0)} → ${fn(n9)}): Flow smoothly up Do – Re – Mi – Sol – La – Sol!';
+        } else {
+          climbRun = [n0, n2, n4, n5, n7, n5];
+          climbPrompt =
+              'Pop Agility Climb (${fn(n0)} → ${fn(n7)}): Flow smoothly up ${sol(n0, root)} – ${sol(n2, root)} – ${sol(n4, root)} – ${sol(n5, root)} – ${sol(n7, root)} – ${sol(n5, root)}!';
+        }
+
+        final List<int> descRun;
+        final String descPrompt;
+        if (avail >= 9) {
+          final n9 = root + 9;
+          descRun = [n9, n7, n4, n2, n0];
+          descPrompt =
+              'Smooth Descending Riff (${fn(n9)} → ${fn(n0)}): Cascade down La – Sol – Mi – Re – Do!';
+        } else {
+          descRun = [n7, n5, n4, n2, n0];
+          descPrompt =
+              'Smooth Descending Riff (${fn(n7)} → ${fn(n0)}): Cascade down ${sol(n7, root)} – ${sol(n5, root)} – ${sol(n4, root)} – ${sol(n2, root)} – ${sol(n0, root)}!';
+        }
+
+        final List<int> cascadeRun;
+        final String cascadePrompt;
+        final String cascadeHint;
+        if (avail >= 12) {
+          final n9 = root + 9;
+          final n12 = root + 12;
+          cascadeRun = [n12, n9, n7, n9, n7, n4, n0];
+          cascadePrompt =
+              'Pop Octave Cascade (${fn(n12)} → ${fn(n0)}): Float lightly down High Do – La – Sol – La – Sol – Mi – Do!';
+          cascadeHint =
+              'Start light and airy on High Do, bounce cleanly through the La–Sol turn, and land warmly on home Do!';
+        } else if (avail >= 9) {
+          final n9 = root + 9;
+          cascadeRun = [n9, n7, n5, n7, n5, n4, n0];
+          cascadePrompt =
+              'Pop Melodic Cascade (${fn(n9)} → ${fn(n0)}): Float lightly down La – Sol – Fa – Sol – Fa – Mi – Do!';
+          cascadeHint =
+              'Start light and airy on ${fn(n9)}, bounce cleanly through the turn, and land warmly on home ${fn(n0)}!';
+        } else {
+          cascadeRun = [n7, n5, n4, n5, n4, n2, n0];
+          cascadePrompt =
+              'Pop Melodic Cascade (${fn(n7)} → ${fn(n0)}): Float lightly down ${sol(n7, root)} – ${sol(n5, root)} – ${sol(n4, root)} – ${sol(n5, root)} – ${sol(n4, root)} – ${sol(n2, root)} – ${sol(n0, root)}!';
+          cascadeHint =
+              'Start light and airy on ${fn(n7)}, bounce cleanly through the middle turn, and land warmly on home ${fn(n0)}!';
+        }
+
         return [
           ex0,
           _makeMicMelodyEx(
-            [
-              homeMidi,
-              homeMidi + 2,
-              homeMidi + 4,
-              homeMidi + 7,
-              homeMidi + 9,
-              homeMidi + 7
-            ],
-            'Pop Pentatonic Climb: Flow smoothly up Do – Re – Mi – Sol – La – Sol!',
-            0.42,
-            'Connect all 6 pentatonic notes in ONE smooth breath without squeezing your throat!',
+            climbRun,
+            climbPrompt,
+            holdPerNote: 0.42,
+            hintText:
+                'Connect all 6 notes in ONE smooth breath without squeezing your throat!',
+            tonicMidi: root,
           ),
           _makeMicMelodyEx(
-            [homeMidi + 9, homeMidi + 7, homeMidi + 4, homeMidi + 2, homeMidi],
-            'Smooth Descending Riff: Cascade down La – Sol – Mi – Re – Do!',
-            0.42,
-            "Keep your posture tall even as the pitch descends — don't drop your chin!",
+            descRun,
+            descPrompt,
+            holdPerNote: 0.42,
+            hintText:
+                "Keep your posture tall even as the pitch descends — don't drop your chin!",
+            tonicMidi: root,
           ),
           _makeMicMelodyEx(
-            [
-              homeMidi + 12,
-              homeMidi + 9,
-              homeMidi + 7,
-              homeMidi + 9,
-              homeMidi + 7,
-              homeMidi + 4,
-              homeMidi
-            ],
-            'Pop Octave Cascade: Float lightly down High Do – La – Sol – La – Sol – Mi – Do!',
-            0.42,
-            'Start light and airy on High Do, bounce cleanly through the La–Sol turn, and land warmly on home Do!',
+            cascadeRun,
+            cascadePrompt,
+            holdPerNote: 0.42,
+            hintText: cascadeHint,
+            tonicMidi: root,
           ),
         ];
       case 'sing_pop_hooks':
+        final root = resolveRoot(12);
+        final avail = math.max(0, hi - root);
+        final n0 = deg(root, 0);
+        final n2 = deg(root, 2);
+        final n4 = deg(root, 4);
+        final n5 = deg(root, 5);
+        final n7 = deg(root, 7);
+
+        final List<int> hook1;
+        final List<int> hook2;
+        final String hook2Prompt;
+        final String hook2Hint;
+        final List<int> hook3;
+        final List<int> hook4;
+        if (avail >= 12) {
+          final n9 = root + 9;
+          final n12 = root + 12;
+          hook1 = [n4, n7, n9, n7, n4];
+          hook2 = [n5, n7, n9, n12];
+          hook2Prompt =
+              'Pop Hook 2 (Pre-Chorus Build, ${fn(n5)} → ${fn(n12)}): Lift smoothly up Fa – Sol – La – High Do!';
+          hook2Hint =
+              'Take a full, quiet breath first and let the air carry the energy up to High Do!';
+          hook3 = [n9, n7, n5, n4, n2];
+          hook4 = [n7, n9, n7, n4, n2, n0];
+        } else if (avail >= 9) {
+          final n9 = root + 9;
+          hook1 = [n4, n7, n9, n7, n4];
+          hook2 = [n4, n5, n7, n9];
+          hook2Prompt =
+              'Pop Hook 2 (Pre-Chorus Build, ${fn(n4)} → ${fn(n9)}): Lift smoothly up Mi – Fa – Sol – La!';
+          hook2Hint =
+              'Take a full, quiet breath first and let the air carry the energy up to ${fn(n9)}!';
+          hook3 = [n9, n7, n5, n4, n2];
+          hook4 = [n7, n9, n7, n4, n2, n0];
+        } else {
+          hook1 = [n2, n4, n7, n4, n2];
+          hook2 = [n0, n4, n5, n7];
+          hook2Prompt =
+              'Pop Hook 2 (Pre-Chorus Build, ${fn(n0)} → ${fn(n7)}): Lift smoothly up ${sol(n0, root)} – ${sol(n4, root)} – ${sol(n5, root)} – ${sol(n7, root)}!';
+          hook2Hint =
+              'Take a full, quiet breath first and let the air carry the energy up to ${fn(n7)}!';
+          hook3 = [n7, n5, n4, n2, n0];
+          hook4 = [n4, n7, n5, n4, n2, n0];
+        }
+
         final popTeach = <String, dynamic>{
           'title': 'Pop Chorus Hooks: Breath & Bright Resonance',
           'body':
               'Modern pop hooks soar over the I – V – vi – IV progression! Take a silent catch-breath before each hook, smile slightly with your cheekbones for bright resonance, and land cleanly on the target bars.',
-          'midis': <int>[
-            homeMidi + 4,
-            homeMidi + 7,
-            homeMidi + 9,
-            homeMidi + 7,
-            homeMidi + 4
-          ],
+          'midis': hook1,
           'key_signature': 'C',
           'time_signature': '',
           'rhythm_symbol': '',
           'timbre': 'voice',
         };
+        final hook1Sol = hook1.map((m) => sol(m, root)).join(' – ');
         final p0 = _makeMicMelodyEx(
-          [homeMidi + 4, homeMidi + 7, homeMidi + 9, homeMidi + 7, homeMidi + 4],
-          'Pop Hook 1 (Over I – V): Sing the Starlight Chorus lift (Mi – Sol – La – Sol – Mi)!',
-          0.48,
-          'Bright forward resonance! Imagine your voice ringing out toward the back of the room!',
+          hook1,
+          'Pop Hook 1 (Over I – V, ${fn(hook1.first)} – ${fn(hook1[2])}): Sing the Starlight Chorus lift ($hook1Sol)!',
+          holdPerNote: 0.48,
+          hintText:
+              'Bright forward resonance! Imagine your voice ringing out toward the back of the room!',
+          tonicMidi: root,
         );
         p0['teach_card'] = popTeach;
         return [
           p0,
           _makeMicMelodyEx(
-            [homeMidi + 5, homeMidi + 7, homeMidi + 9, homeMidi + 12],
-            'Pop Hook 2 (Pre-Chorus Build): Lift smoothly up Fa – Sol – La – High Do!',
-            0.48,
-            'Take a full, quiet breath first and let the air carry the energy up to High Do!',
+            hook2,
+            hook2Prompt,
+            holdPerNote: 0.48,
+            hintText: hook2Hint,
+            tonicMidi: root,
           ),
           _makeMicMelodyEx(
-            [
-              homeMidi + 9,
-              homeMidi + 7,
-              homeMidi + 5,
-              homeMidi + 4,
-              homeMidi + 2
-            ],
-            'Pop Hook 3 (Expressive vi – IV): Sing this smooth heartfelt chorus line!',
-            0.48,
-            'Keep your tone warm and connected — smooth legato vowels make pop melodies shine!',
+            hook3,
+            'Pop Hook 3 (Expressive vi – IV, ${fn(hook3.first)} → ${fn(hook3.last)}): Sing this smooth heartfelt chorus line!',
+            holdPerNote: 0.48,
+            hintText:
+                'Keep your tone warm and connected — smooth legato vowels make pop melodies shine!',
+            tonicMidi: root,
           ),
           _makeMicMelodyEx(
-            [
-              homeMidi + 7,
-              homeMidi + 9,
-              homeMidi + 7,
-              homeMidi + 4,
-              homeMidi + 2,
-              homeMidi
-            ],
-            'Pop Chorus Finale: Sing the anthem hook and land right on home Do!',
-            0.46,
-            'Support the final note with steady breath so it stays centered in the green zone!',
+            hook4,
+            'Pop Chorus Finale (${fn(hook4.first)} → ${fn(n0)}): Sing the anthem hook and land right on home ${fn(n0)}!',
+            holdPerNote: 0.46,
+            hintText:
+                'Support the final note with steady breath so it stays centered in the green zone!',
+            tonicMidi: root,
           ),
         ];
       case 'sing_rhythm_phrasing':
+        final root = resolveRoot(7);
+        final n0 = deg(root, 0);
+        final n2 = deg(root, 2);
+        final n4 = deg(root, 4);
+        final n7 = deg(root, 7);
         return [
           {
             'type': 'rhythm_tap',
@@ -503,13 +799,16 @@ class VoiceModule extends InstrumentModule {
             'bpm': 92,
             'beats': <double>[0.0, 1.0, 2.0, 3.0],
             'total_beats': 4.0,
+            'tonic_midi': root,
             'timbre': 'voice',
           },
           _makeMicMelodyEx(
-            [homeMidi, homeMidi + 4, homeMidi + 4, homeMidi + 7],
-            'Vocal Phrase 1: Sing a punchy on-the-beat pop hook (Do – Mi – Mi – Sol)!',
-            0.45,
-            'Start each note cleanly right with your breath — crisp entrances lock you into the groove!',
+            [n0, n4, n4, n7],
+            'Vocal Phrase 1 (${fn(n0)} – ${fn(n7)}): Sing a punchy on-the-beat pop hook (${sol(n0, root)} – ${sol(n4, root)} – ${sol(n4, root)} – ${sol(n7, root)})!',
+            holdPerNote: 0.45,
+            hintText:
+                'Start each note cleanly right with your breath — crisp entrances lock you into the groove!',
+            tonicMidi: root,
           ),
           {
             'type': 'rhythm_tap',
@@ -520,65 +819,108 @@ class VoiceModule extends InstrumentModule {
             'bpm': 90,
             'beats': <double>[0.0, 1.0, 1.5, 2.0, 3.0],
             'total_beats': 4.0,
+            'tonic_midi': root,
             'timbre': 'voice',
           },
           _makeMicMelodyEx(
-            [homeMidi + 7, homeMidi + 7, homeMidi + 4, homeMidi + 2, homeMidi],
-            'Vocal Phrase 2: Sing the groovy chorus turnaround home (Sol – Sol – Mi – Re – Do)!',
-            0.45,
-            'Keep your breath buoyant and land warmly on the final home note!',
+            [n7, n7, n4, n2, n0],
+            'Vocal Phrase 2 (${fn(n7)} → ${fn(n0)}): Sing the groovy chorus turnaround home (${sol(n7, root)} – ${sol(n7, root)} – ${sol(n4, root)} – ${sol(n2, root)} – ${sol(n0, root)})!',
+            holdPerNote: 0.45,
+            hintText:
+                'Keep your breath buoyant and land warmly on the final home note!',
+            tonicMidi: root,
           ),
         ];
       case 'sing_register_bridge':
-        final m0 = fn(homeMidi);
-        final m2 = fn(homeMidi + 2);
-        final m9 = fn(homeMidi + 9);
-        final m12 = fn(homeMidi + 12);
-        final m14 = fn(homeMidi + 14);
+        final root = resolveRoot(12);
+        final avail = math.max(0, hi - root);
+        final int bLo;
+        final int bHi;
+        if (bounded) {
+          final cls = MusicTheory.classifyVocalRange(
+            lo,
+            math.max(hi, lo + 5),
+            comfortableHome: homeMidi,
+          );
+          bLo = (cls['bridge_low'] as int).clamp(lo, hi);
+          bHi = (cls['bridge_high'] as int).clamp(bLo, hi);
+        } else {
+          bLo = root + 2;
+          bHi = root + 9;
+        }
+        final topSemi = _largestConsonant(math.min(12, avail));
+        final topMidi = (root + topSemi).clamp(lo, hi);
+        var extStart = bounded ? math.min(root + 2, bLo).clamp(lo, hi) : (root + 2);
+        var extPeak = bounded ? math.min(root + 14, hi).clamp(extStart, hi) : (root + 14);
+        if (bounded && extPeak <= extStart && hi > lo) {
+          extStart = lo;
+          extPeak = hi;
+        }
+        final m0 = fn(root);
         final bridgeTeach = <String, dynamic>{
           'title': 'Smooth Chest-to-Head Voice Bridge (Passaggio)',
           'body':
               "Every singer has a natural bridge between warm low Chest Voice and bright floating Head Voice! Instead of pushing louder as you climb, round your lips into a soft 'Oooo' and let your voice thin out smoothly like silk.",
-          'midis': <int>[
-            homeMidi,
-            homeMidi + 7,
-            homeMidi + 12,
-            homeMidi + 7,
-            homeMidi
-          ],
+          'midis': bounded
+              ? <int>[root, bLo, bHi, bLo, root]
+              : <int>[root, root + 7, root + 12, root + 7, root],
           'key_signature': 'C',
           'time_signature': '',
           'rhythm_symbol': '',
           'timbre': 'voice',
         };
+        final bridgeGlidePrompt = topSemi >= 12
+            ? 'Chest-to-Head Octave Bridge: Glide seamlessly from warm $m0 into floating ${fn(topMidi)} and back!'
+            : 'Chest-to-Head ${MusicTheory.intervalName(topSemi)} Bridge: Glide seamlessly from warm $m0 into floating ${fn(topMidi)} and back!';
+        final List<int> bridgeLeaps;
+        final String bridgeLeapsPrompt;
+        final String bridgeLeapsHint;
+        if (avail >= 12) {
+          bridgeLeaps = [root, root + 7, root + 12, root + 7, root];
+          bridgeLeapsPrompt =
+              'Bridge Leaps ($m0 – ${fn(root + 7)} – ${fn(root + 12)}): Sing Do – Sol – High Do – Sol – Do with a relaxed throat!';
+          bridgeLeapsHint =
+              'Lift your soft palate (like the start of a tiny yawn) before jumping up to High Do!';
+        } else {
+          final midLeap = deg(root, 4);
+          bridgeLeaps = [root, midLeap, topMidi, midLeap, root];
+          bridgeLeapsPrompt =
+              'Bridge Leaps ($m0 – ${fn(midLeap)} – ${fn(topMidi)}): Sing smoothly across your register bridge with a relaxed throat!';
+          bridgeLeapsHint =
+              'Lift your soft palate (like the start of a tiny yawn) before jumping up to ${fn(topMidi)}!';
+        }
         return [
           _makeMicGlideEx(
-            homeMidi + 2,
-            homeMidi + 9,
-            homeMidi + 2,
-            "Middle Bridge Glide: Float gently on 'Oooo' from $m2 up to $m9 and back!",
+            bLo,
+            bHi,
+            bLo,
+            "Middle Bridge Glide: Float gently on 'Oooo' from ${fn(bLo)} up to ${fn(bHi)} and back!",
             "Relax your tongue & jaw — soften slightly in the middle so there's zero vocal crack!",
-            bridgeTeach,
+            teachCard: bridgeTeach,
+            tonicMidi: root,
           ),
           _makeMicGlideEx(
-            homeMidi,
-            homeMidi + 12,
-            homeMidi,
-            'Chest-to-Head Octave Bridge: Glide seamlessly from warm $m0 into floating $m12 and back!',
+            root,
+            topMidi,
+            root,
+            bridgeGlidePrompt,
             'Imagine humming through a straw — steady gentle airflow bridges chest and head voice effortlessly!',
+            tonicMidi: root,
           ),
           _makeMicMelodyEx(
-            [homeMidi, homeMidi + 7, homeMidi + 12, homeMidi + 7, homeMidi],
-            'Bridge Leaps: Sing Do – Sol – High Do – Sol – Do with a relaxed throat!',
-            0.48,
-            'Lift your soft palate (like the start of a tiny yawn) before jumping up to High Do!',
+            bridgeLeaps,
+            bridgeLeapsPrompt,
+            holdPerNote: 0.48,
+            hintText: bridgeLeapsHint,
+            tonicMidi: root,
           ),
           _makeMicGlideEx(
-            homeMidi + 2,
-            homeMidi + 14,
-            homeMidi + 2,
-            'Extended Head-Voice Float: Siren lightly from $m2 up to soaring $m14 and back down!',
+            extStart,
+            extPeak,
+            extStart,
+            'Extended Head-Voice Float: Siren lightly from ${fn(extStart)} up to soaring ${fn(extPeak)} and back down!',
             'Keep the top note light, effortless, and floating — zero neck tension!',
+            tonicMidi: root,
           ),
         ];
       default:
@@ -593,8 +935,12 @@ class VoiceModule extends InstrumentModule {
   @override
   int getScaleRootMidi(String scaleId, {bool twoOctave = false}) => 60;
 
-  Map<String, dynamic> _makeMicNoteEx(int targetMidi, String prompt) {
-    return {
+  Map<String, dynamic> _makeMicNoteEx(
+    int targetMidi,
+    String prompt, {
+    int? tonicMidi,
+  }) {
+    final ex = <String, dynamic>{
       'type': 'mic_pitch_match',
       'prompt': prompt,
       'hint':
@@ -603,16 +949,19 @@ class VoiceModule extends InstrumentModule {
       'hold_seconds': 0.72,
       'timbre': 'voice',
     };
+    if (tonicMidi != null) ex['tonic_midi'] = tonicMidi;
+    return ex;
   }
 
   Map<String, dynamic> _makeMicMelodyEx(
     List<int> midis,
-    String prompt, [
+    String prompt, {
     double holdPerNote = 0.55,
     String hintText =
         'Listen to the melody first, then sing each glowing pitch bar in order!',
-  ]) {
-    return {
+    int? tonicMidi,
+  }) {
+    final ex = <String, dynamic>{
       'type': 'mic_melody_sing',
       'prompt': prompt,
       'hint': hintText,
@@ -620,6 +969,8 @@ class VoiceModule extends InstrumentModule {
       'hold_per_note': holdPerNote,
       'timbre': 'voice',
     };
+    if (tonicMidi != null) ex['tonic_midi'] = tonicMidi;
+    return ex;
   }
 
   Map<String, dynamic> _makeMicGlideEx(
@@ -627,9 +978,10 @@ class VoiceModule extends InstrumentModule {
     int peakMidi,
     int endMidi,
     String prompt,
-    String hintText, [
+    String hintText, {
     Map<String, dynamic> teachCard = const {},
-  ]) {
+    int? tonicMidi,
+  }) {
     final ex = <String, dynamic>{
       'type': 'mic_vocal_glide',
       'prompt': prompt,
@@ -642,6 +994,7 @@ class VoiceModule extends InstrumentModule {
     if (teachCard.isNotEmpty) {
       ex['teach_card'] = teachCard;
     }
+    if (tonicMidi != null) ex['tonic_midi'] = tonicMidi;
     return ex;
   }
 }

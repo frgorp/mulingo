@@ -414,8 +414,17 @@ class KaraokeScreenState extends State<KaraokeScreen> with SingleTickerProviderS
   }
 
   String _computeRangeSig() {
+    final pr = AppState.instance.getPersonalVocalRange();
     final r = getSingerRange();
-    return '${r.$1}-${r.$2}';
+    return '${r.$1}-${r.$2}-${pr['calibrated']}-${pr['comfortable_home']}';
+  }
+
+  int _resolvedHomeMidi() {
+    final pr = AppState.instance.getPersonalVocalRange();
+    if (pr['calibrated'] == true) {
+      return (pr['comfortable_home'] as num?)?.toInt() ?? 60;
+    }
+    return MusicTheory.getVocalRange(AppState.instance.vocalRangeId)['home_midi'] as int;
   }
 
   void setKeyMode(String mode) {
@@ -438,7 +447,7 @@ class KaraokeScreenState extends State<KaraokeScreen> with SingleTickerProviderS
     if (_keyMode == 'orig' || raw.isEmpty) return 0;
     final midis = [for (final ev in raw) ((ev['midi'] as num?) ?? 60).toInt()];
     final r = getSingerRange();
-    return VocalCoachAnalyzer.computeOptimalTranspose(midis, r.$1, r.$2);
+    return VocalCoachAnalyzer.computeOptimalTranspose(midis, r.$1, r.$2, maxShift: 24);
   }
 
   int _guessSongRoot(List<Map<String, dynamic>> raw) {
@@ -447,9 +456,13 @@ class KaraokeScreenState extends State<KaraokeScreen> with SingleTickerProviderS
       return explicitTonic.toInt();
     }
     if (_isCurrentBuiltin && raw.isNotEmpty) {
+      final pr = AppState.instance.getPersonalVocalRange();
+      final tonicSemi = (_chart['tonic_semi'] as num?)?.toInt() ?? 0;
+      if (pr['calibrated'] == true) {
+        return ((pr['comfortable_home'] as num?)?.toInt() ?? 60) + tonicSemi;
+      }
       final vr = MusicTheory.getVocalRange(
           _lastVocalRangeId.isNotEmpty ? _lastVocalRangeId : AppState.instance.vocalRangeId);
-      final tonicSemi = (_chart['tonic_semi'] as num?)?.toInt() ?? 0;
       return (vr['home_midi'] as int) + tonicSemi;
     }
     if (raw.isEmpty) return 60;
@@ -503,7 +516,17 @@ class KaraokeScreenState extends State<KaraokeScreen> with SingleTickerProviderS
     _lastVocalRangeId = AppState.instance.vocalRangeId;
     _selectedEntry = clamped;
     final s = MusicTheory.karaokeSongs[clamped];
-    loadChart(MusicTheory.buildKaraokeChart(s, vocalRangeId: _lastVocalRangeId), notify: notify);
+    final pr = AppState.instance.getPersonalVocalRange();
+    final int? homeOverride =
+        pr['calibrated'] == true ? (pr['comfortable_home'] as num?)?.toInt() : null;
+    loadChart(
+      MusicTheory.buildKaraokeChart(
+        s,
+        vocalRangeId: _lastVocalRangeId,
+        homeMidiOverride: homeOverride,
+      ),
+      notify: notify,
+    );
   }
 
   /// Selects a built-in (by `id`) or saved imported song. Returns false when unknown.
@@ -1247,11 +1270,11 @@ class KaraokeScreenState extends State<KaraokeScreen> with SingleTickerProviderS
       _importStatus = 'Importing from YouTube...';
     });
     _refreshImportDialog();
-    final vr = MusicTheory.getVocalRange(AppState.instance.vocalRangeId);
+    final homeMidi = _resolvedHomeMidi();
     Map<String, dynamic> res;
     try {
       res = await YouTubeImporter.importFromYoutube(url,
-          extractAudioPitch: _extractPitch, homeMidi: vr['home_midi'] as int);
+          extractAudioPitch: _extractPitch, homeMidi: homeMidi);
     } catch (e) {
       res = {'ok': false, 'message': 'Import failed: $e'};
     }
@@ -1261,9 +1284,8 @@ class KaraokeScreenState extends State<KaraokeScreen> with SingleTickerProviderS
   }
 
   void _onCreateFromPaste() {
-    final vr = MusicTheory.getVocalRange(AppState.instance.vocalRangeId);
     _applyImportResult(YouTubeImporter.createChartFromPastedText(
-        _pasteTitleCtrl.text, _pasteTextCtrl.text, vr['home_midi'] as int));
+        _pasteTitleCtrl.text, _pasteTextCtrl.text, _resolvedHomeMidi()));
   }
 
   // ===========================================================================

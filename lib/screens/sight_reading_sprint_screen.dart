@@ -177,6 +177,7 @@ class SightReadingSprintScreen extends StatefulWidget {
   static String instrumentToggleLabel(String inst) {
     switch (inst) {
       case MusicTheory.instrumentPiano:
+      case MusicTheory.instrumentTheory:
         return 'Piano Keys';
       case MusicTheory.instrumentGuitar:
         return 'Guitar Neck';
@@ -320,7 +321,7 @@ class SightReadingSprintScreenState extends State<SightReadingSprintScreen> {
   String _vocalRangeSig() {
     final app = AppState.instance;
     final pr = app.getPersonalVocalRange();
-    return '${app.vocalRangeId}:${pr['calibrated']}:${pr['low']}:${pr['high']}';
+    return '${app.vocalRangeId}:${pr['calibrated']}:${pr['low']}:${pr['high']}:${pr['comfortable_home']}';
   }
 
   void _onAppStateChanged() {
@@ -496,12 +497,25 @@ class SightReadingSprintScreenState extends State<SightReadingSprintScreen> {
     ];
   }
 
+  int _vocalTonicMidi() {
+    final pr = AppState.instance.getPersonalVocalRange();
+    if (pr['calibrated'] == true) {
+      return (pr['comfortable_home'] as num?)?.toInt() ?? 60;
+    }
+    return (MusicTheory.getVocalRange(AppState.instance.vocalRangeId)['home_midi'] as num?)
+            ?.toInt() ??
+        60;
+  }
+
   void _rebuildForInstrument(String inst) {
     _builtInstrument = inst;
     _lastVocalRangeSig = _vocalRangeSig();
     final mod = _module(inst);
     if (!_supportsInstrumentUnderneath(inst)) _useInstrumentInput = false;
+    final tonic = mod.notationMode == MusicTheory.notationPitchBarOnly ? _vocalTonicMidi() : 60;
     _pitchCtrl.preferFlats = mod.preferFlats;
+    _pitchCtrl.tonicMidi = tonic;
+    _laneCtrl.tonicMidi = tonic;
     _pitchCtrl.setTargetMidi(_currentTargetMidi, instrumentId: inst);
     _toneCtrl.reset();
     _heardText.value = 'HEARD: --';
@@ -538,6 +552,11 @@ class SightReadingSprintScreenState extends State<SightReadingSprintScreen> {
     final card = _currentCard();
     final midi = (card['target_midi'] as num?)?.toInt() ?? 60;
     _currentTargetMidi = midi;
+    final tonic = _module(_inst).notationMode == MusicTheory.notationPitchBarOnly
+        ? _vocalTonicMidi()
+        : 60;
+    _pitchCtrl.tonicMidi = tonic;
+    _laneCtrl.tonicMidi = tonic;
     _pitchCtrl.setTargetMidi(midi, instrumentId: _inst);
     _laneCtrl.configureTargets([midi], holdSec: 0.35);
   }

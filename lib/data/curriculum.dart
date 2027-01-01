@@ -3,6 +3,7 @@ import 'dart:ui' show Color;
 import '../core/map_utils.dart';
 import '../core/music_theory.dart';
 import '../instruments/instrument_registry.dart';
+import '../state/app_state.dart';
 
 /// Progressive Duolingo-style curriculum across all selectable instruments:
 /// - Instrument Learn Path: hands-on fundamentals -> First Octave -> Simple Melodies ->
@@ -112,6 +113,17 @@ class Curriculum {
         (ld['id'] ?? '').toString(): ld,
     };
 
+    Map<String, dynamic> pr = const <String, dynamic>{};
+    try {
+      pr = AppState.instance.getPersonalVocalRange();
+    } catch (_) {
+      pr = const <String, dynamic>{};
+    }
+    final bool isCalibrated = pr['calibrated'] == true;
+    final String rangeTag = isCalibrated
+        ? MusicTheory.formatVocalRangeSummary(pr, compact: true)
+        : '';
+
     // Unit 1: Gentle vocal-first foundations — starter notes, breath/posture,
     // sirens, solfège steps, and 4-note mini songs (leads right into Twinkle!).
     final unit1Lessons = <Map<String, dynamic>>[
@@ -140,8 +152,9 @@ class Curriculum {
     final unit1 = <String, dynamic>{
       'id': 'unit_basics',
       'title': 'Unit 1: Breath, Sirens & Find Your Voice',
-      'subtitle':
-          'Relax your breath, glide through glowing vocal sirens, step through Do–Re–Mi & sing your first mini melodies!',
+      'subtitle': isCalibrated
+          ? '$rangeTag — Relax your breath, glide through glowing vocal sirens, step through Do–Re–Mi & sing your first mini melodies!'
+          : 'Relax your breath, glide through glowing vocal sirens, step through Do–Re–Mi & sing your first mini melodies!',
       'color': const Color(0xFFB85D7A),
       'song_milestone': _milestone(
           'karaoke', 'twinkle', 'Karaoke Milestone: Twinkle Starlight'),
@@ -172,8 +185,9 @@ class Curriculum {
     final unit2 = <String, dynamic>{
       'id': (spotlightRaw['id'] ?? 'unit_singing').toString(),
       'title': 'Unit 2: Ear Echo, Leaps & Your Home Octave',
-      'subtitle':
-          'Echo phrases by ear, nail 3rds/5ths/octaves, unlock all 8 notes of your home octave & sing full melodies!',
+      'subtitle': isCalibrated
+          ? '$rangeTag — Echo phrases by ear, nail 3rds/5ths/leaps, unlock your home range & sing full melodies!'
+          : 'Echo phrases by ear, nail 3rds/5ths/octaves, unlock all 8 notes of your home octave & sing full melodies!',
       'color': const Color(0xFF6D5B8F),
       'song_milestone': _milestone(
           'karaoke', 'amazing_grace', 'Karaoke Milestone: Amazing Grace'),
@@ -289,8 +303,9 @@ class Curriculum {
     final unit6 = <String, dynamic>{
       'id': 'unit_multi_octave',
       'title': 'Unit 6: Extended Vocal Range & Register Bridges',
-      'subtitle':
-          'Connect warm chest voice to floating head voice smoothly and expand beyond a single octave!',
+      'subtitle': isCalibrated
+          ? '$rangeTag — Connect warm chest voice to floating head voice smoothly across your passaggio and full range!'
+          : 'Connect warm chest voice to floating head voice smoothly and expand beyond a single octave!',
       'color': const Color(0xFF6D5B8F),
       'song_milestone': _milestone('karaoke', 'happy_celebration',
           'Karaoke Milestone: Happy Celebration Song'),
