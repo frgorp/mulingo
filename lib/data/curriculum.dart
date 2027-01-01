@@ -57,6 +57,9 @@ class Curriculum {
     if (instrumentId == MusicTheory.instrumentOtamatone) {
       return _getOtamatoneUnits();
     }
+    if (instrumentId == MusicTheory.instrumentTheory) {
+      return getTheoryAndCompositionUnits();
+    }
 
     final units = <Map<String, dynamic>>[];
 
@@ -350,6 +353,8 @@ class Curriculum {
         'subtitle':
             'Train your musical ear on high vs. low, Major vs. Minor moods, steps, skips, and hero leaps!',
         'color': const Color(0xFF5973A3),
+        'song_milestone': _milestone('songbook', 'twinkle_starlight',
+            'Ear Milestone: Twinkle, Twinkle, Little Star'),
         'lessons': <Map<String, dynamic>>[
           lesson('basics_high_low', 'High vs. Low',
               'Tell which musical note climbs higher!', 25, 10, 'HL'),
@@ -374,6 +379,8 @@ class Curriculum {
         'subtitle':
             'Decode Treble & Bass clefs, key signatures, sharps, flats, and ledger lines!',
         'color': const Color(0xFF4A9894),
+        'song_milestone': _milestone('songbook', 'minuet_in_g',
+            'Sight-Reading Milestone: Minuet in G (Bach)'),
         'lessons': <Map<String, dynamic>>[
           lesson('staff_treble_spaces', 'Treble Spaces (F-A-C-E)',
               'The spaces spell FACE — spot them fast!', 30, 14, 'FCE'),
@@ -404,6 +411,8 @@ class Curriculum {
         'subtitle':
             'Master steps, moods, home notes, harmony, and global scale traditions!',
         'color': const Color(0xFF4E89AE),
+        'song_milestone': _milestone('songbook', 'mo_li_hua',
+            'World Harmony Milestone: Mo Li Hua — Jasmine Flower'),
         'lessons': <Map<String, dynamic>>[
           lesson(
               'theory_steps_accidentals',
@@ -448,6 +457,8 @@ class Curriculum {
         'subtitle':
             'Put your theory superpowers to work and write real melodies with mood!',
         'color': const Color(0xFF6D5B8F),
+        'song_milestone': _milestone('songbook', 'fur_elise_theme',
+            'Capstone Milestone: Für Elise Theme (Beethoven)'),
         'lessons': <Map<String, dynamic>>[
           lesson(
               'compose_happy_sad',
@@ -815,6 +826,8 @@ class Curriculum {
       'subtitle':
           'Feel the groove, read rests & dotted notes, and tap real pop rhythms!',
       'color': const Color(0xFFC84B4B),
+      'song_milestone': _milestone('songbook', 'la_cucaracha',
+          'Rhythm Milestone: La Cucaracha (Syncopation!)'),
       'lessons': <Map<String, dynamic>>[
         lesson('rhythm_values', 'Beat Values Quiz',
             'Quarter, Half, Whole, and Eighth notes.', 30, 12, '1-4'),

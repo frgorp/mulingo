@@ -585,7 +585,8 @@ void main() {
       for (final inst in MusicTheory.instrumentOrder) {
         final units = Curriculum.getUnitsForInstrument(inst);
         final isOta = inst == MusicTheory.instrumentOtamatone;
-        expect(units.length, isOta ? 1 : 6);
+        final isTheory = inst == MusicTheory.instrumentTheory;
+        expect(units.length, isTheory ? 5 : (isOta ? 1 : 6));
         final seenSongIds = <String>{};
         for (var uIdx = 0; uIdx < units.length; uIdx++) {
           final ms = units[uIdx]['song_milestone'] as Map?;

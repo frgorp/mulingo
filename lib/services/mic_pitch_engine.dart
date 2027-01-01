@@ -460,7 +460,10 @@ class MicPitchEngine extends ChangeNotifier {
     return out;
   }
 
-  static double _minFreqFor(String id) => id == MusicTheory.instrumentCello ? 60.0 : 70.0;
+  static double _minFreqFor(String id) =>
+      (id == MusicTheory.instrumentCello || id == MusicTheory.instrumentVoice)
+          ? 60.0
+          : 70.0;
 
   static double _maxFreqFor(String id) {
     switch (id) {

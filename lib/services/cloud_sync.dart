@@ -755,6 +755,36 @@ btn.addEventListener("click",async function(){btn.disabled=true;try{var r=await 
       out['enabled_instruments_updated_at'] = math.max(aEnTs, bEnTs);
     }
 
+    // Personal vocal range (merge all 6 fields together by vocal_range_updated_at;
+    // when both timestamps are 0, calibrated wins over uncalibrated).
+    final aVrTs = (a['vocal_range_updated_at'] as num?)?.toInt() ?? 0;
+    final bVrTs = (b['vocal_range_updated_at'] as num?)?.toInt() ?? 0;
+    bool isVocalCalibrated(Map<String, dynamic> prof) {
+      final lo = (prof['vocal_range_low_midi'] as num?)?.toInt() ?? -1;
+      final hi = (prof['vocal_range_high_midi'] as num?)?.toInt() ?? -1;
+      return lo >= 36 && hi <= 96 && hi >= lo + 5;
+    }
+
+    final aCal = isVocalCalibrated(a);
+    final bCal = isVocalCalibrated(b);
+    final pickVocalB =
+        bVrTs > aVrTs || (aVrTs == 0 && bVrTs == 0 && bCal && !aCal);
+    final vrSrc = pickVocalB ? b : a;
+    for (final k in const [
+      'vocal_range',
+      'vocal_range_low_midi',
+      'vocal_range_high_midi',
+      'vocal_range_home_midi',
+      'vocal_range_voice_type',
+      'vocal_range_updated_at',
+    ]) {
+      if (vrSrc.containsKey(k)) {
+        out[k] = vrSrc[k];
+      } else {
+        out.remove(k);
+      }
+    }
+
     // Modular per-instrument progress union (preserves unknown/future instruments!)
     final aIp = a['instrument_progress'] is Map
         ? a['instrument_progress'] as Map

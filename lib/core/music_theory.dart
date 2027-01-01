@@ -17,6 +17,7 @@ class MusicTheory {
   static const String instrumentTrumpet = 'trumpet';
   static const String instrumentVoice = 'voice';
   static const String instrumentOtamatone = 'otamatone';
+  static const String instrumentTheory = 'theory';
 
   // 3-tier instrument notation policy (invariant across all screens)
   static const String notationStaffOnly = 'staff';
@@ -55,6 +56,7 @@ class MusicTheory {
     instrumentTrumpet,
     instrumentVoice,
     instrumentOtamatone,
+    instrumentTheory,
   ];
 
   static const Map<String, Map<String, dynamic>> instruments = {
@@ -166,6 +168,17 @@ class MusicTheory {
       'timbre': 'otamatone',
       'category': 'synth',
       'notation_mode': notationStaffAndThinPitch,
+      'default_clef': 'treble',
+    },
+    instrumentTheory: {
+      'id': instrumentTheory,
+      'name': 'Music Theory',
+      'tagline': 'Ear training, staff reading, rhythm, harmony & songwriting',
+      'color': Color(0xFF5973A3),
+      'accent': Color(0xFF3E537A),
+      'timbre': 'piano',
+      'category': 'theory',
+      'notation_mode': notationStaffOnly,
       'default_clef': 'treble',
     },
   };
@@ -637,6 +650,67 @@ class MusicTheory {
     'soprano': {'id': 'soprano', 'name': 'High / Soprano', 'label': 'C4 – C5', 'min_midi': 60, 'max_midi': 72, 'home_midi': 60},
     'alto': {'id': 'alto', 'name': 'Mid / Alto', 'label': 'G3 – G4', 'min_midi': 55, 'max_midi': 67, 'home_midi': 55},
     'low': {'id': 'low', 'name': 'Low / Tenor-Bass', 'label': 'C3 – C4', 'min_midi': 48, 'max_midi': 60, 'home_midi': 48},
+  };
+
+  static const List<String> vocalVoiceTypeOrder = [
+    'bass', 'baritone', 'tenor', 'alto', 'mezzo', 'soprano',
+  ];
+
+  static const Map<String, Map<String, dynamic>> vocalVoiceTypes = {
+    'bass': {
+      'id': 'bass',
+      'name': 'Bass',
+      'typical_low': 40,
+      'typical_high': 64,
+      'home_midi': 48,
+      'bucket_id': 'low',
+      'desc': 'Rich, deep low voice (typical E2–E4)',
+    },
+    'baritone': {
+      'id': 'baritone',
+      'name': 'Baritone',
+      'typical_low': 43,
+      'typical_high': 65,
+      'home_midi': 50,
+      'bucket_id': 'low',
+      'desc': 'Warm, resonant mid-low voice (typical G2–F4)',
+    },
+    'tenor': {
+      'id': 'tenor',
+      'name': 'Tenor',
+      'typical_low': 48,
+      'typical_high': 69,
+      'home_midi': 55,
+      'bucket_id': 'low',
+      'desc': 'Bright, expressive upper-low voice (typical C3–A4)',
+    },
+    'alto': {
+      'id': 'alto',
+      'name': 'Alto',
+      'typical_low': 53,
+      'typical_high': 77,
+      'home_midi': 60,
+      'bucket_id': 'alto',
+      'desc': 'Warm, velvety mid-high voice (typical F3–F5)',
+    },
+    'mezzo': {
+      'id': 'mezzo',
+      'name': 'Mezzo-Soprano',
+      'typical_low': 57,
+      'typical_high': 81,
+      'home_midi': 62,
+      'bucket_id': 'alto',
+      'desc': 'Rich, flexible mid-upper voice (typical A3–A5)',
+    },
+    'soprano': {
+      'id': 'soprano',
+      'name': 'Soprano',
+      'typical_low': 60,
+      'typical_high': 84,
+      'home_midi': 64,
+      'bucket_id': 'soprano',
+      'desc': 'Clear, soaring high voice (typical C4–C6)',
+    },
   };
 
   static const List<Map<String, dynamic>> karaokeSongs = [
@@ -1476,8 +1550,156 @@ class MusicTheory {
     };
   }
 
-  static Map<String, dynamic> getVocalRange(String rangeId) =>
-      vocalRanges[rangeId] ?? vocalRanges['soprano']!;
+  static int _snapWhiteKeyInRange(int midi, int minMidi, int maxMidi) {
+    final lo = math.min(minMidi, maxMidi);
+    final hi = math.max(minMidi, maxMidi);
+    final clamped = midi.clamp(lo, hi);
+    if (!isBlackKey(clamped)) return clamped;
+    if (clamped + 1 <= hi && !isBlackKey(clamped + 1)) return clamped + 1;
+    if (clamped - 1 >= lo && !isBlackKey(clamped - 1)) return clamped - 1;
+    return clamped;
+  }
+
+  /// Classifies `[lowMidi..highMidi]` into one of the 6 standard voice types
+  /// (`bass`, `baritone`, `tenor`, `alto`, `mezzo`, `soprano`) and computes
+  /// ergonomic comfort-core, home-note, and register-bridge sub-zones.
+  static Map<String, dynamic> classifyVocalRange(
+    int lowMidi,
+    int highMidi, {
+    int? comfortableHome,
+  }) {
+    final int lo = math.min(lowMidi, highMidi).clamp(36, 84).toInt();
+    final int hi = math.max(lowMidi, highMidi).clamp(lo + 5, 96).toInt();
+    final int span = hi - lo;
+    final double mid = (lo + hi) / 2.0;
+
+    late final String voiceType;
+    late final String bucketId;
+    if (mid < 53.0 || (lo <= 41 && hi <= 65)) {
+      voiceType = 'bass';
+      bucketId = 'low';
+    } else if (mid < 57.0) {
+      voiceType = 'baritone';
+      bucketId = 'low';
+    } else if (mid < 60.5) {
+      voiceType = 'tenor';
+      bucketId = mid < 58.0 ? 'low' : 'alto';
+    } else if (mid < 65.5 || (lo <= 55 && hi <= 77)) {
+      voiceType = 'alto';
+      bucketId = 'alto';
+    } else if ((mid < 70.0 && lo < 60) || hi < 71) {
+      voiceType = 'mezzo';
+      bucketId = 'alto';
+    } else {
+      voiceType = 'soprano';
+      bucketId = 'soprano';
+    }
+
+    final vt = vocalVoiceTypes[voiceType]!;
+    final int margin = (span * 0.15).round();
+    final int comfortLow = (lo + margin).clamp(lo, hi).toInt();
+    final int comfortHigh = (hi - margin).clamp(comfortLow, hi).toInt();
+
+    final int home;
+    if (comfortableHome != null &&
+        comfortableHome >= 24 &&
+        comfortableHome <= 108) {
+      home = comfortableHome.clamp(lo, hi).toInt();
+    } else {
+      final int headroom = math.max(0, span - 12);
+      final int rawHome = lo + math.min((span * 0.32).round(), headroom);
+      final int maxHome = span >= 12 ? (hi - 12) : hi;
+      home = _snapWhiteKeyInRange(rawHome, lo, maxHome);
+    }
+
+    final int bridgeLow = (lo + (span * 0.58).round()).clamp(lo, hi).toInt();
+    final int bridgeHigh = (lo + (span * 0.78).round())
+        .clamp(math.min(hi, bridgeLow + 2), hi)
+        .toInt();
+
+    return {
+      'voice_type': voiceType,
+      'voice_type_label': vt['name'] as String,
+      'desc': vt['desc'] as String,
+      'bucket_id': bucketId,
+      'low': lo,
+      'high': hi,
+      'center': mid.round(),
+      'semitone_span': span,
+      'octave_span': span / 12.0,
+      'comfort_low': comfortLow,
+      'comfort_high': comfortHigh,
+      'comfortable_home': home,
+      'bridge_low': bridgeLow,
+      'bridge_high': bridgeHigh,
+    };
+  }
+
+  /// Picks the best white-key-preferred exercise tonic inside `[lowMidi, highMidi]`
+  /// that fits [requiredUpwardSpan] semitones above it whenever the span allows.
+  static int resolveVocalExerciseRoot(
+    int lowMidi,
+    int highMidi, {
+    int? comfortableHome,
+    int requiredUpwardSpan = 7,
+  }) {
+    final int lo = math.min(lowMidi, highMidi).clamp(36, 84).toInt();
+    final int hi = math.max(lowMidi, highMidi).clamp(lo, 96).toInt();
+    final int need = math.max(0, requiredUpwardSpan);
+    final int maxRoot = (hi - need >= lo) ? (hi - need) : lo;
+
+    final int preferred;
+    if (comfortableHome != null &&
+        comfortableHome >= 24 &&
+        comfortableHome <= 108) {
+      preferred = comfortableHome.clamp(lo, maxRoot).toInt();
+    } else {
+      final info = classifyVocalRange(lo, math.max(hi, lo + 5));
+      preferred = (info['comfortable_home'] as int).clamp(lo, maxRoot).toInt();
+    }
+    return _snapWhiteKeyInRange(preferred, lo, maxRoot);
+  }
+
+  /// Human-friendly range string, e.g. `'Baritone · G2–E4 (1.8 oct)'` or
+  /// compact `'Baritone · G2–E4'`.
+  static String formatVocalRangeSummary(
+    Map<String, dynamic> rangeInfo, {
+    bool compact = false,
+  }) {
+    final lo = (rangeInfo['low'] as num?)?.toInt() ?? 60;
+    final hi = (rangeInfo['high'] as num?)?.toInt() ?? 72;
+    var label = (rangeInfo['voice_type_label'] ?? '').toString().trim();
+    if (label.isEmpty) {
+      label = (classifyVocalRange(lo, hi)['voice_type_label'] ?? 'Voice')
+          .toString();
+    }
+    final loName = midiToFullName(lo);
+    final hiName = midiToFullName(hi);
+    if (compact) return '$label · $loName–$hiName';
+    final oct = (rangeInfo['octave_span'] as num?)?.toDouble() ??
+        ((hi - lo).abs() / 12.0);
+    return '$label · $loName–$hiName (${oct.toStringAsFixed(1)} oct)';
+  }
+
+  static Map<String, dynamic> getVocalRange(String rangeId) {
+    final key = rangeId.trim().toLowerCase();
+    if (vocalRanges.containsKey(key)) return vocalRanges[key]!;
+    final vt = vocalVoiceTypes[key];
+    if (vt != null) {
+      final lo = vt['typical_low'] as int;
+      final hi = vt['typical_high'] as int;
+      return {
+        'id': vt['id'],
+        'name': vt['name'],
+        'label': '${midiToFullName(lo)} – ${midiToFullName(hi)}',
+        'min_midi': lo,
+        'max_midi': hi,
+        'home_midi': vt['home_midi'],
+        'bucket_id': vt['bucket_id'],
+      };
+    }
+    return vocalRanges['soprano']!;
+  }
 
   static String detectVocalRangeForMidi(double midiFloat) {
     if (midiFloat <= 0.0) return 'soprano';
@@ -1547,9 +1769,10 @@ class MusicTheory {
     Map<String, dynamic> songDict, {
     String vocalRangeId = 'soprano',
     int transposeSemis = 0,
+    int? homeMidiOverride,
   }) {
     final vr = getVocalRange(vocalRangeId);
-    final home = (vr['home_midi'] as int) + transposeSemis;
+    final home = (homeMidiOverride ?? (vr['home_midi'] as int)) + transposeSemis;
     final tonicSemi = (songDict['tonic_semi'] as num? ?? 0).toInt();
     final bpm = (songDict['bpm'] as num? ?? 96.0).toDouble();
     final secPerBeat = 60.0 / math.max(40.0, bpm);

@@ -146,7 +146,7 @@ void main() {
             familyLabel: isPerc ? 'Percussion' : 'World Folk',
           ));
         }
-        expect(InstrumentRegistry.getAllModules().length, 35);
+        expect(InstrumentRegistry.getAllModules().length, 36);
         expect(InstrumentRegistry.getFamilies().map((f) => f.id), containsAll(['percussion', 'world_folk']));
 
         // Start focused on 2 instruments
@@ -158,7 +158,7 @@ void main() {
         ));
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
-        expect(find.text('2 / 35 active'), findsOneWidget);
+        expect(find.text('2 / 36 active'), findsOneWidget);
 
         // Filter dynamically by the brand-new 'Percussion' family
         await tester.ensureVisible(find.byKey(const Key('inst_catalog_fam_percussion')));
@@ -179,7 +179,7 @@ void main() {
         await tester.tap(find.byKey(const Key('inst_catalog_toggle_custom_erhu_11')));
         await tester.pumpAndSettle();
         expect(AppState.instance.isInstrumentEnabled('custom_erhu_11'), isTrue);
-        expect(find.text('3 / 35 active'), findsOneWidget);
+        expect(find.text('3 / 36 active'), findsOneWidget);
 
         // Verify guard message when trying to disable the last remaining instrument
         AppState.instance.setEnabledInstruments([MusicTheory.instrumentVoice]);
@@ -268,6 +268,8 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
+      await tester.ensureVisible(find.byKey(const Key('onboarding_inst_violin')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('onboarding_inst_violin')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('onboarding_primary')));

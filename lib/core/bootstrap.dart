@@ -28,7 +28,7 @@ class MulingoBootstrap {
   static Future<void> initialize({bool testMode = false}) async {
     if (_initialized && !testMode) return;
 
-    // 1. Register all 9 InstrumentModules and attach MusicTheory & AppState hooks.
+    // 1. Register all built-in InstrumentModules and attach MusicTheory & AppState hooks.
     InstrumentRegistry.initialize();
 
     if (testMode) {
@@ -50,7 +50,9 @@ class MulingoBootstrap {
     _attachSyncListener();
     AppState.onStateSavedHook = CloudSync.instance.scheduleDebouncedAutoSync;
     await AudioEngine.instance.init();
-    AudioEngine.instance.preloadTimbre(AppState.instance.activeInstrument);
+    AudioEngine.instance.preloadTimbre(
+      InstrumentRegistry.getModule(AppState.instance.activeInstrument).timbre,
+    );
     await CloudSync.instance.initialize();
     await SheetMusicScanner.ensureStorageDir();
     await CompositionEvaluator.init();

@@ -8,6 +8,7 @@ import 'guitar_module.dart';
 import 'instrument_module.dart';
 import 'otamatone_module.dart';
 import 'piano_module.dart';
+import 'theory_module.dart';
 import 'trumpet_module.dart';
 import 'ukulele_module.dart';
 import 'violin_module.dart';
@@ -35,6 +36,7 @@ class InstrumentRegistry {
     () => const TrumpetModule(),
     () => const VoiceModule(),
     () => const OtamatoneModule(),
+    () => const TheoryModule(),
   ];
 
   static bool _initialized = false;
@@ -106,7 +108,10 @@ class InstrumentRegistry {
     }
     _modules[iid] = module;
     final timbreId = module.timbre.trim();
-    if (timbreId.isNotEmpty) _byTimbre[timbreId] = module;
+    if (timbreId.isNotEmpty &&
+        (!_byTimbre.containsKey(timbreId) || module.id == timbreId)) {
+      _byTimbre[timbreId] = module;
+    }
     if (!existed) {
       if (insertIndex >= 0 && insertIndex < _order.length) {
         _order.insert(insertIndex, iid);

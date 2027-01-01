@@ -387,13 +387,19 @@ class VocalCoachAnalyzer {
   // STATIC HELPERS
   // ===========================================================================
 
-  /// Finds the semitone shift in [-7, +7] that places the most melody notes inside
-  /// [lowMidi, highMidi]. Ties prefer the smallest |shift| (0 when the song already fits),
-  /// then the shift whose melody center sits closest to the middle of the singer's range.
-  static int computeOptimalTranspose(List<int> midis, int lowMidi, int highMidi) {
+  /// Finds the semitone shift in `[-maxShift, +maxShift]` that places the most melody notes
+  /// inside `[lowMidi, highMidi]`. Ties prefer the smallest `|shift|` (0 when the song already
+  /// fits), then the shift whose melody center sits closest to the middle of the singer's range.
+  static int computeOptimalTranspose(
+    List<int> midis,
+    int lowMidi,
+    int highMidi, {
+    int maxShift = 7,
+  }) {
     if (midis.isEmpty) return 0;
     final lo = math.min(lowMidi, highMidi);
     final hi = math.max(lowMidi, highMidi);
+    final cap = maxShift.abs();
     final notes = <int>[];
     var sumM = 0.0;
     for (final m in midis) {
@@ -407,9 +413,9 @@ class VocalCoachAnalyzer {
 
     var bestShift = 0;
     var bestCount = -1;
-    var bestAbs = 99;
+    var bestAbs = cap + 1;
     var bestCenterErr = 9999.0;
-    for (var shift = -7; shift <= 7; shift++) {
+    for (var shift = -cap; shift <= cap; shift++) {
       var cnt = 0;
       for (final m in notes) {
         final sm = m + shift;
@@ -435,6 +441,14 @@ class VocalCoachAnalyzer {
       }
     }
     return bestShift;
+  }
+
+  /// Preview playback notes for the Vocal Range Finder summary: `[low, home, high, home]`.
+  static List<int> buildRangePreviewNotes(int lowMidi, int homeMidi, int highMidi) {
+    final lo = math.min(lowMidi, highMidi).clamp(36, 96);
+    final hi = math.max(lowMidi, highMidi).clamp(lo, 96);
+    final home = homeMidi.clamp(lo, hi);
+    return [lo, home, hi, home];
   }
 
   /// Do–Mi–Sol–high Do arpeggio in the home key: `[root, root+4, root+7, root+12]`.

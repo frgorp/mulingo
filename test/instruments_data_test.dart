@@ -35,6 +35,7 @@ const List<String> kAllInstruments = [
   'trumpet',
   'voice',
   'otamatone',
+  'theory',
 ];
 
 class _SaxModule extends InstrumentModule {
@@ -53,10 +54,10 @@ void main() {
   });
 
   group('InstrumentRegistry', () {
-    test('registers all 10 built-in modules in canonical order', () {
+    test('registers all 11 built-in modules in canonical order', () {
       InstrumentRegistry.resetDefaults();
       expect(InstrumentRegistry.getAllIds(), kAllInstruments);
-      expect(InstrumentRegistry.getAllModules().length, 10);
+      expect(InstrumentRegistry.getAllModules().length, 11);
       for (final id in kAllInstruments) {
         expect(InstrumentRegistry.hasModule(id), isTrue, reason: id);
         expect(InstrumentRegistry.getModule(id).id, id);
@@ -215,11 +216,12 @@ void main() {
   });
 
   group('Curriculum', () {
-    test('every instrument has valid units and lessons (6 units standard, 1-unit Fun Lab for Otamatone)', () {
+    test('every instrument has valid units and lessons (6 standard, 5 Theory, 1 Otamatone)', () {
       for (final id in kAllInstruments) {
         final units = Curriculum.getUnitsForInstrument(id);
         final isOta = id == MusicTheory.instrumentOtamatone;
-        expect(units.length, isOta ? 1 : 6, reason: id);
+        final isTheory = id == MusicTheory.instrumentTheory;
+        expect(units.length, isTheory ? 5 : (isOta ? 1 : 6), reason: id);
         final seen = <String>{};
         for (final u in units) {
           expect(u['id'], isA<String>());
@@ -240,6 +242,9 @@ void main() {
         if (isOta) {
           expect(seen, containsAll(['otamatone_wah_basics', 'otamatone_glissando', 'otamatone_ode_to_wah']));
           expect(units.first['id'], 'unit_otamatone');
+        } else if (isTheory) {
+          expect(units.first['id'], 'unit_theory_ear_intervals');
+          expect(seen, containsAll(['basics_high_low', 'compose_happy_sad']));
         } else {
           expect(seen, contains('ear_echo_play'), reason: id);
           expect(seen, contains('basics_notes'), reason: id);

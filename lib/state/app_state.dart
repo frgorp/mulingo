@@ -489,6 +489,14 @@ class AppState extends ChangeNotifier {
           (p['vocal_range_low_midi'] as num?)?.toInt() ?? -1;
       p['vocal_range_high_midi'] =
           (p['vocal_range_high_midi'] as num?)?.toInt() ?? -1;
+      p['vocal_range_home_midi'] =
+          (p['vocal_range_home_midi'] as num?)?.toInt() ?? -1;
+      final rawVt =
+          (p['vocal_range_voice_type'] ?? '').toString().trim().toLowerCase();
+      p['vocal_range_voice_type'] =
+          MusicTheory.vocalVoiceTypes.containsKey(rawVt) ? rawVt : '';
+      p['vocal_range_updated_at'] =
+          math.max(0, (p['vocal_range_updated_at'] as num?)?.toInt() ?? 0);
       if (!p.containsKey('onboarding_completed')) {
         p['onboarding_completed'] = (p['xp'] as int) > 0 ||
             (p['completed_lessons'] as Map).isNotEmpty;
@@ -643,6 +651,9 @@ class AppState extends ChangeNotifier {
       'practice_input_mode': practiceModeTouch,
       'vocal_range_low_midi': -1,
       'vocal_range_high_midi': -1,
+      'vocal_range_home_midi': -1,
+      'vocal_range_voice_type': '',
+      'vocal_range_updated_at': 0,
       'onboarding_completed': markOnboarded,
       'xp': 0,
       'gems': 25,
@@ -929,33 +940,90 @@ class AppState extends ChangeNotifier {
     final lo = (p['vocal_range_low_midi'] as num?)?.toInt() ?? -1;
     final hi = (p['vocal_range_high_midi'] as num?)?.toInt() ?? -1;
     final calibrated = lo >= 36 && hi <= 96 && hi >= lo + 5;
+    final updatedAt =
+        math.max(0, (p['vocal_range_updated_at'] as num?)?.toInt() ?? 0);
     if (calibrated) {
+      final savedHome = (p['vocal_range_home_midi'] as num?)?.toInt() ?? -1;
+      final validHome =
+          (savedHome >= lo && savedHome <= hi) ? savedHome : null;
+      final info = MusicTheory.classifyVocalRange(
+        lo,
+        hi,
+        comfortableHome: validHome,
+      );
+      final savedVt =
+          (p['vocal_range_voice_type'] ?? '').toString().trim().toLowerCase();
+      final hasOverrideVt = MusicTheory.vocalVoiceTypes.containsKey(savedVt);
+      final vt = hasOverrideVt ? savedVt : info['voice_type'] as String;
+      final vtMeta = MusicTheory.vocalVoiceTypes[vt]!;
+      final bucketId = hasOverrideVt
+          ? (vtMeta['bucket_id'] as String)
+          : (info['bucket_id'] as String);
       return {
-        'low': lo,
-        'high': hi,
-        'center': ((lo + hi) / 2.0).round(),
+        ...info,
+        'voice_type': vt,
+        'voice_type_label': vtMeta['name'] as String,
+        'desc': vtMeta['desc'] as String,
+        'bucket_id': bucketId,
         'calibrated': true,
+        'updated_at': updatedAt,
       };
     }
     final vr = MusicTheory.getVocalRange(vocalRangeId);
     final bLo = vr['min_midi'] as int;
     final bHi = vr['max_midi'] as int;
+    final bHome = vr['home_midi'] as int;
+    final info = MusicTheory.classifyVocalRange(
+      bLo,
+      bHi,
+      comfortableHome: bHome,
+    );
     return {
-      'low': bLo,
-      'high': bHi,
-      'center': ((bLo + bHi) / 2.0).round(),
+      ...info,
+      'bucket_id': vocalRangeId,
       'calibrated': false,
+      'updated_at': updatedAt,
     };
   }
 
-  void setPersonalVocalRange(int lowMidi, int highMidi) {
+  void setPersonalVocalRange(
+    int lowMidi,
+    int highMidi, {
+    int? comfortableHome,
+    String? voiceType,
+    int? updatedAt,
+  }) {
     final p = getActiveProfile();
     if (p.isEmpty) return;
     final lo = math.min(lowMidi, highMidi).clamp(36, 84);
     final hi = math.max(lowMidi, highMidi).clamp(lo + 5, 96);
+    final validHome = (comfortableHome != null &&
+            comfortableHome >= 24 &&
+            comfortableHome <= 108)
+        ? comfortableHome.clamp(lo, hi)
+        : null;
+    final info = MusicTheory.classifyVocalRange(
+      lo,
+      hi,
+      comfortableHome: validHome,
+    );
+    final rawVt = (voiceType ?? '').trim().toLowerCase();
+    final hasValidVt = MusicTheory.vocalVoiceTypes.containsKey(rawVt);
+    final resolvedVt = hasValidVt ? rawVt : (info['voice_type'] as String);
+    final resolvedBucket = hasValidVt
+        ? (MusicTheory.vocalVoiceTypes[resolvedVt]!['bucket_id'] as String)
+        : (info['bucket_id'] as String);
+    final ts = updatedAt ?? (DateTime.now().millisecondsSinceEpoch ~/ 1000);
+
     p['vocal_range_low_midi'] = lo;
     p['vocal_range_high_midi'] = hi;
-    p['vocal_range'] = MusicTheory.detectVocalRangeForMidi((lo + hi) * 0.5);
+    p['vocal_range_home_midi'] =
+        validHome ?? (info['comfortable_home'] as int);
+    p['vocal_range_voice_type'] = resolvedVt;
+    p['vocal_range_updated_at'] = math.max(0, ts);
+    p['vocal_range'] = MusicTheory.vocalRanges.containsKey(resolvedBucket)
+        ? resolvedBucket
+        : MusicTheory.detectVocalRangeForMidi((lo + hi) * 0.5);
     saveState();
     notifyListeners();
   }
@@ -965,6 +1033,10 @@ class AppState extends ChangeNotifier {
     if (p.isEmpty) return;
     p['vocal_range_low_midi'] = -1;
     p['vocal_range_high_midi'] = -1;
+    p['vocal_range_home_midi'] = -1;
+    p['vocal_range_voice_type'] = '';
+    p['vocal_range_updated_at'] =
+        DateTime.now().millisecondsSinceEpoch ~/ 1000;
     saveState();
     notifyListeners();
   }
@@ -1194,8 +1266,7 @@ class AppState extends ChangeNotifier {
     return h / (h + m);
   }
 
-  static Map<String, dynamic> _readingProfileForInstrument(
-      String instrumentId) {
+  Map<String, dynamic> _readingProfileForInstrument(String instrumentId) {
     switch (instrumentId) {
       case MusicTheory.instrumentCello:
         return {'min': 36, 'max': 62, 'anchors': [48, 50, 52, 53, 55, 43, 45, 47, 57]};
@@ -1212,6 +1283,28 @@ class AppState extends ChangeNotifier {
       case MusicTheory.instrumentTrumpet:
         return {'min': 58, 'max': 74, 'anchors': [60, 62, 64, 65, 67, 58, 63, 69, 70]};
       case MusicTheory.instrumentVoice:
+        final pr = getPersonalVocalRange();
+        if (pr['calibrated'] == true) {
+          final lo = pr['low'] as int;
+          final hi = pr['high'] as int;
+          final root = MusicTheory.resolveVocalExerciseRoot(
+            lo,
+            hi,
+            comfortableHome: pr['comfortable_home'] as int?,
+            requiredUpwardSpan: math.min(12, hi - lo),
+          );
+          final anchors = <int>[
+            for (final m in MusicTheory.getScaleMidis(root, scaleId: 'major'))
+              if (m >= lo && m <= hi) m,
+          ];
+          for (var m = lo; m <= hi && anchors.length < 8; m++) {
+            if (!MusicTheory.isBlackKey(m) && !anchors.contains(m)) {
+              anchors.add(m);
+            }
+          }
+          if (anchors.isEmpty) anchors.add(root);
+          return {'min': lo, 'max': hi, 'anchors': anchors};
+        }
         return {'min': 55, 'max': 74, 'anchors': [60, 62, 64, 65, 67, 69, 71, 72]};
       default:
         return {'min': 48, 'max': 79, 'anchors': [60, 62, 64, 65, 67, 69, 71, 72, 55, 57, 59]};

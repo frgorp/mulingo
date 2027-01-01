@@ -13,6 +13,7 @@ class MulingoRouter {
     this.onSwitchTab,
     this.onOpenKaraokeSong,
     this.onOpenSongbookSong,
+    this.onOpenWorldScales,
   });
 
   /// Tab indices matching MainShell's 5 primary destinations.
@@ -32,6 +33,7 @@ class MulingoRouter {
   static const int practiceSubDailyPitch = 0;
   static const int practiceSubSightRead = 1;
   static const int practiceSubStudio = 2;
+  static const int practiceSubCompose = 3;
 
   final void Function(Map<String, dynamic> lesson, {String? instrumentId})?
       onStartLesson;
@@ -43,6 +45,7 @@ class MulingoRouter {
   final void Function(int tabIndex)? onSwitchTab;
   final void Function(String? songId)? onOpenKaraokeSong;
   final void Function(String? songId)? onOpenSongbookSong;
+  final VoidCallback? onOpenWorldScales;
 
   void startLesson(Map<String, dynamic> lesson, {String? instrumentId}) =>
       onStartLesson?.call(lesson, instrumentId: instrumentId);
@@ -55,4 +58,5 @@ class MulingoRouter {
   void switchTab(int index) => onSwitchTab?.call(index);
   void openKaraokeSong([String? songId]) => onOpenKaraokeSong?.call(songId);
   void openSongbookSong([String? songId]) => onOpenSongbookSong?.call(songId);
+  void openWorldScales() => onOpenWorldScales?.call();
 }

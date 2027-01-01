@@ -315,7 +315,7 @@ void main() {
   });
 
   group('InstrumentIconWidget', () {
-    testWidgets('renders flag badges for all 10 instruments', (tester) async {
+    testWidgets('renders flag badges for all 11 instruments', (tester) async {
       await pumpAt(
         tester,
         kMobile,
@@ -323,7 +323,7 @@ void main() {
           for (final id in MusicTheory.instrumentOrder) InstrumentIconWidget(id),
         ]),
       );
-      expect(find.byType(InstrumentIconWidget), findsNWidgets(10));
+      expect(find.byType(InstrumentIconWidget), findsNWidgets(11));
       final s = tester.getSize(find.byType(InstrumentIconWidget).first);
       expect(s.height, 28);
       expect(s.width, closeTo(28 * 34 / 24, 0.01));

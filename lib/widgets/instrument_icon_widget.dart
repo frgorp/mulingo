@@ -8,9 +8,9 @@ import '../core/ui_theme.dart';
 /// Crisp Duolingo-flag-style miniature instrument badge.
 ///
 /// Draws a colored flag-shaped badge (instrument color fill + darker accent
-/// border) with a tiny procedural vector instrument glyph for all 9 instruments:
+/// border) with a tiny procedural vector instrument glyph for all 11 instruments:
 /// `piano`, `guitar`, `ukulele`, `violin`, `cello`, `flute`, `dizi`,
-/// `trumpet`, `voice`. Unknown ids render a clean eighth-note glyph.
+/// `trumpet`, `voice`, `otamatone`, `theory`. Unknown ids render a clean eighth-note glyph.
 ///
 /// [size] is the badge height basis; the badge is `size * 1.4` wide and
 /// `size` tall (34×24 flag proportion).
@@ -122,6 +122,8 @@ class InstrumentIconPainter extends CustomPainter {
         _voice(canvas);
       case MusicTheory.instrumentOtamatone:
         _otamatone(canvas);
+      case MusicTheory.instrumentTheory:
+        _theory(canvas);
       default:
         _defaultNote(canvas);
     }
@@ -265,6 +267,42 @@ class InstrumentIconPainter extends CustomPainter {
       Rect.fromCenter(center: const Offset(-4.5, 4.4), width: 4.2, height: 2.6),
       _f(const Color(0xFF8D3242)),
     );
+  }
+
+  void _theory(Canvas canvas) {
+    // Miniature Koriko staff lines
+    final staffPaint = _s(const Color(0xD2FFF8EE), 1.05);
+    for (final y in const [-5.4, -1.8, 1.8, 5.4]) {
+      canvas.drawLine(Offset(-11.5, y), Offset(11.5, y), staffPaint);
+    }
+    // Crisp beamed eighth-note pair rising across the staff
+    const noteWhite = Color(0xFFFFFDF7);
+    canvas.drawOval(
+      Rect.fromCenter(center: const Offset(-4.8, 3.6), width: 4.6, height: 3.2),
+      _f(noteWhite),
+    );
+    canvas.drawOval(
+      Rect.fromCenter(center: const Offset(2.2, 0.2), width: 4.6, height: 3.2),
+      _f(noteWhite),
+    );
+    canvas.drawLine(
+        const Offset(-2.9, 3.2), const Offset(-2.9, -4.8), _s(noteWhite, 1.7));
+    canvas.drawLine(
+        const Offset(4.1, -0.2), const Offset(4.1, -7.2), _s(noteWhite, 1.7));
+    canvas.drawLine(
+        const Offset(-2.9, -4.8), const Offset(4.1, -7.2), _s(noteWhite, 2.2));
+    // Sunlit honey-gold sparkle star for ear/theory discovery
+    final star = Path()
+      ..moveTo(9.0, -8.0)
+      ..lineTo(9.8, -6.1)
+      ..lineTo(11.7, -5.3)
+      ..lineTo(9.8, -4.5)
+      ..lineTo(9.0, -2.6)
+      ..lineTo(8.2, -4.5)
+      ..lineTo(6.3, -5.3)
+      ..lineTo(8.2, -6.1)
+      ..close();
+    canvas.drawPath(star, _f(const Color(0xFFFFE599)));
   }
 
   @override
